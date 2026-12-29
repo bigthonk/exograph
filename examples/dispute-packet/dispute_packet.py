@@ -93,7 +93,8 @@ CONTEXT_CATEGORIES = QUESTION_CATEGORIES | AUTHORITY_CATEGORIES | ACTION_CATEGOR
 DRIFT_SEVERITY = {"gone": 4, "changed": 3, "moved": 2, "unresolved": 1, "none": 0}
 PROVENANCE_RANK = {"stated": 3, "inferred": 2, "hunch": 1, None: 0}
 EVIDENCE_RANK = {
-    "resolved": 3,
+    "resolved": 4,
+    "partially_resolved": 3,
     "unsourced_fiat": 2,
     "unresolved_source": 1,
     "unverifiable_source": 1,
@@ -1098,7 +1099,10 @@ def trace_origins(reader, rec):
     has_unresolved_anchor = any(a["drift"] in ("unresolved", "gone") for a in anchors)
     unsourced = rec.obs.get("unsourced")
     if has_verified_origin:
-        evidence_status = "resolved"
+        # One verified origin does not vouch for a citation beside it that is
+        # missing or could not be verified.
+        mixed = has_unverified_ref or has_unresolved_src or has_unresolved_anchor
+        evidence_status = "partially_resolved" if mixed else "resolved"
     elif unsourced:
         evidence_status = "unsourced_fiat"
     elif has_unverified_ref:
@@ -1127,8 +1131,13 @@ def trace_origins(reader, rec):
     }
 
 
-def discover_source_challenges(reader, deps_by_key, dispute_claim_keys, register_note_records, records_by_id, edge_set):
+def discover_source_challenges(
+    reader, deps_by_key, report_keys, dispute_claim_keys, register_note_records, records_by_id, edge_set
+):
     """Find visible observations challenging any cited origin or intermediate dependency.
+
+    `report_keys` names the dependencies that are derived reports. A report can be
+    contradicted directly, also when it is unsourced and so counts as an origin.
 
     Also loads incoming `supersedes` and `endorses` chains on discovered challenges so
     cross-note withdrawals of source warnings are evaluated accurately.
@@ -1147,7 +1156,7 @@ def discover_source_challenges(reader, deps_by_key, dispute_claim_keys, register
             if edge.get("kind") != "relation" or edge.get("name") not in ("src", "contradicts"):
                 continue
             direct_objection = edge["name"] == "contradicts"
-            if direct_objection and dep["dependency_kind"] != "intermediate_report":
+            if direct_objection and dkey not in report_keys:
                 continue
             frm = edge.get("from") or {}
             fv, fn, flid = frm.get("vault"), frm.get("note"), frm.get("line_id")
@@ -1340,7 +1349,9 @@ def build_packet_data(
                 loaded = reader.read_note(ev_n, ev_v)
                 if loaded is None:
                     continue
-                register_note_records(loaded, enqueue_context=(line_id is None))
+                # A linked note's question, authority and action lines belong to the
+                # dispute whether or not the build is focused on one line.
+                register_note_records(loaded, enqueue_context=True)
                 for linked_rec in reader.endpoint(loaded, ev_lid):
                     enqueue(linked_rec)
             f_loc, t_loc = edge.get("from") or {}, edge.get("to") or {}
@@ -1390,7 +1401,10 @@ def build_packet_data(
             return comp
 
         dispute_comp = expand_component({r.key for r in primary.by_id[line_id]}, expand_reps=True)
-        context_comp = expand_component(primary_context_keys, expand_reps=False)
+        # Context comes from every note the walk reached, as in an unfocused build, so
+        # an objection to a linked note's authority is followed too.
+        context_keys = {k for k, r in all_records.items() if r.category in CONTEXT_CATEGORIES}
+        context_comp = expand_component(context_keys, expand_reps=False)
         scoped_keys = dispute_comp | context_comp
     else:
         dispute_comp = set(all_records.keys())
@@ -1611,6 +1625,7 @@ def build_packet_data(
     claim_details = {}
     all_origins_by_key = {}
     all_deps_by_key = {}  # both terminal origins AND intermediate reports (for shared-source & challenge discovery)
+    report_dep_keys = set()  # derived reports, including an owner-fiat report that is also the origin
     for k in active_keys:
         rec = all_records[k]
         ev = trace_origins(reader, rec)
@@ -1621,6 +1636,7 @@ def build_packet_data(
             all_deps_by_key[ok] = dict(merged_o, dependency_kind="origin")
         for im in ev["intermediates"]:
             ik = origin_identity(im)
+            report_dep_keys.add(ik)
             if ik not in all_deps_by_key:
                 all_deps_by_key[ik] = dict(im, dependency_kind="intermediate_report")
         endorse_list = [
@@ -1757,7 +1773,7 @@ def build_packet_data(
 
     dispute_claim_keys = set(active_keys) | set(withdrawn_keys)
     challenges_by_dep = discover_source_challenges(
-        reader, all_deps_by_key, dispute_claim_keys, register_note_records, records_by_id, edge_set
+        reader, all_deps_by_key, report_dep_keys, dispute_claim_keys, register_note_records, records_by_id, edge_set
     )
     for loaded in reader.notes.values():
         register_note_records(loaded)

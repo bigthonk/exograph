@@ -144,11 +144,19 @@ python3 examples/dispute-packet/dispute_packet.py build \
   between them are grouped under one side. Within each side, the packet selects the
   strongest representative in this deterministic order:
   1. Provenance (`#stated` > `#inferred` > `#hunch` > untagged),
-  2. Evidence quality (verified origin > owner-fiat unsourced > missing/unverifiable source > no evidence),
+  2. Evidence quality (every citation traced to a verified origin > a verified origin beside
+     a missing or unverifiable citation > owner-fiat unsourced > missing/unverifiable source
+     > no evidence),
   3. Human backing (human author or active human `#stated` endorsement),
   4. Distinct verified underlying origin count (descending),
   5. Latest effective/observation/written date (descending),
   6. Location tie-break `(vault, note, line, line_id)` (ascending).
+
+  A claim whose citations are mixed (one verified, another missing or unverifiable) has
+  `evidence_status: "partially_resolved"`, never `resolved`. A twin of equal provenance
+  whose citations are all verified represents the side instead. Where a mixed claim does
+  represent its side, for example as the only `#stated` one, Markdown shows
+  `evidence:partially_resolved`, or `ev:partially_resolved` in the smallest packet.
 
   The packet reports both `claim_count` and `distinct_visible_origins` by tracing `src:`
   links through intermediate derived reports. Under tight byte budgets, repetitions
@@ -158,13 +166,20 @@ python3 examples/dispute-packet/dispute_packet.py build \
   cited origins and intermediate reports are inspected for visible warnings, caveats,
   defects, retractions, or contradictions (including separate review notes in the same
   vault), surfacing them as `challenges` on shared dependencies or under `source_caveats`
-  for single-side sources—retained even in compact tiers.
+  for single-side sources—retained even in compact tiers. A `[contradiction]` that points
+  at a line of a cited report is a challenge to that report. This holds also for an
+  unsourced owner-fiat report, which counts as an origin (`dependency_kind: "origin"`)
+  because nothing lies behind it.
 - **Authority requirements**: Active `[authority]`, `[approval]`, `[governance]`,
   `[policy]`, and `[rule]` observations in scope are preserved with their provenance and
   inspection references. If an authority requirement is itself contradicted, `authority.status`
   is `"disputed"` while keeping the rule and its objection visible. When none exist,
   `authority.status` is explicitly `"not_recorded"` rather than implying anyone is
-  authorized to settle.
+  authorized to settle. Authority, `[question]` and action lines are taken from the
+  primary note and from every note reached over `contradicts`, `supersedes` or `endorses`
+  links, together with objections to them. `--line-id` narrows the factual dispute to one
+  line and what is linked to it. The notes reached from there keep their authority,
+  question and action lines, as they do in a packet for the whole note.
 - **Later withdrawals and endorsement validity**: Endorsement validity is evaluated before
   endorsements can confirm `#inferred`/`#hunch` replacements, so a withdrawn human
   endorsement cannot settle a dispute. Replacing only one side—or an unconfirmed
@@ -172,9 +187,20 @@ python3 examples/dispute-packet/dispute_packet.py build \
 - **Missing data vs. negative results**:
   - `unavailable` / `unverifiable` (exit 2): Missing or inaccessible target note, cut
     response, or tool error.
-  - `coverage.status: "incomplete"` and `dispute_status: "incomplete_cannot_determine"`: A
-    failed read, unreadable source, or cut/limited link walk prevents a negative result;
-    unreadable sources are never classified as `resolved`.
+  - `coverage.status: "incomplete"`: A failed read, unreadable source, or cut/limited link
+    walk left part of the visible scope unread. `coverage.gaps` names each failure, and
+    unreadable sources are never classified as `resolved`. `dispute_status` then follows
+    this order:
+    1. `"unresolved"` if what was read already shows a conflict: two or more sides, an
+       open contradiction, concurrent replacements, an unconfirmed replacement, or a
+       contradiction pointer that does not resolve. The sides shown are real, but further
+       sides, sources or caveats may be missing. Read `unresolved` together with
+       `coverage.status`.
+    2. `"incomplete_cannot_determine"` if nothing read shows a conflict. Incomplete
+       discovery never yields a negative result, a settlement or a withdrawal.
+
+    `check` needs a complete rebuild, so a packet saved with incomplete coverage never
+    checks `fresh`.
   - `coverage.missing_or_inaccessible_sources` and `coverage.no_evidence_claims`: Flag
     unresolved citations and unsourced defects explicitly.
   - `dispute_status: "no_disagreement_found"` with `coverage.status: "complete"`: A

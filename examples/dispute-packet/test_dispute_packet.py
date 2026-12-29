@@ -1259,6 +1259,56 @@ class LiveExographTests(unittest.TestCase):
         report = next(s for s in reviewed["factual_resolution"]["shared_sources"] if s["note"] == "reports/load-digest.md")
         self.assertEqual([c["line_id"] for c in report["challenges"]], [fixtures._line_id(objection)])
 
+        # The same objection must stay when the shared report is an unsourced owner-fiat
+        # summary, which both sides then count as their origin.
+        digest_line = digest.read_text().splitlines()[-1]
+        fiat_line = ("- [fact] Burst test summary recommends 120s retry window #stated (by:maya 2026-12-01) "
+                     "(unsourced - owner fiat, standup summary) (2026-12-01)")
+        fiat_objection = objection.replace(digest_id, fixtures._line_id(fiat_line))
+        fiat_objection_id = fixtures._line_id(fiat_objection)
+        digest.write_text(digest.read_text().replace(digest_line, fiat_line))
+        warn_note.write_text(warn_note.read_text().replace(objection, fiat_objection))
+        built_fiat = dp.build_bounded_packet(
+            self.client(), "decisions/digest-dispute.md", vault="team/platform", day="2026-12-03"
+        )
+        fiat_obj = built_fiat["json_obj"]
+        self.assertEqual(fiat_obj["coverage"]["status"], "complete")
+        fiat_sides = fiat_obj["factual_resolution"]["sides"]
+        self.assertEqual({s["representative"]["line_id"] for s in fiat_sides}, {d_a_id, fixtures._line_id(d_b)})
+        for side in fiat_sides:
+            self.assertEqual([o["note"] for o in side["origins"]], ["reports/load-digest.md"])
+        fiat_shared = fiat_obj["factual_resolution"]["shared_sources"]
+        self.assertEqual([(s["note"], s["dependency_kind"]) for s in fiat_shared], [("reports/load-digest.md", "origin")])
+        self.assertEqual(len(fiat_shared[0]["cited_by_sides"]), 2)
+        self.assertEqual(
+            [(c["line_id"], c["category"], c["note"]) for c in fiat_shared[0]["challenges"]],
+            [(fiat_objection_id, "contradiction", "reviews/digest-audit.md")],
+        )
+        self.assertTrue(fiat_shared[0]["flaw_flagged"])
+        self.assertEqual(fiat_obj["factual_resolution"]["source_caveats"], [])
+        self.assertIn(
+            "`team/platform:reports/load-digest.md` **CHALLENGED/FLAWED**\n"
+            f"  - Challenge `team/platform:reviews/digest-audit.md:7 #^{fiat_objection_id}` (contradiction, stated): "
+            "`[contradiction] Digest transposed counts ",
+            built_fiat["markdown"],
+        )
+        self.assert_all_visible_claims_inspectable(built_fiat, "person:maya")
+
+        # Cited by one side only, the report's objection is a caveat on that side's source.
+        inter_note.write_text(inter_note.read_text().replace(
+            d_b, d_b.replace("src:[[Load Digest]]", "src:[[Queue Incident 2026-12-02]] @m1")))
+        one_sided = dp.build_bounded_packet(
+            self.client(), "decisions/digest-dispute.md", vault="team/platform", day="2026-12-03"
+        )
+        caveats = one_sided["json_obj"]["factual_resolution"]["source_caveats"]
+        self.assertEqual(
+            [(c["source"]["note"], [ch["line_id"] for ch in c["challenges"]]) for c in caveats],
+            [("reports/load-digest.md", [fiat_objection_id])],
+        )
+        self.assertIn(f"- Caveat on `team/platform:reports/load-digest.md` at "
+                      f"`team/platform:reviews/digest-audit.md:7 #^{fiat_objection_id}` (contradiction)",
+                      one_sided["markdown"])
+
     def test_03_later_withdrawal_build_and_freshness_check(self):
         sc = self.info["later_withdrawal"]
         client = self.client("person:maya")
@@ -1524,6 +1574,161 @@ class LiveExographTests(unittest.TestCase):
             self.assertIn("resolved_source_edge_missing", {g["code"] for g in partial["coverage"]["gaps"]})
             self.assertEqual(partial["coverage"]["status"], "incomplete")
             note.write_text(text)
+
+    def test_incomplete_coverage_beside_visible_conflict_stays_unresolved(self):
+        client = self.client()
+
+        def failing_links(matches):
+            failed = []
+
+            def handler(tool, args):
+                if tool == "links" and matches(args):
+                    failed.append((args["note"], args.get("line_id"), args["direction"]))
+                    return False, {"error": {"code": "timeout", "message": "links timed out"}}
+                return client.call(tool, args)
+
+            return FakeClient(handler), failed
+
+        # 1. A source's links call times out. Both sides were read, so the conflict is
+        #    visible: the status stays `unresolved` and the coverage says what is missing.
+        sc = self.info["repeated_five"]
+        complete = dp.build_bounded_packet(client, sc["note"], vault=sc["vault"], day="2026-12-03")
+        self.assertEqual(
+            (complete["json_obj"]["coverage"]["status"], complete["json_obj"]["dispute_status"]),
+            ("complete", "unresolved"),
+        )
+        source_timeout, failed = failing_links(lambda args: args["note"].startswith("sources/"))
+        built = dp.build_bounded_packet(source_timeout, sc["note"], vault=sc["vault"], day="2026-12-03")
+        obj, md = built["json_obj"], built["markdown"]
+        self.assertEqual(
+            sorted(set(failed)),
+            [("sources/load-test-2026-12-01.md", None, "in"), ("sources/queue-incident-2026-12-02.md", None, "in")],
+        )
+        self.assertEqual(obj["coverage"]["status"], "incomplete")
+        self.assertEqual(
+            obj["coverage"]["gaps"],
+            [{"code": "links_failed", "detail": f"team/platform:{note}"} for note, _, _ in sorted(set(failed))],
+        )
+        self.assertEqual(obj["dispute_status"], "unresolved")
+        self.assertEqual(obj["factual_resolution"]["status"], "unresolved")
+        self.assertEqual(obj["factual_resolution"]["notice"], dp.STATUS_NOTICES["unresolved"])
+        self.assertEqual(
+            {s["representative"]["line_id"]: s["claim_count"] for s in obj["factual_resolution"]["sides"]},
+            {sc["rep1_id"]: 5, sc["side_b_id"]: 1},
+        )
+        self.assertIn("# Human Review Packet: Unresolved Disagreement (2026-12-03)", md)
+        self.assertIn("Coverage: `incomplete`.", md)
+        self.assertIn("- Dispute status: `unresolved`", md)
+        self.assertIn("- Gaps: `links_failed`, `links_failed`", md)
+        self.assertNotIn("Disagreement Status Unknown", md)
+        self.assert_all_visible_claims_inspectable(built)
+        # The smallest packet keeps both statements too.
+        small = dp.render_markdown_stage(dp.build_packet_data(
+            source_timeout, sc["note"], vault=sc["vault"], day="2026-12-03"), 5)[0]
+        self.assertIn("# Dispute Packet (2026-12-03) — Unresolved Disagreement", small)
+        self.assertIn("Coverage: `incomplete`", small)
+        self.assertIn("- Gaps: `links_failed`, `links_failed`", small)
+        # A packet with gaps is never fresh: neither while the source still fails nor afterwards.
+        saved = Path(self.tmp.name) / "incomplete.json"
+        saved.write_text(built["json_text"], encoding="utf-8")
+        still_failing = dp.check_freshness(source_timeout, str(saved), check_day="2026-12-03")
+        self.assertEqual((still_failing["status"], still_failing["reason"]), ("unverifiable", "incomplete_verification"))
+        self.assertEqual(dp.check_freshness(client, str(saved), check_day="2026-12-03")["status"], "unverifiable")
+
+        # 2. Discovery itself is incomplete and nothing read shows a conflict: no negative
+        #    result, no settlement and no dispute may be reported.
+        calm = self.info["no_disagreement"]
+        negative = dp.build_bounded_packet(client, calm["note"], vault=calm["vault"], day="2026-12-03")
+        self.assertEqual(
+            (negative["json_obj"]["coverage"]["status"], negative["json_obj"]["dispute_status"]),
+            ("complete", "no_disagreement_found"),
+        )
+        discovery_timeout, failed = failing_links(lambda args: args["note"] == calm["note"])
+        unknown = dp.build_bounded_packet(discovery_timeout, calm["note"], vault=calm["vault"], day="2026-12-03")
+        self.assertTrue(failed)
+        self.assertEqual(unknown["json_obj"]["coverage"]["status"], "incomplete")
+        self.assertEqual({g["code"] for g in unknown["json_obj"]["coverage"]["gaps"]}, {"links_failed"})
+        self.assertEqual(unknown["json_obj"]["dispute_status"], "incomplete_cannot_determine")
+        self.assertEqual(unknown["json_obj"]["factual_resolution"]["sides"], [])
+        self.assertIn("Incomplete Coverage — Disagreement Status Unknown", unknown["markdown"])
+        self.assertNotIn("Unresolved Disagreement", unknown["markdown"])
+        self.assertNotIn("No Visible Disagreement Found", unknown["markdown"])
+
+    def test_mixed_citations_rank_below_complete_twin_and_stay_qualified(self):
+        client = self.client()
+        note = self.root / "vaults/team/platform/decisions/image-pin.md"
+        full = ("- [decision] Pin the base image digest #stated (by:liam 2026-12-01) "
+                "src:[[Cost Sheet 2026-12-01]] @m1 (2026-12-01)")
+        # The newer twin adds a citation that does not resolve.
+        mixed = ("- [decision] Pin the base image digest #stated (by:liam 2026-12-02) "
+                 "src:[[Cost Sheet 2026-12-01]] @m1 src:[[Missing Scan 2026-12-02]] @m1 (2026-12-02)")
+        full_id, mixed_id = fixtures._line_id(full), fixtures._line_id(mixed)
+        other = (f"- [contradiction] Track the latest base image tag [[Image Pin#^{full_id}]] "
+                 "#stated (by:maya 2026-12-02) src:[[Queue Incident 2026-12-02]] @m1 (2026-12-02)")
+        header = "---\ntitle: Image Pin\n---\n# Image Pin\n\n## Observations\n"
+
+        def pinned_side(lines, **budgets):
+            note.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
+            built = dp.build_bounded_packet(client, "decisions/image-pin.md", vault="team/platform",
+                                            day="2026-12-03", **budgets)
+            sides = built["json_obj"]["factual_resolution"]["sides"]
+            self.assertEqual(len(sides), 2)
+            return built, next(s for s in sides if s["claim_count"] == 2)
+
+        def claim_line(markdown, lid):
+            # The line that presents the claim, not one that only mentions its reference.
+            found = [line for line in markdown.splitlines() if re.search(rf"#\^{lid}` (\| )?stated ", line)]
+            self.assertEqual(len(found), 1, markdown)
+            return found[0]
+
+        for order in ([full, mixed, other], [mixed, full, other]):
+            with self.subTest(first=fixtures._line_id(order[0])):
+                built, side = pinned_side(order)
+                rep, twin = side["representative"], side["repetitions"][0]
+                # Equal provenance, human backing and verified origins: only the citations differ.
+                for claim in (rep, twin):
+                    self.assertEqual(claim["provenance"], "stated")
+                    self.assertEqual(claim["author"]["kind"], "human")
+                    self.assertEqual([o["note"] for o in claim["origins"]], ["sources/cost-sheet-2026-12-01.md"])
+                self.assertEqual((rep["line_id"], rep["evidence_status"]), (full_id, "resolved"))
+                self.assertEqual((twin["line_id"], twin["evidence_status"]), (mixed_id, "partially_resolved"))
+                self.assertGreater(twin["date"], rep["date"])
+                self.assertEqual(side["distinct_visible_origins"], 1)
+                self.assertEqual([m["target"] for m in side["missing_sources"]], ["Missing Scan 2026-12-02"])
+                mixed_md = claim_line(built["markdown"], mixed_id)
+                self.assertIn("evidence:partially_resolved", mixed_md)
+                self.assertIn("missing-source:`Missing Scan 2026-12-02`", mixed_md)
+                self.assert_all_visible_claims_inspectable(built)
+
+        # A #stated mixed claim still outranks an #inferred twin with complete citations.
+        # As the representative it must stay qualified at every size of both outputs.
+        weaker = full.replace("#stated (by:liam 2026-12-01)", "#inferred (by:scout 2026-12-01)")
+        other_mixed = other.replace(full_id, mixed_id)
+        note.write_text(header + "\n".join([weaker, mixed, other_mixed]) + "\n", encoding="utf-8")
+        raw = dp.build_packet_data(client, "decisions/image-pin.md", vault="team/platform", day="2026-12-03")
+        smallest_md = len(dp.render_markdown_stage(raw, 5)[0].encode("utf-8"))
+        with self.assertRaisesRegex(dp.BudgetError, r"requires (\d+) bytes") as caught:
+            dp.build_bounded_packet(client, "decisions/image-pin.md", vault="team/platform", day="2026-12-03",
+                                    md_budget=smallest_md, json_budget=1000)
+        smallest_json = int(re.search(r"requires (\d+) bytes", str(caught.exception))[1])
+        for budgets in ({}, {"md_budget": smallest_md, "json_budget": smallest_json}):
+            with self.subTest(budgets=budgets):
+                built, side = pinned_side([weaker, mixed, other_mixed], **budgets)
+                rep = side["representative"]
+                self.assertEqual((rep["line_id"], rep["evidence_status"]), (mixed_id, "partially_resolved"))
+                self.assertEqual(built["json_obj"]["truncated"], bool(budgets))
+                rep_md = claim_line(built["markdown"], mixed_id)
+                self.assertRegex(rep_md, r"\b(ev|evidence):partially_resolved\b")
+                self.assertNotRegex(rep_md, r"\b(ev|evidence):resolved\b")
+                self.assertEqual(
+                    [m["target"] for m in built["json_obj"]["coverage"]["missing_or_inaccessible_sources"]],
+                    ["Missing Scan 2026-12-02"],
+                )
+                saved = Path(self.tmp.name) / f"mixed-{len(budgets)}.json"
+                saved_md = Path(self.tmp.name) / f"mixed-{len(budgets)}.md"
+                saved.write_text(built["json_text"], encoding="utf-8")
+                saved_md.write_text(built["markdown"], encoding="utf-8")
+                self.assertEqual(dp.check_freshness(client, str(saved), str(saved_md), "2026-12-03")["status"], "fresh")
 
     def test_06_no_auto_publication_vault_write_refusal_tamper_and_terminal_escaping(self):
         sc = self.info["repeated_five"]
@@ -2164,14 +2369,19 @@ class LiveExographTests(unittest.TestCase):
         nb_obj = f"- [contradiction] Move to port 9443 [[Chain A#^{na_id}]] #stated (by:liam 2026-12-02) src:[[Cost Sheet 2026-12-01]] @m1 (2026-12-02)"
         nb_auth = "- [authority] Only person:maya may change listener ports #stated (by:maya 2026-12-01) (unsourced - owner fiat, charter) (2026-12-01)"
         nb_auth_id = fixtures._line_id(nb_auth)
+        nb_q = "- [question] Which listener port should the gateway use? #stated (by:maya 2026-12-02) (unsourced - owner fiat, review) (2026-12-02)"
+        nb_act = "- [next] Pick the listener port before the 2026-12-05 release #stated (by:liam 2026-12-02) (unsourced - owner fiat, checklist) (2026-12-02)"
         (self.root / "vaults/team/platform/decisions/chain-b.md").write_text(
-            "---\ntitle: Chain B\n---\n# Chain B\n\n## Observations\n" + nb_obj + "\n" + nb_auth + "\n",
+            "---\ntitle: Chain B\n---\n# Chain B\n\n## Observations\n"
+            + "\n".join([nb_obj, nb_auth, nb_q, nb_act]) + "\n",
             encoding="utf-8",
         )
-        (self.root / "vaults/team/platform/decisions/chain-c.md").write_text(
-            "---\ntitle: Chain C\n---\n# Chain C\n\n## Observations\n"
+        nc_obj = (
             f"- [contradiction] SRE on-call may change listener ports [[Chain B#^{nb_auth_id}]] "
-            "#stated (by:liam 2026-12-02) (unsourced - owner fiat, proposal) (2026-12-02)\n",
+            "#stated (by:liam 2026-12-02) (unsourced - owner fiat, proposal) (2026-12-02)"
+        )
+        (self.root / "vaults/team/platform/decisions/chain-c.md").write_text(
+            "---\ntitle: Chain C\n---\n# Chain C\n\n## Observations\n" + nc_obj + "\n",
             encoding="utf-8",
         )
         built_chain = dp.build_bounded_packet(
@@ -2179,6 +2389,67 @@ class LiveExographTests(unittest.TestCase):
         )
         self.assertEqual(built_chain["json_obj"]["authority"]["status"], "disputed")
         self.assertTrue(built_chain["json_obj"]["authority"]["requirements"][0]["disputed"])
+
+        # Focusing on A's decision keeps what the linked note B records about the dispute
+        # (authority, question, action) and C's objection to that authority, as the whole-note build does.
+        chain_ids = {
+            "authority": nb_auth_id,
+            "objection": fixtures._line_id(nc_obj),
+            "question": fixtures._line_id(nb_q),
+            "action": fixtures._line_id(nb_act),
+            "counter": fixtures._line_id(nb_obj),
+        }
+        for focus in (None, na_id):
+            with self.subTest(chain_focus=focus):
+                built = dp.build_bounded_packet(
+                    client, "decisions/chain-a.md", vault="team/platform", line_id=focus, day="2026-12-03"
+                )
+                obj, md = built["json_obj"], built["markdown"]
+                self.assertEqual(obj["target"]["line_id"], focus)
+                self.assertEqual(obj["dispute_status"], "unresolved")
+                self.assertEqual(obj["coverage"]["status"], "complete")
+                self.assertEqual(obj["authority"]["status"], "disputed")
+                self.assertEqual(
+                    [(r["note"], r["line_id"], r["disputed"]) for r in obj["authority"]["requirements"]],
+                    [("decisions/chain-b.md", chain_ids["authority"], True)],
+                )
+                claims = {
+                    c["line_id"]: c["note"]
+                    for s in obj["factual_resolution"]["sides"]
+                    for c in [s["representative"]] + s["repetitions"]
+                }
+                self.assertEqual(claims.get(chain_ids["objection"]), "decisions/chain-c.md")
+                self.assertEqual(claims.get(chain_ids["counter"]), "decisions/chain-b.md")
+                self.assertEqual(claims.get(na_id), "decisions/chain-a.md")
+                oq = obj["factual_resolution"]["open_question"]
+                self.assertEqual(oq["origin"], "recorded_observation")
+                self.assertEqual(oq["text"], nb_q[2:])
+                self.assertEqual(oq["source_line"]["note"], "decisions/chain-b.md")
+                self.assertEqual([q["line_id"] for q in oq["recorded_questions"]], [chain_ids["question"]])
+                op = obj["operational_choice"]
+                self.assertEqual(op["origin"], "recorded_action")
+                self.assertEqual(op["requested"], nb_act[2:])
+                self.assertEqual(
+                    [(a["note"], a["line_id"]) for a in op["related_actions"]],
+                    [("decisions/chain-b.md", chain_ids["action"])],
+                )
+                self.assertIn("- Status: `disputed`", md)
+                refs = {
+                    "authority": f"`team/platform:decisions/chain-b.md:8 #^{chain_ids['authority']}`",
+                    "objection": f"`team/platform:decisions/chain-c.md:7 #^{chain_ids['objection']}`",
+                    "question": f"`team/platform:decisions/chain-b.md:9 #^{chain_ids['question']}`",
+                    "action": f"`team/platform:decisions/chain-b.md:10 #^{chain_ids['action']}`",
+                }
+                for name, ref in refs.items():
+                    self.assertIn(ref, md, name)
+                self.assertIn(f"- {refs['authority']} (stated) [disputed]: ", md)
+                self.assertIn(f"- Open question (`recorded_observation` {refs['question']}): ", md)
+                self.assertIn(f"- Choice (`recorded_action` {refs['action']}): ", md)
+                self.assertIn("SRE on-call may change listener ports", md)
+                self.assert_all_visible_claims_inspectable(built, "person:maya")
+                saved_chain = Path(self.tmp.name) / f"chain-{focus}.json"
+                saved_chain.write_text(built["json_text"], encoding="utf-8")
+                self.assertEqual(dp.check_freshness(client, str(saved_chain), check_day="2026-12-03")["status"], "fresh")
 
         # 4. Round 3 Finding #11: Compact packet with caller-supplied question + expiring recorded [question]
         #    MUST detect expiry on Dec 5 even though recorded_questions was dropped by compaction!
