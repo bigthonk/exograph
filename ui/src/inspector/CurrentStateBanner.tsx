@@ -11,14 +11,15 @@ import { Link as RouterLink } from 'react-router';
 import type { NoteLoc, ObsLine } from '../api/generated';
 import { useRetryAfter } from '../api/useRetryAfter';
 import { Button } from '../components/Button';
-import { LineText, inspectLineHref, parseLine } from '../provenance';
-import type {
-  ApplicableSuccessor,
-  CitationSummary,
-  CurrentState,
-  CurrentStateEvaluation,
-  ReadableLineRef,
-  UpcomingChange,
+import { CategoryTag, LineText, ProvenanceChip, inspectLineHref, parseLine } from '../provenance';
+import {
+  lineLocKey,
+  type ApplicableSuccessor,
+  type CitationSummary,
+  type CurrentState,
+  type CurrentStateEvaluation,
+  type ReadableLineRef,
+  type UpcomingChange,
 } from './current-state';
 import type { CurrentStateQuery } from './useCurrentState';
 
@@ -31,6 +32,8 @@ const CONTAINER_STYLE: Record<CurrentState | 'loading', string> = {
   unverifiable: 'border-warning bg-warning-soft',
 };
 
+const NEUTRAL_CONTAINER_STYLE = 'border-line bg-surface-2';
+
 const BADGE_STYLE: Record<CurrentState | 'loading', string> = {
   loading: 'border-line bg-surface text-fg-muted',
   current: 'border-success bg-surface text-success',
@@ -40,6 +43,8 @@ const BADGE_STYLE: Record<CurrentState | 'loading', string> = {
   unverifiable: 'border-warning bg-surface text-warning',
 };
 
+const NEUTRAL_BADGE_STYLE = 'border-line bg-surface text-fg-muted';
+
 const STATE_LABEL: Record<CurrentState, string> = {
   current: 'Current',
   replaced: 'Replaced',
@@ -47,6 +52,68 @@ const STATE_LABEL: Record<CurrentState, string> = {
   disputed: 'Disputed',
   unverifiable: 'Unverifiable',
 };
+
+type LineSubject = 'decision' | 'question' | 'line';
+
+function isUnconfirmedProvenance(provenance: ObsLine['provenance']): boolean {
+  return provenance !== 'stated';
+}
+
+function lineSubject(line: Pick<ObsLine, 'category' | 'provenance'>): LineSubject {
+  if (line.category === 'question') return 'question';
+  if (line.provenance === 'stated' && line.category === 'decision') return 'decision';
+  return 'line';
+}
+
+function isNeutralCurrent(
+  state: CurrentState,
+  line: Pick<ObsLine, 'category' | 'provenance'>,
+): boolean {
+  return (
+    state === 'current' &&
+    (isUnconfirmedProvenance(line.provenance) || line.category === 'question')
+  );
+}
+
+function containerStyleFor(
+  state: CurrentState,
+  line: Pick<ObsLine, 'category' | 'provenance'>,
+): string {
+  return isNeutralCurrent(state, line) ? NEUTRAL_CONTAINER_STYLE : CONTAINER_STYLE[state];
+}
+
+function badgeStyleFor(
+  state: CurrentState,
+  line: Pick<ObsLine, 'category' | 'provenance'>,
+): string {
+  return isNeutralCurrent(state, line) ? NEUTRAL_BADGE_STYLE : BADGE_STYLE[state];
+}
+
+function badgeLabelFor(
+  state: CurrentState,
+  line: Pick<ObsLine, 'category' | 'provenance'>,
+): string {
+  if (state !== 'current') return STATE_LABEL[state];
+  if (line.category === 'question') return 'Open';
+  if (isUnconfirmedProvenance(line.provenance)) return 'Not replaced';
+  return STATE_LABEL.current;
+}
+
+function unconfirmedNote(line: Pick<ObsLine, 'provenance' | 'author'>): string {
+  const byAi = line.author.kind === 'ai';
+  switch (line.provenance) {
+    case 'hunch':
+      return byAi ? "It is an AI assistant's guess." : 'It is marked as a guess.';
+    case 'inferred':
+      return byAi
+        ? 'An AI assistant inferred it; it was not stated.'
+        : 'It is marked as inferred, not stated.';
+    case null:
+      return 'It has no provenance tag.';
+    case 'stated':
+      return '';
+  }
+}
 
 const PRIMARY_LINK =
   'inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-accent bg-accent px-3 py-1 text-md font-medium text-accent-fg transition-colors duration-(--duration-fast) hover:border-accent-hover hover:bg-accent-hover';
@@ -60,7 +127,11 @@ function noteShortName(loc: Pick<NoteLoc, 'note'>): string {
   return (loc.note.split('/').pop() ?? loc.note).replace(/\.md$/i, '');
 }
 
-function citationHint(citations: CitationSummary): string {
+function citationHint(
+  citations: CitationSummary,
+  historical: boolean,
+  line: Pick<ObsLine, 'author' | 'provenance'>,
+): string {
   const parts: string[] = [];
   if (citations.sourceCount > 0) {
     parts.push(
@@ -81,41 +152,90 @@ function citationHint(citations: CitationSummary): string {
     );
   }
   if (citations.unsourced !== undefined) {
-    parts.push('owner statement');
+    parts.push(
+      line.author.kind === 'human' && line.provenance === 'stated'
+        ? 'owner statement'
+        : 'marked unsourced (owner fiat)',
+    );
   }
-  return parts.length > 0
-    ? `Historical citation: ${parts.join(', ')}.`
-    : 'No historical citation recorded on this line.';
+  if (parts.length > 0) {
+    return historical
+      ? `Historical citation: ${parts.join(', ')}.`
+      : `Citation: ${parts.join(', ')}.`;
+  }
+  return historical
+    ? 'No historical citation recorded on this line.'
+    : 'No citation recorded on this line.';
 }
 
-function headlineFor(evaluation: CurrentStateEvaluation): string {
+function headlineFor(
+  evaluation: CurrentStateEvaluation,
+  line: Pick<ObsLine, 'category' | 'provenance' | 'author'>,
+): string {
   const scope = evaluation.historical ? `on ${evaluation.day}` : 'today';
+  const subject = lineSubject(line);
   switch (evaluation.state) {
-    case 'current':
+    case 'current': {
+      if (subject === 'question') {
+        if (isUnconfirmedProvenance(line.provenance)) {
+          const open = evaluation.historical
+            ? `This question was open on ${evaluation.day}; nothing had replaced it.`
+            : 'This question is open; nothing has replaced it.';
+          return `${open} ${unconfirmedNote(line)}`;
+        }
+        return evaluation.historical
+          ? `This question was open on ${evaluation.day}. Nothing had replaced it.`
+          : 'This question is open. Nothing has replaced it.';
+      }
+      if (isUnconfirmedProvenance(line.provenance)) {
+        const replaced = evaluation.historical
+          ? `Nothing had replaced this ${subject} on ${evaluation.day}.`
+          : `Nothing has replaced this ${subject}.`;
+        return `${replaced} ${unconfirmedNote(line)}`;
+      }
       return evaluation.historical
-        ? `This decision was current on ${evaluation.day}.`
-        : 'This decision is current.';
+        ? `This ${subject} was current on ${evaluation.day}.`
+        : `This ${subject} is current.`;
+    }
     case 'replaced': {
       const when = evaluation.endedOn ? ` on ${evaluation.endedOn}` : '';
-      return `Obsolete decision: replaced${when}. Review before copying this choice.`;
+      const caution =
+        subject === 'decision'
+          ? 'Review before copying this choice.'
+          : `Review before relying on this ${subject}.`;
+      return `Obsolete ${subject}: replaced${when}. ${caution}`;
     }
     case 'withdrawn': {
       const when = evaluation.endedOn ? ` on ${evaluation.endedOn}` : '';
       if (evaluation.ambiguous || evaluation.reasons.length > 0) {
-        return `Obsolete decision: withdrawn${when}; replacement checks could not be completed ${scope}.`;
+        return `Obsolete ${subject}: withdrawn${when}; replacement checks could not be completed ${scope}.`;
       }
-      return `Obsolete decision: withdrawn${when} with no active replacement ${scope}.`;
+      return `Obsolete ${subject}: withdrawn${when} with no active replacement ${scope}.`;
     }
-    case 'disputed':
-      return `Disputed decision ${scope}: an active contradiction challenges this line. Compare both sides without assuming a winner.`;
+    case 'disputed': {
+      const targetWord = evaluation.conflicts.length === 1 ? 'an active line' : 'active lines';
+      if (evaluation.conflictDirection === 'outgoing') {
+        return `Disputed ${scope}: this line challenges ${targetWord}. Compare both sides without assuming a winner.`;
+      }
+      if (evaluation.conflictDirection === 'both') {
+        return `Disputed ${subject} ${scope}: this line challenges another active line and is also challenged by an active contradiction. Compare both sides without assuming a winner.`;
+      }
+      return `Disputed ${subject} ${scope}: an active contradiction challenges this ${subject}. Compare both sides without assuming a winner.`;
+    }
     case 'unverifiable':
       if (evaluation.accessDenied) {
-        return 'Access to this decision is unavailable under your current permissions.';
+        return 'Access to this line is unavailable under your current permissions.';
       }
       if (evaluation.notYetEffective) {
-        return `Not in effect ${scope}: verify the effective date before relying on this line.`;
+        return `Not in effect ${scope}: verify the effective date before relying on this ${subject}.`;
       }
-      return `Current status is unverifiable ${scope}: missing or inaccessible data is not confirmation that this decision holds.`;
+      if (isUnconfirmedProvenance(line.provenance)) {
+        return `Current status is unverifiable ${scope}: missing or inaccessible data is not confirmation that nothing has replaced this ${subject}.`;
+      }
+      if (subject === 'question') {
+        return `Current status is unverifiable ${scope}: missing or inaccessible data is not confirmation that this question is still open.`;
+      }
+      return `Current status is unverifiable ${scope}: missing or inaccessible data is not confirmation that this ${subject} holds.`;
   }
 }
 
@@ -124,6 +244,7 @@ function SuccessorItem({
   index,
   total,
   ambiguous,
+  verifiedReadable,
   asOf,
   currentNote,
   currentVault,
@@ -132,10 +253,28 @@ function SuccessorItem({
   index: number;
   total: number;
   ambiguous: boolean;
+  verifiedReadable: boolean;
   asOf: string | undefined;
   currentNote: string;
   currentVault: string;
 }) {
+  if (!verifiedReadable) {
+    return (
+      <li className="flex flex-col gap-2 rounded-md border border-line bg-surface p-3">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span
+            className={`inline-flex items-center rounded-sm border px-2 py-1 font-medium ${BADGE_STYLE.unverifiable}`}
+          >
+            {STATE_LABEL.unverifiable}
+          </span>
+        </div>
+        <p className="text-sm text-fg-muted">
+          This replacement could not be verified, so its details are withheld.
+        </p>
+      </li>
+    );
+  }
+
   const otherNote = successor.loc.note !== currentNote || successor.loc.vault !== currentVault;
   // Never label a branch "Follow applicable successor" when the overall evaluation is
   // ambiguous or the successor itself is not verified current.
@@ -149,10 +288,13 @@ function SuccessorItem({
     <li className="flex flex-col gap-2 rounded-md border border-line bg-surface p-3">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span
-          className={`inline-flex items-center rounded-sm border px-2 py-1 font-medium ${BADGE_STYLE[successor.state]}`}
+          className={`inline-flex items-center rounded-sm border px-2 py-1 font-medium ${badgeStyleFor(successor.state, successor)}`}
         >
-          {STATE_LABEL[successor.state]}
+          {badgeLabelFor(successor.state, successor)}
         </span>
+        {isUnconfirmedProvenance(successor.provenance) ? (
+          <ProvenanceChip provenance={successor.provenance} />
+        ) : null}
         {successor.validFrom ? (
           <span className="text-fg-muted tabular-nums">Effective {successor.validFrom}</span>
         ) : null}
@@ -177,7 +319,13 @@ function SuccessorItem({
       ) : null}
       {successor.state === 'disputed' && successor.conflicts.length > 0 ? (
         <div className="flex flex-col gap-1 text-sm text-fg-muted">
-          <span>This successor is also disputed by:</span>
+          <span>
+            {successor.conflictDirection === 'outgoing'
+              ? 'This successor challenges:'
+              : successor.conflictDirection === 'both'
+                ? 'This successor is disputed with:'
+                : 'This successor is also disputed by:'}
+          </span>
           <ul className="flex flex-col gap-1" aria-label="Successor conflicts">
             {successor.conflicts.map((conflict) => (
               <li key={`${conflict.loc.vault}/${conflict.loc.note}#${conflict.loc.line_id ?? ''}`}>
@@ -351,7 +499,7 @@ export function CurrentStateBanner({
   if (accessDenied) {
     return (
       <section
-        aria-label="Decision status"
+        aria-label="Line status"
         data-current-state="unverifiable"
         className={`mb-4 flex min-w-0 flex-col gap-3 rounded-lg border p-4 text-md text-fg ${CONTAINER_STYLE.unverifiable}`}
       >
@@ -367,7 +515,7 @@ export function CurrentStateBanner({
           ) : null}
         </div>
         <h3 className="text-md font-medium break-words text-fg">
-          Access to this decision is unavailable under your current permissions.
+          Access to this line is unavailable under your current permissions.
         </h3>
         <ul aria-label="Verification notes" className="flex flex-col gap-1 text-sm text-fg-muted">
           <li>Your current access does not include this line, so status cannot be verified.</li>
@@ -383,7 +531,7 @@ export function CurrentStateBanner({
   if (query.status === 'loading') {
     return (
       <section
-        aria-label="Decision status"
+        aria-label="Line status"
         aria-busy="true"
         data-current-state="loading"
         className={`mb-4 flex min-w-0 flex-col gap-2 rounded-lg border p-4 ${CONTAINER_STYLE.loading}`}
@@ -413,20 +561,40 @@ export function CurrentStateBanner({
 
   const showBranchList =
     evaluation.state === 'replaced' && !singleCleanSuccessor && evaluation.successors.length > 0;
+  const hasVerifiedSuccessor = evaluation.successors.some((s) =>
+    evaluation.verifiedReadableKeys.has(lineLocKey(s.loc)),
+  );
+  const historicalCitation =
+    evaluation.historical || evaluation.state === 'replaced' || evaluation.state === 'withdrawn';
+  const containerStyle = evaluation.accessDenied
+    ? CONTAINER_STYLE.unverifiable
+    : containerStyleFor(evaluation.state, line);
+  const badgeStyle = evaluation.accessDenied
+    ? BADGE_STYLE.unverifiable
+    : badgeStyleFor(evaluation.state, line);
+  const badgeLabel = evaluation.accessDenied
+    ? STATE_LABEL.unverifiable
+    : badgeLabelFor(evaluation.state, line);
 
   return (
     <section
-      aria-label="Decision status"
+      aria-label="Line status"
       data-current-state={evaluation.state}
-      className={`mb-4 flex min-w-0 flex-col gap-3 rounded-lg border p-4 text-md text-fg ${CONTAINER_STYLE[evaluation.state]}`}
+      className={`mb-4 flex min-w-0 flex-col gap-3 rounded-lg border p-4 text-md text-fg ${containerStyle}`}
     >
       <div className="flex flex-wrap items-center gap-2">
         <span
           data-status-badge={evaluation.state}
-          className={`inline-flex items-center rounded-sm border px-2 py-1 text-sm font-medium ${BADGE_STYLE[evaluation.state]}`}
+          className={`inline-flex items-center rounded-sm border px-2 py-1 text-sm font-medium ${badgeStyle}`}
         >
-          {STATE_LABEL[evaluation.state]}
+          {badgeLabel}
         </span>
+        {evaluation.accessDenied ? null : (
+          <>
+            <CategoryTag category={line.category} />
+            <ProvenanceChip provenance={line.provenance} />
+          </>
+        )}
         {evaluation.historical ? (
           <span className="text-sm text-fg-muted tabular-nums">As of {evaluation.day}</span>
         ) : null}
@@ -435,7 +603,7 @@ export function CurrentStateBanner({
         ) : null}
       </div>
 
-      <h3 className="text-md font-medium break-words text-fg">{headlineFor(evaluation)}</h3>
+      <h3 className="text-md font-medium break-words text-fg">{headlineFor(evaluation, line)}</h3>
 
       {!evaluation.accessDenied && hiddenByDate && archivedBody ? (
         <div className="rounded-md border border-line bg-surface p-3">
@@ -450,6 +618,9 @@ export function CurrentStateBanner({
         <div className="flex flex-col gap-1 rounded-md border border-line bg-surface p-3">
           <div className="flex flex-wrap items-center gap-2 text-sm text-fg-muted tabular-nums">
             <span className="font-medium text-fg">Applicable successor</span>
+            {isUnconfirmedProvenance(singleCleanSuccessor.provenance) ? (
+              <ProvenanceChip provenance={singleCleanSuccessor.provenance} />
+            ) : null}
             {singleCleanSuccessor.validFrom ? (
               <span>Effective {singleCleanSuccessor.validFrom}</span>
             ) : null}
@@ -478,10 +649,14 @@ export function CurrentStateBanner({
         <div className="flex flex-col gap-2">
           <p className="text-sm font-medium text-fg">
             {evaluation.successors.length > 1
-              ? 'Branched successors (no single winner selected):'
-              : evaluation.ambiguous
-                ? 'Readable successor (verification incomplete or branches withheld):'
-                : 'Successor requires review:'}
+              ? hasVerifiedSuccessor
+                ? 'Branched successors (no single winner selected):'
+                : 'Unverified replacement branches (details withheld):'
+              : !hasVerifiedSuccessor
+                ? 'Unverified replacement (details withheld):'
+                : evaluation.ambiguous
+                  ? 'Readable successor (verification incomplete or branches withheld):'
+                  : 'Successor requires review:'}
           </p>
           <ul aria-label="Successor branches" className="flex flex-col gap-2">
             {evaluation.successors.map((successor, index) => (
@@ -491,6 +666,7 @@ export function CurrentStateBanner({
                 index={index}
                 total={evaluation.successors.length}
                 ambiguous={evaluation.ambiguous}
+                verifiedReadable={evaluation.verifiedReadableKeys.has(lineLocKey(successor.loc))}
                 asOf={asOf}
                 currentNote={line.loc.note}
                 currentVault={line.loc.vault}
@@ -518,7 +694,9 @@ export function CurrentStateBanner({
       <UpcomingList items={evaluation.upcoming} />
 
       {evaluation.accessDenied ? null : (
-        <p className="text-sm text-fg-muted">{citationHint(evaluation.citations)}</p>
+        <p className="text-sm text-fg-muted">
+          {citationHint(evaluation.citations, historicalCitation, line)}
+        </p>
       )}
 
       {evaluation.accessDenied && !evaluation.retryable ? null : (
@@ -533,7 +711,7 @@ export function CurrentStateBanner({
           ) : null}
           {!evaluation.accessDenied ? (
             <Button variant="secondary" onClick={onInspectCitation}>
-              Inspect historical citation
+              {historicalCitation ? 'Inspect historical citation' : 'Inspect citation'}
             </Button>
           ) : null}
           {evaluation.retryable ? (
@@ -563,7 +741,7 @@ export function MissingLineBanner({
 }) {
   return (
     <section
-      aria-label="Decision status"
+      aria-label="Line status"
       data-current-state="unverifiable"
       data-bookmark={complete ? 'unavailable' : 'incomplete'}
       className={`mb-4 flex min-w-0 flex-col gap-3 rounded-lg border p-4 text-md text-fg ${CONTAINER_STYLE.unverifiable}`}

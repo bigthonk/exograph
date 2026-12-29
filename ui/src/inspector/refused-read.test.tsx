@@ -243,7 +243,7 @@ describe('a refused read of a span of the open note', () => {
         href(A_ID),
       );
 
-      const banner = await screen.findByRole('region', { name: 'Decision status' });
+      const banner = await screen.findByRole('region', { name: 'Line status' });
       await waitFor(() => {
         expect(banner).toHaveAttribute('data-current-state', 'replaced');
       });
@@ -276,7 +276,7 @@ describe('a refused read of a span of the open note', () => {
         await router.navigate(href(B_ID, 'replace'));
       });
       await waitFor(() => {
-        expect(screen.getByRole('region', { name: 'Decision status' })).not.toHaveAttribute(
+        expect(screen.getByRole('region', { name: 'Line status' })).not.toHaveAttribute(
           'data-current-state',
           'loading',
         );
@@ -284,7 +284,7 @@ describe('a refused read of a span of the open note', () => {
       await settle();
       const atItsAddress = shown({
         text: has(B_TEXT),
-        evidence: has(B_SOURCE, 'Historical citation'),
+        evidence: has(B_SOURCE, 'Historical citation', 'Citation:', 'Inspect citation'),
         status: badge() !== 'unverifiable',
         compose: composer() || new URLSearchParams(router.state.location.search).has('compose'),
         Follow: follow(),
@@ -295,8 +295,14 @@ describe('a refused read of a span of the open note', () => {
         afterEscape: [],
         atItsAddress: [],
       });
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveTextContent(
-        'Access to this decision is unavailable under your current permissions.',
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveTextContent(
+        'Access to this line is unavailable under your current permissions.',
+      );
+      expect(
+        screen.getByRole('region', { name: 'Line status' }).querySelector('[data-provenance]'),
+      ).toBeNull();
+      expect(screen.getByRole('region', { name: 'Line status' })).not.toHaveTextContent(
+        /\[(?:decision|supersedes|fact)\]/,
       );
     },
   );
@@ -314,7 +320,7 @@ describe('a refused read of a span of the open note', () => {
       },
       href(A_ID),
     );
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -361,7 +367,7 @@ describe('a refused read of the whole open note', () => {
         href(A_ID),
       );
 
-      const banner = await screen.findByRole('region', { name: 'Decision status' });
+      const banner = await screen.findByRole('region', { name: 'Line status' });
       await waitFor(() => {
         expect(banner).toHaveAttribute('data-current-state', 'replaced');
       });
@@ -392,7 +398,7 @@ describe('a refused read of the whole open note', () => {
       await settle();
       const afterRefusal = shown({
         text: has(A_TEXT, B_TEXT, D_TEXT, 'Retention policy'),
-        evidence: has(A_SOURCE, B_SOURCE, 'Historical citation'),
+        evidence: has(A_SOURCE, B_SOURCE, 'Historical citation', 'Citation:', 'Inspect citation'),
         status: badge() !== 'unverifiable',
         // A is the line the address names, and the frame's links carry the address on.
         Follow: follow() || linkTo(B_ID) || linkTo(D_ID),
@@ -409,7 +415,7 @@ describe('a refused read of the whole open note', () => {
         });
         afterEscape = shown({
           text: has(A_TEXT, B_TEXT, D_TEXT, 'Retention policy'),
-          evidence: has(A_SOURCE, B_SOURCE, 'Historical citation'),
+          evidence: has(A_SOURCE, B_SOURCE, 'Historical citation', 'Citation:', 'Inspect citation'),
           status: badge() !== 'unverifiable',
           Follow: follow() || linkTo(B_ID) || linkTo(D_ID),
         });
@@ -433,8 +439,14 @@ describe('a refused read of the whole open note', () => {
         afterEscape: [],
         compose: [],
       });
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveTextContent(
-        'Access to this decision is unavailable under your current permissions.',
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveTextContent(
+        'Access to this line is unavailable under your current permissions.',
+      );
+      expect(
+        screen.getByRole('region', { name: 'Line status' }).querySelector('[data-provenance]'),
+      ).toBeNull();
+      expect(screen.getByRole('region', { name: 'Line status' })).not.toHaveTextContent(
+        /\[(?:decision|supersedes|fact)\]/,
       );
       expect(html()).toContain('Your current access does not include this note.');
 
@@ -469,7 +481,7 @@ describe('a refused read of the whole open note', () => {
       },
       href(A_ID),
     );
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -528,7 +540,7 @@ describe('a refused read of the open note by its title', () => {
   function leftOfNote(): Place[] {
     return shown({
       text: has(A_TEXT, B_TEXT, D_TEXT, TITLE),
-      evidence: has(A_SOURCE, B_SOURCE, 'Historical citation'),
+      evidence: has(A_SOURCE, B_SOURCE, 'Historical citation', 'Citation:', 'Inspect citation'),
       status: badge() !== 'unverifiable',
       // B is the line the address names, and the frame's links carry the address on.
       Follow: follow() || linkTo(A_ID) || linkTo(D_ID),
@@ -574,7 +586,7 @@ describe('a refused read of the open note by its title', () => {
       return screen.findByRole('dialog', { name: 'Why this line' });
     };
     const settled = async (state: string) => {
-      const banner = await screen.findByRole('region', { name: 'Decision status' });
+      const banner = await screen.findByRole('region', { name: 'Line status' });
       await waitFor(() => {
         expect(banner).toHaveAttribute('data-current-state', state);
       });
@@ -679,8 +691,14 @@ describe('a refused read of the open note by its title', () => {
         afterEscape: [],
         compose: [],
       });
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveTextContent(
-        'Access to this decision is unavailable under your current permissions.',
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveTextContent(
+        'Access to this line is unavailable under your current permissions.',
+      );
+      expect(
+        screen.getByRole('region', { name: 'Line status' }).querySelector('[data-provenance]'),
+      ).toBeNull();
+      expect(screen.getByRole('region', { name: 'Line status' })).not.toHaveTextContent(
+        /\[(?:decision|supersedes|fact)\]/,
       );
       expect(html()).toContain('Your current access does not include this note.');
     },
@@ -794,7 +812,7 @@ describe('a refused read of the open note by a name, asked by the status check',
       },
       hrefE,
     );
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     if (when === 'selected again') {
       await waitFor(() => {
         expect(banner).not.toHaveAttribute('data-current-state', 'loading');
@@ -808,7 +826,7 @@ describe('a refused read of the open note by a name, asked by the status check',
         await router.navigate(href(A_ID));
       });
       await waitFor(() => {
-        expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+        expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
           'data-current-state',
           'replaced',
         );
@@ -826,7 +844,7 @@ describe('a refused read of the open note by a name, asked by the status check',
   function leftOfNote(): Place[] {
     return shown({
       text: has(A_TEXT, B_TEXT, D_TEXT, E_TEXT, 'Retention policy'),
-      evidence: has(A_SOURCE, B_SOURCE, 'Historical citation'),
+      evidence: has(A_SOURCE, B_SOURCE, 'Historical citation', 'Citation:', 'Inspect citation'),
       status: badge() !== 'unverifiable',
       Follow: follow() || linkTo(A_ID) || linkTo(B_ID) || linkTo(D_ID),
     });
@@ -920,7 +938,7 @@ describe('a refused read of another note by its title', () => {
         },
         `/inspect?${new URLSearchParams({ vault: VAULT, note: X_NOTE, line: X_ID })}`,
       );
-      const banner = await screen.findByRole('region', { name: 'Decision status' });
+      const banner = await screen.findByRole('region', { name: 'Line status' });
       await waitFor(() => {
         expect(banner).not.toHaveAttribute('data-current-state', 'loading');
       });
@@ -958,7 +976,7 @@ describe('a refused read of another note by its title', () => {
       });
       expect(kept()).toEqual(['text', 'status']);
       expect(html()).not.toContain('Your current access does not include this note.');
-      expect(html()).not.toContain('Access to this decision is unavailable');
+      expect(html()).not.toContain('Access to this line is unavailable');
     },
     20_000,
   );
@@ -986,7 +1004,7 @@ describe('a refusal that answers a request made before the note was read again',
       },
       href(D_ID),
     );
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'current');
     });
@@ -1008,13 +1026,13 @@ describe('a refusal that answers a request made before the note was read again',
     });
     await settle();
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'current',
       );
     });
     expect(has(D_TEXT) && has(A_TEXT) && has(B_TEXT)).toBe(true);
-    expect(html()).not.toContain('Access to this decision is unavailable');
+    expect(html()).not.toContain('Access to this line is unavailable');
   }, 20_000);
 });
 
@@ -1041,7 +1059,7 @@ describe('a successor only partly known, mentioned on one page of links and name
       const user = userEvent.setup();
       renderApp(CUT[read], href(D_ID));
 
-      const banner = await screen.findByRole('region', { name: 'Decision status' });
+      const banner = await screen.findByRole('region', { name: 'Line status' });
       await waitFor(() => {
         expect(banner).not.toHaveAttribute('data-current-state', 'loading');
       });
@@ -1075,7 +1093,7 @@ describe('a successor only partly known, mentioned on one page of links and name
   it('control: a successor read whole, with whole links, is shown in Cited by on both pages', async () => {
     const user = userEvent.setup();
     renderApp({}, href(D_ID));
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'current');
     });

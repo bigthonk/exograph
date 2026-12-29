@@ -5,6 +5,7 @@
 import type { GraphEdge } from '../../api/generated';
 import { isOwnCall } from '../../live/own';
 import { isPerson } from '../../provenance';
+import { reuseOf } from './breakdown';
 import {
   citeLine,
   coverageOf,
@@ -33,6 +34,7 @@ import type {
   PlaceRef,
   Reason,
   SourceTrace,
+  UnresolvedReason,
   Value,
   ValueId,
   ValueInput,
@@ -187,69 +189,30 @@ function recalled(ctx: Context): Value {
 /**
  * Notes that a line names, of the notes its writer had been served, where another session
  * had written the note's line before. Serving alone and naming alone are not enough.
+ * `breakdown.ts` holds the rule, for this count and for the lines it is made of.
  */
 function reused(ctx: Context): Value {
-  const { window, lines, edges } = ctx;
   const { blocked, reasons } = cover(ctx, ['lines', 'links'], ['writes']);
   if (blocked) return unavailable('reused', blocked);
+  const { items, breakdown } = reuseOf(ctx);
   const tally = new Tally();
-  for (const line of lines.all) {
-    const { session } = line;
-    if (session === undefined) continue;
-    const inside = isWithin(line.when, window);
-    if (inside === 'no') continue;
-    const served = edges.served(line);
-    const named = edges.relations(line).filter(({ name }) => name !== 'src');
-    const about = new Map<string, NoteRef>();
-    for (const key of served) {
-      const [vault = '', note = ''] = key.split('\u0000');
-      about.set(key, { vault, note });
-    }
-    for (const { to } of named) about.set(noteKey(to), noteOf(to));
-
-    for (const [key, place] of about) {
-      const written = lines.of(place).filter((l) => l.session !== undefined && l.key !== line.key);
-      const others = written.filter((l) => l.session !== session);
-      const earlier = anyOf(others.map((l) => precedes(l, line)));
-      const targets = named.filter(({ to }) => noteKey(to) === key);
-      // It names a line that was not read, so whose line it is stays open.
-      const unread = targets.some(({ to }) => to.line_id !== undefined && !lines.get(to));
-      if (earlier === 'no' && !unread) continue;
-      const pointed = targets.flatMap(({ to }) => {
-        const target = to.line_id === undefined ? undefined : lines.get(to);
-        return target?.session !== undefined && target.session !== session ? [target] : [];
-      });
-      // A link to the whole note is a use of the other session's work only when this
-      // session had not written to the note itself.
-      const whole =
-        targets.some(({ to }) => to.line_id === undefined) &&
-        !written.some((l) => l.session === session && precedes(l, line) !== 'no')
-          ? others
-          : [];
-      const sources = [...pointed, ...whole];
-      const used = anyOf(sources.map((l) => precedes(l, line)));
-      const cited = [
-        ...sources.filter((l) => precedes(l, line) === used).map((l) => citeLine('memory', l)),
-        citeLine(used === 'no' && !unread ? 'served' : 'used-in', line),
-      ];
-      if (!served.has(key)) {
-        if (used !== 'no' || unread) {
-          tally.add('aside', { key, place, miss: 'not-served', cited });
-        }
-      } else if (unread && used !== 'yes') {
-        tally.add('undecided', { key, place, miss: 'line-missing', cited });
-      } else if (used !== 'no') {
-        const sure = used === 'yes' && inside === 'yes';
-        if (sure) tally.add('counted', { key, place, cited });
-        else tally.add('undecided', { key, place, miss: 'time-unknown', cited });
-      } else if (inside === 'yes' && earlier === 'yes') {
-        tally.add('missed', { key, place, miss: 'not-named', cited });
-      } else {
-        tally.add('aside', { key, place, miss: 'time-unknown', cited });
-      }
-    }
-  }
-  return tally.value('reused', reasons);
+  for (const { list, item } of items) tally.add(list, item);
+  const open = breakdown.unresolved.flatMap((group) => group.unresolvedReasons ?? []);
+  // A line that cannot be told to be a decision or not, and a line that was not read.
+  const unread = (reason: UnresolvedReason) =>
+    reason === 'missing-identity' || reason === 'missing-line' || reason === 'cut-destination';
+  const unclassified = breakdown.unclassified.length > 0 || open.some(unread);
+  const value = tally.value(
+    'reused',
+    unclassified ? [...reasons, { kind: 'unclassified' }] : reasons,
+  );
+  if (value.state !== 'complete' && value.state !== 'partial') return value;
+  // A note counted through one line can be unsettled through another.
+  const unsettled =
+    open.some((r) => !unread(r)) && !value.reasons.some((r) => r.kind === 'undecided');
+  return unsettled
+    ? { ...value, state: 'partial', reasons: [...value.reasons, { kind: 'undecided' }], breakdown }
+    : { ...value, breakdown };
 }
 
 // ---- replacements ----

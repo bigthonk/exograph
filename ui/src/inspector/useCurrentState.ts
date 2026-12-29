@@ -377,6 +377,7 @@ async function fetchIncomingLinks(
     let pages = 0;
     let cut = false;
     let malformedEdges = 0;
+    let hasMalformedSupersedes = false;
 
     try {
       for (;;) {
@@ -396,26 +397,18 @@ async function fetchIncomingLinks(
           if (edge.name !== 'supersedes' && edge.name !== 'contradicts') continue;
           if (!isNoteEnd(edge.from) || !edge.from.line_id) {
             malformedEdges += 1;
+            if (edge.name === 'supersedes') hasMalformedSupersedes = true;
             continue;
           }
           if (edge.name === 'supersedes') supersedes.push(edge.from);
           else contradicts.push(edge.from);
         }
-        if (!result.more) {
+        if (!result.more || !result.cursor || pages >= MAX_LINK_PAGES) {
           return {
-            complete: !cut && malformedEdges === 0,
+            complete: !result.more && !cut && malformedEdges === 0,
+            ...(result.more ? { truncated: true } : {}),
             ...(cut ? { cut: true } : {}),
-            ...(malformedEdges > 0 ? { malformedEdges } : {}),
-            supersedes,
-            contradicts,
-          };
-        }
-        if (!result.cursor || pages >= MAX_LINK_PAGES) {
-          return {
-            complete: false,
-            truncated: true,
-            ...(cut ? { cut: true } : {}),
-            ...(malformedEdges > 0 ? { malformedEdges } : {}),
+            ...(malformedEdges > 0 ? { malformedEdges, hasMalformedSupersedes } : {}),
             supersedes,
             contradicts,
           };
@@ -440,6 +433,7 @@ async function fetchIncomingLinks(
       return {
         complete: false,
         error: apiErr,
+        ...(malformedEdges > 0 ? { malformedEdges, hasMalformedSupersedes } : {}),
         supersedes,
         contradicts,
       };

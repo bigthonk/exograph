@@ -1,0 +1,1286 @@
+{
+  "once": {
+    "activity": {
+      "more": false,
+      "writes": [
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "fact", "line_id": "1c2ad9c2262a" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:00:55Z",
+          "vault": "org",
+          "write_id": "c33270294d56.2"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "decision", "line_id": "fe8af385a476" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:00:54Z",
+          "vault": "org",
+          "write_id": "af10be26c08e.1"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "rule", "line_id": "d07d47ab38cf" }],
+          "note": "berths.md",
+          "t": "2026-12-29T12:00:54Z",
+          "vault": "org",
+          "write_id": "af10be26c08e.2"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "decision", "line_id": "fe8af385a476" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:00:54Z",
+          "vault": "org",
+          "write_id": "af10be26c08e.3"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "rule", "line_id": "9930e8e2e99c" }],
+          "note": "berths.md",
+          "t": "2026-12-29T12:00:52Z",
+          "vault": "org",
+          "write_id": "c33270294d56.1"
+        }
+      ]
+    },
+    "links": {
+      "berths.md#d07d47ab38cf": {
+        "edges": [
+          {
+            "from": {
+              "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+              "line_id": "d07d47ab38cf",
+              "lines": [13, 13],
+              "note": "berths.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+      },
+      "crane.md#fe8af385a476": {
+        "edges": [
+          {
+            "from": {
+              "checksum": "sha256:39fd4d913ee7249391bff930371c80ba0d22ff6ffa6e129c0a1b4cc5980e1467",
+              "line_id": "fe8af385a476",
+              "lines": [12, 12],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:39fd4d913ee7249391bff930371c80ba0d22ff6ffa6e129c0a1b4cc5980e1467",
+              "line_id": "fe8af385a476",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:39fd4d913ee7249391bff930371c80ba0d22ff6ffa6e129c0a1b4cc5980e1467",
+              "line_id": "fe8af385a476",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:1bf62ccbba9101a37fd64718e13df533025d5769a8848a4552740b0ac43f2261",
+              "note": "crane.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:39fd4d913ee7249391bff930371c80ba0d22ff6ffa6e129c0a1b4cc5980e1467",
+              "line_id": "fe8af385a476",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+      }
+    },
+    "links again": {
+      "berths.md#d07d47ab38cf": {
+        "edges": [
+          {
+            "from": {
+              "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+              "line_id": "d07d47ab38cf",
+              "lines": [13, 13],
+              "note": "berths.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+      },
+      "crane.md#fe8af385a476": {
+        "edges": [
+          {
+            "from": {
+              "checksum": "sha256:7ac6e3e5ed5927a7685c8cb8b4825b93047dfadfe26d0455e8d9ae6bd06445b7",
+              "line_id": "fe8af385a476",
+              "lines": [12, 12],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:7ac6e3e5ed5927a7685c8cb8b4825b93047dfadfe26d0455e8d9ae6bd06445b7",
+              "line_id": "fe8af385a476",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:7ac6e3e5ed5927a7685c8cb8b4825b93047dfadfe26d0455e8d9ae6bd06445b7",
+              "line_id": "fe8af385a476",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:1bf62ccbba9101a37fd64718e13df533025d5769a8848a4552740b0ac43f2261",
+              "note": "crane.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:7ac6e3e5ed5927a7685c8cb8b4825b93047dfadfe26d0455e8d9ae6bd06445b7",
+              "line_id": "fe8af385a476",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+      }
+    },
+    "log": {
+      "more": false,
+      "writes": [
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "decision", "line_id": "fe8af385a476" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:00:54Z",
+          "vault": "org",
+          "write_id": "af10be26c08e.1"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "rule", "line_id": "d07d47ab38cf" }],
+          "note": "berths.md",
+          "t": "2026-12-29T12:00:54Z",
+          "vault": "org",
+          "write_id": "af10be26c08e.2"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "decision", "line_id": "fe8af385a476" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:00:54Z",
+          "vault": "org",
+          "write_id": "af10be26c08e.3"
+        }
+      ]
+    },
+    "reads": {
+      "berths.md": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "rule",
+            "loc": {
+              "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+              "line_id": "9930e8e2e99c",
+              "lines": [12, 12],
+              "note": "berths.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "c33270294d56.1",
+            "written": "2026-12-29"
+          },
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "rule",
+            "loc": {
+              "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+              "line_id": "d07d47ab38cf",
+              "lines": [13, 13],
+              "note": "berths.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "af10be26c08e.2",
+            "written": "2026-12-29"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+          "note": "berths.md",
+          "vault": "org"
+        },
+        "truncated": false,
+        "vaults": ["org"]
+      },
+      "crane.md": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "decision",
+            "loc": {
+              "checksum": "sha256:7ac6e3e5ed5927a7685c8cb8b4825b93047dfadfe26d0455e8d9ae6bd06445b7",
+              "line_id": "fe8af385a476",
+              "lines": [12, 12],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "af10be26c08e.1",
+            "written": "2026-12-29"
+          },
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "decision",
+            "loc": {
+              "checksum": "sha256:7ac6e3e5ed5927a7685c8cb8b4825b93047dfadfe26d0455e8d9ae6bd06445b7",
+              "line_id": "fe8af385a476",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "af10be26c08e.3",
+            "written": "2026-12-29"
+          },
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "fact",
+            "loc": {
+              "checksum": "sha256:7ac6e3e5ed5927a7685c8cb8b4825b93047dfadfe26d0455e8d9ae6bd06445b7",
+              "line_id": "1c2ad9c2262a",
+              "lines": [14, 14],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "c33270294d56.2",
+            "written": "2026-12-29"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:7ac6e3e5ed5927a7685c8cb8b4825b93047dfadfe26d0455e8d9ae6bd06445b7",
+          "note": "crane.md",
+          "vault": "org"
+        },
+        "truncated": false,
+        "vaults": ["org"]
+      }
+    },
+    "session": {
+      "api": 1,
+      "caller": { "actor": "person:ada", "chain": ["person:ada"] },
+      "mode": "local",
+      "server": { "name": "exograph", "version": "0.2.0" },
+      "vaults": {
+        "read": ["agent/relay", "agent/scout", "org", "person/ada"],
+        "write": ["person/ada", "org"]
+      }
+    },
+    "window": { "since": "2026-12-29T12:00:53.922Z", "until": "2026-12-29T12:00:55.138Z" }
+  },
+  "once, first writing served": {
+    "activity": {
+      "more": false,
+      "writes": [
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "fact", "line_id": "1c2ad9c2262a" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:00:58Z",
+          "vault": "org",
+          "write_id": "c6e3cf9ab753.2"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "decision", "line_id": "fe8af385a476" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:00:57Z",
+          "vault": "org",
+          "write_id": "7861f37cc93f.1"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "rule", "line_id": "d07d47ab38cf" }],
+          "note": "berths.md",
+          "t": "2026-12-29T12:00:57Z",
+          "vault": "org",
+          "write_id": "7861f37cc93f.2"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "decision", "line_id": "fe8af385a476" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:00:57Z",
+          "vault": "org",
+          "write_id": "7861f37cc93f.3"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "rule", "line_id": "9930e8e2e99c" }],
+          "note": "berths.md",
+          "t": "2026-12-29T12:00:55Z",
+          "vault": "org",
+          "write_id": "c6e3cf9ab753.1"
+        }
+      ]
+    },
+    "links": {
+      "berths.md#d07d47ab38cf": {
+        "edges": [
+          {
+            "from": {
+              "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+              "line_id": "d07d47ab38cf",
+              "lines": [13, 13],
+              "note": "berths.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+      },
+      "crane.md#fe8af385a476": {
+        "edges": [
+          {
+            "from": {
+              "checksum": "sha256:39fd4d913ee7249391bff930371c80ba0d22ff6ffa6e129c0a1b4cc5980e1467",
+              "line_id": "fe8af385a476",
+              "lines": [12, 12],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:39fd4d913ee7249391bff930371c80ba0d22ff6ffa6e129c0a1b4cc5980e1467",
+              "line_id": "fe8af385a476",
+              "lines": [12, 12],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:39fd4d913ee7249391bff930371c80ba0d22ff6ffa6e129c0a1b4cc5980e1467",
+              "line_id": "fe8af385a476",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:39fd4d913ee7249391bff930371c80ba0d22ff6ffa6e129c0a1b4cc5980e1467",
+              "line_id": "fe8af385a476",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:1bf62ccbba9101a37fd64718e13df533025d5769a8848a4552740b0ac43f2261",
+              "note": "crane.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:39fd4d913ee7249391bff930371c80ba0d22ff6ffa6e129c0a1b4cc5980e1467",
+              "line_id": "fe8af385a476",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+      }
+    },
+    "links again": {
+      "berths.md#d07d47ab38cf": {
+        "edges": [
+          {
+            "from": {
+              "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+              "line_id": "d07d47ab38cf",
+              "lines": [13, 13],
+              "note": "berths.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+      },
+      "crane.md#fe8af385a476": {
+        "edges": [
+          {
+            "from": {
+              "checksum": "sha256:7ac6e3e5ed5927a7685c8cb8b4825b93047dfadfe26d0455e8d9ae6bd06445b7",
+              "line_id": "fe8af385a476",
+              "lines": [12, 12],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:7ac6e3e5ed5927a7685c8cb8b4825b93047dfadfe26d0455e8d9ae6bd06445b7",
+              "line_id": "fe8af385a476",
+              "lines": [12, 12],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:7ac6e3e5ed5927a7685c8cb8b4825b93047dfadfe26d0455e8d9ae6bd06445b7",
+              "line_id": "fe8af385a476",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:7ac6e3e5ed5927a7685c8cb8b4825b93047dfadfe26d0455e8d9ae6bd06445b7",
+              "line_id": "fe8af385a476",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:1bf62ccbba9101a37fd64718e13df533025d5769a8848a4552740b0ac43f2261",
+              "note": "crane.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:7ac6e3e5ed5927a7685c8cb8b4825b93047dfadfe26d0455e8d9ae6bd06445b7",
+              "line_id": "fe8af385a476",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+      }
+    },
+    "log": {
+      "more": false,
+      "writes": [
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "decision", "line_id": "fe8af385a476" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:00:57Z",
+          "vault": "org",
+          "write_id": "7861f37cc93f.1"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "rule", "line_id": "d07d47ab38cf" }],
+          "note": "berths.md",
+          "t": "2026-12-29T12:00:57Z",
+          "vault": "org",
+          "write_id": "7861f37cc93f.2"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "decision", "line_id": "fe8af385a476" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:00:57Z",
+          "vault": "org",
+          "write_id": "7861f37cc93f.3"
+        }
+      ]
+    },
+    "reads": {
+      "berths.md": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "rule",
+            "loc": {
+              "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+              "line_id": "9930e8e2e99c",
+              "lines": [12, 12],
+              "note": "berths.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "c6e3cf9ab753.1",
+            "written": "2026-12-29"
+          },
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "rule",
+            "loc": {
+              "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+              "line_id": "d07d47ab38cf",
+              "lines": [13, 13],
+              "note": "berths.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "7861f37cc93f.2",
+            "written": "2026-12-29"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:9b2392308d00d5076c3b976f1547cb9f3f2b7952db2e3f065f2a78cb82c515e4",
+          "note": "berths.md",
+          "vault": "org"
+        },
+        "truncated": false,
+        "vaults": ["org"]
+      },
+      "crane.md": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "decision",
+            "loc": {
+              "checksum": "sha256:7ac6e3e5ed5927a7685c8cb8b4825b93047dfadfe26d0455e8d9ae6bd06445b7",
+              "line_id": "fe8af385a476",
+              "lines": [12, 12],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "7861f37cc93f.1",
+            "written": "2026-12-29"
+          },
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "decision",
+            "loc": {
+              "checksum": "sha256:7ac6e3e5ed5927a7685c8cb8b4825b93047dfadfe26d0455e8d9ae6bd06445b7",
+              "line_id": "fe8af385a476",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "7861f37cc93f.3",
+            "written": "2026-12-29"
+          },
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "fact",
+            "loc": {
+              "checksum": "sha256:7ac6e3e5ed5927a7685c8cb8b4825b93047dfadfe26d0455e8d9ae6bd06445b7",
+              "line_id": "1c2ad9c2262a",
+              "lines": [14, 14],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "c6e3cf9ab753.2",
+            "written": "2026-12-29"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:7ac6e3e5ed5927a7685c8cb8b4825b93047dfadfe26d0455e8d9ae6bd06445b7",
+          "note": "crane.md",
+          "vault": "org"
+        },
+        "truncated": false,
+        "vaults": ["org"]
+      }
+    },
+    "session": {
+      "api": 1,
+      "caller": { "actor": "person:ada", "chain": ["person:ada"] },
+      "mode": "local",
+      "server": { "name": "exograph", "version": "0.2.0" },
+      "vaults": {
+        "read": ["agent/relay", "agent/scout", "org", "person/ada"],
+        "write": ["person/ada", "org"]
+      }
+    },
+    "window": { "since": "2026-12-29T12:00:56.354Z", "until": "2026-12-29T12:00:58.137Z" }
+  },
+  "tied, both served": {
+    "activity": {
+      "more": false,
+      "writes": [
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "fact", "line_id": "1c2ad9c2262a" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:01:04Z",
+          "vault": "org",
+          "write_id": "ae07cc5cff3b.2"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "decision", "line_id": "2ecb02a06ee3" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:01:03Z",
+          "vault": "org",
+          "write_id": "6ab21dc2aa8b.1"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "decision", "line_id": "2ecb02a06ee3" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:01:03Z",
+          "vault": "org",
+          "write_id": "a6c7e254d8a5.1"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "rule", "line_id": "9930e8e2e99c" }],
+          "note": "berths.md",
+          "t": "2026-12-29T12:01:01Z",
+          "vault": "org",
+          "write_id": "ae07cc5cff3b.1"
+        }
+      ]
+    },
+    "links": {
+      "crane.md#2ecb02a06ee3": {
+        "edges": [
+          {
+            "from": {
+              "checksum": "sha256:fd699ce2b4e55f80409d5563709b36ee9453134207cb7d2bef922d4212a9ce6f",
+              "line_id": "2ecb02a06ee3",
+              "lines": [12, 12],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:fd699ce2b4e55f80409d5563709b36ee9453134207cb7d2bef922d4212a9ce6f",
+              "line_id": "2ecb02a06ee3",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:fd699ce2b4e55f80409d5563709b36ee9453134207cb7d2bef922d4212a9ce6f",
+              "line_id": "2ecb02a06ee3",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:adeb7541a58356f1e26db5f6b1473c14e9cb68dcb3609c5cb35cb2fccad12aa9",
+              "note": "crane.md",
+              "vault": "org"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+      }
+    },
+    "links again": {
+      "crane.md#2ecb02a06ee3": {
+        "edges": [
+          {
+            "from": {
+              "checksum": "sha256:88a10f69ac4a76b9523863941c5cc0821540378116350fc298555e7837fcf050",
+              "line_id": "2ecb02a06ee3",
+              "lines": [12, 12],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:88a10f69ac4a76b9523863941c5cc0821540378116350fc298555e7837fcf050",
+              "line_id": "2ecb02a06ee3",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:88a10f69ac4a76b9523863941c5cc0821540378116350fc298555e7837fcf050",
+              "line_id": "2ecb02a06ee3",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:adeb7541a58356f1e26db5f6b1473c14e9cb68dcb3609c5cb35cb2fccad12aa9",
+              "note": "crane.md",
+              "vault": "org"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+      }
+    },
+    "log": {
+      "more": false,
+      "writes": [
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "decision", "line_id": "2ecb02a06ee3" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:01:03Z",
+          "vault": "org",
+          "write_id": "6ab21dc2aa8b.1"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "decision", "line_id": "2ecb02a06ee3" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:01:03Z",
+          "vault": "org",
+          "write_id": "a6c7e254d8a5.1"
+        }
+      ]
+    },
+    "reads": {
+      "berths.md": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "rule",
+            "loc": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "line_id": "9930e8e2e99c",
+              "lines": [12, 12],
+              "note": "berths.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "ae07cc5cff3b.1",
+            "written": "2026-12-29"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+          "note": "berths.md",
+          "vault": "org"
+        },
+        "truncated": false,
+        "vaults": ["org"]
+      },
+      "crane.md": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "decision",
+            "loc": {
+              "checksum": "sha256:88a10f69ac4a76b9523863941c5cc0821540378116350fc298555e7837fcf050",
+              "line_id": "2ecb02a06ee3",
+              "lines": [12, 12],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "6ab21dc2aa8b.1",
+            "written": "2026-12-29"
+          },
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "decision",
+            "loc": {
+              "checksum": "sha256:88a10f69ac4a76b9523863941c5cc0821540378116350fc298555e7837fcf050",
+              "line_id": "2ecb02a06ee3",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "a6c7e254d8a5.1",
+            "written": "2026-12-29"
+          },
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "fact",
+            "loc": {
+              "checksum": "sha256:88a10f69ac4a76b9523863941c5cc0821540378116350fc298555e7837fcf050",
+              "line_id": "1c2ad9c2262a",
+              "lines": [14, 14],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "ae07cc5cff3b.2",
+            "written": "2026-12-29"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:88a10f69ac4a76b9523863941c5cc0821540378116350fc298555e7837fcf050",
+          "note": "crane.md",
+          "vault": "org"
+        },
+        "truncated": false,
+        "vaults": ["org"]
+      }
+    },
+    "session": {
+      "api": 1,
+      "caller": { "actor": "person:ada", "chain": ["person:ada"] },
+      "mode": "local",
+      "server": { "name": "exograph", "version": "0.2.0" },
+      "vaults": {
+        "read": ["agent/relay", "agent/scout", "org", "person/ada"],
+        "write": ["person/ada", "org"]
+      }
+    },
+    "window": { "since": "2026-12-29T12:01:02.331Z", "until": "2026-12-29T12:01:04.132Z" }
+  },
+  "tied, second writer served": {
+    "activity": {
+      "more": false,
+      "writes": [
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "fact", "line_id": "1c2ad9c2262a" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:01:01Z",
+          "vault": "org",
+          "write_id": "a9af1cde2d2f.2"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "decision", "line_id": "2ecb02a06ee3" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:01:00Z",
+          "vault": "org",
+          "write_id": "081d0d00c490.1"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "decision", "line_id": "2ecb02a06ee3" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:01:00Z",
+          "vault": "org",
+          "write_id": "23921d923d3a.1"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "rule", "line_id": "9930e8e2e99c" }],
+          "note": "berths.md",
+          "t": "2026-12-29T12:00:58Z",
+          "vault": "org",
+          "write_id": "a9af1cde2d2f.1"
+        }
+      ]
+    },
+    "links": {
+      "crane.md#2ecb02a06ee3": {
+        "edges": [
+          {
+            "from": {
+              "checksum": "sha256:fd699ce2b4e55f80409d5563709b36ee9453134207cb7d2bef922d4212a9ce6f",
+              "line_id": "2ecb02a06ee3",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:fd699ce2b4e55f80409d5563709b36ee9453134207cb7d2bef922d4212a9ce6f",
+              "line_id": "2ecb02a06ee3",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:adeb7541a58356f1e26db5f6b1473c14e9cb68dcb3609c5cb35cb2fccad12aa9",
+              "note": "crane.md",
+              "vault": "org"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+      }
+    },
+    "links again": {
+      "crane.md#2ecb02a06ee3": {
+        "edges": [
+          {
+            "from": {
+              "checksum": "sha256:88a10f69ac4a76b9523863941c5cc0821540378116350fc298555e7837fcf050",
+              "line_id": "2ecb02a06ee3",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "note": "berths.md",
+              "vault": "org"
+            }
+          },
+          {
+            "from": {
+              "checksum": "sha256:88a10f69ac4a76b9523863941c5cc0821540378116350fc298555e7837fcf050",
+              "line_id": "2ecb02a06ee3",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "kind": "evidence",
+            "to": {
+              "checksum": "sha256:adeb7541a58356f1e26db5f6b1473c14e9cb68dcb3609c5cb35cb2fccad12aa9",
+              "note": "crane.md",
+              "vault": "org"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+      }
+    },
+    "log": {
+      "more": false,
+      "writes": [
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "decision", "line_id": "2ecb02a06ee3" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:01:00Z",
+          "vault": "org",
+          "write_id": "081d0d00c490.1"
+        },
+        {
+          "author": { "kind": "ai" },
+          "lines": [{ "category": "decision", "line_id": "2ecb02a06ee3" }],
+          "note": "crane.md",
+          "t": "2026-12-29T12:01:00Z",
+          "vault": "org",
+          "write_id": "23921d923d3a.1"
+        }
+      ]
+    },
+    "reads": {
+      "berths.md": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "rule",
+            "loc": {
+              "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+              "line_id": "9930e8e2e99c",
+              "lines": [12, 12],
+              "note": "berths.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "a9af1cde2d2f.1",
+            "written": "2026-12-29"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:707919378bdb929f1744c74f51545f7f0c44effa57f24370227716532e58794d",
+          "note": "berths.md",
+          "vault": "org"
+        },
+        "truncated": false,
+        "vaults": ["org"]
+      },
+      "crane.md": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "decision",
+            "loc": {
+              "checksum": "sha256:88a10f69ac4a76b9523863941c5cc0821540378116350fc298555e7837fcf050",
+              "line_id": "2ecb02a06ee3",
+              "lines": [12, 12],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "23921d923d3a.1",
+            "written": "2026-12-29"
+          },
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "decision",
+            "loc": {
+              "checksum": "sha256:88a10f69ac4a76b9523863941c5cc0821540378116350fc298555e7837fcf050",
+              "line_id": "2ecb02a06ee3",
+              "lines": [13, 13],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "081d0d00c490.1",
+            "written": "2026-12-29"
+          },
+          {
+            "anchors": [],
+            "author": { "kind": "ai" },
+            "category": "fact",
+            "loc": {
+              "checksum": "sha256:88a10f69ac4a76b9523863941c5cc0821540378116350fc298555e7837fcf050",
+              "line_id": "1c2ad9c2262a",
+              "lines": [14, 14],
+              "note": "crane.md",
+              "vault": "org"
+            },
+            "pointers": [],
+            "sources": [],
+            "write_id": "a9af1cde2d2f.2",
+            "written": "2026-12-29"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:88a10f69ac4a76b9523863941c5cc0821540378116350fc298555e7837fcf050",
+          "note": "crane.md",
+          "vault": "org"
+        },
+        "truncated": false,
+        "vaults": ["org"]
+      }
+    },
+    "session": {
+      "api": 1,
+      "caller": { "actor": "person:ada", "chain": ["person:ada"] },
+      "mode": "local",
+      "server": { "name": "exograph", "version": "0.2.0" },
+      "vaults": {
+        "read": ["agent/relay", "agent/scout", "org", "person/ada"],
+        "write": ["person/ada", "org"]
+      }
+    },
+    "window": { "since": "2026-12-29T12:00:59.339Z", "until": "2026-12-29T12:01:01.133Z" }
+  }
+}

@@ -159,12 +159,19 @@ function StandingNote({
       }
     }
     if (evaluation.state === 'disputed') {
+      const targets = evaluation.conflicts.length === 1 ? 'an active line' : 'active lines';
+      const detail =
+        evaluation.conflictDirection === 'outgoing'
+          ? `this line challenges ${targets}.`
+          : evaluation.conflictDirection === 'both'
+            ? 'this line challenges another active line and is also challenged by an active contradiction.'
+            : 'an active contradiction challenges this line.';
       return (
         <p
           data-standing="disputed"
           className="rounded-md border border-danger bg-danger-soft px-3 py-2 text-md text-fg"
         >
-          {prefix}Disputed: an active contradiction challenges this line.
+          {prefix}Disputed: {detail}
         </p>
       );
     }
@@ -239,6 +246,19 @@ function FilteredReplacementNote({
   hasRawSupersededBy: boolean;
 }) {
   const id = useId();
+  const verifiedSuccessors =
+    currentState.status === 'ready'
+      ? currentState.evaluation.successors.filter((s) =>
+          currentState.evaluation.verifiedReadableKeys.has(lineLocKey(s.loc)),
+        )
+      : [];
+  const unverifiedSuccessorsCount =
+    currentState.status === 'ready'
+      ? currentState.evaluation.successors.length - verifiedSuccessors.length
+      : 0;
+  const hasUnverifiedReplacement =
+    currentState.status === 'ready' &&
+    (unverifiedSuccessorsCount > 0 || currentState.evaluation.hasUnverifiedReplacement);
   const upcomingReplacements =
     currentState.status === 'ready'
       ? currentState.evaluation.upcoming.filter((u) => u.kind === 'replacement')
@@ -254,7 +274,7 @@ function FilteredReplacementNote({
         <LoadingState label="Checking replacements" lines={1} />
       ) : currentState.status === 'ready' ? (
         <div className="flex flex-col gap-2 text-md text-fg-muted">
-          {currentState.evaluation.successors.length > 0 ? (
+          {verifiedSuccessors.length > 0 ? (
             <>
               <p>
                 Replaced
@@ -264,7 +284,7 @@ function FilteredReplacementNote({
                 via incoming links.
               </p>
               <ul aria-label="Verified replacements" className="flex flex-col gap-2 text-fg">
-                {currentState.evaluation.successors.map((successor, index) => (
+                {verifiedSuccessors.map((successor, index) => (
                   <li
                     key={`${successor.loc.vault}/${successor.loc.note}#${successor.loc.line_id ?? String(index)}`}
                   >
@@ -296,11 +316,19 @@ function FilteredReplacementNote({
               ))}
             </ul>
           ) : null}
+          {hasUnverifiedReplacement ? (
+            <p>
+              {unverifiedSuccessorsCount > 1
+                ? 'Some replacements are recorded, but their details could not be verified.'
+                : 'A replacement is recorded, but its details could not be verified.'}
+            </p>
+          ) : null}
           {currentState.evaluation.withheldSuccessors > 0 ? (
             <p>
               A replacement cannot be viewed with your current access, so its details are withheld.
             </p>
-          ) : currentState.evaluation.successors.length === 0 &&
+          ) : !hasUnverifiedReplacement &&
+            verifiedSuccessors.length === 0 &&
             upcomingReplacements.length === 0 ? (
             <p>
               {hasRawSupersededBy
@@ -506,18 +534,26 @@ function VerifiedLineage({
   // A line with a chain of its own keeps it (what it replaced stays listed), with the
   // linked replacements added to it, and a word on what the chain cannot show.
   const ownChain = replaces || replaced;
-  const chainNote =
-    useFilteredReplacement || !ownChain || ready === undefined
-      ? undefined
-      : ready.withheldSuccessors > 0
-        ? 'A replacement cannot be viewed with your current access, so its details are withheld.'
-        : (chainLine.superseded_by?.length ?? 0) > 0
-          ? undefined
-          : hasRawSupersededBy
-            ? 'A replacement is recorded, but its details could not be verified.'
-            : ready.replacementChecksIncomplete
-              ? 'Incoming replacement checks could not be completed, so whether anything replaced this line is unverified.'
-              : undefined;
+  const chainNotes: string[] = [];
+  if (ownChain && ready) {
+    if (ready.withheldSuccessors > 0) {
+      chainNotes.push(
+        'A replacement cannot be viewed with your current access, so its details are withheld.',
+      );
+    }
+    if (ready.hasUnverifiedReplacement) {
+      chainNotes.push('A replacement is recorded, but its details could not be verified.');
+    }
+    if (chainNotes.length === 0 && !chainLine.superseded_by?.length) {
+      if (hasRawSupersededBy) {
+        chainNotes.push('A replacement is recorded, but its details could not be verified.');
+      } else if (ready.replacementChecksIncomplete) {
+        chainNotes.push(
+          'Incoming replacement checks could not be completed, so whether anything replaced this line is unverified.',
+        );
+      }
+    }
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -548,11 +584,11 @@ function VerifiedLineage({
             asOf={asOf}
             startOf={startOf}
           />
-          {chainNote ? (
-            <p data-replacement-note className="text-md text-fg-muted">
-              {chainNote}
+          {chainNotes.map((note) => (
+            <p key={note} data-replacement-note className="text-md text-fg-muted">
+              {note}
             </p>
-          ) : null}
+          ))}
         </div>
       )}
       <CitedBySection citedBy={safeCitedBy} asOf={asOf} />

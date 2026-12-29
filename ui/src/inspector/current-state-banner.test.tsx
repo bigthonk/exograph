@@ -267,7 +267,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     const user = userEvent.setup();
     const router = renderApp(makeClient({}), policyHref(LINE_A_ID));
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -293,7 +293,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       expect(new URLSearchParams(router.state.location.search).get('note')).toBe(POLICY_V3_NOTE);
     });
     expect(new URLSearchParams(router.state.location.search).get('line')).toBe(LINE_C_ID);
-    const nextBanner = await screen.findByRole('region', { name: 'Decision status' });
+    const nextBanner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(nextBanner).toHaveAttribute('data-current-state', 'current');
     });
@@ -305,7 +305,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       expect(new URLSearchParams(router.state.location.search).get('note')).toBe(POLICY_NOTE);
     });
     expect(new URLSearchParams(router.state.location.search).get('line')).toBe(LINE_A_ID);
-    const backBanner = await screen.findByRole('region', { name: 'Decision status' });
+    const backBanner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(backBanner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -315,7 +315,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     const user = userEvent.setup();
     const router = renderApp(makeClient({}), policyHref(LINE_A_ID, '2026-11-10'));
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'current');
     });
@@ -328,12 +328,12 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       await router.navigate(policyHref(LINE_A_ID, '2026-11-20'));
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'replaced',
       );
     });
-    const midBanner = screen.getByRole('region', { name: 'Decision status' });
+    const midBanner = screen.getByRole('region', { name: 'Line status' });
     expect(midBanner).toHaveTextContent('Bookmarked line (retained for context):');
     expect(midBanner).toHaveTextContent('Keep audit logs for 30 days');
     expect(midBanner).toHaveTextContent('Keep audit logs for 90 days');
@@ -364,7 +364,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       expect(new URLSearchParams(router.state.location.search).get('line')).toBe(LINE_B_ID);
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'current',
       );
@@ -373,7 +373,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
 
   it('shows withdrawn for an explicitly ended decision', async () => {
     renderApp(makeClient({}), policyHref(LINE_WITHDRAWN_ID));
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'withdrawn');
     });
@@ -390,7 +390,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       }),
       policyHref(LINE_WITHDRAWN_ID),
     );
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'withdrawn');
     });
@@ -423,7 +423,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const disputedBanner = await screen.findByRole('region', { name: 'Decision status' });
+    const disputedBanner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(disputedBanner).toHaveAttribute('data-current-state', 'disputed');
     });
@@ -437,7 +437,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     await act(async () => {
       await router.navigate(policyHref(LINE_A_ID));
     });
-    const branchBanner = await screen.findByRole('region', { name: 'Decision status' });
+    const branchBanner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(branchBanner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -484,7 +484,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       }),
       policyHref(LINE_A_ID),
     );
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -519,7 +519,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_A_ID, '2026-11-20'),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
     });
@@ -565,7 +565,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -614,7 +614,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_A_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -653,7 +653,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       </ThemeProvider>
     );
     const { rerender } = render(renderWithSession(ADA_SESSION));
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -680,7 +680,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       }),
     );
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'unverifiable',
       );
@@ -712,7 +712,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       }),
       policyHref(LINE_A_ID),
     );
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -725,7 +725,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       await router.navigate(policyHref(LINE_DISPUTED_ID));
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'current',
       );
@@ -735,10 +735,10 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       await router.navigate(policyHref(LINE_A_ID));
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveTextContent('Disputed');
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveTextContent('Disputed');
     });
     expect(
-      within(screen.getByRole('region', { name: 'Decision status' })).queryByRole('link', {
+      within(screen.getByRole('region', { name: 'Line status' })).queryByRole('link', {
         name: 'Follow applicable successor',
       }),
     ).toBeNull();
@@ -761,7 +761,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     expect(banner).toHaveAttribute('data-current-state', 'loading');
     expect(within(banner).queryByText('Current')).toBeNull();
     await waitFor(() => {
@@ -772,12 +772,12 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     await act(async () => {
       await router.navigate(policyHref(LINE_B_ID));
     });
-    expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+    expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
       'data-current-state',
       'loading',
     );
     expect(
-      within(screen.getByRole('region', { name: 'Decision status' })).queryByText('Current'),
+      within(screen.getByRole('region', { name: 'Line status' })).queryByText('Current'),
     ).toBeNull();
 
     // Resolve LINE_B_ID and its successor LINE_C_ID first -> banner settles as 'replaced'.
@@ -794,7 +794,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       for (const resolve of pending.get(LINE_C_ID) ?? []) resolve({ more: false, edges: [] });
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'replaced',
       );
@@ -811,7 +811,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
         window.setTimeout(resolve, 25);
       });
     });
-    expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+    expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
       'data-current-state',
       'replaced',
     );
@@ -837,7 +837,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
         }),
         policyHref(LINE_DISPUTED_ID),
       );
-      const banner = await screen.findByRole('region', { name: 'Decision status' });
+      const banner = await screen.findByRole('region', { name: 'Line status' });
       await waitFor(() => {
         expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
       });
@@ -869,7 +869,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     renderApp(makeClient({}), policyHref(LINE_A_ID));
 
     expect(screen.queryByRole('complementary', { name: 'Why this line' })).toBeNull();
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -941,7 +941,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
         for (const run of frames.values()) run(performance.now());
       });
       await waitFor(() => {
-        expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+        expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
           'data-current-state',
           'replaced',
         );
@@ -994,7 +994,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_A_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     expect(banner).toHaveAttribute('data-current-state', 'loading');
     // Allow ReplacementSection to walk same-note B while verification of A is still pending:
     // external C must NOT be fetched or displayed while loading.
@@ -1051,7 +1051,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
     });
@@ -1075,7 +1075,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_A_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
     });
@@ -1115,7 +1115,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       expect(new URLSearchParams(router.state.location.search).get('line')).toBe(LINE_B_ID);
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'replaced',
       );
@@ -1200,7 +1200,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'current');
     });
@@ -1210,7 +1210,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       await router.navigate(policyHref(LINE_WITHDRAWN_ID));
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'withdrawn',
       );
@@ -1220,7 +1220,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       await router.navigate(policyHref(LINE_DISPUTED_ID));
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'replaced',
       );
@@ -1233,7 +1233,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       await router.navigate(policyHref(LINE_DISPUTED_ID));
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'current',
       );
@@ -1265,7 +1265,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_DISPUTED_ID, '2026-04-01'),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'current');
     });
@@ -1402,7 +1402,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_A_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     // Let ReplacementSection load local B -> C while A is pending.
     await act(async () => {
       await new Promise((r) => window.setTimeout(r, 25));
@@ -1444,7 +1444,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    await screen.findByRole('region', { name: 'Decision status' });
+    await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(pendingA.length).toBe(1);
     });
@@ -1467,7 +1467,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     await act(async () => {
       await new Promise((r) => window.setTimeout(r, 20));
     });
-    expect(screen.getByRole('region', { name: 'Decision status' })).not.toHaveAttribute(
+    expect(screen.getByRole('region', { name: 'Line status' })).not.toHaveAttribute(
       'data-current-state',
       'current',
     );
@@ -1475,7 +1475,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       pendingA[pendingA.length - 1]?.({ more: false, edges: [replacementEdge] });
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'replaced',
       );
@@ -1539,7 +1539,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       releaseLinks({ more: false, edges });
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'unverifiable',
       );
@@ -1566,7 +1566,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_A_ID, '2026-11-20'),
     );
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'unverifiable',
       );
@@ -1600,7 +1600,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
     });
@@ -1679,7 +1679,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_A_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(document.body.innerHTML).not.toContain(B_TEXT);
     });
@@ -1727,10 +1727,10 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_B_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveTextContent(
-        'Access to this decision is unavailable under your current permissions.',
+        'Access to this line is unavailable under your current permissions.',
       );
     });
     expect(document.body.innerHTML).not.toContain(B_TEXT);
@@ -1747,7 +1747,7 @@ describe('Inspector current state after the adjudication of #970', () => {
     });
 
     // A was replaced, by a line this session was refused: no text of it, no way to it.
-    const next = await screen.findByRole('region', { name: 'Decision status' });
+    const next = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(next).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -1802,7 +1802,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     const panel = await screen.findByRole('complementary', { name: 'Why this line' });
     // Page one is in, page two is not: the check is still running.
     await waitFor(() => {
@@ -1857,7 +1857,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       }),
       policyHref(LINE_DISPUTED_ID),
     );
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     const panel = await screen.findByRole('complementary', { name: 'Why this line' });
     await waitFor(() => {
       expect(releasePageTwo).toBeTypeOf('function');
@@ -1934,7 +1934,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(
       () => {
         expect(banner).toHaveAttribute('data-current-state', 'replaced');
@@ -1975,7 +1975,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_A_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -1989,8 +1989,8 @@ describe('Inspector current state after the adjudication of #970', () => {
 
     // The drawer's requests are refused: the drawer closes and the line is withdrawn.
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveTextContent(
-        'Access to this decision is unavailable under your current permissions.',
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveTextContent(
+        'Access to this line is unavailable under your current permissions.',
       );
     });
     expect(asked).toBeGreaterThan(1);
@@ -2041,7 +2041,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       followShown ||=
         within(banner).queryByRole('link', { name: 'Follow applicable successor' }) !== null;
@@ -2107,12 +2107,14 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(HUNCH_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveTextContent(
-        'Access to this decision is unavailable under your current permissions.',
+        'Access to this line is unavailable under your current permissions.',
       );
     });
+    expect(banner.querySelector('[data-provenance]')).toBeNull();
+    expect(banner).not.toHaveTextContent('[idea]');
     expect(document.body.innerHTML).not.toContain('bucket beta');
 
     // Its kind and its number are in no count of the note.
@@ -2130,11 +2132,104 @@ describe('Inspector current state after the adjudication of #970', () => {
     await act(async () => {
       await router.navigate(policyHref(ENDING_ID));
     });
-    const ending = await screen.findByRole('region', { name: 'Decision status' });
+    const ending = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(ending).toHaveAttribute('data-current-state', 'current');
     });
     expect(ending).toHaveTextContent('This decision is current.');
+  });
+
+  it.each(['supersedes', 'contradicts'])(
+    'distinguishes an ID-less %s edge beside a scheduled replacement in the drawer',
+    async (name) => {
+      setViewportWidth(390);
+      const user = userEvent.setup();
+      const scheduled = makeV3Note('2027-01-10');
+      renderApp(
+        makeClient({
+          read: (args) => (args['note'] === POLICY_V3_NOTE ? scheduled : makeTwoHopNote()),
+          links: (args) =>
+            args['direction'] === 'in' && args['line_id'] === LINE_DISPUTED_ID
+              ? {
+                  more: false,
+                  edges: [
+                    {
+                      kind: 'relation',
+                      name,
+                      from: { vault: VAULT, note: 'decisions/unnamed.md', checksum: CHECKSUM },
+                      to: LOC_DISPUTED,
+                      depth: 1,
+                    },
+                    {
+                      kind: 'relation',
+                      name: 'supersedes',
+                      from: LOC_C,
+                      to: LOC_DISPUTED,
+                      depth: 1,
+                    },
+                  ],
+                }
+              : NONE,
+        }),
+        policyHref(LINE_DISPUTED_ID),
+      );
+
+      await user.click(await screen.findByRole('button', { name: 'Why this line' }));
+      const drawer = await screen.findByRole('dialog', { name: 'Why this line' });
+      const replacement = within(drawer).getByRole('region', { name: 'Replacement' });
+      const preview = await within(replacement).findByRole('link', {
+        name: 'Preview scheduled replacement',
+      });
+      expect(preview).toHaveAttribute('href', expect.stringContaining('as_of=2027-01-10'));
+      const warning = within(replacement).queryByText(
+        'A replacement is recorded, but its details could not be verified.',
+      );
+      if (name === 'supersedes') expect(warning).toBeInTheDocument();
+      else expect(warning).toBeNull();
+    },
+  );
+
+  it('shows both access and verification notices alongside the replacement chain in the drawer', async () => {
+    setViewportWidth(390);
+    const user = userEvent.setup();
+    const base = noteWithTerminalB();
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === POLICY_V3_NOTE) return new ApiError(403, 'refused', 'Forbidden');
+          if (args['note'] === CONFLICT_NOTE) return new ApiError(503, 'internal', 'Busy');
+          return base;
+        },
+        links: (args) =>
+          args['direction'] === 'in' && args['line_id'] === LINE_B_ID
+            ? {
+                more: false,
+                edges: [LOC_C, LOC_CONFLICT].map((from) => ({
+                  kind: 'relation',
+                  name: 'supersedes',
+                  from,
+                  to: LOC_B,
+                  depth: 1,
+                })),
+              }
+            : NONE,
+      }),
+      policyHref(LINE_B_ID),
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Why this line' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Why this line' });
+    const chain = await within(drawer).findByRole('list', { name: /Replacement chain/ });
+    expect(await within(chain).findByRole('link', { name: new RegExp(A_TEXT) })).toHaveAttribute(
+      'href',
+      expect.stringContaining(LINE_A_ID),
+    );
+    expect(drawer).toHaveTextContent(
+      'A replacement cannot be viewed with your current access, so its details are withheld.',
+    );
+    expect(drawer).toHaveTextContent(
+      'A replacement is recorded, but its details could not be verified.',
+    );
   });
 
   it('keeps what a line replaced and adds a replacement only its incoming links name, with no “no end” for the line (S5)', async () => {
@@ -2158,7 +2253,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_B_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -2237,7 +2332,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_B_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -2278,7 +2373,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     const panel = await screen.findByRole('complementary', { name: 'Why this line' });
     await waitFor(() => {
       expect(release).toBeTypeOf('function');
@@ -2345,7 +2440,7 @@ describe('Inspector current state after the adjudication of #970', () => {
         policyHref(LINE_DISPUTED_ID),
       );
 
-      const banner = await screen.findByRole('region', { name: 'Decision status' });
+      const banner = await screen.findByRole('region', { name: 'Line status' });
       await waitFor(() => {
         expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
       });
@@ -2388,7 +2483,7 @@ describe('Inspector current state after the adjudication of #970', () => {
     );
 
     // The first span is read and the line is not in it; the rest is on its way.
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(releaseRest).toBeTypeOf('function');
     });
@@ -2454,6 +2549,1111 @@ describe('Inspector current state after the adjudication of #970', () => {
     await waitFor(() => {
       expect(panel).toHaveTextContent('Line ffffffffffff is not in this note.');
     });
-    expect(screen.queryByRole('region', { name: 'Decision status' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Line status' })).toBeNull();
+  });
+
+  it('distinguishes facts, questions, preferences, hunches, inferences, and untagged lines without calling guesses or questions decisions (issue #1517)', async () => {
+    const KINDS_NOTE = 'kinds.md';
+    const AI_AGENT: ObsLine['author'] = {
+      id: '5e6f7a8b',
+      actor: 'agent:claude-code',
+      chain: ['person:alice', 'agent:claude-code'],
+      owners: { 'agent:claude-code': 'person:alice' },
+      kind: 'ai',
+      identity_trust: 'local',
+      origin: 'record',
+    };
+    const FACT_ID = '101010101010';
+    const QUESTION_ID = '202020202020';
+    const PREF_ID = '303030303030';
+    const HUNCH_ID = '404040404040';
+    const DEC_HUNCH_ID = '505050505050';
+    const INFERRED_ID = '606060606060';
+    const HUMAN_HUNCH_ID = '707070707070';
+    const UNTAGGED_ID = '808080808080';
+
+    const kindsNote: ReadResult = {
+      loc: { vault: VAULT, note: KINDS_NOTE, checksum: CHECKSUM },
+      text: [
+        '---',
+        'title: Kinds',
+        'type: note',
+        '---',
+        '# Kinds',
+        '',
+        '## Observations',
+        '- [fact] The printer is on the second floor. #stated (by:claude-code 2026-12-01) (unsourced - owner fiat, office) (2026-12-01)',
+        '- [question] Who orders the badges? #stated (by:claude-code 2026-12-01) (unsourced - owner fiat, office) (2026-12-01)',
+        '- [preference] Alice likes short stand-ups. #stated (by:claude-code 2026-12-01) (unsourced - owner fiat, office) (2026-12-01)',
+        '- [fact] The badge printer is probably broken. #hunch (by:claude-code 2026-12-01) (unsourced - owner fiat, office) (2026-12-01)',
+        '- [decision] Move badge printing to reception. #hunch (by:claude-code 2026-12-01) (2026-12-01)',
+        '- [fact] Badge deliveries happen on Mondays. #inferred (by:claude-code 2026-12-01) (2026-12-01)',
+        '- [fact] Reception might have spare lanyards. #hunch (by:ada@1a2b3c4d 2026-12-01) (2026-12-01)',
+        '- [fact] Legacy entry with no tag. (by:ada@1a2b3c4d 2026-12-01) (2026-12-01)',
+        '',
+      ].join('\n'),
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: noteLoc(8, FACT_ID, VAULT, KINDS_NOTE),
+          category: 'fact',
+          provenance: 'stated',
+          author: AI_AGENT,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+          unsourced: 'office',
+        }),
+        obsLine({
+          loc: noteLoc(9, QUESTION_ID, VAULT, KINDS_NOTE),
+          category: 'question',
+          provenance: 'stated',
+          author: AI_AGENT,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+          unsourced: 'office',
+        }),
+        obsLine({
+          loc: noteLoc(10, PREF_ID, VAULT, KINDS_NOTE),
+          category: 'preference',
+          provenance: 'stated',
+          author: AI_AGENT,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+          unsourced: 'office',
+        }),
+        obsLine({
+          loc: noteLoc(11, HUNCH_ID, VAULT, KINDS_NOTE),
+          category: 'fact',
+          provenance: 'hunch',
+          author: AI_AGENT,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+          unsourced: 'office',
+        }),
+        obsLine({
+          loc: noteLoc(12, DEC_HUNCH_ID, VAULT, KINDS_NOTE),
+          category: 'decision',
+          provenance: 'hunch',
+          author: AI_AGENT,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+        }),
+        obsLine({
+          loc: noteLoc(13, INFERRED_ID, VAULT, KINDS_NOTE),
+          category: 'fact',
+          provenance: 'inferred',
+          author: AI_AGENT,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+        }),
+        obsLine({
+          loc: noteLoc(14, HUMAN_HUNCH_ID, VAULT, KINDS_NOTE),
+          category: 'fact',
+          provenance: 'hunch',
+          author: ADA,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+        }),
+        obsLine({
+          loc: noteLoc(15, UNTAGGED_ID, VAULT, KINDS_NOTE),
+          category: 'fact',
+          provenance: null,
+          author: ADA,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+        }),
+      ],
+    };
+
+    const kindsHref = (lineId: string, asOf?: string) => {
+      const params = new URLSearchParams({ vault: VAULT, note: KINDS_NOTE, line: lineId });
+      if (asOf) params.set('as_of', asOf);
+      return `/inspect?${params.toString()}`;
+    };
+
+    const router = renderApp(
+      makeClient({
+        read: () => kindsNote,
+      }),
+      kindsHref(FACT_ID),
+    );
+
+    const getBanner = async () => {
+      const b = await screen.findByRole('region', { name: 'Line status' });
+      await waitFor(() => {
+        expect(b).toHaveAttribute('data-current-state', 'current');
+      });
+      return b;
+    };
+
+    // 1. Stated fact: green Current, [fact] + stated, says "line" (not "decision"),
+    //    says "Citation" / "Inspect citation" (not "Historical citation").
+    let banner = await getBanner();
+    expect(banner).toHaveClass('bg-success-soft');
+    const currentBadge = within(banner).getByText('Current');
+    expect(currentBadge).toHaveClass('text-success', 'border-success');
+    expect(within(banner).getByText('[fact]')).toBeInTheDocument();
+    expect(within(banner).getByText('stated')).toBeInTheDocument();
+    expect(banner).toHaveTextContent('This line is current.');
+    expect(banner).not.toHaveTextContent(/decision/i);
+    expect(banner).toHaveTextContent('Citation: marked unsourced (owner fiat).');
+    expect(banner).not.toHaveTextContent('owner statement');
+    expect(banner).not.toHaveTextContent('Historical citation');
+    expect(within(banner).getByRole('button', { name: 'Inspect citation' })).toBeInTheDocument();
+
+    // 2. Open question: neutral (not green), Open badge (not Current), says question is open.
+    await act(async () => {
+      await router.navigate(kindsHref(QUESTION_ID));
+    });
+    banner = await getBanner();
+    expect(banner).toHaveClass('bg-surface-2');
+    expect(banner).not.toHaveClass('bg-success-soft');
+    const openBadge = within(banner).getByText('Open');
+    expect(openBadge).toHaveClass('text-fg-muted', 'border-line');
+    expect(openBadge).not.toHaveClass('text-success');
+    expect(openBadge).not.toHaveClass('border-success');
+    expect(within(banner).queryByText('Current')).toBeNull();
+    expect(within(banner).getByText('[question]')).toBeInTheDocument();
+    expect(within(banner).getByText('stated')).toBeInTheDocument();
+    expect(banner).toHaveTextContent('This question is open. Nothing has replaced it.');
+    expect(banner).not.toHaveTextContent(/decision/i);
+
+    // 3. Stated preference: green Current, [preference] + stated, says "line" (not "decision").
+    await act(async () => {
+      await router.navigate(kindsHref(PREF_ID));
+    });
+    banner = await getBanner();
+    expect(banner).toHaveClass('bg-success-soft');
+    expect(within(banner).getByText('[preference]')).toBeInTheDocument();
+    expect(banner).toHaveTextContent('This line is current.');
+    expect(banner).not.toHaveTextContent(/decision/i);
+
+    // 4. AI hunch fact: neutral (not green), Not replaced (not Current), shows hunch chip and guess wording.
+    await act(async () => {
+      await router.navigate(kindsHref(HUNCH_ID));
+    });
+    banner = await getBanner();
+    expect(banner).toHaveClass('bg-surface-2');
+    expect(banner).not.toHaveClass('bg-success-soft');
+    const hunchBadge = within(banner).getByText('Not replaced');
+    expect(hunchBadge).toHaveClass('text-fg-muted', 'border-line');
+    expect(hunchBadge).not.toHaveClass('text-success');
+    expect(hunchBadge).not.toHaveClass('border-success');
+    expect(within(banner).queryByText('Current')).toBeNull();
+    expect(within(banner).getByText('[fact]')).toBeInTheDocument();
+    expect(within(banner).getByText('hunch')).toBeInTheDocument();
+    expect(banner).toHaveTextContent(
+      "Nothing has replaced this line. It is an AI assistant's guess.",
+    );
+    expect(banner).toHaveTextContent('Citation: marked unsourced (owner fiat).');
+    expect(banner).not.toHaveTextContent('owner statement');
+    expect(banner).not.toHaveTextContent(/decision/i);
+
+    // 5. Even a [decision] marked #hunch must be neutral and never called a current decision.
+    await act(async () => {
+      await router.navigate(kindsHref(DEC_HUNCH_ID));
+    });
+    banner = await getBanner();
+    expect(banner).toHaveClass('bg-surface-2');
+    expect(banner).not.toHaveClass('bg-success-soft');
+    expect(within(banner).getByText('Not replaced')).toBeInTheDocument();
+    expect(within(banner).getByText('[decision]')).toBeInTheDocument();
+    expect(within(banner).getByText('hunch')).toBeInTheDocument();
+    expect(banner).toHaveTextContent(
+      "Nothing has replaced this line. It is an AI assistant's guess.",
+    );
+    expect(banner).toHaveTextContent('No citation recorded on this line.');
+
+    // 6. AI inferred fact: neutral, Not replaced, shows inferred chip and inferred wording.
+    await act(async () => {
+      await router.navigate(kindsHref(INFERRED_ID));
+    });
+    banner = await getBanner();
+    expect(banner).toHaveClass('bg-surface-2');
+    expect(within(banner).getByText('Not replaced')).toBeInTheDocument();
+    expect(within(banner).getByText('inferred')).toBeInTheDocument();
+    expect(banner).toHaveTextContent(
+      'Nothing has replaced this line. An AI assistant inferred it; it was not stated.',
+    );
+
+    // 7. Human hunch: neutral, marked as a guess without saying AI assistant.
+    await act(async () => {
+      await router.navigate(kindsHref(HUMAN_HUNCH_ID));
+    });
+    banner = await getBanner();
+    expect(banner).toHaveClass('bg-surface-2');
+    expect(banner).toHaveTextContent('Nothing has replaced this line. It is marked as a guess.');
+
+    // 8. Untagged line (provenance: null): neutral, no provenance tag chip.
+    await act(async () => {
+      await router.navigate(kindsHref(UNTAGGED_ID));
+    });
+    banner = await getBanner();
+    expect(banner).toHaveClass('bg-surface-2');
+    expect(within(banner).getByText('no provenance tag')).toBeInTheDocument();
+    expect(banner).toHaveTextContent('Nothing has replaced this line. It has no provenance tag.');
+
+    // 9. Historical view (`as_of`) uses historical citation wording and past tense.
+    await act(async () => {
+      await router.navigate(kindsHref(HUNCH_ID, '2026-12-05'));
+    });
+    banner = await getBanner();
+    expect(banner).toHaveTextContent(
+      "Nothing had replaced this line on 2026-12-05. It is an AI assistant's guess.",
+    );
+    expect(banner).toHaveTextContent('Historical citation: marked unsourced (owner fiat).');
+    expect(
+      within(banner).getByRole('button', { name: 'Inspect historical citation' }),
+    ).toBeInTheDocument();
+  });
+
+  it('describes contradiction direction accurately when the [contradiction] line itself is selected, including mutual disputes (issue #1517)', async () => {
+    const COUNTER_NOTE = 'decisions/counter-review.md';
+    const COUNTER_ID = '878787878787';
+    const LOC_COUNTER = noteLoc(8, COUNTER_ID, VAULT, COUNTER_NOTE);
+    const COUNTER_READ: ReadResult = {
+      loc: { vault: VAULT, note: COUNTER_NOTE, checksum: CHECKSUM },
+      text: [
+        '---',
+        'title: Counter review',
+        'type: note',
+        '---',
+        '# Counter review',
+        '',
+        '## Observations',
+        `- [contradiction] Residency exemption applies [[Legal review#^${LINE_CONFLICT_ID}]] #stated (by:ada@1a2b3c4d 2026-11-12) src:[[Compliance review]] (2026-11-12)`,
+        '',
+      ].join('\n'),
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: LOC_COUNTER,
+          category: 'contradiction',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-12',
+          date: '2026-11-12',
+          valid: { from: '2026-11-12' },
+          sources: [{ target: 'Compliance review', resolved: true }],
+          pointers: [
+            {
+              type: 'contradicts',
+              target: 'Legal review',
+              line_id: LINE_CONFLICT_ID,
+              resolved: true,
+            },
+          ],
+        }),
+      ],
+    };
+
+    const conflictHref = `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(CONFLICT_NOTE)}&line=${LINE_CONFLICT_ID}`;
+
+    // Outgoing only: this [contradiction] line challenges an active line.
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === CONFLICT_NOTE) return CONFLICT_READ;
+          return makeTwoHopNote();
+        },
+        links: () => ({ more: false, edges: [] }),
+      }),
+      conflictHref,
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'disputed');
+    });
+    expect(within(banner).getByText('[contradiction]')).toBeInTheDocument();
+    expect(banner).toHaveTextContent(
+      'Disputed today: this line challenges an active line. Compare both sides without assuming a winner.',
+    );
+    expect(banner).not.toHaveTextContent('an active contradiction challenges this line');
+    expect(banner).toHaveTextContent('Citation: 1 source.');
+    expect(within(banner).getByRole('button', { name: 'Inspect citation' })).toBeInTheDocument();
+
+    const panel = screen.getByRole('complementary', { name: 'Why this line' });
+    expect(panel).toHaveTextContent('Disputed: this line challenges an active line.');
+    expect(panel).not.toHaveTextContent('an active contradiction challenges this line');
+
+    cleanup();
+
+    // Both directions: this [contradiction] line challenges an active line AND is challenged itself.
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === CONFLICT_NOTE) return CONFLICT_READ;
+          if (args['note'] === COUNTER_NOTE) return COUNTER_READ;
+          return makeTwoHopNote();
+        },
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === LINE_CONFLICT_ID) {
+            return {
+              more: false,
+              edges: [
+                {
+                  kind: 'relation',
+                  name: 'contradicts',
+                  from: LOC_COUNTER,
+                  to: LOC_CONFLICT,
+                  depth: 1,
+                },
+              ],
+            };
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      conflictHref,
+    );
+
+    const mutualBanner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(mutualBanner).toHaveAttribute('data-current-state', 'disputed');
+    });
+    expect(mutualBanner).toHaveTextContent(
+      'Disputed line today: this line challenges another active line and is also challenged by an active contradiction. Compare both sides without assuming a winner.',
+    );
+    const mutualPanel = screen.getByRole('complementary', { name: 'Why this line' });
+    expect(mutualPanel).toHaveTextContent(
+      'Disputed: this line challenges another active line and is also challenged by an active contradiction.',
+    );
+  });
+
+  it('uses non-decision wording and historical citations for replaced or withdrawn non-decision lines (issue #1517)', async () => {
+    const NOTES_PATH = 'office/facts.md';
+    const OLD_FACT_ID = '919191919191';
+    const NEW_FACT_ID = '929292929292';
+    const OLD_Q_ID = '939393939393';
+    const LOC_OLD_FACT = noteLoc(8, OLD_FACT_ID, VAULT, NOTES_PATH);
+    const LOC_NEW_FACT = noteLoc(9, NEW_FACT_ID, VAULT, NOTES_PATH);
+    const LOC_OLD_Q = noteLoc(10, OLD_Q_ID, VAULT, NOTES_PATH);
+
+    const factsNote: ReadResult = {
+      loc: { vault: VAULT, note: NOTES_PATH, checksum: CHECKSUM },
+      text: [
+        '---',
+        'title: Office facts',
+        'type: note',
+        '---',
+        '# Office facts',
+        '',
+        '## Observations',
+        '- [fact] The printer is on the second floor. #stated (by:ada@1a2b3c4d 2026-11-01) (unsourced - owner fiat, office) (2026-11-01)',
+        `- [supersedes] The printer moved to the third floor. [[Office facts#^${OLD_FACT_ID}]] #stated (by:ada@1a2b3c4d 2026-11-15) (unsourced - owner fiat, office) (2026-11-15)`,
+        '- [question] @effective[2026-10-01,2026-11-05) Who orders the badges? #stated (by:ada@1a2b3c4d 2026-10-01) (unsourced - owner fiat, office) (2026-10-01)',
+        '',
+      ].join('\n'),
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: LOC_OLD_FACT,
+          category: 'fact',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-01',
+          date: '2026-11-01',
+          valid: { from: '2026-11-01', to: '2026-11-15' },
+          unsourced: 'office',
+          superseded_by: [LOC_NEW_FACT],
+        }),
+        obsLine({
+          loc: LOC_NEW_FACT,
+          category: 'supersedes',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-15',
+          date: '2026-11-15',
+          valid: { from: '2026-11-15' },
+          unsourced: 'office',
+          pointers: [
+            { type: 'supersedes', target: 'Office facts', line_id: OLD_FACT_ID, resolved: true },
+          ],
+        }),
+        obsLine({
+          loc: LOC_OLD_Q,
+          category: 'question',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-10-01',
+          date: '2026-10-01',
+          valid: { from: '2026-10-01', to: '2026-11-05' },
+          unsourced: 'office',
+        }),
+      ],
+    };
+
+    const href = (id: string) =>
+      `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(NOTES_PATH)}&line=${id}`;
+
+    const router = renderApp(makeClient({ read: () => factsNote }), href(OLD_FACT_ID));
+    const replacedBanner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(replacedBanner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(replacedBanner).toHaveTextContent(
+      'Obsolete line: replaced on 2026-11-15. Review before relying on this line.',
+    );
+    expect(replacedBanner).not.toHaveTextContent(/decision/i);
+    expect(replacedBanner).toHaveTextContent('Historical citation: owner statement.');
+    expect(
+      within(replacedBanner).getByRole('button', { name: 'Inspect historical citation' }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      await router.navigate(href(OLD_Q_ID));
+    });
+    const withdrawnBanner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(withdrawnBanner).toHaveAttribute('data-current-state', 'withdrawn');
+    });
+    expect(withdrawnBanner).toHaveTextContent(
+      'Obsolete question: withdrawn on 2026-11-05 with no active replacement today.',
+    );
+    expect(withdrawnBanner).not.toHaveTextContent(/decision/i);
+    expect(withdrawnBanner).toHaveTextContent('Historical citation: owner statement.');
+  });
+
+  it('keeps Open badge and open-question headline for questions with hunch, inferred, or null provenance (issue #1517)', async () => {
+    const Q_NOTE = 'questions/open.md';
+    const AI_AGENT: ObsLine['author'] = {
+      id: '5e6f7a8b',
+      actor: 'agent:claude-code',
+      chain: ['person:alice', 'agent:claude-code'],
+      owners: { 'agent:claude-code': 'person:alice' },
+      kind: 'ai',
+      identity_trust: 'local',
+      origin: 'record',
+    };
+    const Q_HUNCH = 'a1a1a1a1a1a1';
+    const Q_INFERRED = 'b2b2b2b2b2b2';
+    const Q_UNTAGGED = 'c3c3c3c3c3c3';
+    const note: ReadResult = {
+      loc: { vault: VAULT, note: Q_NOTE, checksum: CHECKSUM },
+      text: [
+        '---',
+        'title: Open questions',
+        'type: note',
+        '---',
+        '# Open questions',
+        '',
+        '## Observations',
+        '- [question] Should we rotate keys monthly? #hunch (by:claude-code 2026-12-01) (2026-12-01)',
+        '- [question] Does staging share the same queue? #inferred (by:claude-code 2026-12-01) (2026-12-01)',
+        '- [question] Who owns the legacy cron? (by:ada@1a2b3c4d 2026-12-01) (2026-12-01)',
+        '',
+      ].join('\n'),
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: noteLoc(8, Q_HUNCH, VAULT, Q_NOTE),
+          category: 'question',
+          provenance: 'hunch',
+          author: AI_AGENT,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+        }),
+        obsLine({
+          loc: noteLoc(9, Q_INFERRED, VAULT, Q_NOTE),
+          category: 'question',
+          provenance: 'inferred',
+          author: AI_AGENT,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+        }),
+        obsLine({
+          loc: noteLoc(10, Q_UNTAGGED, VAULT, Q_NOTE),
+          category: 'question',
+          provenance: null,
+          author: ADA,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+        }),
+      ],
+    };
+
+    const href = (id: string, asOf?: string) => {
+      const params = new URLSearchParams({ vault: VAULT, note: Q_NOTE, line: id });
+      if (asOf) params.set('as_of', asOf);
+      return `/inspect?${params.toString()}`;
+    };
+
+    const router = renderApp(makeClient({ read: () => note }), href(Q_HUNCH));
+    const waitBanner = async () => {
+      const b = await screen.findByRole('region', { name: 'Line status' });
+      await waitFor(() => {
+        expect(b).toHaveAttribute('data-current-state', 'current');
+      });
+      return b;
+    };
+
+    let banner = await waitBanner();
+    expect(banner).toHaveClass('bg-surface-2');
+    expect(within(banner).getByText('Open')).toBeInTheDocument();
+    expect(within(banner).getByText('hunch')).toBeInTheDocument();
+    expect(banner).toHaveTextContent(
+      "This question is open; nothing has replaced it. It is an AI assistant's guess.",
+    );
+
+    await act(async () => {
+      await router.navigate(href(Q_INFERRED));
+    });
+    banner = await waitBanner();
+    expect(within(banner).getByText('Open')).toBeInTheDocument();
+    expect(within(banner).getByText('inferred')).toBeInTheDocument();
+    expect(banner).toHaveTextContent(
+      'This question is open; nothing has replaced it. An AI assistant inferred it; it was not stated.',
+    );
+
+    await act(async () => {
+      await router.navigate(href(Q_UNTAGGED, '2026-12-05'));
+    });
+    banner = await waitBanner();
+    expect(within(banner).getByText('Open')).toBeInTheDocument();
+    expect(within(banner).getByText('no provenance tag')).toBeInTheDocument();
+    expect(banner).toHaveTextContent(
+      'This question was open on 2026-12-05; nothing had replaced it. It has no provenance tag.',
+    );
+  });
+
+  it('shows provenance on verified unconfirmed successors, withholds it on unverified successors, and reflects successor conflict direction (issue #1517)', async () => {
+    const SUCC_NOTE = 'decisions/succ-variants.md';
+    const TARGET_NOTE = 'decisions/target.md';
+    const COUNTER_NOTE = 'decisions/counter.md';
+    const ROOT_ID = 'd1d1d1d1d1d1';
+    const HUNCH_SUCC_ID = 'd2d2d2d2d2d2';
+    const STATED_SUCC_ID = 'd3d3d3d3d3d3';
+    const CUT_SUCC_ID = 'd4d4d4d4d4d4';
+    const CONTRA_SUCC_ID = 'd5d5d5d5d5d5';
+    const TARGET_ID = 'd6d6d6d6d6d6';
+    const COUNTER_ID = 'd7d7d7d7d7d7';
+
+    const locRoot = noteLoc(8, ROOT_ID, VAULT, SUCC_NOTE);
+    const locHunch = noteLoc(9, HUNCH_SUCC_ID, VAULT, SUCC_NOTE);
+    const locStated = noteLoc(10, STATED_SUCC_ID, VAULT, SUCC_NOTE);
+    const locCut = noteLoc(11, CUT_SUCC_ID, VAULT, SUCC_NOTE);
+    const locContra = noteLoc(12, CONTRA_SUCC_ID, VAULT, SUCC_NOTE);
+    const locTarget = noteLoc(3, TARGET_ID, VAULT, TARGET_NOTE);
+    const locCounter = noteLoc(3, COUNTER_ID, VAULT, COUNTER_NOTE);
+
+    const makeNote = (
+      supersededBy: NonNullable<ObsLine['superseded_by']>,
+      cutSucc = false,
+    ): ReadResult => ({
+      loc: { vault: VAULT, note: SUCC_NOTE, checksum: CHECKSUM },
+      text: [
+        '---',
+        'title: Successor variants',
+        'type: decision',
+        '---',
+        '# Successor variants',
+        '',
+        '## Observations',
+        '- [decision] Keep logs for 30 days #stated (by:ada@1a2b3c4d 2026-11-01) (2026-11-01)',
+        `- [supersedes] Keep logs for 45 days [[Successor variants#^${ROOT_ID}]] #hunch (by:ada@1a2b3c4d 2026-11-15) (2026-11-15)`,
+        `- [supersedes] Keep logs for 90 days [[Successor variants#^${ROOT_ID}]] #stated (by:ada@1a2b3c4d 2026-11-16) (2026-11-16)`,
+        `- [supersedes] Keep logs for 120 days [[Successor variants#^${ROOT_ID}]] #hunch (by:ada@1a2b3c4d 2026-11-17) (2026-11-17)`,
+        `- [contradiction] Keep logs for 15 days [[Target#^${TARGET_ID}]] [[Successor variants#^${ROOT_ID}]] #stated (by:ada@1a2b3c4d 2026-11-18) (2026-11-18)`,
+        '',
+      ].join('\n'),
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: locRoot,
+          category: 'decision',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-01',
+          date: '2026-11-01',
+          valid: { from: '2026-11-01', to: '2026-11-15' },
+          superseded_by: supersededBy,
+        }),
+        obsLine({
+          loc: locHunch,
+          category: 'supersedes',
+          provenance: 'hunch',
+          author: ADA,
+          written: '2026-11-15',
+          date: '2026-11-15',
+          valid: { from: '2026-11-15' },
+          pointers: [
+            { type: 'supersedes', target: 'Successor variants', line_id: ROOT_ID, resolved: true },
+          ],
+        }),
+        obsLine({
+          loc: locStated,
+          category: 'supersedes',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-16',
+          date: '2026-11-16',
+          valid: { from: '2026-11-16' },
+          pointers: [
+            { type: 'supersedes', target: 'Successor variants', line_id: ROOT_ID, resolved: true },
+          ],
+        }),
+        obsLine({
+          loc: locCut,
+          category: 'supersedes',
+          provenance: 'hunch',
+          author: ADA,
+          written: '2026-11-17',
+          date: '2026-11-17',
+          valid: { from: '2026-11-17' },
+          ...(cutSucc ? { cut: true } : {}),
+          pointers: [
+            { type: 'supersedes', target: 'Successor variants', line_id: ROOT_ID, resolved: true },
+          ],
+        }),
+        obsLine({
+          loc: locContra,
+          category: 'contradiction',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-18',
+          date: '2026-11-18',
+          valid: { from: '2026-11-18' },
+          pointers: [
+            { type: 'contradicts', target: 'Target', line_id: TARGET_ID, resolved: true },
+            { type: 'supersedes', target: 'Successor variants', line_id: ROOT_ID, resolved: true },
+          ],
+        }),
+      ],
+    });
+
+    const targetRead: ReadResult = {
+      loc: { vault: VAULT, note: TARGET_NOTE, checksum: CHECKSUM },
+      text: '# Target\n\n- [decision] Target rule #stated (2026-11-01)\n',
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: locTarget,
+          category: 'decision',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-01',
+          date: '2026-11-01',
+          valid: { from: '2026-11-01' },
+        }),
+      ],
+    };
+
+    const counterRead: ReadResult = {
+      loc: { vault: VAULT, note: COUNTER_NOTE, checksum: CHECKSUM },
+      text: `# Counter\n\n- [contradiction] Counter rule [[Successor variants#^${CONTRA_SUCC_ID}]] #stated (2026-11-19)\n`,
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: locCounter,
+          category: 'contradiction',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-19',
+          date: '2026-11-19',
+          valid: { from: '2026-11-19' },
+          pointers: [
+            {
+              type: 'contradicts',
+              target: 'Successor variants',
+              line_id: CONTRA_SUCC_ID,
+              resolved: true,
+            },
+          ],
+        }),
+      ],
+    };
+
+    const href = `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(SUCC_NOTE)}&line=${ROOT_ID}`;
+
+    // 1. Single verified unconfirmed (#hunch) successor shows its hunch chip in Applicable successor.
+    renderApp(makeClient({ read: () => makeNote([locHunch]) }), href);
+    let banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(banner).toHaveTextContent('Applicable successor');
+    expect(within(banner).getByText('hunch')).toBeInTheDocument();
+    cleanup();
+
+    // 2. Branched successors: verified hunch branch gets neutral "Not replaced" + hunch chip (not green "Current");
+    //    unverified branch (cut record / truncated links) withholds its provenance chip.
+    renderApp(
+      makeClient({
+        read: () => makeNote([locHunch, locStated, locCut], true),
+        links: (args) =>
+          args['direction'] === 'in' && args['line_id'] === CUT_SUCC_ID
+            ? { more: false, cut: true, edges: [] }
+            : { more: false, edges: [] },
+      }),
+      href,
+    );
+    banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    const branches = within(banner).getByRole('list', { name: 'Successor branches' });
+    const branchItems = within(branches).getAllByRole('listitem');
+    expect(branchItems).toHaveLength(3);
+    const hunchBranch = branchItems.find((li) => li.textContent.includes('45 days'));
+    if (!hunchBranch) throw new Error('expected hunch branch');
+    const branchHunchBadge = within(hunchBranch).getByText('Not replaced');
+    expect(branchHunchBadge).toHaveClass('text-fg-muted', 'border-line');
+    expect(branchHunchBadge).not.toHaveClass('text-success');
+    expect(branchHunchBadge).not.toHaveClass('border-success');
+    expect(within(hunchBranch).queryByText('Current')).toBeNull();
+    expect(within(hunchBranch).getByText('hunch')).toBeInTheDocument();
+
+    const unverifiedBranch = branchItems.find((li) => li.textContent.includes('Unverifiable'));
+    if (!unverifiedBranch) throw new Error('expected unverified branch');
+    expect(unverifiedBranch).toHaveTextContent(
+      'This replacement could not be verified, so its details are withheld.',
+    );
+    expect(unverifiedBranch).not.toHaveTextContent('120 days');
+    expect(unverifiedBranch.querySelector('[data-provenance]')).toBeNull();
+    expect(within(unverifiedBranch).queryByRole('link')).toBeNull();
+    expect(banner.innerHTML).not.toContain(CUT_SUCC_ID);
+    cleanup();
+
+    // 2b. Link-only unverified successor (not in superseded_by, root has no end date) is withheld
+    //     from the banner (including its headline date, heading, body, and id) and from WhyPanel's
+    //     FilteredReplacementNote, including when a verified scheduled replacement is also present.
+    const EXT_CUT_NOTE = 'decisions/ext-cut.md';
+    const EXT_CUT_ID = 'e8e8e8e8e8e8';
+    const EXT_SCHED_NOTE = 'decisions/ext-sched.md';
+    const EXT_SCHED_ID = 'e9e9e9e9e9e9';
+    const locExtCut = noteLoc(3, EXT_CUT_ID, VAULT, EXT_CUT_NOTE);
+    const locExtSched = noteLoc(3, EXT_SCHED_ID, VAULT, EXT_SCHED_NOTE);
+    const makeExtCutRead = (cut: boolean): ReadResult => ({
+      loc: { vault: VAULT, note: EXT_CUT_NOTE, checksum: CHECKSUM },
+      text: '# Ext cut\n\n- [supersedes] Secret 999 days #hunch (2026-11-17)\n',
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: locExtCut,
+          category: 'supersedes',
+          provenance: 'hunch',
+          author: ADA,
+          written: '2026-11-17',
+          date: '2026-11-17',
+          valid: { from: '2026-11-17' },
+          ...(cut ? { cut: true } : {}),
+        }),
+      ],
+    });
+    const extSchedRead: ReadResult = {
+      loc: { vault: VAULT, note: EXT_SCHED_NOTE, checksum: CHECKSUM },
+      text: '# Ext sched\n\n- [supersedes] Scheduled 1000 days #stated (2027-01-10)\n',
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: locExtSched,
+          category: 'supersedes',
+          provenance: 'stated',
+          author: ADA,
+          written: '2027-01-10',
+          date: '2027-01-10',
+          valid: { from: '2027-01-10' },
+        }),
+      ],
+    };
+    const rootWithoutEnd = (): ReadResult => {
+      const n = makeNote([]);
+      return {
+        ...n,
+        lines: (n.lines ?? []).map((l) =>
+          l.loc.line_id === ROOT_ID ? { ...l, valid: { from: '2026-11-01' } } : l,
+        ),
+      };
+    };
+
+    // Control: when `cut` is false, the same aligned line renders its body and date.
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === EXT_CUT_NOTE) return makeExtCutRead(false);
+          return rootWithoutEnd();
+        },
+        links: (args) =>
+          args['direction'] === 'in' && args['line_id'] === ROOT_ID
+            ? {
+                more: false,
+                edges: [
+                  {
+                    kind: 'relation',
+                    name: 'supersedes',
+                    from: locExtCut,
+                    to: locRoot,
+                    depth: 1,
+                  },
+                ],
+              }
+            : { more: false, edges: [] },
+      }),
+      href,
+    );
+    banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(banner).toHaveTextContent('Obsolete decision: replaced on 2026-11-17.');
+    expect(banner).toHaveTextContent('Secret 999 days');
+    cleanup();
+
+    // When `cut` is true, its body, date, heading, and id are withheld, and WhyPanel keeps
+    // the unverified-replacement notice even alongside a verified scheduled replacement.
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === EXT_CUT_NOTE) return makeExtCutRead(true);
+          if (args['note'] === EXT_SCHED_NOTE) return extSchedRead;
+          return rootWithoutEnd();
+        },
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === ROOT_ID) {
+            return {
+              more: false,
+              edges: [
+                {
+                  kind: 'relation',
+                  name: 'supersedes',
+                  from: locExtCut,
+                  to: locRoot,
+                  depth: 1,
+                },
+                {
+                  kind: 'relation',
+                  name: 'supersedes',
+                  from: locExtSched,
+                  to: locRoot,
+                  depth: 1,
+                },
+              ],
+            };
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      href,
+    );
+    banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(banner).toHaveTextContent('Obsolete decision: replaced.');
+    expect(banner).not.toHaveTextContent('2026-11-17');
+    expect(banner).toHaveTextContent('Unverified replacement (details withheld):');
+    expect(banner).not.toHaveTextContent('Readable successor');
+    expect(banner).toHaveTextContent(
+      'This replacement could not be verified, so its details are withheld.',
+    );
+    expect(banner).not.toHaveTextContent('Secret 999 days');
+    expect(banner.innerHTML).not.toContain(EXT_CUT_ID);
+    const panel = screen.getByRole('complementary', { name: 'Why this line' });
+    const replacementRegion = within(panel).getByRole('region', { name: 'Replacement' });
+    expect(replacementRegion).toHaveTextContent(
+      'Scheduled replacement takes effect on 2027-01-10.',
+    );
+    expect(replacementRegion).toHaveTextContent(
+      'A replacement is recorded, but its details could not be verified.',
+    );
+    expect(replacementRegion).not.toHaveTextContent('Secret 999 days');
+    expect(replacementRegion.innerHTML).not.toContain(EXT_CUT_ID);
+    cleanup();
+
+    // 2c. Mixed active branches (unverified earlier Nov 17 + verified later Nov 20, root without
+    //     valid.to) must NOT report the later verified Nov 20 as an exact replacement date.
+    const EXT_LATER_NOTE = 'decisions/ext-later.md';
+    const EXT_LATER_ID = 'eaeaeaeaeaea';
+    const locExtLater = noteLoc(3, EXT_LATER_ID, VAULT, EXT_LATER_NOTE);
+    const extLaterRead: ReadResult = {
+      loc: { vault: VAULT, note: EXT_LATER_NOTE, checksum: CHECKSUM },
+      text: '# Ext later\n\n- [supersedes] Later 200 days #stated (2026-11-20)\n',
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: locExtLater,
+          category: 'supersedes',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-20',
+          date: '2026-11-20',
+          valid: { from: '2026-11-20' },
+        }),
+      ],
+    };
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === EXT_CUT_NOTE) return makeExtCutRead(false);
+          if (args['note'] === EXT_LATER_NOTE) return extLaterRead;
+          return rootWithoutEnd();
+        },
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === ROOT_ID) {
+            return {
+              more: false,
+              edges: [
+                { kind: 'relation', name: 'supersedes', from: locExtCut, to: locRoot, depth: 1 },
+                { kind: 'relation', name: 'supersedes', from: locExtLater, to: locRoot, depth: 1 },
+              ],
+            };
+          }
+          if (args['direction'] === 'in' && args['line_id'] === EXT_CUT_ID) {
+            return { more: false, cut: true, edges: [] };
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      href,
+    );
+    banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(banner).toHaveTextContent('Obsolete decision: replaced.');
+    expect(banner).not.toHaveTextContent('replaced on 2026-11-20');
+    expect(banner).not.toHaveTextContent('2026-11-17');
+    cleanup();
+
+    // 2d. Link-only future cut replacement OR 503-errored replacement alongside a verified
+    //     scheduled replacement still shows the unverified-replacement notice in WhyPanel.
+    const EXT_FUTURE_CUT_NOTE = 'decisions/ext-future-cut.md';
+    const EXT_FUTURE_CUT_ID = 'ebebebebebeb';
+    const locExtFutureCut = noteLoc(3, EXT_FUTURE_CUT_ID, VAULT, EXT_FUTURE_CUT_NOTE);
+    const extFutureCutRead: ReadResult = {
+      loc: { vault: VAULT, note: EXT_FUTURE_CUT_NOTE, checksum: CHECKSUM },
+      text: '# Ext future cut\n\n- [supersedes] Secret future #hunch (2027-01-05)\n',
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: locExtFutureCut,
+          category: 'supersedes',
+          provenance: 'hunch',
+          author: ADA,
+          written: '2027-01-05',
+          date: '2027-01-05',
+          valid: { from: '2027-01-05' },
+          cut: true,
+        }),
+      ],
+    };
+    for (const mode of ['future-cut', 'read-503'] as const) {
+      renderApp(
+        makeClient({
+          read: (args) => {
+            if (args['note'] === EXT_FUTURE_CUT_NOTE) {
+              return mode === 'read-503'
+                ? new ApiError(503, 'internal', 'Temporary error')
+                : extFutureCutRead;
+            }
+            if (args['note'] === EXT_SCHED_NOTE) return extSchedRead;
+            return rootWithoutEnd();
+          },
+          links: (args) =>
+            args['direction'] === 'in' && args['line_id'] === ROOT_ID
+              ? {
+                  more: false,
+                  edges: [
+                    {
+                      kind: 'relation',
+                      name: 'supersedes',
+                      from: locExtFutureCut,
+                      to: locRoot,
+                      depth: 1,
+                    },
+                    {
+                      kind: 'relation',
+                      name: 'supersedes',
+                      from: locExtSched,
+                      to: locRoot,
+                      depth: 1,
+                    },
+                  ],
+                }
+              : { more: false, edges: [] },
+        }),
+        href,
+      );
+      banner = await screen.findByRole('region', { name: 'Line status' });
+      await waitFor(() => {
+        expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
+      });
+      const whyPanel = screen.getByRole('complementary', { name: 'Why this line' });
+      const repl = within(whyPanel).getByRole('region', { name: 'Replacement' });
+      expect(repl).toHaveTextContent('Scheduled replacement takes effect on 2027-01-10.');
+      expect(repl).toHaveTextContent(
+        'A replacement is recorded, but its details could not be verified.',
+      );
+      expect(repl).not.toHaveTextContent('Secret future');
+      cleanup();
+    }
+
+    // 3. Disputed terminal successor with outgoing conflict shows "This successor challenges:".
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === 'Target' || args['note'] === TARGET_NOTE) return targetRead;
+          return makeNote([locContra]);
+        },
+        links: () => ({ more: false, edges: [] }),
+      }),
+      href,
+    );
+    banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(banner).toHaveTextContent('This successor challenges:');
+    expect(banner).toHaveTextContent('Target rule');
+    expect(banner).not.toHaveTextContent('This successor is also disputed by:');
+    cleanup();
+
+    // 4. Disputed terminal successor with both outgoing and incoming conflicts shows "This successor is disputed with:".
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === 'Target' || args['note'] === TARGET_NOTE) return targetRead;
+          if (args['note'] === COUNTER_NOTE) return counterRead;
+          return makeNote([locContra]);
+        },
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === CONTRA_SUCC_ID) {
+            return {
+              more: false,
+              edges: [
+                {
+                  kind: 'relation',
+                  name: 'contradicts',
+                  from: locCounter,
+                  to: locContra,
+                  depth: 1,
+                },
+              ],
+            };
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      href,
+    );
+    banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(banner).toHaveTextContent('This successor is disputed with:');
+    expect(banner).toHaveTextContent('Target rule');
+    expect(banner).toHaveTextContent('Counter rule');
   });
 });
