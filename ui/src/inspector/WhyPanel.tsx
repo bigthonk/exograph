@@ -159,12 +159,19 @@ function StandingNote({
       }
     }
     if (evaluation.state === 'disputed') {
+      const targets = evaluation.conflicts.length === 1 ? 'an active line' : 'active lines';
+      const detail =
+        evaluation.conflictDirection === 'outgoing'
+          ? `this line challenges ${targets}.`
+          : evaluation.conflictDirection === 'both'
+            ? 'this line challenges another active line and is also challenged by an active contradiction.'
+            : 'an active contradiction challenges this line.';
       return (
         <p
           data-standing="disputed"
           className="rounded-md border border-danger bg-danger-soft px-3 py-2 text-md text-fg"
         >
-          {prefix}Disputed: an active contradiction challenges this line.
+          {prefix}Disputed: {detail}
         </p>
       );
     }

@@ -309,6 +309,7 @@ describe('evaluateCurrentState', () => {
     expect(during.state).toBe('disputed');
     expect(during.ambiguous).toBe(true);
     expect(during.conflicts).toHaveLength(1);
+    expect(during.conflictDirection).toBe('incoming');
 
     const after = evaluateCurrentState({
       line: lineA,
@@ -321,6 +322,69 @@ describe('evaluateCurrentState', () => {
     });
     expect(after.state).toBe('current');
     expect(after.conflicts).toEqual([]);
+    expect(after.conflictDirection).toBe('none');
+
+    // Evaluating the active contradiction line itself reports outgoing direction,
+    // and mutual contradiction reports both directions.
+    const activeContradiction = makeLine(
+      15,
+      'dddddddddddd',
+      {
+        category: 'contradiction',
+        valid: { from: '2026-11-10' },
+        pointers: [
+          { type: 'contradicts', target: 'Policy', line_id: 'aaaaaaaaaaaa', resolved: true },
+        ],
+      },
+      VAULT,
+      'decisions/review.md',
+    );
+    const outgoingOnly = evaluateCurrentState({
+      line: activeContradiction,
+      raw: '- [contradiction] Legal rejected 30 days #stated (2026-11-10)',
+      day: '2026-11-15',
+      asOf: '2026-11-15',
+      readableVaults: [VAULT],
+      incoming: CLEAN_INCOMING,
+      nodes: new Map([loaded(lineA, '- [decision] 30 days #stated (2026-11-01)')]),
+      outgoingContradictions: new Map([
+        [
+          outgoingContradictionKey(activeContradiction.loc, 'Policy', 'aaaaaaaaaaaa'),
+          loaded(lineA, '- [decision] 30 days #stated (2026-11-01)')[1],
+        ],
+      ]),
+    });
+    expect(outgoingOnly.state).toBe('disputed');
+    expect(outgoingOnly.conflictDirection).toBe('outgoing');
+
+    const counterLoc = noteLoc(18, 'abababababab', VAULT, 'decisions/review.md');
+    const counterLine = makeLine(
+      18,
+      'abababababab',
+      { category: 'contradiction', valid: { from: '2026-11-12' } },
+      VAULT,
+      'decisions/review.md',
+    );
+    const bothDirections = evaluateCurrentState({
+      line: activeContradiction,
+      raw: '- [contradiction] Legal rejected 30 days #stated (2026-11-10)',
+      day: '2026-11-15',
+      asOf: '2026-11-15',
+      readableVaults: [VAULT],
+      incoming: { complete: true, supersedes: [], contradicts: [counterLoc] },
+      nodes: new Map([
+        loaded(lineA, '- [decision] 30 days #stated (2026-11-01)'),
+        loaded(counterLine, '- [contradiction] Counter-claim #stated (2026-11-12)'),
+      ]),
+      outgoingContradictions: new Map([
+        [
+          outgoingContradictionKey(activeContradiction.loc, 'Policy', 'aaaaaaaaaaaa'),
+          loaded(lineA, '- [decision] 30 days #stated (2026-11-01)')[1],
+        ],
+      ]),
+    });
+    expect(bothDirections.state).toBe('disputed');
+    expect(bothDirections.conflictDirection).toBe('both');
 
     // A future-dated contradiction itself is not yet in effect before its start date.
     const futureContradiction = makeLine(17, 'ffffffffffff', {

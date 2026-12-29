@@ -14,6 +14,9 @@ import { dayOf } from './ticks';
 /** The five verified verdicts for a selected line on an effective date. */
 export type CurrentState = 'current' | 'replaced' | 'withdrawn' | 'disputed' | 'unverifiable';
 
+/** Direction of active contradictions when a line or successor is `disputed`. */
+export type ConflictDirection = 'none' | 'incoming' | 'outgoing' | 'both';
+
 /** Maximum number of successor/contradiction nodes inspected before marking truncated. */
 export const MAX_CHAIN_NODES = 40;
 
@@ -104,6 +107,8 @@ export interface ApplicableSuccessor extends ReadableLineRef {
   state: 'current' | 'withdrawn' | 'disputed' | 'unverifiable';
   /** Active conflicts against this terminal successor on `day`. */
   conflicts: readonly ReadableLineRef[];
+  /** Direction of active contradictions on this terminal successor when `state === 'disputed'`. */
+  conflictDirection: ConflictDirection;
   /** Future changes scheduled on this terminal successor after `day`. */
   upcoming: readonly UpcomingChange[];
   /** Reason when `state === 'unverifiable'`. */
@@ -174,6 +179,8 @@ export interface CurrentStateEvaluation {
   ambiguous: boolean;
   /** Active readable lines contradicting the selected line (or contradicted by it) on `day`. */
   conflicts: readonly ReadableLineRef[];
+  /** Direction of active contradictions when `state === 'disputed'`. */
+  conflictDirection: ConflictDirection;
   /** Scheduled replacements or contradictions that take effect after `day`. */
   upcoming: readonly UpcomingChange[];
   /** Count of withheld/inaccessible successors (details are never exposed). */
@@ -720,6 +727,18 @@ function mergeConflictAnalyses(
   };
 }
 
+function conflictDirectionOf(
+  incoming: ConflictAnalysis | undefined,
+  outgoing: ConflictAnalysis | undefined,
+): ConflictDirection {
+  const hasIn = (incoming?.active.length ?? 0) > 0;
+  const hasOut = (outgoing?.active.length ?? 0) > 0;
+  if (hasIn && hasOut) return 'both';
+  if (hasIn) return 'incoming';
+  if (hasOut) return 'outgoing';
+  return 'none';
+}
+
 function dedupeStrings(values: readonly string[]): string[] {
   return [...new Set(values)];
 }
@@ -786,6 +805,7 @@ function evaluateStanding(
       successors: [],
       ambiguous: false,
       conflicts: [],
+      conflictDirection: 'none',
       upcoming: [],
       withheldSuccessors: 0,
       withheldContradictions: 0,
@@ -1239,6 +1259,10 @@ function evaluateStanding(
         hops,
         state: termState,
         conflicts: termConflicts.active,
+        conflictDirection:
+          termState === 'disputed'
+            ? conflictDirectionOf(termIncomingConflicts, termOutgoingConflicts)
+            : 'none',
         upcoming: combinedUpcoming,
         ...(unverifiableReason ? { unverifiableReason } : {}),
       });
@@ -1304,6 +1328,7 @@ function evaluateStanding(
       successors,
       ambiguous,
       conflicts: [],
+      conflictDirection: 'none',
       upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
       withheldSuccessors,
       withheldContradictions,
@@ -1343,6 +1368,7 @@ function evaluateStanding(
       successors: [],
       ambiguous: false,
       conflicts: [],
+      conflictDirection: 'none',
       upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
       withheldSuccessors,
       withheldContradictions,
@@ -1368,6 +1394,7 @@ function evaluateStanding(
       successors: [],
       ambiguous: false,
       conflicts: [],
+      conflictDirection: 'none',
       upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
       withheldSuccessors,
       withheldContradictions,
@@ -1400,6 +1427,7 @@ function evaluateStanding(
       successors: [],
       ambiguous: rootReplacementChecksIncomplete,
       conflicts: [],
+      conflictDirection: 'none',
       upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
       withheldSuccessors,
       withheldContradictions,
@@ -1430,6 +1458,7 @@ function evaluateStanding(
       successors: [],
       ambiguous: false,
       conflicts: [],
+      conflictDirection: 'none',
       upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
       withheldSuccessors,
       withheldContradictions,
@@ -1477,6 +1506,7 @@ function evaluateStanding(
       successors: [],
       ambiguous: true,
       conflicts: rootConflicts.active,
+      conflictDirection: conflictDirectionOf(incomingConflicts, outgoingConflicts),
       upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
       withheldSuccessors,
       withheldContradictions,
@@ -1513,6 +1543,7 @@ function evaluateStanding(
       successors: [],
       ambiguous: false,
       conflicts: [],
+      conflictDirection: 'none',
       upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
       withheldSuccessors,
       withheldContradictions,
@@ -1537,6 +1568,7 @@ function evaluateStanding(
     successors: [],
     ambiguous: false,
     conflicts: [],
+    conflictDirection: 'none',
     upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
     withheldSuccessors: 0,
     withheldContradictions: 0,

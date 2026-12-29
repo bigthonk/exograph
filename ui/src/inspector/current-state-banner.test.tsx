@@ -267,7 +267,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     const user = userEvent.setup();
     const router = renderApp(makeClient({}), policyHref(LINE_A_ID));
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -293,7 +293,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       expect(new URLSearchParams(router.state.location.search).get('note')).toBe(POLICY_V3_NOTE);
     });
     expect(new URLSearchParams(router.state.location.search).get('line')).toBe(LINE_C_ID);
-    const nextBanner = await screen.findByRole('region', { name: 'Decision status' });
+    const nextBanner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(nextBanner).toHaveAttribute('data-current-state', 'current');
     });
@@ -305,7 +305,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       expect(new URLSearchParams(router.state.location.search).get('note')).toBe(POLICY_NOTE);
     });
     expect(new URLSearchParams(router.state.location.search).get('line')).toBe(LINE_A_ID);
-    const backBanner = await screen.findByRole('region', { name: 'Decision status' });
+    const backBanner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(backBanner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -315,7 +315,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     const user = userEvent.setup();
     const router = renderApp(makeClient({}), policyHref(LINE_A_ID, '2026-11-10'));
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'current');
     });
@@ -328,12 +328,12 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       await router.navigate(policyHref(LINE_A_ID, '2026-11-20'));
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'replaced',
       );
     });
-    const midBanner = screen.getByRole('region', { name: 'Decision status' });
+    const midBanner = screen.getByRole('region', { name: 'Line status' });
     expect(midBanner).toHaveTextContent('Bookmarked line (retained for context):');
     expect(midBanner).toHaveTextContent('Keep audit logs for 30 days');
     expect(midBanner).toHaveTextContent('Keep audit logs for 90 days');
@@ -364,7 +364,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       expect(new URLSearchParams(router.state.location.search).get('line')).toBe(LINE_B_ID);
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'current',
       );
@@ -373,7 +373,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
 
   it('shows withdrawn for an explicitly ended decision', async () => {
     renderApp(makeClient({}), policyHref(LINE_WITHDRAWN_ID));
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'withdrawn');
     });
@@ -390,7 +390,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       }),
       policyHref(LINE_WITHDRAWN_ID),
     );
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'withdrawn');
     });
@@ -423,7 +423,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const disputedBanner = await screen.findByRole('region', { name: 'Decision status' });
+    const disputedBanner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(disputedBanner).toHaveAttribute('data-current-state', 'disputed');
     });
@@ -437,7 +437,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     await act(async () => {
       await router.navigate(policyHref(LINE_A_ID));
     });
-    const branchBanner = await screen.findByRole('region', { name: 'Decision status' });
+    const branchBanner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(branchBanner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -484,7 +484,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       }),
       policyHref(LINE_A_ID),
     );
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -519,7 +519,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_A_ID, '2026-11-20'),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
     });
@@ -565,7 +565,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -614,7 +614,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_A_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -653,7 +653,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       </ThemeProvider>
     );
     const { rerender } = render(renderWithSession(ADA_SESSION));
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -680,7 +680,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       }),
     );
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'unverifiable',
       );
@@ -712,7 +712,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       }),
       policyHref(LINE_A_ID),
     );
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -725,7 +725,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       await router.navigate(policyHref(LINE_DISPUTED_ID));
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'current',
       );
@@ -735,10 +735,10 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       await router.navigate(policyHref(LINE_A_ID));
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveTextContent('Disputed');
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveTextContent('Disputed');
     });
     expect(
-      within(screen.getByRole('region', { name: 'Decision status' })).queryByRole('link', {
+      within(screen.getByRole('region', { name: 'Line status' })).queryByRole('link', {
         name: 'Follow applicable successor',
       }),
     ).toBeNull();
@@ -761,7 +761,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     expect(banner).toHaveAttribute('data-current-state', 'loading');
     expect(within(banner).queryByText('Current')).toBeNull();
     await waitFor(() => {
@@ -772,12 +772,12 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     await act(async () => {
       await router.navigate(policyHref(LINE_B_ID));
     });
-    expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+    expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
       'data-current-state',
       'loading',
     );
     expect(
-      within(screen.getByRole('region', { name: 'Decision status' })).queryByText('Current'),
+      within(screen.getByRole('region', { name: 'Line status' })).queryByText('Current'),
     ).toBeNull();
 
     // Resolve LINE_B_ID and its successor LINE_C_ID first -> banner settles as 'replaced'.
@@ -794,7 +794,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       for (const resolve of pending.get(LINE_C_ID) ?? []) resolve({ more: false, edges: [] });
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'replaced',
       );
@@ -811,7 +811,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
         window.setTimeout(resolve, 25);
       });
     });
-    expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+    expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
       'data-current-state',
       'replaced',
     );
@@ -837,7 +837,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
         }),
         policyHref(LINE_DISPUTED_ID),
       );
-      const banner = await screen.findByRole('region', { name: 'Decision status' });
+      const banner = await screen.findByRole('region', { name: 'Line status' });
       await waitFor(() => {
         expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
       });
@@ -869,7 +869,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     renderApp(makeClient({}), policyHref(LINE_A_ID));
 
     expect(screen.queryByRole('complementary', { name: 'Why this line' })).toBeNull();
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -941,7 +941,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
         for (const run of frames.values()) run(performance.now());
       });
       await waitFor(() => {
-        expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+        expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
           'data-current-state',
           'replaced',
         );
@@ -994,7 +994,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_A_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     expect(banner).toHaveAttribute('data-current-state', 'loading');
     // Allow ReplacementSection to walk same-note B while verification of A is still pending:
     // external C must NOT be fetched or displayed while loading.
@@ -1051,7 +1051,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
     });
@@ -1075,7 +1075,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_A_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
     });
@@ -1115,7 +1115,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       expect(new URLSearchParams(router.state.location.search).get('line')).toBe(LINE_B_ID);
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'replaced',
       );
@@ -1200,7 +1200,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'current');
     });
@@ -1210,7 +1210,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       await router.navigate(policyHref(LINE_WITHDRAWN_ID));
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'withdrawn',
       );
@@ -1220,7 +1220,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       await router.navigate(policyHref(LINE_DISPUTED_ID));
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'replaced',
       );
@@ -1233,7 +1233,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       await router.navigate(policyHref(LINE_DISPUTED_ID));
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'current',
       );
@@ -1265,7 +1265,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_DISPUTED_ID, '2026-04-01'),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'current');
     });
@@ -1402,7 +1402,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_A_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     // Let ReplacementSection load local B -> C while A is pending.
     await act(async () => {
       await new Promise((r) => window.setTimeout(r, 25));
@@ -1444,7 +1444,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    await screen.findByRole('region', { name: 'Decision status' });
+    await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(pendingA.length).toBe(1);
     });
@@ -1467,7 +1467,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     await act(async () => {
       await new Promise((r) => window.setTimeout(r, 20));
     });
-    expect(screen.getByRole('region', { name: 'Decision status' })).not.toHaveAttribute(
+    expect(screen.getByRole('region', { name: 'Line status' })).not.toHaveAttribute(
       'data-current-state',
       'current',
     );
@@ -1475,7 +1475,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       pendingA[pendingA.length - 1]?.({ more: false, edges: [replacementEdge] });
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'replaced',
       );
@@ -1539,7 +1539,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       releaseLinks({ more: false, edges });
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'unverifiable',
       );
@@ -1566,7 +1566,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_A_ID, '2026-11-20'),
     );
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
         'data-current-state',
         'unverifiable',
       );
@@ -1600,7 +1600,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
     });
@@ -1679,7 +1679,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_A_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(document.body.innerHTML).not.toContain(B_TEXT);
     });
@@ -1727,10 +1727,10 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_B_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveTextContent(
-        'Access to this decision is unavailable under your current permissions.',
+        'Access to this line is unavailable under your current permissions.',
       );
     });
     expect(document.body.innerHTML).not.toContain(B_TEXT);
@@ -1747,7 +1747,7 @@ describe('Inspector current state after the adjudication of #970', () => {
     });
 
     // A was replaced, by a line this session was refused: no text of it, no way to it.
-    const next = await screen.findByRole('region', { name: 'Decision status' });
+    const next = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(next).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -1802,7 +1802,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     const panel = await screen.findByRole('complementary', { name: 'Why this line' });
     // Page one is in, page two is not: the check is still running.
     await waitFor(() => {
@@ -1857,7 +1857,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       }),
       policyHref(LINE_DISPUTED_ID),
     );
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     const panel = await screen.findByRole('complementary', { name: 'Why this line' });
     await waitFor(() => {
       expect(releasePageTwo).toBeTypeOf('function');
@@ -1934,7 +1934,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(
       () => {
         expect(banner).toHaveAttribute('data-current-state', 'replaced');
@@ -1975,7 +1975,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_A_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -1989,8 +1989,8 @@ describe('Inspector current state after the adjudication of #970', () => {
 
     // The drawer's requests are refused: the drawer closes and the line is withdrawn.
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveTextContent(
-        'Access to this decision is unavailable under your current permissions.',
+      expect(screen.getByRole('region', { name: 'Line status' })).toHaveTextContent(
+        'Access to this line is unavailable under your current permissions.',
       );
     });
     expect(asked).toBeGreaterThan(1);
@@ -2041,7 +2041,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       followShown ||=
         within(banner).queryByRole('link', { name: 'Follow applicable successor' }) !== null;
@@ -2107,10 +2107,10 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(HUNCH_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveTextContent(
-        'Access to this decision is unavailable under your current permissions.',
+        'Access to this line is unavailable under your current permissions.',
       );
     });
     expect(document.body.innerHTML).not.toContain('bucket beta');
@@ -2130,7 +2130,7 @@ describe('Inspector current state after the adjudication of #970', () => {
     await act(async () => {
       await router.navigate(policyHref(ENDING_ID));
     });
-    const ending = await screen.findByRole('region', { name: 'Decision status' });
+    const ending = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(ending).toHaveAttribute('data-current-state', 'current');
     });
@@ -2158,7 +2158,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_B_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -2237,7 +2237,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_B_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
@@ -2278,7 +2278,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       policyHref(LINE_DISPUTED_ID),
     );
 
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     const panel = await screen.findByRole('complementary', { name: 'Why this line' });
     await waitFor(() => {
       expect(release).toBeTypeOf('function');
@@ -2345,7 +2345,7 @@ describe('Inspector current state after the adjudication of #970', () => {
         policyHref(LINE_DISPUTED_ID),
       );
 
-      const banner = await screen.findByRole('region', { name: 'Decision status' });
+      const banner = await screen.findByRole('region', { name: 'Line status' });
       await waitFor(() => {
         expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
       });
@@ -2388,7 +2388,7 @@ describe('Inspector current state after the adjudication of #970', () => {
     );
 
     // The first span is read and the line is not in it; the rest is on its way.
-    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const banner = await screen.findByRole('region', { name: 'Line status' });
     await waitFor(() => {
       expect(releaseRest).toBeTypeOf('function');
     });
@@ -2454,6 +2454,467 @@ describe('Inspector current state after the adjudication of #970', () => {
     await waitFor(() => {
       expect(panel).toHaveTextContent('Line ffffffffffff is not in this note.');
     });
-    expect(screen.queryByRole('region', { name: 'Decision status' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Line status' })).toBeNull();
+  });
+
+  it('distinguishes facts, questions, preferences, hunches, inferences, and untagged lines without calling guesses or questions decisions (issue #1517)', async () => {
+    const KINDS_NOTE = 'kinds.md';
+    const AI_AGENT: ObsLine['author'] = {
+      id: '5e6f7a8b',
+      actor: 'agent:claude-code',
+      chain: ['person:alice', 'agent:claude-code'],
+      owners: { 'agent:claude-code': 'person:alice' },
+      kind: 'ai',
+      identity_trust: 'local',
+      origin: 'record',
+    };
+    const FACT_ID = '101010101010';
+    const QUESTION_ID = '202020202020';
+    const PREF_ID = '303030303030';
+    const HUNCH_ID = '404040404040';
+    const DEC_HUNCH_ID = '505050505050';
+    const INFERRED_ID = '606060606060';
+    const HUMAN_HUNCH_ID = '707070707070';
+    const UNTAGGED_ID = '808080808080';
+
+    const kindsNote: ReadResult = {
+      loc: { vault: VAULT, note: KINDS_NOTE, checksum: CHECKSUM },
+      text: [
+        '---',
+        'title: Kinds',
+        'type: note',
+        '---',
+        '# Kinds',
+        '',
+        '## Observations',
+        '- [fact] The printer is on the second floor. #stated (by:claude-code 2026-12-01) (unsourced - owner fiat, office) (2026-12-01)',
+        '- [question] Who orders the badges? #stated (by:claude-code 2026-12-01) (unsourced - owner fiat, office) (2026-12-01)',
+        '- [preference] Alice likes short stand-ups. #stated (by:claude-code 2026-12-01) (unsourced - owner fiat, office) (2026-12-01)',
+        '- [fact] The badge printer is probably broken. #hunch (by:claude-code 2026-12-01) (unsourced - owner fiat, office) (2026-12-01)',
+        '- [decision] Move badge printing to reception. #hunch (by:claude-code 2026-12-01) (2026-12-01)',
+        '- [fact] Badge deliveries happen on Mondays. #inferred (by:claude-code 2026-12-01) (2026-12-01)',
+        '- [fact] Reception might have spare lanyards. #hunch (by:ada@1a2b3c4d 2026-12-01) (2026-12-01)',
+        '- [fact] Legacy entry with no tag. (by:ada@1a2b3c4d 2026-12-01) (2026-12-01)',
+        '',
+      ].join('\n'),
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: noteLoc(8, FACT_ID, VAULT, KINDS_NOTE),
+          category: 'fact',
+          provenance: 'stated',
+          author: AI_AGENT,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+          unsourced: 'office',
+        }),
+        obsLine({
+          loc: noteLoc(9, QUESTION_ID, VAULT, KINDS_NOTE),
+          category: 'question',
+          provenance: 'stated',
+          author: AI_AGENT,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+          unsourced: 'office',
+        }),
+        obsLine({
+          loc: noteLoc(10, PREF_ID, VAULT, KINDS_NOTE),
+          category: 'preference',
+          provenance: 'stated',
+          author: AI_AGENT,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+          unsourced: 'office',
+        }),
+        obsLine({
+          loc: noteLoc(11, HUNCH_ID, VAULT, KINDS_NOTE),
+          category: 'fact',
+          provenance: 'hunch',
+          author: AI_AGENT,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+          unsourced: 'office',
+        }),
+        obsLine({
+          loc: noteLoc(12, DEC_HUNCH_ID, VAULT, KINDS_NOTE),
+          category: 'decision',
+          provenance: 'hunch',
+          author: AI_AGENT,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+        }),
+        obsLine({
+          loc: noteLoc(13, INFERRED_ID, VAULT, KINDS_NOTE),
+          category: 'fact',
+          provenance: 'inferred',
+          author: AI_AGENT,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+        }),
+        obsLine({
+          loc: noteLoc(14, HUMAN_HUNCH_ID, VAULT, KINDS_NOTE),
+          category: 'fact',
+          provenance: 'hunch',
+          author: ADA,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+        }),
+        obsLine({
+          loc: noteLoc(15, UNTAGGED_ID, VAULT, KINDS_NOTE),
+          category: 'fact',
+          provenance: null,
+          author: ADA,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+        }),
+      ],
+    };
+
+    const kindsHref = (lineId: string, asOf?: string) => {
+      const params = new URLSearchParams({ vault: VAULT, note: KINDS_NOTE, line: lineId });
+      if (asOf) params.set('as_of', asOf);
+      return `/inspect?${params.toString()}`;
+    };
+
+    const router = renderApp(
+      makeClient({
+        read: () => kindsNote,
+      }),
+      kindsHref(FACT_ID),
+    );
+
+    const getBanner = async () => {
+      const b = await screen.findByRole('region', { name: 'Line status' });
+      await waitFor(() => {
+        expect(b).toHaveAttribute('data-current-state', 'current');
+      });
+      return b;
+    };
+
+    // 1. Stated fact: green Current, [fact] + stated, says "line" (not "decision"),
+    //    says "Citation" / "Inspect citation" (not "Historical citation").
+    let banner = await getBanner();
+    expect(banner).toHaveClass('bg-success-soft');
+    expect(within(banner).getByText('Current')).toBeInTheDocument();
+    expect(within(banner).getByText('[fact]')).toBeInTheDocument();
+    expect(within(banner).getByText('stated')).toBeInTheDocument();
+    expect(banner).toHaveTextContent('This line is current.');
+    expect(banner).not.toHaveTextContent(/decision/i);
+    expect(banner).toHaveTextContent('Citation: owner statement.');
+    expect(banner).not.toHaveTextContent('Historical citation');
+    expect(within(banner).getByRole('button', { name: 'Inspect citation' })).toBeInTheDocument();
+
+    // 2. Open question: neutral (not green), Open badge (not Current), says question is open.
+    await act(async () => {
+      await router.navigate(kindsHref(QUESTION_ID));
+    });
+    banner = await getBanner();
+    expect(banner).toHaveClass('bg-surface-2');
+    expect(banner).not.toHaveClass('bg-success-soft');
+    expect(within(banner).getByText('Open')).toBeInTheDocument();
+    expect(within(banner).queryByText('Current')).toBeNull();
+    expect(within(banner).getByText('[question]')).toBeInTheDocument();
+    expect(within(banner).getByText('stated')).toBeInTheDocument();
+    expect(banner).toHaveTextContent('This question is open. Nothing has replaced it.');
+    expect(banner).not.toHaveTextContent(/decision/i);
+
+    // 3. Stated preference: green Current, [preference] + stated, says "line" (not "decision").
+    await act(async () => {
+      await router.navigate(kindsHref(PREF_ID));
+    });
+    banner = await getBanner();
+    expect(banner).toHaveClass('bg-success-soft');
+    expect(within(banner).getByText('[preference]')).toBeInTheDocument();
+    expect(banner).toHaveTextContent('This line is current.');
+    expect(banner).not.toHaveTextContent(/decision/i);
+
+    // 4. AI hunch fact: neutral (not green), Not replaced (not Current), shows hunch chip and guess wording.
+    await act(async () => {
+      await router.navigate(kindsHref(HUNCH_ID));
+    });
+    banner = await getBanner();
+    expect(banner).toHaveClass('bg-surface-2');
+    expect(banner).not.toHaveClass('bg-success-soft');
+    expect(within(banner).getByText('Not replaced')).toBeInTheDocument();
+    expect(within(banner).queryByText('Current')).toBeNull();
+    expect(within(banner).getByText('[fact]')).toBeInTheDocument();
+    expect(within(banner).getByText('hunch')).toBeInTheDocument();
+    expect(banner).toHaveTextContent(
+      "Nothing has replaced this line. It is an AI assistant's guess.",
+    );
+    expect(banner).not.toHaveTextContent(/decision/i);
+
+    // 5. Even a [decision] marked #hunch must be neutral and never called a current decision.
+    await act(async () => {
+      await router.navigate(kindsHref(DEC_HUNCH_ID));
+    });
+    banner = await getBanner();
+    expect(banner).toHaveClass('bg-surface-2');
+    expect(banner).not.toHaveClass('bg-success-soft');
+    expect(within(banner).getByText('Not replaced')).toBeInTheDocument();
+    expect(within(banner).getByText('[decision]')).toBeInTheDocument();
+    expect(within(banner).getByText('hunch')).toBeInTheDocument();
+    expect(banner).toHaveTextContent(
+      "Nothing has replaced this line. It is an AI assistant's guess.",
+    );
+    expect(banner).toHaveTextContent('No citation recorded on this line.');
+
+    // 6. AI inferred fact: neutral, Not replaced, shows inferred chip and inferred wording.
+    await act(async () => {
+      await router.navigate(kindsHref(INFERRED_ID));
+    });
+    banner = await getBanner();
+    expect(banner).toHaveClass('bg-surface-2');
+    expect(within(banner).getByText('Not replaced')).toBeInTheDocument();
+    expect(within(banner).getByText('inferred')).toBeInTheDocument();
+    expect(banner).toHaveTextContent(
+      'Nothing has replaced this line. An AI assistant inferred it; it was not stated.',
+    );
+
+    // 7. Human hunch: neutral, marked as a guess without saying AI assistant.
+    await act(async () => {
+      await router.navigate(kindsHref(HUMAN_HUNCH_ID));
+    });
+    banner = await getBanner();
+    expect(banner).toHaveClass('bg-surface-2');
+    expect(banner).toHaveTextContent('Nothing has replaced this line. It is marked as a guess.');
+
+    // 8. Untagged line (provenance: null): neutral, no provenance tag chip.
+    await act(async () => {
+      await router.navigate(kindsHref(UNTAGGED_ID));
+    });
+    banner = await getBanner();
+    expect(banner).toHaveClass('bg-surface-2');
+    expect(within(banner).getByText('no provenance tag')).toBeInTheDocument();
+    expect(banner).toHaveTextContent('Nothing has replaced this line. It has no provenance tag.');
+
+    // 9. Historical view (`as_of`) uses historical citation wording and past tense.
+    await act(async () => {
+      await router.navigate(kindsHref(HUNCH_ID, '2026-12-05'));
+    });
+    banner = await getBanner();
+    expect(banner).toHaveTextContent(
+      "Nothing had replaced this line on 2026-12-05. It is an AI assistant's guess.",
+    );
+    expect(banner).toHaveTextContent('Historical citation: owner statement.');
+    expect(
+      within(banner).getByRole('button', { name: 'Inspect historical citation' }),
+    ).toBeInTheDocument();
+  });
+
+  it('describes contradiction direction accurately when the [contradiction] line itself is selected, including mutual disputes (issue #1517)', async () => {
+    const COUNTER_NOTE = 'decisions/counter-review.md';
+    const COUNTER_ID = '878787878787';
+    const LOC_COUNTER = noteLoc(8, COUNTER_ID, VAULT, COUNTER_NOTE);
+    const COUNTER_READ: ReadResult = {
+      loc: { vault: VAULT, note: COUNTER_NOTE, checksum: CHECKSUM },
+      text: [
+        '---',
+        'title: Counter review',
+        'type: note',
+        '---',
+        '# Counter review',
+        '',
+        '## Observations',
+        `- [contradiction] Residency exemption applies [[Legal review#^${LINE_CONFLICT_ID}]] #stated (by:ada@1a2b3c4d 2026-11-12) src:[[Compliance review]] (2026-11-12)`,
+        '',
+      ].join('\n'),
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: LOC_COUNTER,
+          category: 'contradiction',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-12',
+          date: '2026-11-12',
+          valid: { from: '2026-11-12' },
+          sources: [{ target: 'Compliance review', resolved: true }],
+          pointers: [
+            {
+              type: 'contradicts',
+              target: 'Legal review',
+              line_id: LINE_CONFLICT_ID,
+              resolved: true,
+            },
+          ],
+        }),
+      ],
+    };
+
+    const conflictHref = `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(CONFLICT_NOTE)}&line=${LINE_CONFLICT_ID}`;
+
+    // Outgoing only: this [contradiction] line challenges an active line.
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === CONFLICT_NOTE) return CONFLICT_READ;
+          return makeTwoHopNote();
+        },
+        links: () => ({ more: false, edges: [] }),
+      }),
+      conflictHref,
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'disputed');
+    });
+    expect(within(banner).getByText('[contradiction]')).toBeInTheDocument();
+    expect(banner).toHaveTextContent(
+      'Disputed today: this line challenges an active line. Compare both sides without assuming a winner.',
+    );
+    expect(banner).not.toHaveTextContent('an active contradiction challenges this line');
+    expect(banner).toHaveTextContent('Citation: 1 source.');
+    expect(within(banner).getByRole('button', { name: 'Inspect citation' })).toBeInTheDocument();
+
+    const panel = screen.getByRole('complementary', { name: 'Why this line' });
+    expect(panel).toHaveTextContent('Disputed: this line challenges an active line.');
+    expect(panel).not.toHaveTextContent('an active contradiction challenges this line');
+
+    cleanup();
+
+    // Both directions: this [contradiction] line challenges an active line AND is challenged itself.
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === CONFLICT_NOTE) return CONFLICT_READ;
+          if (args['note'] === COUNTER_NOTE) return COUNTER_READ;
+          return makeTwoHopNote();
+        },
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === LINE_CONFLICT_ID) {
+            return {
+              more: false,
+              edges: [
+                {
+                  kind: 'relation',
+                  name: 'contradicts',
+                  from: LOC_COUNTER,
+                  to: LOC_CONFLICT,
+                  depth: 1,
+                },
+              ],
+            };
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      conflictHref,
+    );
+
+    const mutualBanner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(mutualBanner).toHaveAttribute('data-current-state', 'disputed');
+    });
+    expect(mutualBanner).toHaveTextContent(
+      'Disputed line today: this line challenges another active line and is also challenged by an active contradiction. Compare both sides without assuming a winner.',
+    );
+    const mutualPanel = screen.getByRole('complementary', { name: 'Why this line' });
+    expect(mutualPanel).toHaveTextContent(
+      'Disputed: this line challenges another active line and is also challenged by an active contradiction.',
+    );
+  });
+
+  it('uses non-decision wording and historical citations for replaced or withdrawn non-decision lines (issue #1517)', async () => {
+    const NOTES_PATH = 'office/facts.md';
+    const OLD_FACT_ID = '919191919191';
+    const NEW_FACT_ID = '929292929292';
+    const OLD_Q_ID = '939393939393';
+    const LOC_OLD_FACT = noteLoc(8, OLD_FACT_ID, VAULT, NOTES_PATH);
+    const LOC_NEW_FACT = noteLoc(9, NEW_FACT_ID, VAULT, NOTES_PATH);
+    const LOC_OLD_Q = noteLoc(10, OLD_Q_ID, VAULT, NOTES_PATH);
+
+    const factsNote: ReadResult = {
+      loc: { vault: VAULT, note: NOTES_PATH, checksum: CHECKSUM },
+      text: [
+        '---',
+        'title: Office facts',
+        'type: note',
+        '---',
+        '# Office facts',
+        '',
+        '## Observations',
+        '- [fact] The printer is on the second floor. #stated (by:ada@1a2b3c4d 2026-11-01) (unsourced - owner fiat, office) (2026-11-01)',
+        `- [supersedes] The printer moved to the third floor. [[Office facts#^${OLD_FACT_ID}]] #stated (by:ada@1a2b3c4d 2026-11-15) (unsourced - owner fiat, office) (2026-11-15)`,
+        '- [question] @effective[2026-10-01,2026-11-05) Who orders the badges? #stated (by:ada@1a2b3c4d 2026-10-01) (unsourced - owner fiat, office) (2026-10-01)',
+        '',
+      ].join('\n'),
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: LOC_OLD_FACT,
+          category: 'fact',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-01',
+          date: '2026-11-01',
+          valid: { from: '2026-11-01', to: '2026-11-15' },
+          unsourced: 'office',
+          superseded_by: [LOC_NEW_FACT],
+        }),
+        obsLine({
+          loc: LOC_NEW_FACT,
+          category: 'supersedes',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-15',
+          date: '2026-11-15',
+          valid: { from: '2026-11-15' },
+          unsourced: 'office',
+          pointers: [
+            { type: 'supersedes', target: 'Office facts', line_id: OLD_FACT_ID, resolved: true },
+          ],
+        }),
+        obsLine({
+          loc: LOC_OLD_Q,
+          category: 'question',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-10-01',
+          date: '2026-10-01',
+          valid: { from: '2026-10-01', to: '2026-11-05' },
+          unsourced: 'office',
+        }),
+      ],
+    };
+
+    const href = (id: string) =>
+      `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(NOTES_PATH)}&line=${id}`;
+
+    const router = renderApp(makeClient({ read: () => factsNote }), href(OLD_FACT_ID));
+    const replacedBanner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(replacedBanner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(replacedBanner).toHaveTextContent(
+      'Obsolete line: replaced on 2026-11-15. Review before relying on this line.',
+    );
+    expect(replacedBanner).not.toHaveTextContent(/decision/i);
+    expect(replacedBanner).toHaveTextContent('Historical citation: owner statement.');
+    expect(
+      within(replacedBanner).getByRole('button', { name: 'Inspect historical citation' }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      await router.navigate(href(OLD_Q_ID));
+    });
+    const withdrawnBanner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(withdrawnBanner).toHaveAttribute('data-current-state', 'withdrawn');
+    });
+    expect(withdrawnBanner).toHaveTextContent(
+      'Obsolete question: withdrawn on 2026-11-05 with no active replacement today.',
+    );
+    expect(withdrawnBanner).not.toHaveTextContent(/decision/i);
+    expect(withdrawnBanner).toHaveTextContent('Historical citation: owner statement.');
   });
 });
