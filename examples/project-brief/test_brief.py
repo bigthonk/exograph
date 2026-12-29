@@ -49,6 +49,14 @@ class Offline(unittest.TestCase):
         for head in ("{type: source, origin: ci}", "origin: [ci]", "? origin\n: ci", "origin:\n  ci", "origin: &a ci", "a:\n  origin: ci"):
             self.assertIsNone(machine_wrote(head), head)
 
+    def test_value_that_goes_on_in_the_next_line_is_not_one_word(self):
+        for head in ("type: GitHub\n  Actions", "type: GitHub\n\tActions", "origin: ci\n  server", "origin: person\n\n  of the board",
+                     "type: GitHub\n  # why\n  Actions", "type: source\norigin: call # by phone\n    and by mail", "type: ci\n\n \n  log\ntitle: x"):
+            self.assertIsNone(machine_wrote(head), head)
+        for head in ("type: source\n\norigin: thread", "type: source\n  # a comment\norigin: person", "type: source\n", "type: source\n \n"):
+            self.assertIs(machine_wrote(head), False, head)
+        self.assertIs(machine_wrote("origin: ci\n  # the build server\ntype: source"), True)
+
     def test_comparison_counts_what_is_there(self):
         words = [w for x in compare.FACTS.values() for w in x]
         self.assertEqual(compare.reach([" ".join(words)]), len(" ".join(words).encode()))
@@ -158,6 +166,21 @@ class Live(unittest.TestCase):
             out = self.ask(root)
             self.assertEqual((out["lead"]["id"], out["lead"]["next_steps"]), (ident(at["new aim"]), []))
             self.assertEqual(out["steps"]["new"], 1)
+
+    def test_newest_step_says_who_stands_behind_it(self):
+        """The text page as well as the JSON: a step that a machine or a guess gave is no person's plan."""
+        for by, cite, tag, basis, words in (
+                ("relay", ("Build log 2026-03-13", "m1"), "stated", "check", "Automated check. Not an approval"),
+                ("relay", None, "inferred", "inference", "Inference. No person confirmed it"),
+                ("relay", None, "stated", "unverified", "Said to be stated, but its source could not be checked"),
+                ("omar", None, "stated", "human", "Stated, as recorded")):
+            def change(notes, at):
+                at["step"] = notes.add("Plan", "next", "Ship rc3", by, "2026-03-15", cite, tag=tag)
+            root, at = self.with_lines(change)
+            out = self.ask(root)
+            self.assertEqual((out["steps"]["newest"]["id"], out["steps"]["newest"]["basis"]), (ident(at["step"]), basis))
+            [row] = [x for x in text_of(out, "x").split("\n") if x.startswith("Steps ")]
+            self.assertEqual(row, "Steps   1 new, 0 replaced. Newest: Ship rc3 (%s. %s)" % (ident(at["step"]), words))
 
     def test_correction_of_a_check_does_not_inherit_the_decision(self):
         def change(notes, at):
@@ -322,6 +345,48 @@ class Live(unittest.TestCase):
         root, at = self.with_source(change, "long-call.md", text.encode())
         self.assertEqual(self.basis_of(root, at["far"]), "unverified")
         self.assertIn("too long", self.ask(root)["coverage"]["gaps"][0])
+
+    def test_long_source_cited_by_its_day_is_not_judged_by_its_start(self):
+        """A build speaks in line 2,001 of the source, and 2,000 lines are read. No message is cited by number."""
+        def change(notes, at):
+            at["yes"] = notes.add("Release", "supersedes", "Ship rc3 " + at["may rc3"], "relay", "2026-03-15",
+                                  ("Long call", "2026-03-15"))
+        text = source_text("Long call", ["Ines: Go on."] * 1994 + ["ci: all 431 tests passed"], False)
+        self.assertEqual(text.split("\n")[2000], "m1995 ci: all 431 tests passed")
+        root, at = self.with_source(change, "long-call.md", text.encode())
+        out, item = self.ask(root), self.ask(root, expand=ident(at["yes"]))
+        self.assertEqual((item["item"]["basis"], item["item"]["sources"][0]["state"]), ("unverified", "not read to its end"))
+        for gaps in (out["coverage"]["gaps"], item["gaps"]):
+            self.assertEqual(gaps, ["a cited source is too long to be read whole, and no message of it is cited by number"])
+        self.assertFalse(out["coverage"]["complete"])
+        self.assertEqual(out["lead"]["unresolved"]["id"], ident(at["may rc3"]))
+        self.assertEqual([x["id"] for x in out["lead"]["unresolved"]["not_an_answer"]], [ident(at["tests pass"]), ident(at["yes"])])
+        self.assertEqual(self.ask(root, expand=ident(at["may rc3"]))["item"]["status"], "current")
+        self.assertIn(ident(at["yes"]), [x["id"] for x in out["unconfirmed"]])
+        # A source that is read whole still counts by who speaks in it.
+        for said, basis in ((["Ines: Go on."] * 9, "human"), (["Ines: Go on."] * 9 + ["ci: all 431 tests passed"], "unverified"),
+                            (["ci: all 431 tests passed"] * 9, "check")):
+            root, at = self.with_source(change, "long-call.md", source_text("Long call", said, False).encode())
+            self.assertEqual(self.basis_of(root, at["yes"]), basis)
+            self.assertTrue(self.ask(root)["coverage"]["complete"])
+        # Nor does a long source that says it is a machine's ever approve anything.
+        root, at = self.with_source(change, "long-call.md", source_text("Long call", ["Ines: Go on."] * 2100, True).encode())
+        self.assertEqual(self.basis_of(root, at["yes"]), "check")
+
+    def test_source_whose_type_goes_on_in_the_next_line(self):
+        """`GitHub` and, indented below it, `Actions` are one value of two words, as on one line."""
+        def change(notes, at):
+            at["yes"] = notes.add("Release", "supersedes", "Ship rc3 " + at["may rc3"], "relay", "2026-03-15",
+                                  ("Build", "2026-03-15"))
+        got = []
+        for kind in ("GitHub Actions", "GitHub\n  Actions"):
+            root, at = self.with_source(change, "build.md", ("---\ntitle: Build\ntype: %s\n---\nrc3: all 431 tests passed\n"
+                                                             % kind).encode())
+            out, item = self.ask(root), self.ask(root, expand=ident(at["yes"]))["item"]
+            got.append((item["basis"], item["sources"][0]["state"], out["lead"]["unresolved"]["id"],
+                        self.ask(root, expand=ident(at["may rc3"]))["item"]["status"],
+                        ident(at["yes"]) in [x["id"] for x in out["unconfirmed"]]))
+        self.assertEqual(got, [("unverified", "not clear who wrote it", ident(at["may rc3"]), "current", True)] * 2)
 
     def test_thread_with_a_machine_in_it_needs_a_message(self):
         """The thread holds two people and a build. Cited as a whole it does not say who is meant."""
@@ -535,6 +600,76 @@ class Live(unittest.TestCase):
         self.assertEqual((lead["id"], lead["kind"], lead["status"]), (ident(old), "restored", "current"))
         self.assertIn("it holds again", lead["why_here"])
 
+    def test_yes_that_runs_out_under_a_guess_that_claimed_its_place(self):
+        """On the 11th a person stands behind the decision. On the 12th nobody does, and a guess replaces it."""
+        notes = Notes()
+        guess = notes.add("Audio", "decision", "Drop the player", "relay", "2026-03-02", tag="inferred")
+        notes.add("Audio", "endorsed", "Approved " + guess, "ines", "2026-03-03", effective="2026-03-03", end="2026-03-12")
+        other = notes.add("Audio", "supersedes", "Keep the player after all " + guess, "relay", "2026-03-04", tag="inferred")
+        root = self.build(notes)
+        early = self.ask(root, on="2026-03-11")
+        held = self.ask(root, on="2026-03-11", expand=ident(guess))["item"]
+        self.assertEqual((early["state"], held["basis"], held["status"], held["kind"]), ("quiet", "human", "current", None))
+        out = self.ask(root, on="2026-03-12")
+        self.assertEqual(out["state"], "waiting")
+        self.assertIn("1 unconfirmed", out["headline"])
+        self.assertEqual([(x["id"], x["kind"], x["basis"], x["status"], x["replaced_by"]) for x in out["unconfirmed"]],
+                         [(ident(guess), "lapsed", "inference", "replaced", [ident(other)])])
+        text = text_of(out, "x")
+        self.assertIn("A person's word stood behind it when this period began. It no longer does", text)
+        self.assertIn("No longer holds. It was replaced by " + ident(other), text)
+        item = self.ask(root, on="2026-03-12", expand=ident(guess))["item"]
+        self.assertEqual((item["kind"], item["basis"], item["status"]), ("lapsed", "inference", "replaced"))
+        # A decision of a person in its place is the news, and the old line is what held before it.
+        notes.add("Audio", "supersedes", "Sell the player " + guess, "ines", "2026-03-12")
+        out = self.ask(self.build(notes), on="2026-03-12")
+        self.assertEqual((out["lead"]["says"], [(x["id"], x["basis"]) for x in out["lead"]["previous"]]),
+                         ("Sell the player", [(ident(guess), "human")]))
+        self.assertNotIn(ident(guess), [x["id"] for x in out.get("unconfirmed", [])])
+
+    def test_yes_to_a_plan_that_runs_out(self):
+        notes = Notes()
+        plan = notes.add("Words", "decision", "Two languages", "relay", "2026-03-02", tag="inferred", effective="2026-04-01")
+        notes.add("Words", "endorsed", "Yes " + plan, "ines", "2026-03-03", effective="2026-03-03", end="2026-03-12")
+        root = self.build(notes)
+        self.assertEqual(self.ask(root, on="2026-03-11")["state"], "quiet")
+        self.assertEqual(self.ask(root, on="2026-03-11", expand=ident(plan))["item"]["basis"], "human")
+        out = self.ask(root, on="2026-03-12")
+        self.assertEqual(out["state"], "waiting")
+        self.assertEqual([(x["id"], x["basis"], x["kind"], x["starts"]) for x in out["not_yet_in_effect"]],
+                         [(ident(plan), "inference", "lapsed", "2026-04-01")])
+        for text in (text_of(out, "x"), text_of(self.ask(root, on="2026-03-12", expand=ident(plan)), "x")):
+            self.assertIn("A person's word stood behind it when this period began. It no longer does", text)
+        self.assertNotIn("kind", self.ask()["not_yet_in_effect"][0])
+
+    def test_decision_that_holds_again_leads_with_what_rested_on_the_other(self):
+        """The yes to the files runs out. The bundle holds again, and the step that exports the files rests on nothing."""
+        notes = Notes()
+        old = notes.add("Audio", "decision", "Keep the bundle", "ines", "2026-03-01")
+        guess = notes.add("Audio", "supersedes", "Use files " + old, "relay", "2026-03-02", tag="inferred")
+        notes.add("Audio", "endorsed", "Yes for now " + guess, "ines", "2026-03-03", effective="2026-03-03", end="2026-03-12")
+        step = notes.add("Plan", "next", "Export the files " + guess, "omar", "2026-03-05")
+        shop = notes.add("Shop", "goal", "Open a shop", "ines", "2026-03-13")
+        root = self.build(notes)
+        out = self.ask(root)
+        lead = out["lead"]
+        self.assertEqual((lead["id"], lead["kind"], lead["status"]), (ident(old), "restored", "current"))
+        self.assertEqual([(x["id"], x["says"], x["basis"], x["status"], x.get("kind")) for x in lead["previous"]],
+                         [(ident(guess), "Use files", "human", "current", "lapsed")])
+        self.assertEqual(lead["next_steps"], [{"id": ident(step), "says": "Export the files",
+                                               "how": "rests on what no longer counts"}])
+        self.assertEqual(lead["why_here"][0], "an open next step depends on it")
+        self.assertEqual((lead["unresolved"]["what"], lead["unresolved"]["id"]), ("unconfirmed replacement", ident(guess)))
+        self.assertEqual([x["id"] for x in out["also_changed"]], [ident(shop)])
+        text = text_of(out, "x")
+        self.assertIn("  Before  Use files\n          %s. Human decision, as recorded. A person's word stood behind it when "
+                      "this period began. It no longer does\n" % ident(guess), text)
+        self.assertNotIn("It still holds", text)
+        self.assertIn("  Next    Export the files\n          %s. It rests on what no longer counts\n" % ident(step), text)
+        # While the yes held, the files were the decision and the step rested on them.
+        early = self.ask(root, on="2026-03-11", expand=ident(old))["item"]
+        self.assertEqual((early["status"], early["previous"], early["next_steps"]), ("replaced", [], []))
+
     def test_what_held_is_told_with_the_word_that_stood_behind_it_then(self):
         notes = Notes()
         guess = notes.add("Audio", "decision", "Keep the bundle", "relay", "2026-03-03", tag="inferred")
@@ -570,6 +705,33 @@ class Live(unittest.TestCase):
         root = self.build(notes)
         self.assertEqual([x["id"] for x in self.ask(root)["open"]], [ident(no)])
         self.assertEqual(self.ask(root, expand=ident(plan))["item"]["unresolved"][0]["what"], "objection")
+
+    def test_objection_says_when_what_it_objects_to_holds(self):
+        """The plan was written down before the period, so the page names it nowhere else."""
+        notes = Notes()
+        first = notes.add("Words", "decision", "No spoken text", "ines", "2026-02-01")
+        notes.add("Words", "supersedes", "One language " + first, "ines", "2026-02-20")
+        plan = notes.add("Words", "decision", "Two languages", "ines", "2026-03-05", effective="2026-04-01")
+        no = notes.add("Words", "contradiction", "Nobody recorded the second %s %s" % (plan, first), "omar", "2026-03-12")
+        root = self.build(notes)
+        out = self.ask(root)
+        self.assertNotIn("not_yet_in_effect", out)
+        for found in (out["open"][0], self.ask(root, expand=ident(no))["item"]):
+            self.assertEqual(found["id"], ident(no))
+            self.assertEqual(found["objects_to"], [
+                {"id": ident(first), "says": "No spoken text", "basis": "human", "status": "replaced"},
+                {"id": ident(plan), "says": "Two languages", "basis": "human", "status": "upcoming", "starts": "2026-04-01"}])
+        text = text_of(out, "x")
+        self.assertIn("Objects to: Two languages (%s. Human decision, as recorded. Not yet in effect, it starts on 2026-04-01)"
+                      % ident(plan), text)
+        self.assertIn("Objects to: No spoken text (%s. Human decision, as recorded. No longer holds. It was replaced)"
+                      % ident(first), text)
+        # What holds on the day of the cutoff is told as before.
+        [now] = [x for x in self.ask()["open"] if x["id"] == ident(self.at["not the cause"])]
+        self.assertEqual(now["objects_to"], [{"id": ident(self.at["cause"]), "basis": "inference",
+                                              "says": "The audio bundle causes the crash on old phones"}])
+        started = self.ask(root, since="2026-03-25", on="2026-04-01", expand=ident(no))["item"]["objects_to"]
+        self.assertEqual(started[1], {"id": ident(plan), "says": "Two languages", "basis": "human"})
 
     def test_rule_that_ended_before_and_was_written_down_late(self):
         notes = Notes()
@@ -653,6 +815,35 @@ class Live(unittest.TestCase):
             self.assertEqual([x["id"] for x in item["previous"]], [ident(at["one language"])])
         # Its first day comes and goes, and one language still holds.
         self.assertEqual(self.ask(root, on="2026-04-02", expand=ident(at["one language"]))["item"]["status"], "current")
+
+    def test_calling_off_a_plan_takes_over_nothing_of_what_the_plan_was_to_replace(self):
+        """French only replaced the one language. The plan for two never held, and calling it off replaces the plan alone."""
+        notes = Notes()
+        one = notes.add("Words", "decision", "The guide speaks one language", "ines", "2026-02-16")
+        plan = notes.add("Words", "supersedes", "The guide speaks two languages " + one, "ines", "2026-03-05",
+                         effective="2026-04-01")
+        french = notes.add("Words", "supersedes", "The guide speaks French only " + one, "ines", "2026-03-12")
+        off = notes.add("Words", "supersedes", "The second language is off " + plan, "ines", "2026-03-14")
+        task = notes.add("Plan", "next", "Print the leaflet " + one, "omar", "2026-03-05")
+        root = self.build(notes)
+        out = self.ask(root)
+        lead = out["lead"]
+        self.assertEqual((lead["id"], lead["status"]), (ident(french), "current"))
+        self.assertEqual(lead["next_steps"], [{"id": ident(task), "says": "Print the leaflet", "how": "rests on what was replaced"}])
+        [other] = out["also_changed"]
+        self.assertEqual((other["id"], other["status"]), (ident(off), "current"))
+        self.assertEqual(other["why_here"][0], "no next step of a person links to it")
+        item = self.ask(root, expand=ident(off))["item"]
+        self.assertEqual((item["status"], item["next_steps"], item["also_replaced"]), ("current", [], [ident(plan)]))
+        self.assertEqual([x["what"] for x in item["unresolved"]], [])
+        self.assertNotIn("DISPUTED", text_of(out, "x") + text_of(self.ask(root, expand=ident(off)), "x"))
+        # Nor did the plan itself replace anything, so it has no part in what came of the one language.
+        item = self.ask(root, expand=ident(plan))["item"]
+        self.assertEqual((item["status"], item["next_steps"], item["unresolved"]), ("withdrawn", [], []))
+        # A step that rests on the plan itself is one that calling it off touches.
+        waits = notes.add("Plan", "next", "Hire a second speaker " + plan, "omar", "2026-03-06")
+        item = self.ask(self.build(notes), expand=ident(off))["item"]
+        self.assertEqual([(x["id"], x["how"]) for x in item["next_steps"]], [(ident(waits), "rests on what was replaced")])
 
     # ---- what the result has to survive ----
 
@@ -754,6 +945,29 @@ class Live(unittest.TestCase):
         root, at = self.with_lines(settled)
         self.assertNotIn("disputed", json.dumps(self.ask(root)))
 
+    def test_what_replaced_a_correction_is_no_rival_of_it(self):
+        """The aim, its correction and the correction of that: one line of three, and nothing competes."""
+        def change(notes, at):
+            at["fixed"] = notes.add("Direction", "supersedes", "Tours without stairs, lifts only with staff "
+                                    + at["new aim"], "ines", "2026-03-13")
+        root, at = self.with_lines(change)
+        for name in ("aim", "new aim", "fixed"):
+            out = self.ask(root, since="2026-02-16", expand=ident(at[name]))
+            self.assertNotIn(ident(at["fixed"]), [x["id"] for x in out["item"]["unresolved"]], name)
+            self.assertNotIn("competing decision", [x["what"] for x in out["item"]["unresolved"]], name)
+            self.assertNotIn("Competing decision", text_of(out, "x"), name)
+        item = self.ask(root, expand=ident(at["new aim"]))["item"]
+        self.assertEqual((item["status"], item["replaced_by"]), ("replaced", [ident(at["fixed"])]))
+
+        # Where two decisions do compete, a line that one of them replaced names the other one alone.
+        def dispute(notes, at):
+            at["rival"] = notes.add("Audio", "supersedes", "One file for each floor " + at["bundle"], "omar", "2026-03-13")
+            at["last"] = notes.add("Audio", "supersedes", "One FLAC for each room " + at["files"], "ines", "2026-03-14")
+        root, at = self.with_lines(dispute)
+        item = self.ask(root, expand=ident(at["files"]))["item"]
+        self.assertEqual(item["replaced_by"], [ident(at["last"])])
+        self.assertEqual([(x["what"], x["id"]) for x in item["unresolved"]], [("competing decision", ident(at["rival"]))])
+
     def test_dispute_below_the_lead(self):
         def change(notes, at):
             at["rival"] = notes.add("Audio", "supersedes", "One file for each floor " + at["bundle"], "ines", "2026-03-13")
@@ -842,6 +1056,31 @@ class Live(unittest.TestCase):
         self.assertEqual((out["lead"]["says"], "also_changed" in out), ("Closing time is five", False))
         self.assertEqual([x["says"] for x in out["lead"]["previous"]], ["Closing time is six"])
 
+    def test_objection_from_another_folder_to_a_fact_of_the_folder(self):
+        """Facts are not scanned, so the fact is known only through the line that objects to it."""
+        notes = Notes()
+        notes.add("A", "goal", "Keep the guide", "ines", "2026-03-01")
+        fact = notes.add("A", "fact", "Closing time is six", "ines", "2026-03-01")
+        no = notes.add("B", "contradiction", "The sign at the door says five " + fact, "omar", "2026-03-12")
+        notes.add("B", "contradiction", "Not of the folder " + notes.add("B", "fact", "Tea is at four", "ines", "2026-03-01"),
+                  "omar", "2026-03-12")
+        root = self.build(notes)
+        folder = root / "vaults" / VAULT / "old"
+        folder.mkdir()
+        (root / "vaults" / VAULT / "project/a.md").rename(folder / "a.md")
+        subprocess.run([BINARY, "sync", "--root", str(root)], check=True, capture_output=True)
+        there = "old/a.md#^" + ident(fact)[-12:]
+        out = self.ask(root, folder="old")
+        self.assertEqual((out["state"], out["coverage"]["complete"]), ("waiting", True))
+        self.assertIn("1 new open", out["headline"])
+        self.assertEqual([(x["id"], x["says"], x["objects_to"]) for x in out["open"]], [
+            (ident(no), "The sign at the door says five", [{"id": there, "says": "Closing time is six", "basis": "human"}])])
+        self.assertIn("Objects to: Closing time is six (%s. Human decision, as recorded)" % there, text_of(out, "x"))
+        for one in (ident(no), there):
+            self.assertEqual(self.ask(root, folder="old", expand=one)["item"]["id"], one)
+        self.assertEqual(self.ask(root, folder="old", expand=there)["item"]["unresolved"][0]["id"], ident(no))
+        self.assertNotIn("Tea", json.dumps(out))
+
     def test_every_id_of_a_folder_expands(self):
         """The rival of the folder's decision is two replacements away, in another folder."""
         notes = Notes()
@@ -870,6 +1109,39 @@ class Live(unittest.TestCase):
         out = self.ask(root, since="2026-03-15")
         self.assertEqual(out["state"], "incomplete")
         self.assertIn("unreadable", out["coverage"]["gaps"][0])
+
+    def test_expanded_item_keeps_gaps_scope_and_cutoff(self):
+        """One item is told with what was not read and for which days, as the page is."""
+        class Told:
+            def __init__(self, client):
+                self.client = client
+
+            def call(self, tool, **args):
+                body = self.client.call(tool, **args)
+                if tool == "status" and not args:
+                    body["server"]["config_error"] = "exograph.toml: line 3"
+                return body
+
+        root = self.build()
+        (root / "vaults" / VAULT / "project/link.md").symlink_to(root / "exograph.toml")
+        subprocess.run([BINARY, "sync", "--root", str(root)], check=True, capture_output=True)
+        page = self.ask(root, wrap=Told)
+        out = self.ask(root, wrap=Told, expand=ident(self.at["files"]))
+        self.assertEqual(out["gaps"], ["notes the server could not read, in all vaults of this caller: 1 unreadable",
+                                       "the root's configuration on disk is not in force"])
+        self.assertEqual(out["gaps"], page["coverage"]["gaps"])
+        self.assertEqual((out["scope"], out["evidence_cutoff"]), (page["scope"], ON))
+        self.assertEqual(out["scope"]["since"], SINCE)
+        told, text = text_of(page, "x").split("\n"), text_of(out, "x").split("\n")
+        where = [x for x in told if x.startswith(("Scope ", "Period "))]
+        self.assertEqual(where, ["Scope   team/guide, as person:omar > agent:relay",
+                                 "Period  2026-03-09 to 2026-03-16, both included. No line written later is used."])
+        self.assertEqual(text[:2], where)
+        self.assertEqual([x for x in text if x.startswith("Not read: ")], ["Not read: " + x for x in out["gaps"]])
+        # Asked of a folder and another day, it says so.
+        text = text_of(self.ask(root, on="2026-03-12", folder="project", expand=ident(self.at["files"])), "x")
+        self.assertIn("Scope   team/guide/project, as ", text)
+        self.assertIn("Period  2026-03-09 to 2026-03-12, both included.", text)
 
     def test_line_without_a_day(self):
         root, _ = self.with_lines(lambda notes, at: notes.add("Hours", "decision", "Tea at four", "omar", None))

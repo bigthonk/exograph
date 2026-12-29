@@ -112,8 +112,10 @@ def was_cut(value):
 
 
 def machine_wrote(head):
-    """What the frontmatter of a source says about that. None if it says it in a form not read here."""
-    keys = re.findall(r"""^(["']?)(type|origin)\1[ \t]*:[ \t]+(["']?)([\w-]+)\3(?:[ \t]+#.*)?[ \t]*$""", head, re.M)
+    """What the frontmatter of a source says about that. None if it says it in a form not read here.
+    A value that goes on in an indented line below is such a form: it is not one word."""
+    keys = re.findall(r"""^(["']?)(type|origin)\1[ \t]*:[ \t]+(["']?)([\w-]+)\3(?:[ \t]+#.*)?[ \t]*$"""
+                      r"""(?!(?:\n[ \t]*(?:#.*)?$)*\n[ \t]+[^ \t\n#])""", head, re.M)
     if any(value.lower() in MACHINE for _, _, _, value in keys):
         return True
     unclear = (len(keys) != len(re.findall(r"""\b(?:type|origin)\b["']?\s*:""", head))
@@ -346,9 +348,9 @@ class Record:
                 head = re.match(r"---[ \t]*\n(.*?)\n---[ \t]*\n", text, re.S)
                 said = [x for x in text[head.end() if head else 0:].split("\n") if x.strip() and x[0] != "#"]
                 one["machine"] = machine_wrote(head[1]) if head else False
+                unread = body["truncated"] or was_cut(body)
                 if re.fullmatch(r"m\d+", one["at"] or ""):
                     found = re.search(r"^%s\s.*?(?=^m\d+\s|\Z)" % one["at"], text, re.M | re.S)
-                    unread = body["truncated"] or was_cut(body)
                     if found and not (unread and found.end() == len(text)):
                         one["passage"] = " ".join(found[0].split())
                         one["machine"] = bool(SPEAKER.match(one["passage"])) or one["machine"]
@@ -357,6 +359,10 @@ class Record:
                         self.gap("a cited source is too long, and the cited message was not read to its end")
                     else:
                         one["state"] = "message not in it"
+                elif unread and one["machine"] is False:
+                    # Who speaks in the rest is not known, so the part that was read stands for nobody.
+                    one["state"] = "not read to its end"
+                    self.gap("a cited source is too long to be read whole, and no message of it is cited by number")
                 elif not one["machine"] and any(map(SPEAKER.match, said)):
                     one["machine"] = True if all(map(SPEAKER.match, said)) else None
                 if one["machine"] is None:
@@ -417,8 +423,11 @@ class Record:
             return "effective"
         if state == "current" and self.before.state(line) in ("replaced", "withdrawn"):
             return "restored"
-        if state == "current" and self.before.basis(line) == "human" != self.now.basis(line):
-            return "lapsed"
+        if self.before.basis(line) == "human" != self.now.basis(line):
+            # As long as a person stood behind it, a guess could not replace it. Now one may have.
+            if state in ("current", "upcoming") or (state == "replaced" and self.before.state(line) == "current"
+                                                    and line.key not in self.now.overruled):
+                return "lapsed"
         return None
 
     def news_day(self, line):
@@ -504,17 +513,18 @@ class Brief:
         if folder:                             # finds the facts of the folder that others replaced
             for line in [x for x in r.lines.values() if x.category == "supersedes"]:
                 r.previous_of(line)
-        for line in sorted(r.lines.values(), key=lambda x: (x.note, x.at)):
-            if folder is None or line.note.startswith(folder + "/"):
-                inside.append(line)
+        def within(line):
+            return folder is None or line.note.startswith(folder + "/")
+        inside += [x for x in sorted(r.lines.values(), key=lambda x: (x.note, x.at)) if within(x)]
         # A line of the folder can be replaced from another one.
         met = {x.key for x in inside}
         for line in inside:
             inside += [x for x in line.replaced_by if x.key not in met]
             met |= {x.key for x in line.replaced_by}
-        # So can an objection to one of its lines stand in another folder.
+        # So can an objection to one of its lines stand in another folder. What it objects to may be
+        # a line that the scan left out, such as a fact, and is then known only by where it stands.
         inside += [x for x in list(r.lines.values()) if x.category == "contradiction" and x.key not in met
-                   and any(y.key in met for y in r.targets(x, "contradicts"))]
+                   and any(y.key in met or within(y) for y in r.targets(x, "contradicts"))]
         steps = [x for x in inside if x.category in NEXT and r.now.state(x) == "current"]
         self.next = [x for x in steps if r.now.basis(x) == "human"]
         self.planned = [x for x in steps if r.kind_of(x)]
@@ -534,13 +544,13 @@ class Brief:
         for line in inside:
             state = r.now.state(line)
             if state == "upcoming":
-                if r.place(line.written) == "within" or r.confirmed_on(line):
+                if r.place(line.written) == "within" or r.confirmed_on(line) or r.kind_of(line) == "lapsed":
                     self.coming.append(line)
                 continue
             if line.category not in POSITIONS:
                 continue
             kind = r.kind_of(line)
-            if state in ("current", "ended") and kind:
+            if kind and (state in ("current", "ended") or kind == "lapsed"):
                 older = {x.category for x in self.lineage(line).values()} - {"supersedes"}
                 if r.now.basis(line) != "human":
                     self.unconfirmed.append(line)
@@ -584,7 +594,9 @@ class Brief:
         """What held on the day before the period, and what else the line replaced since: lines that
         came later, plans that never started, and claims that had not displaced what they replace."""
         if line.key not in self.known:
-            then, held, others = self.record.before, [], []
+            then, others = self.record.before, []
+            held = sorted((x for x in self.fallen(line).values() if then.state(x) == "current"),
+                          key=lambda x: (x.note, x.at))
             todo, met = list(self.displaced(line)), {line.key}
             while todo:
                 at = todo.pop(0)
@@ -601,23 +613,40 @@ class Brief:
             self.known[line.key] = held, others
         return self.known[line.key]
 
+    def fallen(self, line):
+        """What stood in the place of a line on the day before the period and no longer does, so that
+        the line holds again: an inference, say, behind which a person stood until a day."""
+        then, found, todo = self.record.before, {}, [line]
+        if self.record.now.state(line) != "current" or then.state(line) not in ("replaced", "withdrawn"):
+            return found
+        while todo:
+            at = todo.pop()
+            for newer in at.replaced_by:
+                if newer.key not in found and then.ends(newer, at):
+                    found[newer.key] = newer
+                    todo.append(newer)
+        return found
+
     def displaced(self, line):
         """What a line replaces, if its word is enough for that."""
         return [x for x in self.record.previous_of(line) if self.record.now.outranks(line, x)]
 
-    def lineage(self, line):
-        """What a line displaced, and what that had displaced or was to displace, however far back."""
-        if line.key not in self.lines_of:
+    def lineage(self, line, plans=True):
+        """What a line displaced, and what that had displaced or was to displace, however far back.
+        Without `plans`, not what a plan was to displace that was called off before its first day:
+        such a plan displaced nothing, and the line that calls it off takes over the plan alone."""
+        if (line.key, plans) not in self.lines_of:
             now, found, todo = self.record.now, {}, [line]
             while todo:
                 at = todo.pop()
-                if at is line or now.started(at) or now.state(at) == "withdrawn":
+                off = now.state(at) == "withdrawn"
+                if (plans or not off) and (at is line or off or now.started(at)):
                     for older in self.displaced(at):
                         if older.key not in found:
                             found[older.key] = older
                             todo.append(older)
-            self.lines_of[line.key] = found
-        return self.lines_of[line.key]
+            self.lines_of[line.key, plans] = found
+        return self.lines_of[line.key, plans]
 
     def standing(self, line):
         """What a line says it replaces, however far back, and what holds all the same."""
@@ -650,12 +679,14 @@ class Brief:
 
     def steps(self, line):
         """The open next steps that a change touches: [(rank, how, step)]."""
-        old = {k for k, x in self.lineage(line).items() if self.record.now.state(x) != "current"}
-        out = []
+        old = {k for k, x in self.lineage(line, plans=False).items() if self.record.now.state(x) != "current"}
+        fallen, out = set(self.fallen(line)), []
         for step in self.next:
             links = self.mentions(step)
             if links & old:
                 out.append((0, "rests on what was replaced", step))
+            elif links & fallen:
+                out.append((0, "rests on what no longer counts", step))
             elif line.key in links:
                 out.append((0, "links to this change", step))
             elif (line.note, None) in links or step.note == line.note:
@@ -679,9 +710,10 @@ class Brief:
         return (near, weight, shape), why
 
     def rivals(self, line):
-        """Other decisions that hold now and go back to a line that this one goes back to."""
-        older = self.lineage(line)
-        return [x for x in self.heirs(older.values()) if x is not line and x.key not in older]
+        """Other decisions that hold now and go back to a line that this one goes back to. What
+        replaced the line itself is none of them."""
+        older, own = self.lineage(line, plans=False), self.heirs([line])
+        return [x for x in self.heirs(older.values()) if x is not line and x.key not in older and x not in own]
 
     def unresolved(self, line):
         """The first thing still open about a change, else the first open in the project."""
@@ -705,7 +737,16 @@ class Brief:
     # ---- the page ----
 
     def brief_of(self, lines, limit):
-        return [{"id": x.id, "says": shorten(x.says, limit), "basis": self.record.now.basis(x)} for x in lines]
+        """Lines in short. One that does not hold on the day of the cutoff says so, and from when it will."""
+        out = []
+        for x in lines:
+            state = self.record.now.state(x)
+            out.append({"id": x.id, "says": shorten(x.says, limit), "basis": self.record.now.basis(x)})
+            if state != "current":
+                out[-1]["status"] = state
+            if state == "upcoming":
+                out[-1]["starts"] = x.start
+        return out
 
     def small(self, line, limit=TEXT, few=FEW):
         out = {"id": line.id, "category": line.category, "says": shorten(line.says, limit),
@@ -764,8 +805,7 @@ class Brief:
                    for a in line.obs["anchors"] if a["drift"] != "none"]
         if drifted:
             put(out, "code_to_check", drifted, few)
-        put(out, "previous", [{**self.small(x, limit, few), "basis": r.before.basis(x), "holds_from": x.start,
-                               "status": r.now.state(x)} for x in before], few)
+        put(out, "previous", [self.held_before(x, limit, few) for x in before], few)
         put(out, "also_replaced", [x.id for x in others], few)
         if self.standing(line):
             put(out, "still_stands", self.standing(line), few)
@@ -774,6 +814,15 @@ class Brief:
         put(out, "next_steps", [{"id": x.id, "says": shorten(x.says, limit), "how": how}
                                 for _, how, x in self.steps(line)], few)
         out["unresolved"] = {"what": found[0][0], **self.small(found[0][1], limit, few)} if found else None
+        return out
+
+    def held_before(self, line, limit, few):
+        """A line as it stood on the day before the period. `lapsed`: a person stood behind it then."""
+        r = self.record
+        out = {**self.small(line, limit, few), "basis": r.before.basis(line), "holds_from": line.start,
+               "status": r.now.state(line)}
+        if out["basis"] == "human" != r.now.basis(line):
+            out["kind"] = "lapsed"
         return out
 
     def page(self):
@@ -789,9 +838,13 @@ class Brief:
         claims, coming = [], []
         for x in self.unconfirmed:
             claims.append(self.news(x))
+            if claims[-1]["status"] == "replaced":
+                put(claims[-1], "replaced_by", [y.id for y in x.replaced_by if r.now.ends(y, x)], FEW)
             put(claims[-1], "still_stands", self.standing(x), FEW)
         for x in self.coming:
             coming.append({**self.small(x), "starts": x.start})
+            if r.kind_of(x) == "lapsed":
+                coming[-1]["kind"] = "lapsed"
             put(coming[-1], "until_then", self.standing(x), FEW)
         named = lead and self.unresolved(lead)[:1]
         questions = [self.small(x) for x in self.open if not named or x is not named[0][1]]
@@ -825,14 +878,19 @@ class Brief:
         return text
 
 
-def coverage(client, record, folder, repos, status):
-    """What was read, up to when, and what was not."""
+def server_gaps(record, status):
+    """What the server says it did not read. It may hold what a page, or one item of it, leaves out."""
     skipped = {k: v for k, v in status["vault"]["skipped"].items() if v}
     if skipped:
         record.gap("notes the server could not read, in all vaults of this caller: "
                    + ", ".join("%d %s" % (v, k) for k, v in sorted(skipped.items())))
     if status["server"].get("config_error"):
         record.gap("the root's configuration on disk is not in force")
+
+
+def coverage(client, record, folder, repos, status):
+    """What was read, up to when, and what was not."""
+    server_gaps(record, status)
     commits = {}
     for repo in repos:
         try:
@@ -904,8 +962,8 @@ def project_brief(client, vault, since, on, folder=None, repos=(), expand=None):
                 **brief.item(line, FULL, MANY)}
         put(item, "unresolved", [{"what": how, **brief.small(x, FULL, MANY)} for how, x in brief.unresolved(line)
                                  if how != "question elsewhere in the project"], MANY)
-        out = {"scope": scope, "evidence_cutoff": on, "item": item}
-        out["gaps"] = record.gaps
+        server_gaps(record, status)
+        out = {"scope": scope, "evidence_cutoff": on, "item": item, "gaps": record.gaps}
     else:
         page = brief.page()
         out = {"state": page.pop("state"), "headline": page.pop("headline"), "scope": scope,
@@ -927,6 +985,14 @@ def standing(one):
     return BASIS[one["basis"]]
 
 
+def holding(one):
+    """The same for a line named under another one, with whether it holds on the day of the cutoff."""
+    words = BASIS[one["basis"]]
+    if one.get("status") in STATUS:
+        words += ". " + STATUS[one["status"]]
+    return words + (", it starts on " + one["starts"] if one.get("starts") else "")
+
+
 def printable(text):
     """One line, with terminal controls and bidirectional overrides escaped."""
     return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in str(text))
@@ -937,7 +1003,7 @@ def rows_of(item, indent="  "):
     yield "%s%s. %s, written %s" % (indent, standing(item), item["by"], item["written"] or "on an unknown day")
     if item["status"] in STATUS and item["kind"] != "ended":
         yield indent + STATUS[item["status"]] + (" by " + ", ".join(item["replaced_by"]) if item.get("replaced_by") else "")
-    if item["kind"] and item["status"] != "upcoming":
+    if item["kind"] and (item["status"] != "upcoming" or item["kind"] == "lapsed"):
         yield indent + KIND[item["kind"]]
     yield "%sFrom    %s%s" % (indent, item["holds_from"] or "an unknown day",
                               " until " + item["ends"] if item.get("ends") else "")
@@ -961,7 +1027,8 @@ def rows_of(item, indent="  "):
         yield "%sCode    %s: %s" % (indent, DRIFT[anchor["drift"]], anchor["anchor"])
     for one in item.get("previous", []):
         yield "%sBefore  %s" % (indent, one["says"])
-        yield "%s        %s. %s%s" % (indent, one["id"], standing(one), ". It still holds" if one["status"] == "current" else "")
+        yield "%s        %s. %s%s" % (indent, one["id"], standing(one), ". " + KIND["lapsed"] if one.get("kind") == "lapsed"
+                                      else ". It still holds" if one["status"] == "current" else "")
     if item.get("also_replaced"):
         yield "%sAlso replaces  %s" % (indent, ", ".join(item["also_replaced"]))
     for one in item.get("next_steps", []):
@@ -985,27 +1052,27 @@ def open_rows(one, indent="  "):
     yield "%s%s%s" % (indent, one["what"].capitalize() + ": " if "what" in one else "", one["says"])
     yield "%s  %s. %s" % (indent, one["id"], standing(one))
     for x in one.get("objects_to", []):
-        yield "%s  Objects to: %s (%s. %s)" % (indent, x["says"], x["id"], BASIS[x["basis"]])
+        yield "%s  Objects to: %s (%s. %s)" % (indent, x["says"], x["id"], holding(x))
     for x in one.get("not_an_answer", []):
-        yield "%s  Not an answer: %s (%s. %s)" % (indent, x["says"], x["id"], BASIS[x["basis"]])
+        yield "%s  Not an answer: %s (%s. %s)" % (indent, x["says"], x["id"], holding(x))
     if one.get("kind") in ("late", "confirmed", "ended", "restored", "lapsed"):
         yield indent + "  " + KIND[one["kind"]]
-    if one.get("status") == "disputed" or one.get("status") == "ended" and one["kind"] != "ended":
-        yield indent + "  " + STATUS[one["status"]]
+    if one.get("status") in ("disputed", "replaced") or one.get("status") == "ended" and one["kind"] != "ended":
+        yield indent + "  " + STATUS[one["status"]] + (" by " + ", ".join(one["replaced_by"]) if one.get("replaced_by") else "")
     yield from left_out(one, indent + "  ")
 
 
 def text_of(out, command):
     scope = out["scope"]
-    rows = []
+    rows, where = [], ["Scope   %s%s, as %s" % (
+        scope["vault"], "/" + scope["folder"] if scope["folder"] else "", " > ".join(scope["caller"])),
+        "Period  %s to %s, both included. No line written later is used." % (scope["since"], out["evidence_cutoff"])]
     if "item" in out:
-        rows += ["ITEM", *rows_of(out["item"]), "", "THE LINE", "  " + out["item"]["quote"].strip(), "", "OPEN"]
+        rows += [*where, "", "ITEM", *rows_of(out["item"]), "", "THE LINE", "  " + out["item"]["quote"].strip(), "", "OPEN"]
         rows += [row for one in out["item"]["unresolved"] for row in open_rows(one)] or ["  Nothing recorded."]
         rows += ["", *("Not read: " + g for g in out["gaps"])]
         return "\n".join(map(printable, rows)).rstrip() + "\n\n" + out["guidance"] + "\n"
-    rows += [out["headline"], "", "Scope   %s%s, as %s" % (
-        scope["vault"], "/" + scope["folder"] if scope["folder"] else "", " > ".join(scope["caller"])),
-        "Period  %s to %s, both included. No line written later is used." % (scope["since"], out["evidence_cutoff"])]
+    rows += [out["headline"], "", *where]
     if "lead" in out:
         rows += ["", "LEAD", *rows_of(out["lead"])]
         rows += open_rows(out["lead"]["unresolved"]) if out["lead"]["unresolved"] else ["  No open question is recorded."]
@@ -1029,8 +1096,9 @@ def text_of(out, command):
         rows += ["", "Checks  %d, no approval. Newest: %s (%s)" % (
             out["checks"]["count"], out["checks"]["newest"]["says"], out["checks"]["newest"]["id"])]
     if "steps" in out:
-        rows += ["", "Steps   %d new, %d replaced. Newest: %s (%s)" % (
-            out["steps"]["new"], out["steps"]["replaced"], out["steps"]["newest"]["says"], out["steps"]["newest"]["id"])]
+        newest = out["steps"]["newest"]
+        rows += ["", "Steps   %d new, %d replaced. Newest: %s (%s. %s)" % (
+            out["steps"]["new"], out["steps"]["replaced"], newest["says"], newest["id"], standing(newest))]
     cover = out["coverage"]
     commits = cover["commits"]
     if isinstance(commits, dict):
