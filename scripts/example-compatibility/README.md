@@ -96,17 +96,21 @@ is not modelled, so every match has to be copied. A folder without `__init__.py`
 that has the name of an imported module counts as a match, and the copy then
 needs a file below it.
 
-What the reader cannot follow gives `check_fault` too:
+The reader follows three ways to add a folder: `sys.path.insert`,
+`sys.path.append` and `sys.path[:0] = [...]`, each with a folder written from
+`__file__`. What it meets and cannot follow gives `check_fault` too:
 
 - an import that is found in none of these folders and is not in the standard
   library, such as an optional package
 - `from package import *`, and a relative import in a folder without `__init__.py`
-- `sys.path` used for anything but adding folders that are written from
-  `__file__`, and `sys` under another name or handed on as a value
-- `importlib`, `runpy`, `pkgutil`, `site`, `zipimport`, `imp`, `__import__`,
-  `exec` and `eval`
+- any other use of `sys.path`, and any use of `sys` beyond its everyday
+  attributes, such as `sys.modules` or `sys` under another name
+- `importlib`, `runpy`, `pkgutil`, `site`, `zipimport`, `imp`, `builtins`,
+  `__import__`, `__path__`, `exec` and `eval`
 
-It does not see programs that a file starts, or files that are not named `.py`.
+This second list is a help and cannot be complete. Code can reach the import
+system in ways that no reader of statements sees. The reader also does not see
+programs that a file starts, or files that are not named `.py`.
 
 ## Reading the JSON
 
