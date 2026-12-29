@@ -39,6 +39,9 @@ field() {
     jq -r "($1) | if . == null then empty else tostring end" "$event" 2>/dev/null
 }
 
+for tool in jq awk; do
+    command -v "$tool" >/dev/null 2>&1 || refuse "$tool is not installed"
+done
 event=${GITHUB_EVENT_PATH:-}
 [ -r "$event" ] || refuse "no event"
 [ "${GITHUB_REPOSITORY:-}" = "$repository" ] || refuse "repository"

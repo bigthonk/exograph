@@ -14,6 +14,7 @@ import time
 from urllib.request import Request, urlopen
 
 LABEL = "rattle-builder"
+SCOPE = "CI scope"
 HOSTED_SLOTS = 20
 MAX_RUNS = 16
 DEADLINE = 20
@@ -112,7 +113,7 @@ def observe(runs, slots, now):
             if job["status"] == "completed":
                 continue
             local = LABEL in (job.get("labels") or [])
-            if job["name"] == "CI scope" and job["status"] == "in_progress":
+            if job["name"] == SCOPE and job["status"] == "in_progress":
                 undecided += 1
             key = NAMES.get(job["name"])
             cost = COST[key][local] if key else OTHER.get(job["name"], 0.5)

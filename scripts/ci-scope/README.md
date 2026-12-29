@@ -149,8 +149,9 @@ other value, or none, keeps every job on GitHub's hosted runners. The scope job
 then reads the unfinished jobs of up to 16 other CI runs with
 [placement.py](placement.py) and sends each Cargo and Web job to whichever pool
 should finish it sooner. If reading the queue fails, that run stays on hosted
-runners. Which checks run does not change. Pull requests from older branches
-keep using hosted runners until they include this workflow.
+runners. Which checks run does not change. Pull request runs use the workflow
+of their merge commit, so once this change is on `main` it also covers new runs
+of older pull requests.
 
 The scope job has read access to Actions for this. In a public repository those
 runs, jobs and logs are public anyway, and the access allows no writes.
@@ -175,8 +176,8 @@ keep it off these runners. The limits are enforced outside the pull request:
 
 ### The machines
 
-Each runner is Ubuntu 24.04 on x86-64 with Ubuntu's Git 2.43, rustup, Node.js,
-ShellCheck and the system libraries and fonts Chromium needs. Jobs run as an
+Each runner is Ubuntu 24.04 on x86-64 with Ubuntu's Git 2.43, `jq` (for the
+gate), Python 3, rustup, Node.js, ShellCheck and the system libraries and fonts Chromium needs. Jobs run as an
 unprivileged user with no `sudo` and no Docker. Each runner has its own home
 and temporary directories and its own loopback network, cannot reach private
 networks, and its workspace is emptied after every job. These requirements hold
@@ -186,7 +187,9 @@ The hosted fallback for `rust` and `props` stays `ubuntu-latest`, as before,
 and the other eligible jobs fall back to `ubuntu-24.04`. Hosted images carry
 more preinstalled tools, so a test that relies on one not listed above can pass
 there and fail on a self-hosted runner. Release builds and their checks always
-use hosted runners.
+use hosted runners. A placed Cargo job is stopped after 90 minutes (30 for the
+content tests) so that a hung one frees its runner; unplaced ones keep
+GitHub's default limit.
 
 Turn the variable off before stopping the runners. Jobs already queued for them
 keep waiting. If a run is left waiting, cancel it and push again.

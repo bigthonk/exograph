@@ -110,7 +110,8 @@ jobs:
     needs: scope
     if: needs.scope.outputs.route != 'full'
     runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.scope.outputs.self_hosted, ',content,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-24.04"') }}
-    timeout-minutes: 30
+    # Only self-hosted jobs get the shorter limit; 360 is GitHub's default.
+    timeout-minutes: ${{ contains(needs.scope.outputs.self_hosted, ',content,') && 30 || 360 }}
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -127,7 +128,8 @@ jobs:
     needs: scope
     if: needs.scope.outputs.route == 'full'
     runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.scope.outputs.self_hosted, ',rust,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-latest"') }}
-    timeout-minutes: 90
+    # Only self-hosted jobs get the shorter limit; 360 is GitHub's default.
+    timeout-minutes: ${{ contains(needs.scope.outputs.self_hosted, ',rust,') && 90 || 360 }}
     # With the audit's test files there are about 55 test binaries. Built with full debug
     # info and incremental data, they filled the runner's disk ("No space left on
     # device") during Build. Line tables keep file and line numbers in backtraces;
@@ -173,7 +175,8 @@ jobs:
     needs: scope
     if: needs.scope.outputs.route == 'full'
     runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.scope.outputs.self_hosted, ',rewrite,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-24.04"') }}
-    timeout-minutes: 90
+    # Only self-hosted jobs get the shorter limit; 360 is GitHub's default.
+    timeout-minutes: ${{ contains(needs.scope.outputs.self_hosted, ',rewrite,') && 90 || 360 }}
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -229,7 +232,8 @@ jobs:
     needs: scope
     if: needs.scope.outputs.route == 'full'
     runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.scope.outputs.self_hosted, ',props,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-latest"') }}
-    timeout-minutes: 90
+    # Only self-hosted jobs get the shorter limit; 360 is GitHub's default.
+    timeout-minutes: ${{ contains(needs.scope.outputs.self_hosted, ',props,') && 90 || 360 }}
     # The same lean build settings as the Rust job, for the same reason.
     env:
       CARGO_INCREMENTAL: "0"
@@ -297,6 +301,7 @@ jobs:
         run: |
           shellcheck --version | head -n 2
           shellcheck -s sh install.sh packaging/homebrew/formula.sh
+          shellcheck scripts/ci-scope/runner-gate.sh
 
   # The published comparison, recomputed from the committed result files of the full set-2
   # runs (eval/compare/results/2026-12-06/ and 2026-12-18/, each with a README). No

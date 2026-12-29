@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -205,6 +206,9 @@ class Placement(unittest.TestCase):
                 self.assertIn(f"contains(needs.scope.outputs.self_hosted, ',{key},')", ci)
         # GitHub names a called job "<caller job id> / <called job name>" when the
         # caller has no name of its own. strategy.job-index counts the parts from 0.
+        ci_scope = f"  scope:\n    name: {placement.SCOPE}\n"
+        self.assertIn(ci_scope, ci)
+        self.assertIn("shellcheck scripts/ci-scope/runner-gate.sh\n", ci)
         self.assertIn("  web:\n    needs: scope\n    if: needs.scope.outputs.route != 'editorial'\n"
                       "    uses: ./.github/workflows/web.yml\n", ci)
         self.assertIn("    name: web (${{ matrix.part }})\n", web)
@@ -237,7 +241,8 @@ class Placement(unittest.TestCase):
             text = (self.root / ".github/workflows" / path).read_text()
             for job in re.split(r"^  [\w-]+:\n", text.split("\njobs:\n", 1)[1], flags=re.M):
                 if '"rattle-builder"' in job:
-                    self.assertRegex(job, r"\n    timeout-minutes: \d+\n")
+                    self.assertRegex(job, r"\n    timeout-minutes: (30\n|\$\{\{ contains\(needs\.scope"
+                                          r"\.outputs\.self_hosted, ',\w+,'\) && \d+ \|\| 360 \}\}\n)")
 
     def test_output_marks_each_job_once(self):
         self.assertEqual(placement.encode([]), "")
@@ -249,23 +254,29 @@ class Placement(unittest.TestCase):
             self.assertEqual(out.read_text(), "self_hosted=\n")
 
     def test_reading_the_queue_is_bounded(self):
-        calls = []
+        calls, ends = [], set()
 
         def fetch(path, token, end):
             calls.append(path)
-            self.assertLessEqual(end - time.monotonic(), placement.DEADLINE)
+            ends.add(end)
             if path.startswith("workflows/ci.yml/runs?status=queued"):
                 return {"workflow_runs": [{"id": i} for i in range(100)]}
             return {"workflow_runs": [], "jobs": [{"name": path}]}
 
         with patch.object(placement, "fetch", fetch):
             runs = placement.observe_queue("x", "0")
-        self.assertEqual(len(calls), 2 + placement.MAX_RUNS)
-        self.assertLessEqual(len(calls), 20)
+        self.assertEqual(placement.MAX_RUNS, 16)
+        self.assertEqual(placement.DEADLINE, 20)
+        self.assertEqual(len(calls), 18)
         self.assertEqual(len(runs), 99)
-        self.assertLessEqual(placement.DEADLINE, 30)
-        with self.assertRaises(TimeoutError):
-            placement.fetch("runs", "x", time.monotonic() - 1)
+        # One deadline covers every request, and passing it abandons placement.
+        self.assertEqual(len(ends), 1)
+        self.assertLessEqual(ends.pop(), time.monotonic() + 20)
+        with patch.object(placement, "DEADLINE", -1):
+            env = {"SLOTS": "6", "TRUSTED": "true", "ROUTE": "full", "GH_TOKEN": "x", "GITHUB_RUN_ID": "1"}
+            with patch("sys.stderr") as errors:
+                self.assertEqual(placement.choose(env), [])
+        self.assertIn("TimeoutError", "".join(str(c.args[0]) for c in errors.write.call_args_list))
 
     def test_off_untrusted_or_failing_means_hosted(self):
         self.assertTrue(self.choose([]))
@@ -332,6 +343,24 @@ class RunnerGate(unittest.TestCase):
                     {"GITHUB_WORKFLOW_REF": f"{self.repo}/.github/workflows/release.yml@refs/heads/main"}):
             self.assertFalse(self.admits(self.pull(), **env), env)
         self.assertEqual(subprocess.run(["bash", str(self.gate)], capture_output=True).returncode, 2)
+        with tempfile.TemporaryDirectory() as empty:
+            result = subprocess.run(["/bin/bash", str(self.gate), "--check"], capture_output=True,
+                                    text=True, env={"PATH": empty})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("jq is not installed", result.stdout)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "the runners are Linux")
+    def test_enforcing_a_refusal_ends_the_worker(self):
+        with tempfile.TemporaryDirectory() as folder:
+            # A stand-in whose process name is the one of the Actions worker. The real
+            # worker above this test is never reached: the stand-in is nearer.
+            worker = Path(folder) / "Runner.Worker"
+            shutil.copy(shutil.which("bash"), worker)
+            result = subprocess.run([str(worker), "-c", '/bin/bash "$0" --enforce; echo survived',
+                                     str(self.gate)], capture_output=True, text=True,
+                                    env={"PATH": os.environ["PATH"]}, timeout=30)
+        self.assertEqual(result.returncode, -9, result.stdout + result.stderr)
+        self.assertNotIn("survived", result.stdout)
 
 
 if __name__ == "__main__":
