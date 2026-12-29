@@ -17,8 +17,8 @@ python3 -I test_policy.py -v
 ```
 
 These offline results use `identity_trust: self_report`. Even `adopted` only
-records a supplied answer. For a live eligibility check before acting, use
-[verify.py](#verify-the-reviewer) below.
+records a supplied answer. [Verify the reviewer](#verify-the-reviewer)
+and [recheck the evidence](#recheck-the-evidence) before acting.
 
 The first result routes the draft to `agent:reader`, an editor with a
 different owner from every participant. The second is the **output
@@ -210,7 +210,7 @@ port, expected organisation, policy or expected digest from a submission.
      --case cedar.json --decision choice.json
    ```
 
-The only tool call is detailed [status](../../docs/CONTRACT.md#76-responses-and-tools).
+Without `--recheck`, the only tool call is detailed [status](../../docs/CONTRACT.md#76-responses-and-tools).
 The command checks the organisation, read access to the policy vault, the
 credential chain and its author and owner against policy. It sends no case
 content and prints no evidence, owners, session IDs or other vaults.
@@ -225,7 +225,7 @@ content and prints no evidence, owners, session IDs or other vaults.
   also hold. Corrections give `reconsider` on an otherwise eligible route.
   A blocked route ends the check before choice validation. For example,
   a correction still reopens review if the choice changed too. Only
-  `eligible` confirms a matching proposal digest.
+  `eligible` confirms a matching proposal digest in this mode.
 - Exit 2 means invalid command syntax. Usage goes to stderr without JSON.
 - Human-only decisions always require separate trusted evidence of the
   person's approval of that exact proposal. Even a direct person credential
@@ -234,10 +234,82 @@ content and prints no evidence, owners, session IDs or other vaults.
 
 The result concerns the live check only. It cannot prove who held the
 token, that the caller authored the choice, or that a saved result is
-authentic. It does not reread the vault's evidence, detect hidden participants
-or monitor later changes. Recheck the evidence and policy before use and
-repeat review after a change. Use only a trusted local service. A process
+authentic. A fresh `eligible` result alone says nothing about the evidence
+in the vault. Use only a trusted local service. A process
 impersonating it could collect the bearer token and forge status.
+
+## Recheck the evidence
+
+Keep the original case, decision, policy, independent digest and offline
+artifact under their original access controls. At review time, retain the
+exact `eligible` result above as `assessment` and map **every** claim ID to
+its vault-relative note path from the original detailed reads. Protect
+this history file separately from submissions. The proposal digest covers
+the case, including observation locations and text, but cannot authenticate
+the saved assessment or these paths. Here is the file for the public
+[Cedar fixture](../../eval/disagreement/README.md) with the delegated reviewer.
+
+```json
+{
+  "assessment": {
+    "status": "eligible",
+    "identity_trust": "credential",
+    "proposal": "b74a9b90107500588dc482037b63cdcd2a67014e829a17ef378df0cfa9367fb7",
+    "reason": "verified_delegation"
+  },
+  "notes": {
+    "c81d4842b021": "reed.md",
+    "b0313a728666": "wren.md",
+    "f7af39c184b7": "lark.md"
+  }
+}
+```
+
+Once the index has caught up, repeat the check with the **original**
+digest and the protected history file. Use this mode at review time
+and again immediately before relying on the proposal.
+
+```sh
+python3 -I -B verify.py --port "$PORT" --organisation ferries \
+  --trusted-policy "$POLICY" --expected "$PROPOSAL" \
+  --case cedar.json --decision choice.json --recheck "$HISTORY"
+```
+
+The same fresh session must pass all the reviewer and policy checks above,
+including the human gate. It sends vault and note names and line IDs to
+`read` and `links`. It checks the authors, line IDs, source destinations,
+passages, endorsements and incoming reviews on both sides. Keep the
+output private. Each pass reads all claims before checking their links
+and sources, in ascending claim ID order at each step. It reports the
+first failure it encounters. The prior eligibility result appears under
+`previous_assessment` when the command can check that history.
+
+- Only `current` (exit 0) confirms the pinned proposal against this view.
+  It grants no authority and makes no choice on the sailing time.
+- `reconsider` (exit 1) reopens review. For example, editing only message
+  `m6` in `sources/radio.md` gives `changed_observation` for Wren's claim
+  and marker `m6`. Editing Alder's message leaves Cedar current. A new
+  explicit contradiction or endorsement, or a superseded claim or
+  endorsement, also reopens review. Keep the old artifact as history,
+  resolve the change and obtain a new review. Reauthenticating cannot
+  clear a discrepancy.
+- `hold` (exit 1) also stops use. Missing or ambiguous evidence cannot
+  show whether a position is wrong or an endorsement was withdrawn.
+  Restore a complete authorized view and recheck. A source available only
+  in another vault looks like a missing source. Never join readers' views.
+
+This check supports small, single-vault cases like Cedar. Use unique
+12-hex line IDs for decisions, endorsements and explicit contradictions.
+Include their targets in the case and use `depends_on` for endorsements.
+Each line can cite one source directly or inherit evidence by endorsement.
+Use `sources/path.md@marker` and exactly one `marker message` line in the
+source. Markers use ASCII letters, digits, underscores and hyphens. Code
+anchors, bounded validity, incomplete reads (including notes over 2,000
+lines), paginated relations and skipped files can prevent verification.
+The operator still checks dates, scope, interpretation, unlinked claims,
+hidden participants and policy freshness. Two passes reduce the risk of a
+mixed read. MCP offers no atomic snapshot, and the command cannot detect
+unindexed or later changes or remember a change that was reverted.
 
 Run the loopback tests from the repository root with the portable binary.
 They issue disposable credentials in an isolated home and check that the
@@ -246,6 +318,7 @@ vaults and credentials are unchanged by verification.
 ```sh
 cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
 python3 -I -B examples/decision-policy/test_verify.py -v
+python3 -I -B examples/decision-policy/test_recheck.py -v
 ```
 
 Set `EXOGRAPH_BINARY` to use a different build.
