@@ -1,8 +1,9 @@
-"""Offline checks of the note resolver through exograph call."""
+"""Offline checks of the note resolver through exograph call and warm MCP sessions."""
 
 import argparse
 from dataclasses import replace
 from hashlib import sha256
+from itertools import chain
 import json
 from pathlib import Path
 import subprocess
@@ -11,6 +12,7 @@ import tempfile
 from cases import (ARRIVED, BEFORE, BOTH, CHAIN, CHANGED, CONFIG, LATE, PENDING,
                    PUBLIC, TEAM, cases)
 from checker import Missing, check_links, check_read, key, require
+from warm import warm_samples
 
 SPEC = Path(__file__).resolve().parents[2] / "rattle/rt/crates/exo_notes/specs/Resolve.antt"
 DIGEST = "1e2343151091e6e41d0cd10cb67fefae0d636fa879220a8276b3706e57c17e22"
@@ -94,10 +96,12 @@ def samples(binary, wrong):
         yield "limited", (issues, limited)
 
 
-def run(label, binary, wrong):
+def run(label, binary, wrong, stale=False):
     observations = {}
     failures = 0
-    for name, (issues, answers) in samples(binary.resolve(), wrong):
+    resolved = binary.resolve()
+    all_samples = chain(samples(resolved, wrong), warm_samples(resolved, stale=stale))
+    for name, (issues, answers) in all_samples:
         observations[name] = answers
         failures += bool(issues)
         print(label, name, "FAIL" if issues else "PASS")
@@ -112,6 +116,11 @@ def main():
     parser.add_argument("--binary", type=Path, required=True, help="portable Cargo binary")
     parser.add_argument("--native", type=Path, help="native exograph_rt on x86-64 Linux with AVX2")
     parser.add_argument("--wrong-edge", action="store_true", help="expect the wrong holder (must fail)")
+    parser.add_argument(
+        "--stale-edge",
+        action="store_true",
+        help="expect the vanished target edge on a warm reader (must fail)",
+    )
     args = parser.parse_args()
     for binary in (args.binary, args.native):
         if binary is not None and not binary.is_file():
@@ -121,13 +130,15 @@ def main():
     if not SPEC.is_file() or sha256(SPEC.read_bytes()).hexdigest() != DIGEST:
         parser.error("Resolve.antt missing or changed, check the clause map and examples")
     print("Examples only. Unobserved: internal indices, full candidate lists, trim laws, invalid UTF-8.")
-    portable, failures = run("portable", args.binary, args.wrong_edge)
+    portable, failures = run("portable", args.binary, args.wrong_edge, stale=args.stale_edge)
     if args.native:
-        native, bad = run("native", args.native, args.wrong_edge)
+        native, bad = run("native", args.native, args.wrong_edge, stale=args.stale_edge)
         failures += bad
-        for name, calls in portable.items():
-            for label in sorted(calls.keys() | native[name].keys()):
-                if calls.get(label) == native[name].get(label):
+        for name in sorted(portable.keys() | native.keys()):
+            p_calls = portable.get(name, {})
+            n_calls = native.get(name, {})
+            for label in sorted(p_calls.keys() | n_calls.keys()):
+                if p_calls.get(label) == n_calls.get(label):
                     continue
                 failures += 1
                 print("DIFFER", name, label, "portable and native replies")

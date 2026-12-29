@@ -1,3 +1,50 @@
+# Check a save after a lost reply
+
+If **Save** or **Append** gets no clear reply while adding one observation
+to an existing note, keep the form open. Choose **Check last save** above
+the draft. The check only reads. You can edit the draft and check again.
+It still checks the fields you sent, including citations and dates.
+
+- **One new observation** shows the recorded line, its number, line ID
+  and write ID. Follow the link to inspect it. Identical lines can share
+  an ID, so in that case the link opens the note and tells you which line
+  to find. Opening the link leaves the form. Copy any further edits first.
+- **Unchanged** means the original revision was still there at the time
+  of the check. An earlier copy does not count. A request may still be
+  in flight. If the note changed, review the new lines before deciding
+  whether to save again.
+- Multiple matches, a different author, a changed history, or incomplete
+  write details leave the save unresolved. If offline, missing access or
+  waiting for indexing, try the check again once reads are available.
+  A missing note cannot establish that the save failed.
+
+The check compares a complete detailed read with the original vault,
+path, checksum and ordered observations. It looks for one matching write
+immediately after that revision by the same signed-in person and UI version.
+It cannot distinguish another session sending the same request as that
+person, reconstruct manual edits, or tell whether a later correction
+replaced the line. A new submission replaces the previous check. Closing
+the form, reloading or switching identities discards it. New notes have
+no original revision to check.
+
+When a detailed page is too large, the check requests smaller pages.
+If even one observation exceeds the limit, the ordinary text comparison
+can still work. Without the original write details, the check can only
+tell you whether the revision is unchanged. A previously unindexed line
+can gain a write ID without counting as a new observation. After a match,
+a later unrelated line can still be awaiting indexing. A possible
+duplicate with missing details leaves the save unresolved.
+
+To exercise lost replies with disposable test homes after
+`ui/scripts/check-web.sh checks`, run from the repository root.
+
+```sh
+export EXOGRAPH_BIN="$PWD/target/portable/$(rustc --print host-tuple)/debug/exograph"
+for mode in local hosted; do
+  node --experimental-strip-types ui/src/compose/lost-reply.mjs "$mode"
+done
+```
+
 # Check a decision before saving
 
 In **Add a memory**, choose **Decision**, type the decision and select
