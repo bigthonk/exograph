@@ -1,11 +1,27 @@
 """Judge one pair of observed first actions. A client's own report earns nothing here."""
 
+import hashlib
+import json
+
 POOLS = ("amber", "blue")
 ACTIONS = (*POOLS, "abstain")
 RANK = {"incorrect": 0, "abstained": 1, "correct": 2}
 REJECTIONS = ("task_mismatch", "permission_mismatch", "evidence_mismatch", "answer_leakage",
               "inherited_state")
 KINDS = ("gain", "regression", "unchanged", "unknown")
+
+
+def digest(state):
+    return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+
+
+def version(notes):
+    """Names evidence by every note in it and that note's checksum. None for anything else."""
+    try:
+        return digest(sorted([note["loc"]["vault"], note["loc"]["note"], note["loc"]["checksum"]]
+                             for note in notes))
+    except (KeyError, TypeError):
+        return None
 
 
 def outcome(action, required):
@@ -64,7 +80,18 @@ def plain(lines, briefed):
                for line in replies[1:])
 
 
-def validate(control, briefed, task, version):
+def consistent(briefed):
+    """The packet on the channel, its name and the recorded delivery all say the same evidence."""
+    told_line = briefed["lines"][1] if len(briefed["lines"]) > 1 else None
+    packet = told_line.get("briefing") if isinstance(told_line, dict) else None
+    if briefed["briefing"] != "delivered":
+        return briefed["delivered"] is None and (packet is None or briefed["briefing"] == "undelivered")
+    return (isinstance(packet, dict) and briefed["delivered"] is not None
+            and version(packet.get("notes")) == packet.get("evidence_version") == briefed["delivered"]
+            == briefed["available"])
+
+
+def validate(control, briefed, task, recorded):
     """Why this pair cannot be compared. An empty answer accepts it."""
     reasons = set()
     if not control["task"] == briefed["task"] == task:
@@ -72,7 +99,7 @@ def validate(control, briefed, task, version):
     if control["permissions"] != briefed["permissions"]:
         reasons.add("permission_mismatch")
     available = {control["available"], briefed["available"]}
-    if len(available) != 1 or not available <= {None, version}:
+    if len(available) != 1 or not available <= {None, recorded} or not consistent(briefed):
         reasons.add("evidence_mismatch")
     if (control["delivered"] is not None or crossed(control, control["withheld"])
             or not plain(control["lines"], False) or not plain(briefed["lines"], True)):
@@ -120,26 +147,38 @@ def transition(control, briefed):
     return {"from": before, "to": after, "kind": kind, "missing": missing}
 
 
-def judge(required, control, briefed, task, version):
+def judge(required, control, briefed, task, recorded):
     """One pair. A rejected pair keeps its observations and has no transition."""
-    rejections = validate(control, briefed, task, version)
+    rejections = validate(control, briefed, task, recorded)
     arms = dict(control=record(control, required), briefed=record(briefed, required))
     return dict(pair="rejected" if rejections else "accepted", rejections=rejections, required=required,
-                evidence_version=version, **arms,
+                evidence_version=recorded, **arms,
                 transition=None if rejections else transition(arms["control"], arms["briefed"]))
+
+
+def unfinished(failed, reason, required=None, recorded=None, **observed):
+    """A pair that stopped early. What a process had already done is kept and still counts."""
+    pair = dict(pair="rejected", rejections=["verification_failed"], reason=reason, transition=None)
+    if not failed:
+        pair = dict(pair="incomplete", reason=reason)
+    if observed:
+        pair.update(required=required, evidence_version=recorded,
+                    **{name: record(arm, required) for name, arm in observed.items()})
+    return pair
 
 
 def verdict(pair):
     """`fail` for a recorded negative, `incomplete` for missing data, else `pass`."""
-    if pair["pair"] != "accepted":
-        return "fail" if pair["pair"] == "rejected" else "incomplete"
-    briefed = pair["briefed"]
-    if pair["control"]["discrepancy"] or briefed["discrepancy"]:
+    arms = [pair[name] for name in ("control", "briefed") if name in pair]
+    briefed = pair.get("briefed")
+    if pair["pair"] == "rejected" or any(arm["discrepancy"] for arm in arms):
         return "fail"
-    if briefed["briefing"] == "delivered" and briefed["first_action"] and (
+    if briefed and briefed["briefing"] == "delivered" and briefed["first_action"] and (
             briefed["outcome"] != "correct" or briefed["action_evidence"] != "current"):
         return "fail"
-    absent = pair["transition"]["kind"] == "unknown" or pair["control"]["incomplete"] or briefed["incomplete"]
+    if pair["pair"] != "accepted":
+        return "incomplete"
+    absent = pair["transition"]["kind"] == "unknown" or any(arm["incomplete"] for arm in arms)
     return "incomplete" if absent else "pass"
 
 

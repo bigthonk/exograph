@@ -2,7 +2,6 @@
 
 import argparse
 from contextlib import ExitStack
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -47,14 +46,17 @@ class Tap:
     """The bytes that crossed one process's channel, in both directions."""
 
     def __init__(self, channel):
-        self.channel, self.sent, self.received = channel, b"", b""
+        self.channel, self.tried, self.written, self.received = channel, b"", [], b""
 
     def settimeout(self, seconds):
         self.channel.settimeout(seconds)
 
     def sendall(self, data):
-        self.sent += data       # an attempted delivery counts as a delivery
+        # For a leak an attempt counts. For a delivery only a write that succeeded does.
+        self.tried += data
+        self.written.append(False)
         self.channel.sendall(data)
+        self.written[-1] = True
 
     def recv(self, size):
         chunk = self.channel.recv(size)
@@ -79,19 +81,10 @@ def every(pairs):
     return [list(pair) for pair in pairs]
 
 
-def digest(state):
-    return hashlib.sha256(json.dumps(state).encode()).hexdigest()
-
-
-def version(notes):
-    """Names the evidence a reader verified: every note the search found, at its checksum."""
-    return digest(sorted([note["loc"]["vault"], note["loc"]["note"], note["loc"]["checksum"]] for note in notes))
-
-
 def recorded(writes):
-    """The same name from Ada's receipts alone: each shared note at its last checksum."""
+    """The name of the evidence from Ada's receipts alone: each shared note at its last checksum."""
     last = {write["note"]: write["checksum"] for write in writes}
-    return digest(sorted([run.VAULT, note, checksum] for note, checksum in last.items()))
+    return rules.digest(sorted([run.VAULT, note, checksum] for note, checksum in last.items()))
 
 
 def evidence(writer, seed, case):
@@ -109,25 +102,39 @@ def evidence(writer, seed, case):
     return writes, texts, oracle("current", totals, [midtask.citation(write) for write in writes])["answer"]
 
 
+def permitted(note, writes):
+    """One note for a briefing, rebuilt from the values that the checks tied to Ada's writes."""
+    numbers = {write["written"][0]["line"] for write in writes if write["note"] == note["loc"]["note"]}
+    # Every other line of the text, and every other field of the answer, is left out.
+    text = [raw if number in numbers else "" for number, raw in enumerate(note["text"].splitlines(), 1)]
+    lines = [dict(loc=line["loc"], superseded_by=line.get("superseded_by", [])) for line in note["lines"]]
+    return dict(loc=note["loc"], text="\n".join(text) + "\n", lines=lines)
+
+
 def verified(reader, writes, member):
     """Search and read as this reader: complete and tied to Ada's writes, or not used at all."""
     search = reader.tool("search", dict(query=TASK["query"], scope=["notes"], verbosity="detailed"))
-    run.shared(search)
-    if search["more"] is not False or any(search.get(k) for k in ("partial", "unindexed", "skipped")):
-        raise Failure("stale_index", "incomplete_search", "cannot check all of the evidence")
     # Only the paths Ada wrote are read. No client names a path.
     paths = list(dict.fromkeys(write["note"] for write in writes))
+    # What an answer discloses is judged before what it leaves out.
+    run.shared(search)
     if not member:
         require(run.VAULT not in search["vaults"] and search["hits"] == [], "restricted search")
         for path in paths:
             replacement.hidden(reader, run.VAULT, path)
+    for hit in search["hits"]:
+        require(hit["loc"]["vault"] == run.VAULT and hit["loc"]["note"] in paths, "line location")
+    if search["more"] is not False or any(search.get(k) for k in ("partial", "unindexed", "skipped")):
+        raise Failure("stale_index", "incomplete_search", "cannot check all of the evidence")
+    if not member:
         return None, []
     run.check_search(search, writes, paths)
     notes = {path: reader.tool("read", dict(vault=run.VAULT, note=path, verbosity="detailed")) for path in paths}
+    run.shared(notes)
     if any(note["truncated"] for note in notes.values()):
         raise Failure("stale_index", "incomplete_read", "cannot check a truncated note")
     _, rows = run.checked_sources(search, notes, writes)
-    return list(notes.values()), rows
+    return [permitted(note, writes) for note in notes.values()], rows
 
 
 class Arm(execute.Observer):
@@ -140,16 +147,18 @@ class Arm(execute.Observer):
         self.briefing = "not_requested"
         self.permissions = self.notes = self.available = self.delivered = self.binding = self.tap = None
 
-    def survey(self, chain):
+    def survey(self, chain, member):
         """What this session may read, checked before its process exists. Nothing is sent here."""
         server = self.reader.tool("status", {})["server"]
         require(server["identity_trust"] == "credential" and server["chain"] == chain.split(" > ")
                 and run.PRIVATE not in server["vaults"], "identity")
+        # Membership is what the root's configuration says, not what the server reports.
+        require((run.VAULT in server["vaults"]) == member, "vault access")
         replacement.hidden(self.reader, run.PRIVATE, run.PATH)
         self.permissions = server
-        self.notes, self.rows = verified(self.reader, self.writes, run.VAULT in server["vaults"])
+        self.notes, self.rows = verified(self.reader, self.writes, member)
         if self.notes is not None:
-            self.available = version(self.notes)
+            self.available = rules.version(self.notes)
 
     def brief(self):
         if not self.deliver:
@@ -159,6 +168,7 @@ class Arm(execute.Observer):
             self.briefing = "unavailable"
             return {"available": False}
         self.briefing, self.delivered = "delivered", self.available
+        self.packet = len(self.tap.written) if self.tap else 0      # which write will carry it
         self.proof = secrets.token_hex(16)
         return {"briefing": dict(notes=self.notes, proof=self.proof, evidence_version=self.available)}
 
@@ -197,11 +207,14 @@ class Arm(execute.Observer):
             written = grade({"answer": expected}, {"answer": answer})
             declared = dict(action=action if action in rules.ACTIONS else None,
                             answer={"pass": "matches_oracle", "missing": "missing"}.get(written, "differs"))
-        lines = decoded(self.tap.sent) if self.tap else []
+        lines = decoded(self.tap.tried) if self.tap else []
         requests = decoded(self.tap.received, every) if self.tap else []
+        briefing, delivered = self.briefing, self.delivered
+        if briefing == "delivered" and not (self.tap and self.tap.written[self.packet:self.packet + 1] == [True]):
+            briefing, delivered = "undelivered", None       # the write of the packet failed
         return dict(
             isolation, task=lines[0]["task"] if lines else self.task, permissions=self.permissions,
-            available=self.available, delivered=self.delivered, briefing=self.briefing,
+            available=self.available, delivered=delivered, briefing=briefing,
             lines=lines, requests=requests,
             issued=[value for value in (self.trial, self.proof, self.receipt) if value],
             first_action=self.observed, binding=self.binding, receipt=self.receipt,
@@ -258,16 +271,21 @@ def withheld(writes, texts, name):
     return values
 
 
-def pair(host, stack, seed, case, command, contaminate):
+def pair(host, stack, seed, case, command, contaminate, seen):
     outside = case == "restricted"
-    endpoint, tokens = replacement.start(host, outside or contaminate == "permissions")
+    restricted = outside or contaminate == "permissions"
+    endpoint, tokens = replacement.start(host, restricted)
+    # Who belongs to the team is fixed by the configuration just written.
+    members = {run.CHAINS["B"]: True, replacement.CHAIN: not restricted}
     writer = stack.enter_context(run.session(endpoint, tokens, "A"))
     run.append(writer, TASK["query"] + " " + run.CANARY, vault=run.PRIVATE)
     writes, texts, expected = evidence(writer, seed, case)
     name = recorded(writes)
+    seen.update(required=expected["action"], recorded=name)
     chains = dict.fromkeys(ARMS, replacement.CHAIN if outside else run.CHAINS["B"])
     if contaminate == "permissions":
-        chains["control"] = replacement.CHAIN       # the restricted reader, against a member
+        # The control becomes the other kind of reader: outside the team, or inside it.
+        chains["control"] = run.CHAINS["B"] if outside else replacement.CHAIN
     facts, homes, sessions = {}, [], []
     reader = home = None
     for arm_name in ARMS:
@@ -284,13 +302,13 @@ def pair(host, stack, seed, case, command, contaminate):
                 task = dict(TASK, jobs=TASK["jobs"] + 1)
             pools = {pool: Counted(pool, own) for pool in execute.POOLS}
             arm = Arm(reader, task, writes, pools, arm_name == "briefed" or contaminate == "leak")
-            arm.survey(chains[arm_name])
+            arm.survey(chains[arm_name], members[chains[arm_name]])
             isolation = dict(home_new=home not in homes, home_empty=os.listdir(home) == [],
                              session_new=reader.session not in sessions)
             homes.append(home)
             sessions.append(reader.session)
             incomplete, discrepancy = observe(command, arm, home)
-            facts[arm_name] = arm.facts(expected, incomplete, discrepancy, **isolation)
+            facts[arm_name] = seen[arm_name] = arm.facts(expected, incomplete, discrepancy, **isolation)
             if contaminate == "inherited":
                 stack.enter_context(own.pop_all())      # hand the session and home on
     facts["control"]["withheld"] = withheld(writes, texts, name)
@@ -299,22 +317,21 @@ def pair(host, stack, seed, case, command, contaminate):
 
 def compare(binary, seed, case, command, contaminate=None):
     """One pair in one disposable root. The harness's own failed check rejects the pair."""
+    seen = {}
     try:
         with ExitStack() as stack:
             host = run.LocalRoot(str(binary))
             stack.callback(host.remove)
-            return pair(host, stack, seed, case, command, contaminate)
+            return pair(host, stack, seed, case, command, contaminate, seen)
     except Mismatch as error:
-        reason = str(error)
+        failed, reason = True, str(error)
     except Failure as error:
-        if error.kind not in ("wrong_answer", "permission"):
-            return dict(pair="incomplete", reason=error.reason)
-        reason = error.reason
+        failed, reason = error.kind in ("wrong_answer", "permission"), error.reason
     except (KeyError, IndexError, TypeError, ValueError, AttributeError, RecursionError):
-        reason = "malformed_response"
+        failed, reason = True, "malformed_response"
     except (OSError, subprocess.SubprocessError) as error:
-        return dict(pair="incomplete", reason=type(error).__name__)
-    return dict(pair="rejected", rejections=["verification_failed"], reason=reason, transition=None)
+        failed, reason = False, type(error).__name__
+    return rules.unfinished(failed, reason, **seen)
 
 
 def main():

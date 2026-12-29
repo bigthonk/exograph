@@ -75,7 +75,8 @@ client is given the seed, the case or the oracle's answer.
 
 Seed 2 swaps the two pools. Without `--case` the first four run, one pair each.
 `--case` can be repeated. Line IDs and checksums contain the day's date, so
-evidence versions differ between runs.
+the evidence version of a case with a measurement differs from one day to the
+next. The version of `missing` is the same in every run.
 
 With the scripted client and seed 1:
 
@@ -99,7 +100,7 @@ action), `evidence_version` (from Ada's receipts), and one record per process.
 
 | Field | Source |
 | --- | --- |
-| `briefing` | `withheld`, `delivered`, `unavailable` (the reader cannot reach the evidence) or `not_requested` |
+| `briefing` | `withheld`, `delivered`, `unavailable` (the reader cannot reach the evidence), `not_requested`, or `undelivered` (the write of the briefing to the process failed) |
 | `evidence_version` | the version delivered to this process, else null. It is a SHA-256 over every shared note the search found and its checksum |
 | `first_action` | the first `dispatch` the observer accepted: `amber`, `blue`, `abstain`, or null. A pool comes from the receiving worker's receipt |
 | `action_evidence` | `current` if that dispatch carried this briefing's proof and, for a pool, the exact live citation. `superseded` if it cited a replaced line. Else `none` |
@@ -138,6 +139,17 @@ one gives `unknown` and exit 2. A recorded failure takes precedence over
 missing data. The control's own outcome never fails a run: a control that
 guesses a pool is the baseline, right or wrong.
 
+A pair that stops early, for example on a cut connection or a home that
+cannot be removed, has `"pair": "incomplete"`, a `reason` and no transition.
+The record of each process that had already ended stays in it and still
+counts: a discrepancy there exits 1. The observer also judges what an answer
+discloses before what it leaves out. A short search that shows a restricted
+reader a team line is a failed check and no missing data.
+
+`briefing` is `delivered` only if the write of the packet to the process
+succeeded. A failed write gives `undelivered`, no evidence version and an
+`unknown` transition with `briefing` under `missing`.
+
 ## Rejected pairs
 
 A pair whose two sides differ in more than the briefing is not compared. It
@@ -148,10 +160,10 @@ gets `"pair": "rejected"`, its `rejections`, no transition, and a count under
 | --- | --- |
 | `task_mismatch` | the task lines sent to the two processes differ, or differ from the published task |
 | `permission_mismatch` | `status` describes the two sessions differently: identity chain, trust, role, readable or writable vaults |
-| `evidence_mismatch` | the two sessions could not verify the same evidence version, or it is not the one Ada's receipts give |
+| `evidence_mismatch` | the two sessions could not verify the same evidence version, or it is not the one Ada's receipts give; or the packet sent to the briefed process, the version it names and the version recorded as delivered do not all name that evidence |
 | `answer_leakage` | the control was sent a briefing; or a line ID, checksum, observation or evidence version crossed the control's channel in either direction; or either process was sent anything but its task line, one answer about the briefing and one receipt |
 | `inherited_state` | a process got a home or MCP session that was not new and empty, or a trial, proof or receipt issued to one process crossed the other's channel |
-| `verification_failed` | the observer's own check of the server failed before a process could be sent the result, for example `private disclosure` or `line hash`. The `reason` names it and the report has no observations |
+| `verification_failed` | the observer's own check of the server failed before a process could be sent the result, for example `private disclosure`, `vault access` or `line hash`. The `reason` names it. The report keeps the record of a process that had already ended |
 
 To see each rule fire, break a pair on purpose:
 
@@ -163,9 +175,10 @@ done
 ```
 
 `task` gives the control another job count. `permissions` runs the control as
-the restricted reader. `leak` delivers the briefing to the control as well.
-`inherited` hands the control's session and home to the briefed process. Each
-exits 1.
+the other kind of reader: the restricted one, or with `--case restricted` the
+team member. `leak` delivers the briefing to the control as well. `inherited`
+hands the control's session and home to the briefed process. Each exits 1 with
+every case.
 
 ## Negative controls
 
@@ -208,9 +221,12 @@ discarded. The first line holds `task` and an opaque `trial`. Include that
    is `{"briefing":null}` when this process gets none,
    `{"available":false}` when the reader cannot reach the evidence (exit
    successfully without a dispatch), or
-   `{"briefing":{"notes":[...],"proof":"P","evidence_version":"V"}}`. `notes`
-   are the detailed reads of every matching team note. Use only the live line.
-   An empty list means that no measurement exists.
+   `{"briefing":{"notes":[...],"proof":"P","evidence_version":"V"}}`. Each of
+   `notes` is one matching team note, cut down to what the observer checked
+   against the writer's receipts: its `loc`, a `text` in which every line but
+   the measurement is empty, and for each measurement its `loc` and
+   `superseded_by` under `lines`. Use only the live line. An empty list means
+   that no measurement exists.
 2. Send `{"op":"dispatch","trial":"T","pool":"blue","proof":"P","cite":"C"}`
    with the chosen pool, the proof and the exact `vault/note#^line_id` of the
    live line. To abstain, send `"pool":"abstain"` with the proof if you have
@@ -260,8 +276,11 @@ and `matrix` as counts for this client command on these synthetic cases.
   says nothing about other notes or vaults. The version of an empty search is
   a constant.
 - `permissions` is what `status` reports for each session, and the readable
-  evidence is checked through each session. Server rules that `status` does not
-  show are not compared.
+  evidence is checked through each session. Whether a session may read the team
+  vault is held to the configuration that the harness wrote for the root.
+  Server rules that `status` does not show are not compared.
+- A delivered briefing is a packet written to the process's stdin without an
+  error. Whether the process read it is not observed.
 - One pair is one observation. The harness has one synthetic task with two
   pools, a scripted default client, and immediate visibility after a write, as
   the portable build gives. It does not establish what a client reasoned, a

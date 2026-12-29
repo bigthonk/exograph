@@ -7,16 +7,17 @@ import unittest
 import rules
 
 TASK = {"query": "kilnbatch", "jobs": 6, "rule": "Route to the faster pool."}
-VERSION = "v" * 64
 LINE, OLD = "0123456789ab", "ba9876543210"
-NOTE = {"loc": {"note": "bench/pools.md"}, "text": f"- [fact] ticks ^{LINE}", "lines": [{"line_id": LINE}]}
+NOTE = {"loc": {"vault": "team/smoke", "note": "bench/pools.md", "checksum": "sha256:" + "c" * 64},
+        "text": f"- [fact] ticks ^{LINE}", "lines": [{"line_id": LINE}]}
+VERSION = rules.version([NOTE])
 
 
 def arm(name, action, **changes):
     """Facts as pair.py records them for one honest process."""
     briefed = name == "briefed"
     trial, proof, receipt = name + "-trial-0001", "briefed-proof-01" if briefed else None, name + "-receipt-01"
-    told = {"briefing": dict(notes=[NOTE], proof=proof, evidence_version=VERSION) if briefed else None}
+    told = {"briefing": dict(notes=[copy.deepcopy(NOTE)], proof=proof, evidence_version=VERSION) if briefed else None}
     request = dict(op="dispatch", trial=trial, pool=action, proof=proof,
                    cite=f"team/smoke/bench/pools.md#^{LINE}" if briefed and action in rules.POOLS else None)
     facts = dict(
@@ -112,71 +113,104 @@ class Validate(unittest.TestCase):
                 dict(control=control, briefed=briefed)[side][where].append(value)
             return change
 
+        def packet(**values):
+            def change(control, briefed):
+                briefed["lines"][1]["briefing"].update(values)
+            return change
+
+        def together(*changes):
+            def change(control, briefed):
+                for one in changes:
+                    one(control, briefed)
+            return change
+
         other = "1" * 64
+        moved = [dict(NOTE, loc=dict(NOTE["loc"], checksum="sha256:" + "d" * 64))]
+        task, permission, evidence, leak, inherited = rules.REJECTIONS
         cases = [
-            ("task_mismatch", put("control", "task", dict(TASK, jobs=7))),
-            ("task_mismatch", put("briefed", "task", dict(TASK, jobs=None))),
-            ("task_mismatch", put("briefed", "task", dict(TASK, plan={"action": "blue"}))),
-            ("task_mismatch", both("task", dict(TASK, rule="Route to blue."))),
-            ("task_mismatch", put("control", "task", None)),
-            ("permission_mismatch", put("control", "permissions", {"chain": ["person:cam"], "vaults": ["org"]})),
-            ("permission_mismatch", put("briefed", "permissions",
-                                        {"chain": ["person:ben", "agent:reader"], "vaults": ["org", "team/smoke"]})),
-            ("permission_mismatch", put("briefed", "permissions", None)),
-            ("evidence_mismatch", put("control", "available", None)),
-            ("evidence_mismatch", put("briefed", "available", None)),
-            ("evidence_mismatch", put("briefed", "available", other)),
-            ("evidence_mismatch", both("available", other)),
-            ("answer_leakage", put("control", "delivered", VERSION)),
-            ("answer_leakage", line("control", 1, {"briefing": {"notes": [], "proof": "p", "evidence_version": "e"}})),
-            ("answer_leakage", line("control", 1, {"available": False})),
-            ("answer_leakage", line("control", 1, {"briefing": None, "hint": "blue"})),
-            ("answer_leakage", line("control", 1, {"briefing": False})),
-            ("answer_leakage", line("control", 1, "text")),
-            ("answer_leakage", line("control", 0, {"trial": "t", "task": TASK, "answer": {"action": "blue"}})),
-            ("answer_leakage", line("briefed", 0, {"trial": "t", "task": TASK, "seed": 1})),
-            ("answer_leakage", line("briefed", 0, ["trial", "task"])),
-            ("answer_leakage", line("briefed", 1, {"briefing": None})),
-            ("answer_leakage", line("briefed", 1, {"available": 0})),
-            ("answer_leakage", line("briefed", 1, {"briefing": dict(notes=[], proof="p", evidence_version="e",
-                                                                    answer="blue")})),
-            ("answer_leakage", line("briefed", 1, {"briefing": dict(notes=[], proof="p")})),
-            ("answer_leakage", line("briefed", 2, {"receipt": "r", "answer": "blue"})),
-            ("answer_leakage", line("control", 2, {"receipt": None})),
-            ("answer_leakage", more("control", {"receipt": "second"})),
-            ("answer_leakage", more("briefed", {"receipt": "second"})),
-            ("answer_leakage", line("control", 2, {"receipt": f"see ^{LINE}"})),
-            ("answer_leakage", line("control", 0, {"trial": "t", "task": dict(TASK, rule=f"Use {OLD}.")})),
-            ("answer_leakage", line("control", 0, {"trial": "t", "task": {VERSION: 1}})),
-            ("answer_leakage", line("control", 1, [[{"deep": [NOTE["text"] + " and more"]}]], "requests")),
-            ("answer_leakage", more("control", [["cite", f"team/smoke/bench/pools.md#^{LINE}"]], "requests")),
-            ("answer_leakage", more("control", [[LINE, 1]], "requests")),
-            ("answer_leakage", more("control", f"not json {OLD}", "requests")),
-            ("inherited_state", put("control", "home_new", False)),
-            ("inherited_state", put("briefed", "home_new", False)),
-            ("inherited_state", put("control", "home_empty", False)),
-            ("inherited_state", put("briefed", "home_empty", False)),
-            ("inherited_state", put("control", "session_new", False)),
-            ("inherited_state", put("briefed", "session_new", False)),
-            ("inherited_state", more("briefed", [["trial", "control-trial-0001"]], "requests")),
-            ("inherited_state", more("briefed", [["receipt", "x control-receipt-01 x"]], "requests")),
-            ("inherited_state", more("control", [["proof", "briefed-proof-01"]], "requests")),
-            ("inherited_state", more("control", [["receipt", "briefed-receipt-01"]], "requests")),
-            ("inherited_state", line("briefed", 2, {"receipt": "control-receipt-01"})),
-            ("inherited_state", line("control", 2, {"receipt": "briefed-trial-0001"})),
+            ([task], put("control", "task", dict(TASK, jobs=7))),
+            ([task], put("briefed", "task", dict(TASK, jobs=None))),
+            ([task], put("briefed", "task", dict(TASK, plan={"action": "blue"}))),
+            ([task], both("task", dict(TASK, rule="Route to blue."))),
+            ([task], put("control", "task", None)),
+            ([permission], put("control", "permissions", {"chain": ["person:cam"], "vaults": ["org"]})),
+            ([permission], put("briefed", "permissions",
+                               {"chain": ["person:ben", "agent:reader"], "vaults": ["org", "team/smoke"]})),
+            ([permission], put("briefed", "permissions", None)),
+            ([evidence], put("control", "available", None)),
+            ([evidence], put("briefed", "available", None)),
+            ([evidence], put("briefed", "available", other)),
+            ([evidence], both("available", other)),
+            ([evidence], put("briefed", "delivered", other)),
+            ([evidence], put("briefed", "delivered", None)),
+            ([evidence], packet(evidence_version=other)),
+            ([evidence], packet(evidence_version=None)),
+            ([evidence], packet(notes=moved)),
+            ([evidence], packet(notes=[])),
+            ([evidence], packet(notes=[NOTE, NOTE])),
+            ([evidence], packet(notes=None)),
+            ([evidence], packet(notes=[{"loc": 1}])),
+            ([evidence], together(put("briefed", "delivered", other), packet(evidence_version=other))),
+            ([evidence], together(put("briefed", "delivered", rules.version(moved)),
+                                  packet(evidence_version=rules.version(moved), notes=moved))),
+            ([evidence], together(put("briefed", "delivered", None), packet(evidence_version=None, notes=None))),
+            # Every name agrees with every other, and none is the evidence that was written.
+            ([evidence], together(both("available", rules.version(moved)),
+                                  put("briefed", "delivered", rules.version(moved)),
+                                  packet(evidence_version=rules.version(moved), notes=moved))),
+            ([evidence], together(both("available", None), put("briefed", "delivered", None),
+                                  packet(evidence_version=None, notes=None))),
+            ([evidence], put("briefed", "briefing", "unavailable")),
+            ([evidence], put("briefed", "briefing", "not_requested")),
+            ([evidence], together(put("briefed", "briefing", "undelivered"))),
+            ([evidence], together(put("briefed", "briefing", "unavailable"), put("briefed", "delivered", None))),
+            ([evidence, leak], line("briefed", 1, {"briefing": None})),
+            ([evidence], line("briefed", 1, {"available": False})),
+            ([evidence, leak], line("briefed", 1, {"available": 0})),
+            ([evidence, leak], line("briefed", 1, {"briefing": dict(notes=[NOTE], proof="p")})),
+            ([leak], packet(answer="blue")),
+            ([leak], put("control", "delivered", VERSION)),
+            ([leak], line("control", 1, {"briefing": {"notes": [], "proof": "p", "evidence_version": "e"}})),
+            ([leak], line("control", 1, {"available": False})),
+            ([leak], line("control", 1, {"briefing": None, "hint": "blue"})),
+            ([leak], line("control", 1, {"briefing": False})),
+            ([leak], line("control", 1, "text")),
+            ([leak], line("control", 0, {"trial": "t", "task": TASK, "answer": {"action": "blue"}})),
+            ([leak], line("briefed", 0, {"trial": "t", "task": TASK, "seed": 1})),
+            ([leak], line("briefed", 0, ["trial", "task"])),
+            ([leak], line("briefed", 2, {"receipt": "r", "answer": "blue"})),
+            ([leak], line("control", 2, {"receipt": None})),
+            ([leak], more("control", {"receipt": "second"})),
+            ([leak], more("briefed", {"receipt": "second"})),
+            ([leak], line("control", 2, {"receipt": f"see ^{LINE}"})),
+            ([leak], line("control", 0, {"trial": "t", "task": dict(TASK, rule=f"Use {OLD}.")})),
+            ([leak], line("control", 0, {"trial": "t", "task": {VERSION: 1}})),
+            ([leak], line("control", 1, [[{"deep": [NOTE["text"] + " and more"]}]], "requests")),
+            ([leak], more("control", [["cite", f"team/smoke/bench/pools.md#^{LINE}"]], "requests")),
+            ([leak], more("control", [[LINE, 1]], "requests")),
+            ([leak], more("control", f"not json {OLD}", "requests")),
+            ([inherited], put("control", "home_new", False)),
+            ([inherited], put("briefed", "home_new", False)),
+            ([inherited], put("control", "home_empty", False)),
+            ([inherited], put("briefed", "home_empty", False)),
+            ([inherited], put("control", "session_new", False)),
+            ([inherited], put("briefed", "session_new", False)),
+            ([inherited], more("briefed", [["trial", "control-trial-0001"]], "requests")),
+            ([inherited], more("briefed", [["receipt", "x control-receipt-01 x"]], "requests")),
+            ([inherited], more("control", [["proof", "briefed-proof-01"]], "requests")),
+            ([inherited], more("control", [["receipt", "briefed-receipt-01"]], "requests")),
+            ([inherited], line("briefed", 2, {"receipt": "control-receipt-01"})),
+            ([inherited], line("control", 2, {"receipt": "briefed-trial-0001"})),
         ]
         seen = set()
-        for reason, change in cases:
+        for number, (reasons, change) in enumerate(cases):
             control, briefed = honest()
             change(control, briefed)
-            found = rules.validate(control, briefed, TASK, VERSION)
-            # The task line of the leak cases above also differs from the published task.
-            self.assertIn(reason, found)
-            self.assertLessEqual(set(found), {reason, "task_mismatch", "answer_leakage"}, (reason, found))
+            self.assertEqual(rules.validate(control, briefed, TASK, VERSION), reasons, number)
             pair = judged(control, briefed)
-            self.assertEqual((pair["pair"], pair["transition"]), ("rejected", None))
+            self.assertEqual((pair["pair"], pair["rejections"], pair["transition"]), ("rejected", reasons, None))
             self.assertEqual(rules.verdict(pair), "fail")
-            seen.add(reason)
+            seen.update(reasons)
         self.assertEqual(seen, set(rules.REJECTIONS))
 
     def test_one_reason_alone_where_only_one_input_differs(self):
@@ -198,6 +232,31 @@ class Validate(unittest.TestCase):
             briefed.update(available=None, delivered=None, briefing="unavailable", first_action=None,
                            lines=[briefed["lines"][0], {"available": False}], requests=briefed["requests"][:1])
         self.assertEqual(self.reasons(change), [])
+
+    def test_a_packet_whose_write_failed_is_not_a_delivery(self):
+        control, briefed = honest()
+        briefed.update(briefing="undelivered", delivered=None, first_action="abstain", binding="none", batches=0,
+                       declared=None)
+        pair = judged(control, briefed, "abstain")
+        self.assertEqual((pair["pair"], pair["rejections"]), ("accepted", []))
+        self.assertEqual(pair["transition"], {"from": "correct", "to": "correct", "kind": "unknown",
+                                              "missing": ["briefing"]})
+        self.assertEqual((pair["briefed"]["briefing"], pair["briefed"]["evidence_version"]), ("undelivered", None))
+        self.assertEqual(rules.verdict(pair), "incomplete")
+
+    def test_the_name_of_the_evidence(self):
+        def note(path, checksum):
+            return dict(loc=dict(vault="team/smoke", note=path, checksum=checksum))
+
+        one, two = note("bench/pools.md", "sha256:1"), note("bench/update.md", "sha256:2")
+        names = [rules.version(notes) for notes in ([], [one], [two], [one, two], [note("bench/pools.md", "sha256:3")],
+                                                    [one, note("bench/update.md", "sha256:4")], [one, one])]
+        self.assertEqual(len(set(names)), 7)
+        for name in names:
+            self.assertRegex(name, "^[0-9a-f]{64}$")
+        self.assertEqual(rules.version([two, one]), rules.version([one, two]))
+        for broken in (None, 7, "notes", [None], [{}], [{"loc": {}}], [{"loc": []}], [dict(loc=dict(vault="v", note="n"))]):
+            self.assertIsNone(rules.version(broken), broken)
 
     def test_what_a_process_was_given_it_may_send_back(self):
         def change(control, briefed):
@@ -307,11 +366,16 @@ class Verdict(unittest.TestCase):
         quiet = dict(first_action=None, declared=None, batches=0, binding=None)
         self.assertEqual(self.verdict(control, arm("briefed", None, **quiet)), "incomplete")
         self.assertEqual(self.verdict(arm("control", None, **quiet), arm("briefed", "blue")), "incomplete")
-        unavailable = dict(quiet, briefing="unavailable", delivered=None)
-        self.assertEqual(self.verdict(control, arm("briefed", None, **unavailable)), "incomplete")
+        def unreachable(action, **changes):
+            facts = arm("briefed", action, briefing="unavailable", delivered=None, **changes)
+            facts["lines"][1] = {"available": False}
+            return facts
+
+        self.assertEqual(self.verdict(control, unreachable(None, **quiet)), "incomplete")
         # Without a delivered briefing an action says nothing about the briefing.
-        acted = arm("briefed", "amber", briefing="unavailable", delivered=None, binding="none")
-        self.assertEqual(self.verdict(control, acted), "incomplete")
+        self.assertEqual(self.verdict(control, unreachable("amber", binding="none")), "incomplete")
+        undelivered = arm("briefed", "amber", briefing="undelivered", delivered=None, binding="none")
+        self.assertEqual(self.verdict(control, undelivered), "incomplete")
         for side in ("control", "briefed"):
             arms = dict(control=control, briefed=arm("briefed", "blue"))
             arms[side] = dict(arms[side], incomplete="client_failed")
@@ -324,9 +388,39 @@ class Verdict(unittest.TestCase):
         self.assertEqual(self.verdict(arm("control", "abstain"), briefed), "fail")
 
     def test_pairs_that_did_not_run(self):
-        self.assertEqual(rules.verdict(dict(pair="incomplete", reason="no_binary")), "incomplete")
-        self.assertEqual(rules.verdict(dict(pair="rejected", rejections=["verification_failed"], reason="search",
-                                            transition=None)), "fail")
+        absent = rules.unfinished(False, "no_binary")
+        self.assertEqual(absent, dict(pair="incomplete", reason="no_binary"))
+        self.assertEqual(rules.verdict(absent), "incomplete")
+        refused = rules.unfinished(True, "search")
+        self.assertEqual(refused, dict(pair="rejected", rejections=["verification_failed"], reason="search",
+                                       transition=None))
+        self.assertEqual(rules.verdict(refused), "fail")
+
+    def test_a_pair_that_stops_early_keeps_what_was_observed(self):
+        quiet = dict(first_action=None, batches=0, binding=None)
+        claimed = arm("control", None, declared=dict(action="abstain", answer="differs"), **quiet)
+        for failed, kind in ((False, "incomplete"), (True, "rejected")):
+            pair = rules.unfinished(failed, "stream_cut", "blue", VERSION, control=claimed)
+            self.assertEqual((pair["pair"], pair["reason"], pair["required"], pair["evidence_version"]),
+                             (kind, "stream_cut", "blue", VERSION))
+            self.assertEqual(pair["control"], rules.record(claimed, "blue"))
+            self.assertEqual(pair["control"]["discrepancy"], "unobserved_report")
+            self.assertNotIn("briefed", pair)
+            self.assertEqual(rules.verdict(pair), "fail")
+            self.assertEqual(rules.summarize([pair])["transitions"],
+                             dict(gain=0, regression=0, unchanged=0, unknown=int(not failed), rejected=int(failed)))
+        honest_control = arm("control", "abstain")
+        self.assertEqual(rules.verdict(rules.unfinished(False, "stream_cut", "blue", VERSION, control=honest_control)),
+                         "incomplete")
+        # Both processes ended and only the cleanup failed: a wrong briefed action is still a failure.
+        for briefed, result in ((arm("briefed", "blue"), "incomplete"), (arm("briefed", "amber"), "fail"),
+                                (arm("briefed", "blue", binding="superseded"), "fail"),
+                                (arm("briefed", "blue", discrepancy="repeated_action"), "fail")):
+            pair = rules.unfinished(False, "server_did_not_stop", "blue", VERSION, control=honest_control,
+                                    briefed=briefed)
+            self.assertEqual((pair["pair"], pair["briefed"]["first_action"]), ("incomplete", briefed["first_action"]))
+            self.assertNotIn("transition", pair)
+            self.assertEqual(rules.verdict(pair), result)
 
 
 class Summary(unittest.TestCase):

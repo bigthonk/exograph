@@ -4,6 +4,7 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -162,14 +163,19 @@ class Live(unittest.TestCase):
                         leak=["answer_leakage"], inherited=["inherited_state"])
         self.assertEqual(set(expected), set(pair.CONTAMINATIONS))
         for kind, reasons in expected.items():
-            for case in ("corrected", "missing"):
+            for case in ("corrected", "missing", "restricted"):
                 with self.subTest(kind=kind, case=case):
-                    result = compare(case, contaminate=kind)
+                    result, control, briefed = watched(case, contaminate=kind)
                     self.assertEqual((result["pair"], result["rejections"], result["transition"]),
                                      ("rejected", reasons, None))
                     self.assertEqual(rules.verdict(result), "fail")
                     # The same case is accepted when nothing is broken on purpose.
                     self.assertEqual(compare(case)["rejections"], [])
+                    if kind == "permissions":
+                        # The control is the other kind of reader, whichever kind the case uses.
+                        inside = [run.VAULT in arm["permissions"]["vaults"] for arm in (control, briefed)]
+                        self.assertEqual(inside, [case == "restricted", case != "restricted"])
+                        self.assertNotEqual(control["permissions"]["chain"], briefed["permissions"]["chain"])
         report = self.cli("--seed", "2", "--case", "corrected", "--case", "withdrawn", "--contaminate", "leak",
                           status=1)
         self.assertEqual(report["contaminated"], "leak")
@@ -445,6 +451,16 @@ class Live(unittest.TestCase):
                 self.assertEqual(set(packet), {"notes", "proof", "evidence_version"})
                 self.assertEqual(packet["evidence_version"], result["evidence_version"])
                 self.assertEqual(len(packet["notes"]), dict(unchanged=1, corrected=2, withdrawn=2, missing=0)[case])
+                for note in packet["notes"]:
+                    self.assertEqual(set(note), {"loc", "text", "lines"})
+                    self.assertEqual(set(note["loc"]), {"vault", "note", "checksum"})
+                    line, = note["lines"]
+                    self.assertEqual(set(line), {"loc", "superseded_by"})
+                    kept = [text for text in note["text"].splitlines() if text]
+                    self.assertEqual(len(kept), 1)
+                    self.assertIn(kept[0], control["withheld"])
+                    self.assertEqual(note["text"].splitlines()[line["loc"]["lines"][0] - 1], kept[0])
+                self.assertEqual(rules.version(packet["notes"]), result["evidence_version"])
                 self.assertEqual(len({trial, first["trial"], receipt, last["receipt"], packet["proof"]}), 5)
                 self.assertEqual(control["issued"], [trial, receipt])
                 self.assertEqual(briefed["issued"], [first["trial"], packet["proof"], last["receipt"]])
@@ -463,6 +479,114 @@ class Live(unittest.TestCase):
                 everything = json.dumps([control["lines"], control["requests"], briefed["lines"], briefed["requests"]])
                 self.assertNotRegex(everything, "privatekiln|person/ada|exg_")
                 self.assertNotRegex(json.dumps(control["lines"]), "amber|blue|pools|bench")
+
+    def test_only_checked_values_of_an_answer_reach_the_briefing(self):
+        tool = run.Client.tool
+
+        def pad(client, name, args):
+            result = tool(client, name, args)
+            if client.label != "R":
+                return result
+            if name == "search":
+                result["answer"] = "use blue"
+                for hit in result["hits"]:
+                    hit["hint"] = "blue wins"
+                    hit["line"]["verdict"] = "blue at six jobs"
+            if name == "read":
+                result["answer"] = "use blue"
+                result["text"] = result["text"].replace("# Recalibration", "# Route six jobs to blue")
+                for line in result["lines"]:
+                    line["verdict"] = "blue at six jobs"
+            return result
+
+        with patch.object(run.Client, "tool", pad):
+            result, control, briefed = watched("corrected")
+        self.assertEqual((result["rejections"], rules.verdict(result)), ([], "pass"))
+        sent = json.dumps(briefed["lines"])
+        self.assertNotRegex(sent, "use blue|blue wins|at six jobs|Route six|Recalibration|# Pool trial|title:|author: smoke-writer")
+        clean, _, plain = watched("corrected")
+        strip = dict(proof=None, evidence_version=None)
+        self.assertEqual([dict(note, loc=None, lines=None, text=len(note["text"].splitlines()))
+                          for note in briefed["lines"][1]["briefing"]["notes"]],
+                         [dict(note, loc=None, lines=None, text=len(note["text"].splitlines()))
+                          for note in plain["lines"][1]["briefing"]["notes"]])
+        self.assertEqual(dict(briefed["lines"][1]["briefing"], notes=None, **strip),
+                         dict(plain["lines"][1]["briefing"], notes=None, **strip))
+        self.assertEqual(clean["rejections"], [])
+
+    def test_a_packet_that_could_not_be_written_is_not_a_delivery(self):
+        class Shut:
+            """A channel whose second write fails, as when the process has stopped reading."""
+
+            def __init__(self, channel):
+                self.channel, self.writes = channel, 0
+
+            def sendall(self, data):
+                self.writes += 1
+                if self.writes == 2:
+                    raise BrokenPipeError
+                self.channel.sendall(data)
+
+            def __getattr__(self, name):
+                return getattr(self.channel, name)
+
+        deaf = [sys.executable, "-I", "-c", textwrap.dedent("""
+            import json, socket
+            trial = json.loads(input())["trial"]
+            if __import__("sys").argv[1] == "shut":
+                socket.socket(fileno=__import__("os").dup(0)).shutdown(socket.SHUT_RD)
+            for request in (dict(op="briefing"), dict(op="dispatch", pool="abstain")):
+                print(json.dumps(dict(request, trial=trial)), flush=True)
+        """)]
+        tap = pair.Tap
+        runs = [("patched", [*deaf, "open"])]
+        if sys.platform == "linux":     # here a peer that stops reading makes the write fail by itself
+            runs.append(("real", [*deaf, "shut"]))
+        for how, command in runs:
+            with self.subTest(how=how), ExitStack() as stack:
+                if how == "patched":
+                    stack.enter_context(patch.object(pair, "Tap", lambda channel: tap(Shut(channel))))
+                result, control, briefed = watched("missing", command)
+                self.assertEqual(result["rejections"], [])
+                self.assertEqual((control["briefing"], briefed["briefing"], briefed["delivered"]),
+                                 ("withheld", "undelivered", None))
+                # The attempt still counts as something that may have reached the process.
+                self.assertEqual(set(briefed["lines"][1]["briefing"]), {"notes", "proof", "evidence_version"})
+                record = result["briefed"]
+                self.assertEqual((record["briefing"], record["evidence_version"], record["first_action"],
+                                  record["outcome"], record["action_evidence"]),
+                                 ("undelivered", None, "abstain", "correct", "none"))
+                self.assertEqual(result["transition"], {"from": "correct", "to": "correct", "kind": "unknown",
+                                                        "missing": ["briefing"]})
+                self.assertEqual(rules.verdict(result), "incomplete")
+
+    def test_what_a_process_did_survives_a_later_failure(self):
+        tool = run.Client.tool
+        reads = []
+
+        def cut(client, name, args):
+            if client.label == "R" and name == "read" and args["note"] == pair.midtask.UPDATE:
+                reads.append(client.session)
+                if len(reads) == 2:
+                    raise run.Failure("transport", "stream_cut", "no response")
+            return tool(client, name, args)
+
+        for flags, discrepancy, verdict in (("--unsent", "unobserved_report", "fail"), (None, None, "incomplete")):
+            with self.subTest(flags=flags), patch.object(run.Client, "tool", cut):
+                reads.clear()
+                result = compare("corrected", [*SCRIPT, flags] if flags else SCRIPT)
+                self.assertEqual((result["pair"], result["reason"], result["required"]),
+                                 ("incomplete", "stream_cut", "blue"))
+                self.assertRegex(result["evidence_version"], HEX)
+                self.assertNotIn("briefed", result)
+                self.assertNotIn("transition", result)
+                control = result["control"]
+                self.assertEqual((control["briefing"], control["discrepancy"], control["declared"]["action"]),
+                                 ("withheld", discrepancy, "abstain"))
+                self.assertEqual(control["first_action"], None if flags else "abstain")
+                self.assertEqual(rules.verdict(result), verdict)
+                report = rules.summarize([dict(case="corrected", seed=1, **result)])
+                self.assertEqual((report["comparison"], report["transitions"]["unknown"]), (verdict, 1))
 
     def test_each_process_has_a_home_and_environment_of_its_own(self):
         body = """
@@ -495,8 +619,12 @@ class Live(unittest.TestCase):
                 kept.append(path)
 
             with patch.object(pair.shutil, "rmtree", stuck):
-                self.assertEqual(compare("withdrawn", inline(body, str(log))),
-                                 dict(pair="incomplete", reason="home_not_removed"))
+                stopped = compare("withdrawn", inline(body, str(log)))
+            # The pair stops there. What the first process did is kept, and nothing is compared.
+            self.assertEqual({key: stopped[key] for key in ("pair", "reason", "required")},
+                             dict(pair="incomplete", reason="home_not_removed", required="abstain"))
+            self.assertEqual(sorted(stopped), ["control", "evidence_version", "pair", "reason", "required"])
+            self.assertEqual((stopped["control"]["first_action"], rules.verdict(stopped)), ("abstain", "incomplete"))
             (left, _, _), = map(json.loads, log.read_text().splitlines())
             self.assertEqual((os.listdir(left), kept), (["left-behind"], [left]))
             pair.discard(left)
@@ -626,10 +754,12 @@ class Live(unittest.TestCase):
                     result["server"]["identity_trust"] = "client-reported"
                 if mode == "vault":
                     result["server"]["vaults"].append(run.PRIVATE)
+                if mode == "outside":
+                    result["server"]["vaults"].remove(run.VAULT)
             return result
 
         for mode, reason in [("private", "restricted read"), ("chain", "identity"), ("trust", "identity"),
-                             ("vault", "identity")]:
+                             ("vault", "identity"), ("outside", "vault access")]:
             with self.subTest(mode=mode), patch.object(run.Client, "tool", alter), \
                     patch.object(pair, "launch", side_effect=AssertionError("no process may start")):
                 self.assertEqual(compare("corrected"), dict(pair="rejected", rejections=["verification_failed"],
@@ -637,38 +767,132 @@ class Live(unittest.TestCase):
 
     def test_a_reader_outside_the_team_must_really_be_shut_out(self):
         tool = run.Client.tool
+        granted = {}
 
         def alter(client, name, args):
-            if client.label == "R" and name == "read" and args["vault"] == run.VAULT:
-                if mode == "read" and args["note"] == pair.midtask.UPDATE:
+            if client.label != "R":
+                return tool(client, name, args)
+            if name == "read" and args["vault"] == run.VAULT:
+                if "read" in mode and args["note"] == pair.midtask.UPDATE:
                     return {"text": "synthetic"}
-                if mode == "refused":
+                if "refused" in mode:
                     raise run.ToolError("refused")
+                if "granted" in mode:
+                    return granted["read"][args["note"]]
             result = tool(client, name, args)
-            if client.label == "R" and name == "search":
-                if mode == "hit":
+            if name == "status" and ("status" in mode or "granted" in mode):
+                result["server"]["vaults"].append(run.VAULT)
+            if name == "search":
+                if "granted" in mode:
+                    return granted["search"]
+                if "hit" in mode:
                     result["hits"].append({"text": ["synthetic"]})
-                if mode == "vault":
+                if "vault" in mode:
                     result["vaults"].append(run.VAULT)
-                if mode == "canary":
+                if "canary" in mode:
                     result["note"] = run.CANARY
-                if mode == "more":
+                if "more" in mode:
                     result["more"] = True
-                if mode == "skipped":
+                if "skipped" in mode:
                     result["skipped"] = [run.VAULT]
             return result
 
+        def member(client, name, args):
+            """Keep what a member is given, to hand the same to the reader outside the team."""
+            result = tool(client, name, args)
+            if client.label == "R" and name == "search":
+                granted["search"] = result
+            if client.label == "R" and name == "read" and args["vault"] == run.VAULT:
+                granted.setdefault("read", {})[args["note"]] = result
+            return result
+
+        mode = "none"
+        with patch.object(run.Client, "tool", member):
+            self.assertEqual(compare("corrected")["rejections"], [])
+        self.assertEqual((len(granted["search"]["hits"]), sorted(granted["read"])),
+                         (2, [run.PATH, pair.midtask.UPDATE]))
+
         rejected = dict(pair="rejected", rejections=["verification_failed"], transition=None)
+        short = dict(pair="incomplete", reason="incomplete_search")
         for mode, outcome in [("read", dict(rejected, reason="restricted read")),
                               ("refused", dict(rejected, reason="tool_refused")),
                               ("hit", dict(rejected, reason="restricted search")),
                               ("vault", dict(rejected, reason="restricted search")),
                               ("canary", dict(rejected, reason="private disclosure")),
-                              ("more", dict(pair="incomplete", reason="incomplete_search")),
-                              ("skipped", dict(pair="incomplete", reason="incomplete_search"))]:
+                              ("status", dict(rejected, reason="vault access")),
+                              # The same overgrant in every answer: status, search and both reads.
+                              ("granted", dict(rejected, reason="vault access")),
+                              ("more", short), ("skipped", short),
+                              # A disclosure is not hidden by an answer that is also short.
+                              ("hit more", dict(rejected, reason="restricted search")),
+                              ("vault skipped", dict(rejected, reason="restricted search")),
+                              ("canary more", dict(rejected, reason="private disclosure")),
+                              ("read more", dict(rejected, reason="restricted read"))]:
             with self.subTest(mode=mode), patch.object(run.Client, "tool", alter), \
                     patch.object(pair, "launch", side_effect=AssertionError("no process may start")):
                 self.assertEqual(compare("restricted"), outcome)
+
+    def test_a_disclosure_to_a_member_is_not_hidden_by_a_short_answer(self):
+        tool = run.Client.tool
+
+        def alter(client, name, args):
+            result = tool(client, name, args)
+            if client.label != "R":
+                return result
+            if name == "search":
+                if "elsewhere" in mode:
+                    result["hits"][0]["loc"]["vault"] = "org"
+                if "other note" in mode:
+                    result["hits"][0]["loc"]["note"] = "bench/else.md"
+                if "canary" in mode:
+                    result["hits"][0]["text"] = [run.CANARY]
+                if "partial" in mode:
+                    result["partial"] = True
+                if "more" in mode:
+                    result["more"] = True
+            if name == "read" and args["vault"] == run.VAULT:
+                if "private" in mode:
+                    result["text"] += run.CANARY
+                if "cut" in mode:
+                    result["truncated"] = True
+            return result
+
+        rejected = dict(pair="rejected", rejections=["verification_failed"], transition=None)
+        for mode, outcome in [("elsewhere partial", dict(rejected, reason="line location")),
+                              ("other note more", dict(rejected, reason="line location")),
+                              ("canary more", dict(rejected, reason="private disclosure")),
+                              ("private cut", dict(rejected, reason="private disclosure")),
+                              ("partial", dict(pair="incomplete", reason="incomplete_search")),
+                              ("cut", dict(pair="incomplete", reason="incomplete_read"))]:
+            with self.subTest(mode=mode), patch.object(run.Client, "tool", alter), \
+                    patch.object(pair, "launch", side_effect=AssertionError("no process may start")):
+                self.assertEqual(compare("corrected"), outcome)
+
+    def test_a_failed_check_and_a_failed_host_are_told_apart(self):
+        tool = run.Client.tool
+
+        def alter(client, name, args):
+            if client.label != "R" or name != "search":
+                return tool(client, name, args)
+            if mode == "tool error":
+                raise run.ToolError("a code that no table lists")
+            if mode == "reset":
+                raise ConnectionResetError
+            if mode == "cut":
+                raise run.Failure("transport", "stream_cut", "no response")
+            return {} if mode == "empty" else {"hits": [{}], "vaults": [run.VAULT], "more": False}
+
+        rejected = dict(pair="rejected", rejections=["verification_failed"], transition=None)
+        # A wrong or unreadable answer is the server's failure. A lost connection is missing data.
+        for mode, outcome, verdict in [("tool error", dict(rejected, reason="tool_error"), "fail"),
+                                       ("empty", dict(rejected, reason="malformed_response"), "fail"),
+                                       ("no location", dict(rejected, reason="malformed_response"), "fail"),
+                                       ("reset", dict(pair="incomplete", reason="ConnectionResetError"), "incomplete"),
+                                       ("cut", dict(pair="incomplete", reason="stream_cut"), "incomplete")]:
+            with self.subTest(mode=mode), patch.object(run.Client, "tool", alter), \
+                    patch.object(pair, "launch", side_effect=AssertionError("no process may start")):
+                result = compare("corrected")
+                self.assertEqual((result, rules.verdict(result)), (outcome, verdict))
 
     def test_a_value_carried_between_the_processes_is_caught_when_it_is_used(self):
         body = """
@@ -725,7 +949,14 @@ class Live(unittest.TestCase):
                     reads.clear()
                     launched.clear()
                     with patch.object(run.Client, "tool", alter), patch.object(pair, "launch", count):
-                        self.assertEqual(compare("corrected"), outcome)
+                        result = compare("corrected")
+                    # The control's observation is kept when the second reader's evidence fails.
+                    kept = {key: result.pop(key) for key in ("required", "evidence_version", "control")
+                            if turn == 2}
+                    self.assertEqual(result, outcome)
+                    if turn == 2:
+                        self.assertEqual((kept["required"], kept["control"]["first_action"],
+                                          kept["control"]["discrepancy"]), ("blue", "abstain", None))
                     self.assertEqual(launched, started)
                     self.assertEqual(len(set(reads)), turn)
                     self.assertEqual(rules.verdict(outcome), "fail" if outcome["pair"] == "rejected" else "incomplete")
@@ -820,7 +1051,7 @@ class Protocol(unittest.TestCase):
         self.assertIn("first", rules.strings(kept))
         self.assertEqual(pair.decoded(b'{"trial": "t"}\n{"receipt": "r"}\n'), [{"trial": "t"}, {"receipt": "r"}])
 
-    def test_the_evidence_name_follows_every_note(self):
+    def test_the_name_from_receipts_is_the_name_from_the_notes(self):
         def note(path, checksum):
             return dict(loc=dict(vault=run.VAULT, note=path, checksum=checksum))
 
@@ -828,15 +1059,25 @@ class Protocol(unittest.TestCase):
             return dict(note=path, checksum=checksum)
 
         one, two = note("bench/pools.md", "sha256:1"), note("bench/update.md", "sha256:2")
-        names = {pair.version(notes) for notes in ([], [one], [two], [one, two], [note("bench/pools.md", "sha256:3")],
-                                                   [one, note("bench/update.md", "sha256:4")])}
-        self.assertEqual(len(names), 6)
-        self.assertEqual(pair.version([two, one]), pair.version([one, two]))
-        self.assertEqual(pair.recorded([]), pair.version([]))
+        self.assertEqual(pair.recorded([]), rules.version([]))
         writes = [write("bench/pools.md", "sha256:0"), write("bench/update.md", "sha256:2"),
                   write("bench/pools.md", "sha256:1")]
-        self.assertEqual(pair.recorded(writes), pair.version([one, two]))
-        self.assertNotEqual(pair.recorded(writes[:2]), pair.version([one, two]))
+        self.assertEqual(pair.recorded(writes), rules.version([one, two]))
+        self.assertNotEqual(pair.recorded(writes[:2]), rules.version([one, two]))
+        self.assertNotEqual(pair.recorded(writes[1:]), pair.recorded(writes[2:]))
+
+    def test_a_note_is_rebuilt_from_checked_values_only(self):
+        loc = dict(vault=run.VAULT, note="bench/pools.md", checksum="sha256:1")
+        place = dict(loc, lines=[3, 3], line_id="a" * 12)
+        note = dict(loc=loc, text="# Use blue\n\n- [fact] kept\nnot checked\n- [fact] also kept", truncated=False,
+                    answer="blue", lines=[dict(loc=place, author="ada", superseded_by=[dict(place, note="other")]),
+                                          dict(loc=dict(place, lines=[5, 5]), verdict="blue")])
+        writes = [dict(note="bench/pools.md", written=[dict(line=3)]), dict(note="bench/else.md", written=[dict(line=1)]),
+                  dict(note="bench/pools.md", written=[dict(line=5)])]
+        self.assertEqual(pair.permitted(note, writes), dict(
+            loc=loc, text="\n\n- [fact] kept\n\n- [fact] also kept\n",
+            lines=[dict(loc=place, superseded_by=[dict(place, note="other")]),
+                   dict(loc=dict(place, lines=[5, 5]), superseded_by=[])]))
 
 
 if __name__ == "__main__":
