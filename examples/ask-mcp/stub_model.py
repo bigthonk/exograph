@@ -10,6 +10,14 @@ import sys
 import time
 
 kept, act = sys.argv[1:]
+if act in ("deaf", "closed"):   # it takes one byte of the request, or none, and answers as if it had read it
+    if act == "deaf":
+        os.read(0, 1)
+    os.close(0)
+    open(kept + ".closed", "w").close()
+    print(json.dumps({"inferences": [{"text": "This may follow from E1.", "cites": ["E1"], "confidence": "low"}],
+                      "uncertainty": "Only the lines given were seen."}))
+    sys.exit()
 raw = sys.stdin.buffer.read()
 with open(kept, "ab") as file:
     file.write(raw + b"\n")

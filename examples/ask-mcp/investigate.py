@@ -9,7 +9,8 @@ import threading
 import time
 
 import setup_path  # noqa: F401
-from current_answer import REASONS, Answer, DamagedText, Moved, Reader, ToolError, current_answer, cut, key_of, links_of, locations, note_of
+from current_answer import (REASONS, Answer, DamagedText, Moved, Reader, ToolError, current_answer, cut, key_of, links_of,
+                            locations, note_of, said, within)
 from question_words import words_of
 from tool_client import Session
 
@@ -35,7 +36,7 @@ STATUS = {
     "disputed": "More than one line holds, and the record does not say which goes.",
     "ended": "The record says that what held before has ended. That is recorded, not missing.",
     "unsettled": "There are records, but they do not settle this.",
-    "nothing_found": "Every note that could be searched was, and no line holds these words. That is missing "
+    "nothing_found": "Every note that could be searched was, and no line holds all of these words. That is missing "
                      "data. It does not mean that the answer is no.",
     "not_checked": "The question could not be checked to the end. Nothing follows, not even that a record is missing.",
 }
@@ -43,7 +44,8 @@ WHY = {   # the resolver's reasons, without the names of its options
     **REASONS,
     "same_name": "several notes have this name; ask again with the vault and project of one of the choices",
     "no_vault": "this reader can read no such vault",
-    "leads_only": "what matches is no answer by itself",
+    "leads_only": "some lines hold some of the words, and none holds all; see nearest",
+    "endorsement_only": "a line holds these words, but it is an endorsement, and no line that it endorses was found; see nearest",
 }
 LIMITS = (
     "The rules compare words, dates and recorded links. They do not understand the text or judge what is true.",
@@ -70,7 +72,7 @@ class Reading(Session):
 
     def __init__(self, launch, stop, seconds=SECONDS):
         self.stop, self.timer, self.seconds = stop, None, seconds
-        self.calls, self.checksums, self.moved = 0, {}, False
+        self.calls, self.checksums, self.told, self.moved = 0, {}, {}, False
         super().__init__(*launch)
 
     def _send(self, message):
@@ -92,6 +94,9 @@ class Reading(Session):
         ok, body = super().call(tool, args)
         for loc in locations(body):
             self.moved |= self.checksums.setdefault(note_of(loc), loc["checksum"]) != loc["checksum"]
+        # A correction in another note changes what the server says of a line, and not the checksum of its note.
+        for obs in [] if cut(body) else (body.get("lines") or []) + [hit["line"] for hit in body.get("hits") or [] if "line" in hit]:
+            self.moved |= self.told.setdefault(key_of(obs["loc"]), said(obs)) != said(obs)
         return ok, body
 
     def coverage(self, vault):
@@ -283,7 +288,10 @@ def standing(client, record, day):
     lines = {r["id"]: (name, r) for name in LISTS for r in found[name]}
     receipts = sorted((r for _, r in lines.values()), key=lambda r: r["id"] != record.key)   # itself first
     if alone.seeds and alone.seeds[0].obs["category"] == "endorsed" and found["reason"] != "incomplete":   # no answer by itself
-        return "holds" if alone.holds(alone.seeds[0]) else "unsettled", [alone.receipt(alone.seeds[0])] + receipts
+        seed = alone.seeds[0]
+        # It confirms as much as it does for the line it endorses: only if a human stated it, and it holds.
+        human = seed.obs["provenance"] == "stated" and seed.obs["author"]["kind"] == "human"
+        return ("holds" if human else "unconfirmed") if alone.holds(seed) else "unsettled", [alone.receipt(seed)] + receipts
     if record.key not in lines:
         return "unread", []
     name, receipt = lines[record.key]
@@ -329,18 +337,37 @@ def names(ids):
     return ", ".join(ids) or "none"
 
 
-def nearest(client, leads, words):
-    """Lines that hold some of the words. They answer nothing, and say what to ask for instead."""
-    out = []
-    for loc in [x for x in leads if "lines" in x][:MAX_NEAREST]:
-        ok, body = client.call("read", {"vault": loc["vault"], "note": loc["note"], "lines": loc["lines"]})
-        if not ok:
-            raise ToolError("read", body)
-        if not cut(body):
-            text = body["text"].rstrip("\n")
-            out.append({"at": "%s line %d" % (note_of(loc), loc["lines"][0]), "quote": text,
-                        "without": [w for w in words if w.casefold() not in text.casefold()]})
-    return out
+class Matches:
+    """The lines that hold every word of a question, with their note's title, as current-answer finds
+    them. When it says that none of them is an answer, each is an endorsement: a review of a line."""
+
+    def __init__(self, client, query, day, project, vault):
+        self.reader, self.words = Reader(client), words_of(query)
+        where, note = {"vault": [vault]} if vault else {}, None
+        if project:
+            loc = self.reader.call("read", {"note": project, "max_lines": 1, **({"vault": vault} if vault else {})})["loc"]
+            where, note = {"vault": [loc["vault"]], "path": within(loc)}, note_of(loc)
+        hits, _ = self.reader.find(query, where, day, note)
+        self.whole = [h["loc"] for h in hits if self.reader.matches(h, self.words)]
+        if self.reader.full:   # the answer before this read the same and found everything, so something changed
+            raise Moved("the matches")
+
+    def nearest(self, client, leads):
+        """Lines that hold all or some of the words, those with all first. They answer nothing, and say
+        what to ask for instead."""
+        out, places, whole = [], {}, {(note_of(x), x["lines"][0]) for x in self.whole}
+        for loc in self.whole + leads:
+            if "lines" in loc:
+                places.setdefault((note_of(loc), loc["lines"][0]), loc)
+        for place, loc in list(places.items())[:MAX_NEAREST]:
+            ok, body = client.call("read", {"vault": loc["vault"], "note": loc["note"], "lines": loc["lines"]})
+            if not ok:
+                raise ToolError("read", body)
+            if not cut(body):
+                text = body["text"].rstrip("\n")
+                out.append({"at": "%s line %d" % (note_of(loc), loc["lines"][0]), "quote": text,
+                            "without": [] if place in whole else [w for w in self.words if w.casefold() not in text.casefold()]})
+        return out
 
 
 def empty(question, day, status, reason):
@@ -359,6 +386,11 @@ def once(client, args, day):
         words, aside = subject(question)
     found = current_answer(client, " ".join(words), day, args.get("project"), vault, waits=(), settle=0)
     reason, evidence, steps = found["reason"], Evidence(), []
+    # Lines that hold only some of the words are missing data. A line that holds all of them and
+    # answers nothing is a record that does not settle the question.
+    matches = Matches(client, " ".join(words), day, args.get("project"), vault) if reason == "leads_only" else None
+    if matches and matches.whole:
+        reason = "endorsement_only"
 
     def step(rule, result, cites=()):
         steps.append({"rule": rule, "result": result, "cites": list(cites)})
@@ -437,7 +469,7 @@ def once(client, args, day):
     state, holding = found["state"], [evidence.id(k) for k in lines["current"]]
     if reason in NOT_CHECKED:
         status = "not_checked"
-    elif reason in ("no_evidence", "leads_only"):
+    elif reason in ("no_evidence", "leads_only"):   # no line with all the words
         status = "nothing_found"
     elif state == "current":
         unread = any(g["line"] in holding and g["why"] in UNREAD for g in gaps)
@@ -457,7 +489,8 @@ def once(client, args, day):
         follows.append("Nothing found holds on %s." % day)
     elif status == "unsettled":
         cites = [i["id"] for i in shown if i["role"] in LISTS]
-        follows.append("Do not answer from this alone. See reason, choices and the role of each line.")
+        follows.append("Do not answer from this alone. See reason and nearest." if reason == "endorsement_only" else
+                       "Do not answer from this alone. See reason, choices and the role of each line.")
     if status in ("current", "review", "disputed", "ended"):
         follows += ["%s does not hold: %s on %s." % (i["id"], i["ended"]["how"], i["ended"]["on"]) for i in ended]
     for key in starts:
@@ -478,7 +511,7 @@ def once(client, args, day):
     answer.update(follows=follows, cites=cites, evidence=shown, contrary=contrary, basis=basis, origins=shown_origins,
                   gaps=gaps, steps=steps, coverage=client.coverage(vault),
                   choices=[{"vault": p["vault"], "project": p["note"]} for p in found.get("projects", [])],
-                  nearest=nearest(client, found["leads"], words) if status == "nothing_found" else [])
+                  nearest=matches.nearest(client, found["leads"]) if matches else [])
     if answer["coverage"]["skipped"]:
         answer["limits"].append("The server skipped %d entries of the vaults this reader may read, so they were "
                                 "not searched." % answer["coverage"]["skipped"])

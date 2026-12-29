@@ -161,6 +161,20 @@ class Rules(Studio):
         self.assertEqual([(len(b["path"]), b["standing"]) for b in a["basis"]], [(2, "holds"), (3, "holds"), (4, "disputed")])
         self.assertEqual((a["status"], [g for g in a["gaps"] if g["why"] in investigate.UNREAD]), ("review", []))
 
+    def test_only_an_endorsement_that_a_human_stated_is_a_sound_basis(self):
+        fact = said("fact", "Kettles hold two litres", "ada", "2026-01-01", "[[Desk book]]")
+        tea = said("decision", "Tea breaks use the kettle", "cy", "2026-02-01", "[[Kettle check]]")
+        for tag, who, day, status, standing in (
+                ("#stated", "bo", "2026-01-04", "current", "holds"),   # the control: stated by a human, and it holds
+                ("#inferred", "bo", "2026-01-04", "review", "unconfirmed"), ("#stated", "robot", "2026-01-04", "review", "unconfirmed"),
+                ("#stated", "bo", "2026-07-04", "review", "unsettled")):   # not yet
+            check = "- [endorsed] Looks right %s %s (by:%s %s) (%s)" % (ref("Kettle", fact), tag, who, day, day)
+            notes = {**studio.NOTES, "org/kettle.md": ("Kettle", fact), "org/check.md": ("Kettle check", check), "org/tea.md": ("Tea", tea)}
+            with studio.studio(BINARY, notes) as root:
+                a = self.ask("What do tea breaks use?", root=root)   # the fact itself is sound each time
+                self.assertEqual((a["status"], [(len(b["path"]), b["standing"]) for b in a["basis"]]), (status, [(2, standing), (3, "holds")]), check)
+                self.assertEqual(self.quotes(a, a["basis"][0]["path"]), [tea, check])
+
     def test_error_two_steps_back(self):
         a = self.ask("What do crates follow?")
         self.assertEqual(a["status"], "review")
@@ -217,6 +231,25 @@ class Rules(Studio):
             self.assertEqual(a["choices"], [{"vault": "org", "project": "x/a.md"}, {"vault": "org", "project": "y/a.md"}])
             self.assertNotIn("--", a["says"])
             self.assertEqual(self.ask("Which day is the launch?", root=root, **a["choices"][0])["status"], "current")
+
+    def test_a_match_that_is_no_answer_is_not_missing_data(self):
+        log = "- [endorsed] Shelf inspection completed [[Shelf#^000000000000]] #stated (by:bo 2026-01-04) (2026-01-04)"
+        whole = {"at": "org:log.md line 3", "quote": log, "without": []}
+        with studio.studio(BINARY, {**studio.NOTES, "org/log.md": ("Log", log)}) as root:
+            for question, more in (("Was the shelf inspection completed?", {}), ("Was the log shelf inspection completed?", {}),   # by its title too
+                                   ("Was the shelf inspection completed?", {"project": "Log"})):
+                a = self.ask(question, root=root, **more)   # a record, and no answer: what it endorses is not there
+                self.assertEqual((a["status"], a["reason"], a["evidence"], a["cites"]), ("unsettled", "endorsement_only", [], []), question)
+                self.assertEqual(a["nearest"], [whole])
+                self.assertEqual(a["follows"], ["Do not answer from this alone. See reason and nearest."])
+                for words in ("no line holds", "missing data", "nothing matches"):
+                    self.assertNotIn(words, a["says"])
+            a = self.ask("Was the shelf inspection completed in Berlin?", root=root)   # no line has all the words
+            self.assertEqual((a["status"], a["reason"], a["follows"]), ("nothing_found", "leads_only", []))
+            self.assertEqual(a["nearest"], [{**whole, "without": ["Berlin"]}])   # the same line, now as a lead with some of them
+            self.assertIn("no line holds all of these words", a["says"])
+            a = self.ask("Is the green glaze safe for food?", root=root)   # and none has any
+            self.assertEqual((a["status"], a["reason"], a["nearest"]), ("nothing_found", "no_evidence", []))
 
     def test_gaps(self):
         for question, why in (("Do lanterns glow?", "its citations lead back to itself"),
@@ -306,6 +339,22 @@ class Rules(Studio):
             shown, = [e for e in a["evidence"] if e["quote"] == doubt]
             self.assertEqual(a["contrary"], [{"line": shown["id"], "against": "E2"}])
 
+    def test_a_correction_in_another_note_while_the_question_is_read(self):
+        clay = studio.NOTES["org/clay.md"][1]
+        depot = said("supersedes", "They go to the depot %s" % ref("Clay", clay), "bo", "2026-05-01", "[[March meeting]]")
+        real, reads = investigate.Tracer.read, []
+        with studio.studio(BINARY) as root:
+            def read(tracer, loc):
+                if not reads:   # the dates were worked out, twice. The note of the decision stays as it is.
+                    Path(root, "vaults/org/orders.md").write_bytes(("# Orders\n\n%s\n" % depot).encode())
+                reads.append(loc["note"])
+                return real(tracer, loc)
+            with patch.object(investigate.Tracer, "read", read), patch.object(investigate.time, "sleep"):
+                a = investigate.investigate((BINARY, root, ["--as", "person:bob"]), {"question": "Where do clay orders go?"}, DAY, threading.Event())
+        old, = [e for e in a["evidence"] if e["quote"] == clay]
+        self.assertEqual((a["status"], self.quotes(a, a["cites"]), old["role"], old["replaced_by"]), ("current", [depot], "previous", a["cites"]))
+        self.assertEqual(reads, ["clay.md", "orders.md", "clay.md"])   # it was asked again from the start
+
     def test_a_failed_trace_is_no_answer(self):
         args, launch = {"question": "Which pallets may go up?"}, (BINARY, self.root, list(ALICE))
         real = investigate.Reading.call
@@ -357,6 +406,10 @@ class Model(Studio):
         for answer in (a, b):
             answer.pop("assistance")
         self.assertEqual(a, b)
+        for consent in ({}, {"use_model": False}):   # a policy and a vault that it allows are not the call's consent
+            c = self.ask("Where is the kiln key?", *self.allow(), vault="org", **consent)
+            self.assertEqual((c["status"], c["assistance"]), ("current", {"status": "off", "request_sent": False}))
+            self.assertFalse(self.kept.exists())   # the program got no byte
         with Client(self.root, *self.allow()) as client:   # consent withdrawn while the server runs
             self.policy.unlink()
             self.assertEqual(client.ask("Where is the kiln key?", **MODEL)["assistance"]["reason"], "bad_policy")
@@ -415,8 +468,68 @@ class Model(Studio):
         self.allow()
         data, why = assist.request(a, assist.load(self.policy), "org")
         self.assertEqual((why, b"org:" in data, b"digest.md" in data), (None, False, False))
-        self.assertIn(investigate.NO_STANDING, [g["why"] for g in json.loads(data)["gaps"]])
+        sent = json.loads(data)
+        self.assertIn(investigate.NO_STANDING, [g["why"] for g in sent["gaps"]])
+        # Each step of a path stays, without a name: the line does not rest on itself.
+        self.assertEqual([(b["path"], b["standing"]) for b in sent["basis"]], [(["E1", None], "unread")] + [(["E1", None, None], "unread")] * 2)
+        self.assertEqual([len(b["path"]) for b in sent["basis"]], [len(b["path"]) for b in a["basis"]])
+        self.assertEqual([o["cited_by"] for o in sent["origins"]], [[None, None]])
+        self.assertIn("null in a list of ids stands for a line that is not shown here", sent["instructions"])
         self.assertEqual(assist.request({**a, "status": "not_checked"}, assist.load(self.policy), "org"), (None, "not_checked"))
+
+    def test_a_withdrawn_plan_is_not_said_to_have_held(self):
+        plan = said("decision", "Kiln firing moves to Fridays", "ada", "2026-03-01", "[[Desk book]]", effective="@effective[2027-01-01,) ")
+        back = said("supersedes", "Kiln firing stays on Mondays %s" % ref("Firing", plan), "bo", "2026-06-10", "[[March meeting]]")
+        with studio.studio(BINARY, {**studio.NOTES, "org/firing.md": ("Firing", plan + "\n" + back)}) as root:
+            a = self.ask("When is kiln firing?", *self.allow(), root=root, day="2026-12-01", **MODEL)
+        self.assertEqual((a["status"], a["follows"][1], a["assistance"]["status"]), ("current", "E2 does not hold: withdrawn on 2026-06-10.", "answered"))
+        sent, = self.requests()
+        self.assertEqual([(e["quote"], e["role"], e["from"], e["ended"]) for e in sent["evidence"]],
+                         [(back, "current", "2026-06-10", None), (plan, "previous", "2027-01-01", {"how": "withdrawn", "on": "2026-06-10"})])
+        told = " ".join(sent["instructions"].split())
+        self.assertNotIn("held before", told)
+        self.assertIn("previous does not hold on the day", told)
+        self.assertIn("withdrawn: taken back before its first day, so it never held.", told)
+        for how in ("withdrawn", "to be withdrawn", "replaced", "unconfirmed replacement", "ended"):   # all that the rules give
+            self.assertIn(" %s: " % how, told)
+
+    def test_a_reply_counts_only_after_the_whole_request(self):
+        a = investigate.investigate((BINARY, self.root, list(ALICE)), {"question": "Where is the kiln key?", "vault": "org"}, DAY, threading.Event())
+        reader, writer = os.pipe()
+        os.set_blocking(writer, False)
+        room = 0   # of a pipe: what a program can be given without reading any of it
+        try:
+            while True:
+                room += os.write(writer, bytes(4096))
+        except BlockingIOError:
+            os.close(reader)
+            os.close(writer)
+        big, closed = {**a, "question": a["question"] + " x" * room}, Path(str(self.kept) + ".closed")
+
+        def ask(act):
+            self.allow(act, max_bytes=1_000_000)
+            closed.unlink(missing_ok=True)
+            return assist.assist(big, str(self.policy), "org", threading.Event())
+        got = ask("good")   # the control: a long request that is read is answered
+        self.assertEqual((got["status"], got["written_bytes"], got["request_bytes"] > room), ("answered", got["request_bytes"], True))
+        self.assertEqual(self.kept.read_bytes(), assist.request(big, assist.load(self.policy), "org")[0] + b"\n")
+        got = ask("deaf")   # it took one byte, closed its input and replied as if it had read it all
+        self.assertEqual((got["status"], got["reason"], got["request_sent"], got["sent"]), ("failed", "partly_delivered", True, ["E1", "E2"]))
+        self.assertEqual((got["inferences"], got["uncertainty"], closed.exists()), ([], None, True))
+        self.assertTrue(0 < got["written_bytes"] < got["request_bytes"], got)
+        real = os.write
+
+        def late(pipe, data):   # the program has closed its input before the first byte is written
+            end = time.monotonic() + 15
+            while not closed.exists() and time.monotonic() < end:
+                time.sleep(0.01)
+            return real(pipe, data)
+        with patch.object(assist.os, "write", late):
+            got = ask("closed")
+        self.assertEqual((got["status"], got["reason"], got["request_sent"], got["sent"], got["request_bytes"], got["written_bytes"]),
+                         ("failed", "not_delivered", False, [], 0, 0))
+        self.assertEqual((got["inferences"], got["uncertainty"], closed.exists()), ([], None, True))
+        self.assertNotIn("may follow", json.dumps(got))
 
     def test_what_the_rules_found_is_told(self):
         with studio.studio(BINARY) as root:

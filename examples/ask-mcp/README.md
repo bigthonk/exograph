@@ -57,11 +57,11 @@ The pallet decision holds, but it cites a lifting limit of 80 kg, and that was c
 | `status` | Rule |
 | --- | --- |
 | `current` | One stated or endorsed line holds, and nothing it was found to rest on is in doubt. |
-| `review` | One line holds, but something it rests on was replaced, ended or disputed, is an inference that nobody endorsed, or is not settled for another reason, or pinned code changed, or some of it could not be read. The line itself was not revoked. |
+| `review` | One line holds, but something it rests on was replaced, ended or disputed, is an inference that nobody endorsed, or an endorsement that no human stated, or is not settled for another reason, or pinned code changed, or some of it could not be read. The line itself was not revoked. |
 | `disputed` | More than one line holds. None is chosen. |
 | `ended` | The record says that what held has ended. |
-| `unsettled` | There are lines, but they settle nothing. `reason` says why. |
-| `nothing_found` | The search was complete and no line holds the words. This is **missing data, not a no**. `nearest` lists lines with some of the words. |
+| `unsettled` | There are lines, but they settle nothing. `reason` says why. With `endorsement_only`, a line holds the words, but it is an endorsement of a line that was not found. `nearest` shows it. |
+| `nothing_found` | The search was complete and no line holds all of the words. This is **missing data, not a no**. `nearest` lists lines with some of the words. |
 | `not_checked` | Something could not be read, or no such note or vault is readable. Nothing follows. |
 
 - `follows` says in sentences what the rules conclude, and `cites` which lines carry it.
@@ -103,7 +103,8 @@ shape of the reply. All six fields are required. The file is read at every call,
 it withdraws consent. Keep it where an assistant cannot write.
 
 **What is sent.** The question, the day, the status and its meaning, and for each line in `evidence` its id,
-role, dates, links to the others and exact text. The text includes its author stamp and the
+role, dates, how and when it stopped (`withdrawn` is a plan taken back before its first day), links to the
+others and exact text. The text includes its author stamp and the
 titles and code it cites. So is how the lines rest on each other, which origins they share and
 why something could not be followed. Names of notes and vaults, checksums and the rest are
 not sent, unless the text or question has them.
@@ -113,6 +114,11 @@ not sent, unless the text or question has them.
 - If the answer is `not_checked` or has no evidence, nothing is sent.
 - All of the evidence is sent or none. If the request is larger than `max_bytes`, narrow the
   question with `project` or `about`. A part of a dispute would mislead.
+- A line that the answer does not show, such as one past the limit of checked lines, is `null`
+  in a path or a list of ids. Its place stays, and its name is not sent.
+- A reply counts only if the program's input took the whole request. If the program closes its
+  input early, the status is `failed` with `partly_delivered`, or `not_delivered` if it took
+  no byte, and no inference is shown. `written_bytes` beside `request_bytes` says how much it took.
 - There is one request per call and no second try.
 - The program gets an empty working directory and only the environment variables named in
   `env`. At the time limit, or if the question is cancelled, it is ended with the programs
@@ -130,6 +136,8 @@ server has no way to write to memory.
 
 The check of the text knows the usual ways to write a reference, not every one, and it can
 refuse harmless text such as a fuel called E10. Go by `cites`.
+A request that fits in the pipe's buffer, about 64 KB on Linux, counts as taken once it is
+written. Whether the program then read it cannot be told.
 A valid citation does not show that the inference is right. The program itself runs with
 your rights, and it can send what it was given wherever you let it.
 
@@ -143,6 +151,9 @@ your rights, and it can send what it was given wherever you let it.
 - Citations are followed for the first 12 matching lines, to at most 60 recorded lines in all,
   and the first 12 lines that others rest on are checked for corrections. More is a gap, and a
   line whose trace ends that way is `review`.
+- A correction written while a question is read is noticed when the line it corrects is read
+  again: the question starts over, three times at most, and then the answer is `not_checked`.
+  One written after the last reading of that line is found by the next question.
 - What this reader may not read is left out without a word, so `nothing_found` cannot say
   whether somebody else has a record. The count of skipped notes covers all vaults this
   reader may read.

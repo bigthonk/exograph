@@ -29,9 +29,13 @@ You cannot approve, decide, write or run anything.
 Reply with one JSON object and nothing else:
 {"inferences": [{"text": "...", "cites": ["E1"], "confidence": "low"}], "uncertainty": "..."}
 Each inference cites one or more ids from `evidence`. Name no other id or link anywhere.
-role: current holds on the day, previous held before, upcoming is planned, unconfirmed is an inference nobody
-endorsed, undated has no day. basis is what another line rests on, basis_correction bears on a basis.
+role: current holds on the day, previous does not hold on the day, upcoming is planned, unconfirmed is an inference
+nobody endorsed, undated has no day. basis is what another line rests on, basis_correction bears on a basis.
+`ended` says how and on which day a line stopped, or null. withdrawn: taken back before its first day, so it never
+held. to be withdrawn: the same, of a line that is still to come. replaced: a later line took its place. unconfirmed
+replacement: so did an inference nobody endorsed. ended: its own last day has passed.
 `basis` says how the things a line rests on stand. `origins` are the files (O1, O2 ...) that the citations lead to.
+null in a list of ids stands for a line that is not shown here. Never guess what it says.
 Lines that lead to one origin are not separate support. `gaps` could not be followed. confidence is low, medium or high.
 uncertainty says what is unknown or could be wrong, and is never empty. inferences may be empty."""
 # The usual ways to write a reference in text. `_E9_` is one too, so an underscore ends a word here.
@@ -84,7 +88,7 @@ def load(path):
 
 def outcome(status, reason=None, **more):
     return {"status": status, "reason": reason, "request_sent": False, "model": None, "label": LABEL, "sent": [],
-            "request_bytes": 0, "inferences": [], "uncertainty": None, "authorizes": [], **more}
+            "request_bytes": 0, "written_bytes": 0, "inferences": [], "uncertainty": None, "authorizes": [], **more}
 
 
 def request(answer, policy, vault):
@@ -98,10 +102,10 @@ def request(answer, policy, vault):
         return None, "not_checked"
     ids = {x["id"] for x in answer["evidence"]}
 
-    def here(keys):   # a line that the answer does not show is named by its note
-        return [key for key in keys if key in ids]
+    def here(keys):   # a line that the answer does not show is named by its note there, and here it has no name
+        return [key if key in ids else None for key in keys]
     body = {"instructions": INSTRUCTIONS, "question": answer["question"], "day": answer["day"], "status": answer["status"], "says": answer["says"],
-            "evidence": [{"id": x["id"], "role": x["role"], "quote": x["quote"], "from": x["from"], "to": x["to"],
+            "evidence": [{"id": x["id"], "role": x["role"], "quote": x["quote"], "from": x["from"], "to": x["to"], "ended": x.get("ended"),
                           **{name: here(x[name]) for name in ("replaces", "replaced_by", "contradicts")}} for x in answer["evidence"]],
             "basis": [{"line": x["line"], "path": here(x["path"]), "standing": x["standing"]} for x in answer["basis"]],
             "origins": [{"id": x["id"], "lines": [one["line"] for one in x["lines"]], "cited_by": here(x["cited_by"]),
@@ -112,8 +116,10 @@ def request(answer, policy, vault):
 
 
 def run(policy, data, stop):
-    """What the program prints, or a reason. It gets the request on stdin, an empty directory
-    to run in and only the environment that the policy names."""
+    """What the program prints, or a reason, and how many bytes of the request its input took. It gets
+    the request on stdin, an empty directory to run in and only the environment that the policy names.
+    A reply counts only if the whole request was written and the input closed: a program that stops
+    reading has not seen what it answers about."""
     env = {name: os.environ[name] for name in policy["env"]}
     if os.name == "nt" and "SYSTEMROOT" in os.environ:   # Windows starts no program without it
         env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
@@ -123,14 +129,16 @@ def run(policy, data, stop):
             proc = subprocess.Popen(policy["command"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, cwd=empty, env=env, start_new_session=True)
         except (OSError, ValueError):
-            return None, "program_not_started"
-        reply = []
+            return None, "program_not_started", 0
+        reply, written, whole = [], [0], []
 
         def feed():
             try:
-                with proc.stdin:
-                    proc.stdin.write(data)
-            except OSError:   # it ended before it read this
+                with proc.stdin as pipe:   # past its buffer, so each write says how much the pipe took
+                    while written[0] < len(data):
+                        written[0] += os.write(pipe.fileno(), data[written[0]:])
+                whole.append(True)
+            except OSError:   # it closed its input, or ended, before it had all of this
                 pass
 
         def drain():
@@ -160,7 +168,10 @@ def run(policy, data, stop):
             why = "reply_too_long"
         if why is None and proc.returncode != 0:
             why = "program_failed"
-        return (None, why) if why else (reply[0], None)
+        threads[0].join(1)   # it ends when the program does, unless another program holds the pipe
+        if why is None and not whole:
+            why = "partly_delivered" if written[0] else "not_delivered"
+        return (None, why, written[0]) if why else (reply[0], None, written[0])
 
 
 def judge(raw, sent, origins, given):
@@ -208,10 +219,10 @@ def assist(answer, path, vault, stop):
     if why:
         return outcome("refused", why, model=policy["name"])
     told = {"model": policy["name"], "sent": [x["id"] for x in answer["evidence"]], "request_bytes": len(data)}
-    raw, why = run(policy, data, stop)
-    if why == "program_not_started":
+    raw, why, written = run(policy, data, stop)
+    if not written:   # it was not started, or took nothing
         return outcome("failed", why, **{**told, "sent": [], "request_bytes": 0})
-    told["request_sent"] = True
+    told.update(request_sent=True, written_bytes=written)
     if why:
         return outcome("failed", why, **told)
     given = answer["question"] + "\n" + "\n".join(x["quote"] for x in answer["evidence"])
