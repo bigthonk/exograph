@@ -31,8 +31,8 @@ import { currentDay, holdsOn, rawLine, replacedCount, replacedLater } from '../p
 import { OpenView, SavedViews } from '../saved-views/SavedViews';
 import type { Restored } from '../saved-views/reference';
 import type { SearchState } from '../search/grammar';
+import { LazyWelcome } from '../welcome/LazyWelcome';
 import { useFirstRun } from '../welcome/useFirstRun';
-import { Welcome } from '../welcome/Welcome';
 import type { NoteLoc } from '../api/generated';
 import { AtlasCanvas, type AtlasCanvasHandle, type ViewInfo } from './AtlasCanvas';
 import { AtlasFilters, FilterSummary } from './AtlasFilters';
@@ -1249,11 +1249,32 @@ function LiveAtlas({
     ![...snapshot.vaults.values()].some((v) => v.refreshing) &&
     vaultErrors.length === 0 &&
     snapshot.pendingAsOf === undefined;
+  // What the walkthrough's address waits for before it opens: an answer on its way may
+  // still be a failure, which is shown in the sample's place and would take the choices
+  // made there with it. A listing counts with or without a note named in it: the one of
+  // the vault in focus (the address's, or the only one that holds notes) from before it is
+  // asked for, any other under way, and those that the address's date will ask for again
+  // once the map has it.
+  const pendingListing =
+    listing ||
+    loc.asOf !== asOf ||
+    [...snapshot.vaults.values()].some((v) => v.refreshing) ||
+    (focusedVault !== null &&
+      focusedState === undefined &&
+      (overview?.vaults.some((vault) => vault.id === focusedVault) ?? false));
   const firstRun = useFirstRun(
     store,
     snapshot,
     openedAt !== location.key && !location.search && filterCount === 0,
     readyEmpty,
+    // The selection's lines, relations and evidence, and the count of repositories, each
+    // have their own words and Try again in the Atlas.
+    Boolean(read.error || replacedLinks.error || evidenceLinks.error || repositories.error),
+    pendingListing ||
+      read.loading ||
+      replacedLinks.loading ||
+      evidenceLinks.loading ||
+      repositories.loading,
   );
   // The first steps (onboarding/) are for a memory the server has counted no note, source or
   // unreadable file in. Its repositories say nothing of that: `exograph init --repo .` makes
@@ -1319,7 +1340,7 @@ function LiveAtlas({
       window.clearTimeout(timer);
     };
   }, [outgrown]);
-  if (firstRun.show && !onMap && !welcomed) setWelcomed(true);
+  if (firstRun.show && !firstRun.reopened && !onMap && !welcomed) setWelcomed(true);
   // When a refused count may be asked for again: the error itself only says how long the wait
   // was, counted from when it came.
   const countHeld = useRef(0);
@@ -1341,7 +1362,7 @@ function LiveAtlas({
   // bars are back with the note, or a filter, and stay while Live is on, which is turned off
   // there. One the person has been in is not taken from them, unless the welcome page did.
   const [barsUsed, setBarsUsed] = useState(resumed);
-  if (firstRun.show && barsUsed) setBarsUsed(false);
+  if (firstRun.show && !firstRun.reopened && barsUsed) setBarsUsed(false);
   const barsAway =
     begun &&
     !onMap &&
@@ -1390,7 +1411,7 @@ function LiveAtlas({
   useEffect(selectAwaited, [selectAwaited]);
   if (firstRun.show) {
     return (
-      <Welcome
+      <LazyWelcome
         onOpenAtlas={() => {
           setBegun(true);
           firstRun.openAtlas();

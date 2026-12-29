@@ -9,7 +9,7 @@ import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } fr
 import { Link } from 'react-router';
 
 import { ApiError } from '../../api/client';
-import type { GraphEdge } from '../../api/generated';
+import type { ActivityLine, GraphEdge } from '../../api/generated';
 import { decisionText } from '../../atlas/decisionText';
 import { useLocalDay } from '../../briefing/rediscovery/day';
 import { noteName } from '../../briefing/scope';
@@ -40,7 +40,7 @@ import {
 } from './deferred';
 import { queueOf } from './queue';
 import { keyOf, type Ref } from './questions';
-import { isCut, type Reading } from './read';
+import { isCut, namedAuthor, type Reading } from './read';
 import type { Fate, Successor } from './replaced';
 import { forgetSeen, markSeen, useSeen, viewerOf } from './seen';
 import type { Morning } from './useMorning';
@@ -179,13 +179,15 @@ function Source({
   vault,
   note,
   line,
+  at,
 }: {
   of: string;
   vault: string;
   note: string;
   line?: string;
+  at?: string | undefined;
 }) {
-  const href = inspectHref({ vault, note, ...(line === undefined ? {} : { line }) });
+  const href = inspectHref({ vault, note, line, at });
   return (
     <Link
       className={`${LINK} text-sm`}
@@ -256,19 +258,30 @@ function Replacement({
   );
 }
 
-function Write({ write, reading, day }: { write: WriteChange; reading: Reading; day: string }) {
+function Write({
+  write,
+  reading,
+  day,
+  only,
+}: {
+  write: WriteChange;
+  reading: Reading;
+  day: string;
+  only?: ActivityLine;
+}) {
   const row = reading.rowOf(write);
+  const author = namedAuthor(row);
   const title = reading.titleOf(write) ?? noteName(write.note);
   return (
     <article
-      aria-label={`${write.contributor} wrote to ${title}`}
+      aria-label={`${author?.actor ?? 'An agent'} wrote to ${title}`}
       className="rounded-md border border-line p-3"
     >
       <p className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
         <time dateTime={new Date(write.at).toISOString()} className="tabular-nums">
           {when(write.at)}
         </time>
-        {row ? <AuthorChip author={row.author} /> : write.contributor}
+        {author ? <AuthorChip author={author} /> : 'Author unavailable'}
         <span className="min-w-0 break-words">
           in <span className="font-medium text-fg">{title}</span>
           {write.on === 'new' ? ', a new note' : ''} ({write.vault})
@@ -276,7 +289,7 @@ function Write({ write, reading, day }: { write: WriteChange; reading: Reading; 
       </p>
       {row?.lines.length ? (
         <ul className="mt-2 flex flex-col gap-2">
-          {row.lines.map((line) => {
+          {(only ? [only] : row.lines).map((line) => {
             const words = parseLine(line.text).body || line.text;
             const fate = reading.replaced.of(write.vault, write.note, line.line_id, day);
             return (
@@ -307,6 +320,89 @@ function Write({ write, reading, day }: { write: WriteChange; reading: Reading; 
         </p>
       )}
     </article>
+  );
+}
+
+function Reports({ reading }: { reading: Reading }) {
+  const day = currentDay(reading.replaced.written);
+  const partial =
+    reading.window.counts.observations === null ||
+    reading.window.late.some((write) => !write.lineIds.length);
+  return (
+    <div className="mt-4 flex flex-col gap-3">
+      <p className="text-sm text-fg-muted">
+        Only reports in this reading, including late arrivals. Each visible run ID counts once per
+        claim and vault. Unknown means the evidence could not be verified.
+      </p>
+      {partial ? (
+        <p className="text-md text-fg">
+          Activity is incomplete. Other reports and outcomes may be missing.
+        </p>
+      ) : null}
+      {reading.reports.claims.map(({ key, vault, name, runs, conflicts, unknown, count }) => {
+        function original({ write, line, key }: (typeof unknown)[number]) {
+          return (
+            <div key={key} className="mt-2">
+              {write.at <= reading.window.since ? <span>Arrived late</span> : null}
+              <Write write={write} only={line} reading={reading} day={day} />
+            </div>
+          );
+        }
+        return (
+          <section key={key} className="rounded-md border border-line p-3">
+            <h3 className="text-md font-semibold text-fg">
+              {name} ({vault})
+            </h3>
+            <p className="mt-1 text-md text-fg">
+              {partial ? 'Partial count · ' : ''}
+              {plural(count, 'report')} · {plural(runs.size, 'distinct visible run')} ·{' '}
+              {unknown.length} with unknown origin
+            </p>
+            {[...runs.values()].map(({ receipt: { row: receipt, at }, entries }) => {
+              const different = [...new Set(entries.map((e) => e.message.result))].filter(
+                (result) => result !== receipt.result,
+              );
+              const changed = new Set(
+                entries.filter(
+                  ({ write, line }) =>
+                    reading.replaced.of(write.vault, write.note, line.line_id, day).state !==
+                    'stands',
+                ),
+              );
+              return (
+                <div key={receipt.run} className="mt-3">
+                  <details>
+                    <summary className="cursor-pointer font-medium text-fg">
+                      {receipt.run} · {receipt.result} · {plural(entries.length, 'report')}
+                      {different.length ? ' · Also reported ' + different.join(', ') : ''}
+                    </summary>
+                    <p className="mt-2 text-sm text-fg-muted">
+                      {receipt.test} ·{' '}
+                      <Source of={receipt.run} vault={vault} note="sources/runs.md" at={at} />
+                    </p>
+                    {entries.filter((entry) => !changed.has(entry)).map(original)}
+                  </details>
+                  {[...changed].map(original)}
+                </div>
+              );
+            })}
+            {[...conflicts].map(([run, results]) => (
+              <p key={run} className="mt-3 font-medium text-fg">
+                Conflicting receipts for {run} · {results.join(', ')}
+              </p>
+            ))}
+            {unknown.map((entry) => (
+              <div key={entry.key} className="mt-3">
+                <p className="font-medium">
+                  Unknown origin · {entry.message.report} reported {entry.message.result}
+                </p>
+                {original(entry)}
+              </div>
+            ))}
+          </section>
+        );
+      })}
+    </div>
   );
 }
 
@@ -579,7 +675,9 @@ function Recap({
   const { session } = morning;
   const viewer = viewerOf(session);
   const seen = useSeen(viewer);
-  const [unresolved, setUnresolved] = useState(false);
+  const [view, setView] = useState<'all' | 'questions' | 'reports'>('all');
+  const unresolved = view === 'questions';
+  const grouped = view === 'reports' && reading.reports.claims.length > 0;
   const marked = candidate !== null && seen.until !== null && seen.until >= candidate.at;
   // A replay is of one reading: the next one starts with none open.
   const [openedFor, setOpenedFor] = useState<Reading | null>(null);
@@ -612,6 +710,7 @@ function Recap({
       !saved,
   );
   const furtherHelps = gaps.some(({ help }) => help === 'further');
+  const receiptsLimited = grouped && reading.reports.limited;
   // This button goes away once everything was read.
   const further = (
     <Button
@@ -732,7 +831,7 @@ function Recap({
             Skip the replay
           </Button>
         ) : null}
-        {candidate && !marked && !unresolved ? (
+        {candidate && !marked && !unresolved && !grouped ? (
           <Button
             onClick={() => {
               // This button goes away: the sentence that takes its place has the focus.
@@ -773,20 +872,38 @@ function Recap({
         className="mt-4"
         aria-pressed={unresolved}
         variant={unresolved ? 'primary' : 'secondary'}
-        onClick={() => setUnresolved(!unresolved)}
+        onClick={() => setView(unresolved ? 'all' : 'questions')}
       >
         Unresolved only
       </Button>
+      {reading.reports.claims.length ? (
+        <Button
+          className="ms-2 mt-4"
+          aria-pressed={grouped}
+          variant={grouped ? 'primary' : 'secondary'}
+          onClick={() => setView(grouped ? 'all' : 'reports')}
+        >
+          Group by receipt
+        </Button>
+      ) : null}
+      {receiptsLimited ? (
+        <p className="mt-2 text-sm text-fg-muted">
+          Some receipt sources were beyond the reading limit.
+        </p>
+      ) : null}
       {!unresolved && queue.notices.size ? (
         <p role="status" className="mt-2 text-md text-fg">
           Deferred items need attention. Choose Unresolved only to review them.
         </p>
       ) : null}
-      {reading.evidence.limited && !furtherHelps && unchecked !== 'budget' ? (
-        <div className="mt-2 text-sm text-fg-muted">
-          The recap reached its limit on checking question links. {further}
-        </div>
+      {reading.evidence.limited ? (
+        <p className="mt-2 text-sm text-fg-muted">
+          The recap reached its limit on checking question links.
+        </p>
       ) : null}
+      {(receiptsLimited || reading.evidence.limited) && !furtherHelps && unchecked !== 'budget'
+        ? further
+        : null}
       {unresolved ? (
         <Questions
           reading={reading}
@@ -795,6 +912,8 @@ function Recap({
           today={today}
           loading={morning.loading || checked.length !== available.length}
         />
+      ) : grouped ? (
+        <Reports reading={reading} />
       ) : (
         <Changes reading={reading} />
       )}
