@@ -147,15 +147,18 @@ python3 eval/forge_sources/release.py > release-report.json
 [`release.py`](release.py) runs the same forge evaluation, including the index
 rebuild, in a temporary home. It accepts the same `--binary` and `--tools` paths
 as `run.py`. A mismatch exits nonzero. On success the JSON groups answers by
-reader and tag. For Sam, all four answers trace the 45-second quote back to
+reader and tag. For Sam, all seven answers trace the 45-second quote back to
 Webhooks and cite the correction to 30 seconds.
 
-| Dispatch tag | Review cutoff (UTC) | Dispatch decision then | Override in history | Wait in tagged source |
-|---|---|---|---|---|
-| `dispatch-v1` | March 3 at 10:12 | Unrecorded | Absent | 20 s |
-| `dispatch-v2` | March 4 at noon | 60 s | Present | 60 s |
-| `dispatch-legacy` | March 4 at noon | 60 s | Absent | 15 s |
-| `dispatch-unverified` | March 4 at noon | 60 s | Unknown | Unknown |
+| Dispatch tag | Review cutoff (UTC) | Dispatch decision then | Original commit in history | Backport in history | Wait in tagged source |
+|---|---|---|---|---|---|
+| `dispatch-v1` | March 3 at 10:12 | Unrecorded | Absent | No claim | 20 s |
+| `dispatch-v2` | March 4 at noon | 60 s | Present | No claim | 60 s |
+| `dispatch-legacy` | March 4 at noon | 60 s | Absent | No claim | 15 s |
+| `dispatch-backport` | March 4 at noon | 60 s | Absent | Exact | 60 s |
+| `dispatch-guarded` | March 4 at noon | 60 s | Absent | Uncertain | 60 s if attempt > 1, otherwise 20 s |
+| `dispatch-reverted` | March 4 at noon | 60 s | Absent | Exact | 20 s |
+| `dispatch-unverified` | March 4 at noon | 60 s | Unknown | Unknown | Unknown |
 
 The cutoff selects an exact dated question about Dispatch PR 14, comment 3101.
 The 11:00 adoption comment cannot answer the first one. Each `review` keeps the
@@ -173,12 +176,37 @@ disagreement with the tag leaves provenance unknown. Even though
 `dispatch-unverified` points at the same commit as v2, its build has no pin.
 An incomplete history can leave ancestry unknown even with readable code.
 
-The `review_only` control predicts 60 seconds for both v2 and the unrelated
-legacy branch from identical review evidence. It must fail on legacy.
-This checks a fixed, two-line function in a local Git fixture. It trusts the
-invented build records and dates, checks exact commit ancestry (a cherry-pick
-has a different ID), and cannot authenticate a binary or establish what ran
-in production.
+To check a maintenance release, open `sam.dispatch-backport` in the same JSON.
+`review.local` cites the adoption in comment 2103. `change` names the original
+commit. The maintenance branch started at v1 and added its own release notes.
+`git cherry-pick -x` applied that change there under a new ID, cited in
+`backport_in_history.commit`. The test replays the pick on its parent and
+compares the entire resulting tree with the tag.
+
+The reader looks for a whole `(cherry picked from commit …)` line naming the
+full original ID, even if a sign-off follows. A single claiming commit is
+`exact` only when the complete Git change
+from the parent matches, including paths, modes and both old and new blob IDs.
+A wider change, a changed guard or multiple claiming commits leave the result
+`uncertain`. In the last case, `backport_in_history.commits` lists all of them.
+A complete walk with no such claim gives `not_declared`, even
+for identical code. Missing history leaves the comparison `unknown`.
+Neither a matching change nor a commit message grants review approval.
+
+Check `code` at the build's own `commit` to see what survived. The guarded
+pick has no single wait, so `seconds` is null and the citation spans both
+branches. The revert still cites the earlier pick but its tagged function
+returns 20. The reader does not interpret revert messages. If `code` is null,
+the shipped wait remains unknown even with an exact pick in history.
+The `review_only` control predicts 60 seconds for both v2 and the
+unrelated legacy branch from identical review evidence. It must fail on legacy.
+
+This check recognises only the fixture's constant and guarded functions.
+It can miss equivalent rewrites and unmarked picks. Even a clean pick can
+be uncertain if a maintenance-only comment elsewhere in `retry.py` changes
+the blob IDs. The check trusts the invented
+build records and dates, and cannot authenticate a commit message or a
+binary, prove semantic equivalence or establish what ran in production.
 
 ## What an answer cites
 

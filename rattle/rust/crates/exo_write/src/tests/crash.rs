@@ -265,3 +265,90 @@ fn a_write_that_fails_at_the_log_leaves_the_note_as_it_was() {
     kit.append(&writer(who.as_ref(), 2), &add("a.md", &first.checksum, "x"))
         .unwrap();
 }
+
+#[test]
+fn observer_sees_replacement_only_on_success() {
+    use crate::append::{Observer, append_observed};
+    use crate::core::Plan;
+    use crate::{AppendRequest, NoGit, ReadSet, Root};
+    use std::time::Duration;
+
+    #[derive(Default)]
+    struct Check {
+        prepared: bool,
+        after: String,
+        committed: bool,
+    }
+    impl Observer for Check {
+        fn prepare(&mut self, root: &Root<'_>, _: &AppendRequest, plan: &Plan, _: &str, _: u64) {
+            let bytes = std::fs::read(root.vault_dir().join("a.md")).unwrap();
+            assert_eq!(Some(exo_hash::note_checksum(&bytes)), plan.before);
+            self.prepared = true;
+            self.after = plan.after.clone();
+        }
+
+        fn committed(&mut self, root: &Root<'_>) {
+            assert!(self.prepared);
+            let bytes = std::fs::read(root.vault_dir().join("a.md")).unwrap();
+            assert_eq!(exo_hash::note_checksum(&bytes), self.after);
+            self.committed = true;
+        }
+    }
+
+    let kit = Kit::new();
+    let who = caller(&kit.config, "claude-code");
+    let first = kit
+        .append(&writer(who.as_ref(), 1), &create("a.md", "A"))
+        .unwrap();
+    let req = add("a.md", &first.checksum, "Again");
+    let mut check = Check::default();
+    // The author exists. Randomness first fails naming the note temporary,
+    // after the journal has been prepared and the write logged.
+    assert!(
+        append_observed(
+            &kit.root(),
+            &writer(who.as_ref(), 2),
+            &req,
+            &ReadSet::default(),
+            false,
+            &mut NoGit,
+            &mut NoRandom,
+            Duration::ZERO,
+            Some(&mut check)
+        )
+        .is_err()
+    );
+    assert!(check.prepared && !check.committed);
+    assert_eq!(orders(&kit).0, vec![Some(1), Some(2)]);
+    let mut check = Check::default();
+    append_observed(
+        &kit.root(),
+        &writer(who.as_ref(), 3),
+        &req,
+        &ReadSet::default(),
+        false,
+        &mut NoGit,
+        &mut SeqRandom(0),
+        Duration::ZERO,
+        Some(&mut check),
+    )
+    .unwrap();
+    assert!(check.committed);
+}
+
+#[test]
+fn a_bounded_walk_marks_a_cut_and_keeps_path_order() {
+    let kit = Kit::new();
+    for name in ["z.md", "b.md", "a.md", "d.md", "f.md"] {
+        kit.write(VAULT, &format!("sample/{name}"), "x");
+    }
+    let dir = kit.vault_dir(VAULT).join("sample");
+    let full = crate::fsio::walk_notes_within(&dir, 5);
+    assert!(!full.truncated);
+    assert_eq!(full.files.len(), 5);
+    let walk = crate::fsio::walk_notes_within(&dir, 4);
+    assert!(walk.truncated);
+    assert_eq!(walk.unreadable, 0);
+    assert_eq!(walk.files.len(), 4);
+    assert!(walk.files.windows(2).all(|pair| pair[0].rel < pair[1].rel));
+}
