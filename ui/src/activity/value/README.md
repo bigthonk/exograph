@@ -150,6 +150,19 @@ what was. A value that needs an unread feed says so, and is never shown as zero.
 - Identical observation lines within the same note share a computed `line_id` under the
   contract, so they share one observation identity; identical wording in different notes
   or with different `line_id`s stays distinct.
+- The first writing of a line decides whose it is. One session's writes are ordered by
+  their numbers, even within one second. Between sessions only the time can say, so two
+  sessions that wrote the line in the same second can each be the first. A count then
+  needs every such write to agree: a citation is confirmed, or a served note counted as
+  not named, only when each of them shows it by itself. The breakdown names no write or
+  time for a line with several possible first writes, and **Show the records** lists each
+  of them. A line that was linked and not read is judged in the same way from every write
+  the log lists for it.
+- In the Activity write-log snapshot, a write that Activity lists and `read` no longer
+  returns, because the note changed in between, confirms nothing. While it can be the
+  first writing of its line, the line's citations stay under **Not settled by the
+  records** (`missing-write`) and the card is **Incomplete**, whatever the copy that was
+  read says. A lost write that came after one that was read changes no count.
 - Any observation carrying a `write_id` participates in cross-session checks by its
   session ID regardless of author kind; a non-cut human line with no `write_id` (edited
   outside any session) has no session and is excluded.

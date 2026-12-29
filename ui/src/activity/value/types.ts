@@ -104,9 +104,14 @@ export interface Counterfactual {
   perReuse: { low: number; high: number };
 }
 
-/** One verified destination `(vault, note, line_id, write_id)` selected by a snapshot. */
+/** One destination write `(vault, note, line_id, write_id)` selected by a snapshot. */
 export interface DestinationWriteRef extends Required<PlaceRef> {
   write_id: string;
+  /**
+   * The log lists this write and the read did not return it. It confirms nothing, and
+   * while it can be the first writing of the line it leaves the line's citations unsettled.
+   */
+  unread?: true;
 }
 
 export interface ValueInput {
@@ -124,7 +129,7 @@ export interface ValueInput {
   lines: Snapshot<ObsLine> | Unread;
   /** Relation, anchor and evidence edges out of those lines: `links`. */
   links: Snapshot<Link> | Unread;
-  /** Optional: verified destination writes selected by the write-log snapshot, kept separate from full source history. */
+  /** Optional: the destination writes selected by the write-log snapshot, verified by the read unless marked `unread`, kept separate from full source history. */
   destinationWrites?: readonly DestinationWriteRef[];
   /** What each cited note cites in turn. */
   origins: Snapshot<SourceTrace> | Unread;
@@ -230,6 +235,7 @@ export type UnclassifiedReason = 'missing-category' | 'cut-destination';
 export type UnresolvedReason =
   | 'missing-identity'
   | 'missing-line'
+  | 'missing-write'
   | 'cut-destination'
   | 'line-missing'
   | 'time-unknown'

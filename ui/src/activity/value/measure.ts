@@ -9,6 +9,8 @@ import {
   buildDownstreamBreakdown,
   destinationCandidatesFor,
   evaluateDestinationCandidates,
+  unreadDestinationsFor,
+  writeViewOf,
 } from './breakdown';
 import {
   citeLine,
@@ -29,6 +31,7 @@ import {
   type Lines,
   type Moment,
   type Window,
+  type WriteView,
 } from './records';
 import type {
   Cited,
@@ -200,6 +203,10 @@ function recalled(ctx: Context): Value {
 
 // ---- reused ----
 
+function viewOf(line: Line): WriteView {
+  return { session: line.session, write_id: line.obs.write_id, when: line.when };
+}
+
 /**
  * Notes that a line names, of the notes its writer had been served, where another session
  * had written the note's line before. Serving alone and naming alone are not enough.
@@ -212,6 +219,8 @@ function reused(ctx: Context): Value {
   for (const rep of lines.all) {
     const candidates = destinationCandidatesFor(input, lines, rep.place);
     if (candidates.length === 0) continue;
+    // Selected writes of the line that the read did not return and that may be its first.
+    const unread = unreadDestinationsFor(input, rep.place, candidates);
     const primary = candidates[0] as Line;
     const inside = anyOf(candidates.map((c) => isWithin(c.when, window)));
     if (inside === 'no') continue;
@@ -231,20 +240,20 @@ function reused(ctx: Context): Value {
       if (!anySession && targets.length === 0) continue;
       const written = lines.of(place).filter((l) => l.session !== undefined && l.key !== rep.key);
       const noteOnly = lines.noteOnlyObsOf(place).filter((w) => !w.cut);
-      const earlierFor = (c: Line) => {
+      const earlierFor = (c: WriteView) => {
         if (c.session === undefined) return 'no' as const;
-        const cWrite = { session: c.session, write_id: c.obs.write_id, when: c.when };
         return anyOf([
-          ...written.filter((l) => l.session !== c.session).map((l) => precedes(l, c)),
-          ...noteOnly.filter((w) => w.session !== c.session).map((w) => precedesWrite(w, cWrite)),
+          ...written.filter((l) => l.session !== c.session).map((l) => precedesWrite(viewOf(l), c)),
+          ...noteOnly.filter((w) => w.session !== c.session).map((w) => precedesWrite(w, c)),
         ]);
       };
-      const earlier = anyOf(candidates.map(earlierFor));
+      const earlierEach = candidates.map((c) => earlierFor(viewOf(c)));
+      const earlier = anyOf([...earlierEach, ...unread.map((u) => earlierFor(writeViewOf(u)))]);
 
       // Use the shared eligibility evaluator so source-note counting and the downstream
       // breakdown agree on every confirmed, excluded, and unresolved edge.
       const outcomes = targets.map((edge) =>
-        evaluateDestinationCandidates(candidates, edge, true, window, lines, can),
+        evaluateDestinationCandidates(candidates, edge, true, window, lines, can, unread),
       );
       const confirmed = outcomes.filter(
         (o): o is Extract<(typeof outcomes)[number], { status: 'confirmed' }> =>
@@ -258,7 +267,9 @@ function reused(ctx: Context): Value {
 
       const confirmedSources = confirmed.flatMap((o) => o.sources);
       const unresolvedSources = unresolved.flatMap((o) => o.sources);
-      const miss: Miss = unresolved.some((o) => o.reason === 'line-missing')
+      const miss: Miss = unresolved.some(
+        (o) => o.reason === 'line-missing' || o.reason === 'missing-write',
+      )
         ? 'line-missing'
         : unresolved.some((o) => o.reason === 'session-unknown')
           ? 'session-unknown'
@@ -278,13 +289,15 @@ function reused(ctx: Context): Value {
       } else if (unresolved.length > 0) {
         tally.add('undecided', { key, place, miss, cited });
       } else if (
-        candidates.length === 1 &&
-        isWithin(primary.when, window) === 'yes' &&
-        earlier === 'yes'
+        // A miss is definite when every write that can be the line's first shows it by
+        // itself, however many are tied. A write that was not read shows nothing.
+        unread.length === 0 &&
+        candidates.every((c, i) => isWithin(c.when, window) === 'yes' && earlierEach[i] === 'yes')
       ) {
         tally.add('missed', { key, place, miss: 'not-named', cited });
       } else {
-        tally.add('aside', { key, place, miss: 'time-unknown', cited });
+        const miss: Miss = unread.length > 0 ? 'line-missing' : 'time-unknown';
+        tally.add('aside', { key, place, miss, cited });
       }
     }
   }
@@ -329,7 +342,11 @@ function reused(ctx: Context): Value {
   }
   if (
     unresolvedReasons.some(
-      (r) => r === 'time-unknown' || r === 'line-missing' || r === 'session-unknown',
+      (r) =>
+        r === 'time-unknown' ||
+        r === 'line-missing' ||
+        r === 'session-unknown' ||
+        r === 'missing-write',
     )
   ) {
     extraReasons.push({ kind: 'undecided' });

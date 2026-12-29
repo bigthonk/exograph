@@ -10,6 +10,7 @@ import {
   PLAN,
   S1,
   S2,
+  S3,
   SINCE,
   UNTIL,
   VAULT,
@@ -252,4 +253,48 @@ describe('the value view', () => {
       within(reused).getByRole('heading', { name: 'Not settled by the records (1)' }),
     ).toBeVisible();
   });
+
+  it.each([
+    ['one order', false],
+    ['the other order', true],
+  ])(
+    'links a citation to its source and names no write when several may be the first (%s)',
+    async (_order, reversed) => {
+      const user = userEvent.setup();
+      // Two sessions wrote the rule in one second. Session two cites it later.
+      const sources = [
+        written(BERTH, `${S1}.1`, '2026-03-04T08:00:00Z', { category: 'rule' }),
+        written(BERTH, `${S3}.1`, '2026-03-04T08:00:00Z', { category: 'rule' }),
+      ];
+      show(
+        inputOf({
+          lines: [
+            ...(reversed ? [...sources].reverse() : sources),
+            written(PLAN, `${S2}.1`, '2026-03-04T10:00:00Z', { category: 'decision' }),
+          ],
+          links: [
+            link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+            link('relation', PLAN, BERTH, 'mentions'),
+          ],
+        }),
+      );
+      const reused = card('Reused across sessions');
+      await user.click(within(reused).getByRole('button', { name: /Show downstream breakdown/ }));
+      expect(
+        within(reused).getByRole('heading', { name: 'Distinct downstream decisions (1)' }),
+      ).toBeVisible();
+      const citation = within(reused)
+        .getByText(/^Cites \(/)
+        .closest('li');
+      if (!citation) throw new Error('missing citation row');
+      expect(within(citation).getByRole('link')).toHaveAttribute(
+        'href',
+        `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(BERTH.note)}&line=${BERTH.line_id}`,
+      );
+      expect(citation).not.toHaveTextContent('write');
+      expect(citation.querySelector('time')).toBeNull();
+      expect(reused).not.toHaveTextContent(`${S1}.1`);
+      expect(reused).not.toHaveTextContent(`${S3}.1`);
+    },
+  );
 });

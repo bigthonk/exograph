@@ -184,6 +184,8 @@ export const UNRESOLVED_REASONS: Record<UnresolvedReason, string> = {
     'Destination has no visible observation line identity, so read-set, session and timing cannot be verified.',
   'missing-line':
     'Destination observation line was not read, so its current state and category could not be verified.',
+  'missing-write':
+    'The log lists a write of this line that the read did not return, so which session wrote it first is not settled.',
   'cut-destination':
     'Destination observation line was shortened by the server and lacks confirmed session or timing.',
   'line-missing': 'The cited source line was not read or was shortened by the server.',

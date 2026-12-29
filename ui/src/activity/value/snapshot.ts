@@ -166,7 +166,15 @@ async function citations(
     const sel = selected.get(key);
     const writeIds = verifiedByKey.get(key);
     if (!sel || !writeIds) continue;
-    for (const write_id of writeIds) destinationWrites.push({ ...sel.place, write_id });
+    // A selected write that the read did not return stays a candidate, marked unread: were
+    // it dropped, a later copy of the line would stand as its first writing.
+    for (const write_id of sel.writeIds) {
+      destinationWrites.push({
+        ...sel.place,
+        write_id,
+        ...(writeIds.has(write_id) ? {} : { unread: true as const }),
+      });
+    }
   }
 
   // The filtered log cannot date a different agent's source. Look up timestamps

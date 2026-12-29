@@ -905,4 +905,332 @@ describe('downstream decision breakdown', () => {
     expect(breakdownOf(input).citations).toBe(0);
     expect(breakdownOf(input).unresolved).toEqual([]);
   });
+
+  // ---- after the adjudication of the pull request: each case in both input orders ----
+
+  const NAMES_BERTH = [
+    link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+    link('relation', PLAN, BERTH, 'mentions'),
+  ];
+
+  /** The records, with writes the log lists and no line was read for. */
+  function withLog(input: ValueInput, log: ReadonlyArray<ReturnType<typeof written>>): ValueInput {
+    if (input.writes.state !== 'read') throw new Error('the writes were not read');
+    const writes = log.map(({ write }) => write);
+    return { ...input, writes: { ...input.writes, records: [...writes, ...input.writes.records] } };
+  }
+
+  it('leaves a decision unresolved when an earlier selected write of its line was not read, in both orders', () => {
+    const source = written(BERTH, `${S1}.1`, '2026-03-04T08:00:00Z', { category: 'rule' });
+    // The log lists two writes of the decision line. The read returned the later one only.
+    const kept = written(PLAN, `${S2}.1`, '2026-03-04T10:00:00Z', { category: 'decision' });
+    const make = (
+      gone: ReturnType<typeof written>,
+      read: ReturnType<typeof written>,
+      goneFirst: boolean,
+    ): ValueInput => {
+      const base = inputOf({ lines: [source, read], links: NAMES_BERTH });
+      if (base.writes.state !== 'read') throw new Error('the writes were not read');
+      const records = base.writes.records;
+      const refs = [
+        { ...PLAN, write_id: gone.write.write_id, unread: true as const },
+        { ...PLAN, write_id: read.write.write_id },
+      ];
+      return {
+        ...base,
+        writes: {
+          ...base.writes,
+          records: goneFirst ? [gone.write, ...records] : [...records, gone.write],
+        },
+        destinationWrites: goneFirst ? refs : [...refs].reverse(),
+      };
+    };
+
+    // The lost write is the source's own session: read alone, the later copy by another
+    // session would count as one decision.
+    const own = written(PLAN, `${S1}.2`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const verifiedOnly: ValueInput = {
+      ...inputOf({ lines: [source, kept], links: NAMES_BERTH }),
+      destinationWrites: [{ ...PLAN, write_id: `${S2}.1` }],
+    };
+    expect(breakdownOf(verifiedOnly).decisions).toHaveLength(1);
+    for (const goneFirst of [true, false]) {
+      const input = make(own, kept, goneFirst);
+      const value = reusedOf(input);
+      expect(value.state).toBe('partial');
+      expect(value.state === 'partial' && [value.count, value.of]).toEqual([0, 0]);
+      expect(value.state === 'partial' && value.undecided.map((i) => i.miss)).toEqual([
+        'line-missing',
+      ]);
+      const breakdown = breakdownOf(input);
+      expect(breakdown.citations).toBe(0);
+      expect(breakdown.decisions).toEqual([]);
+      expect(breakdown.unresolved).toEqual([
+        {
+          key: `${PLAN.vault}\u0000${PLAN.note}\u0000${PLAN.line_id}`,
+          place: PLAN,
+          category: 'decision',
+          unresolvedReasons: ['missing-write'],
+          citations: [
+            {
+              relation: 'mentions',
+              target: BERTH,
+              write_id: `${S1}.1`,
+              t: '2026-03-04T08:00:00.000Z',
+              unresolvedReason: 'missing-write',
+            },
+          ],
+        },
+      ]);
+    }
+    expect(reusedOf(make(own, kept, true))).toEqual(reusedOf(make(own, kept, false)));
+
+    // The other way round: the lost earlier write is another session's, the copy that
+    // was read is the source's own. Nothing is confirmed and nothing is ruled out.
+    const others = written(PLAN, `${S3}.1`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const ownLater = written(PLAN, `${S1}.2`, '2026-03-04T10:00:00Z', { category: 'decision' });
+    for (const goneFirst of [true, false]) {
+      const breakdown = breakdownOf(make(others, ownLater, goneFirst));
+      expect(breakdown.citations).toBe(0);
+      expect(breakdown.unresolved.map((g) => [g.place, g.unresolvedReasons])).toEqual([
+        [PLAN, ['missing-write']],
+      ]);
+    }
+
+    // A write after the one that was read cannot be the first: the decision stands.
+    const later = written(PLAN, `${S1}.2`, '2026-03-04T11:00:00Z', { category: 'decision' });
+    // Every write of the line, read or not, is the source's own session: ruled out.
+    const ownRead = written(PLAN, `${S1}.3`, '2026-03-04T10:00:00Z', { category: 'decision' });
+    for (const goneFirst of [true, false]) {
+      const stands = breakdownOf(make(later, kept, goneFirst));
+      expect(stands.decisions.map((g) => [g.place, g.write_id])).toEqual([[PLAN, `${S2}.1`]]);
+      expect(stands.unresolved).toEqual([]);
+      const ruledOut = reusedOf(make(own, ownRead, goneFirst));
+      expect(ruledOut.state).toBe('complete');
+      expect(ruledOut.state === 'complete' && ruledOut.breakdown?.citations).toBe(0);
+      expect(ruledOut.state === 'complete' && ruledOut.breakdown?.unresolved).toEqual([]);
+    }
+  });
+
+  it('judges an unread destination by every write that can be its first, in both orders', () => {
+    const source = written(BERTH, `${S1}.1`, '2026-03-04T08:00:00Z', { category: 'rule' });
+    // The decision line was linked and then not read. Two sessions wrote it in one second:
+    // the source's own, which rules the citation out, and another, which does not.
+    const own = written(PLAN, `${S1}.2`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const others = written(PLAN, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const base = inputOf({ lines: [source], links: NAMES_BERTH });
+    const results = [
+      [own, others],
+      [others, own],
+    ].map((log) => reusedOf(withLog(base, log)));
+    for (const value of results) {
+      expect(value.state).toBe('partial');
+      expect(value.state === 'partial' && [value.count, value.of]).toEqual([0, 0]);
+      expect(value.state === 'partial' && value.undecided.map((i) => i.miss)).toEqual([
+        'line-missing',
+      ]);
+      expect(value.state === 'partial' && value.breakdown?.citations).toBe(0);
+      // One group, and no write named for it: either of the two may be the first.
+      expect(value.state === 'partial' && value.breakdown?.unresolved).toEqual([
+        {
+          key: `${PLAN.vault}\u0000${PLAN.note}\u0000${PLAN.line_id}`,
+          place: PLAN,
+          unresolvedReasons: ['missing-line'],
+          citations: [
+            {
+              relation: 'mentions',
+              target: BERTH,
+              write_id: `${S1}.1`,
+              t: '2026-03-04T08:00:00.000Z',
+              unresolvedReason: 'missing-line',
+            },
+          ],
+        },
+      ]);
+    }
+    expect(results[0]).toEqual(results[1]);
+
+    // When both writes are the source's own session, the negative is complete in both orders.
+    const ownAgain = written(PLAN, `${S1}.3`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    for (const log of [
+      [own, ownAgain],
+      [ownAgain, own],
+    ]) {
+      const value = reusedOf(withLog(base, log));
+      expect(value.state).toBe('complete');
+      expect(value.state === 'complete' && value.breakdown?.unresolved).toEqual([]);
+    }
+
+    // One session wrote the unread line twice in one second, and the cited note between
+    // the two. Its numbers say which write was first: the note was not yet its own.
+    const earlierRule = written(BERTH, `${S1}.1`, '2026-03-03T08:00:00Z', { category: 'rule' });
+    const berthTwo = at(BERTH.note, '111111111112');
+    const first = written(PLAN, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const between = written(berthTwo, `${S2}.2`, '2026-03-04T09:00:00Z', { category: 'rule' });
+    const again = written(PLAN, `${S2}.3`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const wholeNote = inputOf({
+      lines: [earlierRule, between],
+      links: [
+        link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+        link('relation', PLAN, { vault: VAULT, note: BERTH.note }, 'mentions'),
+      ],
+    });
+    for (const log of [
+      [first, again],
+      [again, first],
+    ]) {
+      const unresolved = breakdownOf(withLog(wholeNote, log)).unresolved;
+      expect(unresolved.map((g) => [g.place, g.write_id, g.unresolvedReasons])).toEqual([
+        [PLAN, `${S2}.1`, ['missing-line']],
+      ]);
+    }
+  });
+
+  it('counts a miss that every tied writer of the line shows as definite, in both orders', () => {
+    const source = written(BERTH, `${S1}.1`, '2026-03-03T08:00:00Z', { category: 'rule' });
+    // Two sessions wrote the line in one second. Both were served the rule and neither names it.
+    const two = written(PLAN, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const three = written(PLAN, `${S3}.1`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const served = [link('evidence', PLAN, { vault: VAULT, note: BERTH.note })];
+    const results = [
+      [two, three],
+      [three, two],
+    ].map((pair) => reusedOf(inputOf({ lines: [source, ...pair], links: served })));
+    for (const value of results) {
+      expect(value.state).toBe('complete');
+      expect(value.state === 'complete' && [value.count, value.of]).toEqual([0, 1]);
+      expect(value.state === 'complete' && value.missed.map((i) => [i.place, i.miss])).toEqual([
+        [{ vault: VAULT, note: BERTH.note }, 'not-named'],
+      ]);
+      expect(value.state === 'complete' && value.undecided).toEqual([]);
+    }
+    expect(results[0]).toEqual(results[1]);
+
+    // Tied writers that do not agree leave it open: to the source's own session the rule
+    // is no memory of another session.
+    const own = written(PLAN, `${S1}.2`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    for (const pair of [
+      [own, two],
+      [two, own],
+    ]) {
+      const value = reusedOf(inputOf({ lines: [source, ...pair], links: served }));
+      expect(value.state).toBe('partial');
+      expect(value.state === 'partial' && [value.count, value.of]).toEqual([0, 0]);
+      expect(value.state === 'partial' && value.undecided.map((i) => i.miss)).toEqual([
+        'time-unknown',
+      ]);
+    }
+  });
+
+  it('names no write for a source that several writes may have made first, in both orders', () => {
+    // Two other sessions wrote the rule in one second. Either is an earlier source.
+    const one = written(BERTH, `${S1}.1`, '2026-03-04T08:00:00Z', { category: 'rule' });
+    const three = written(BERTH, `${S3}.1`, '2026-03-04T08:00:00Z', { category: 'rule' });
+    const dest = written(PLAN, `${S2}.1`, '2026-03-04T10:00:00Z', { category: 'decision' });
+    const results = [
+      [one, three],
+      [three, one],
+    ].map((pair) => reusedOf(inputOf({ lines: [...pair, dest], links: NAMES_BERTH })));
+    for (const value of results) {
+      expect(value.state).toBe('complete');
+      expect(value.state === 'complete' && [value.count, value.of]).toEqual([1, 1]);
+      // The citation keeps its link to the line. It gives neither write as the source.
+      expect(value.state === 'complete' && value.breakdown?.decisions).toEqual([
+        {
+          key: `${PLAN.vault}\u0000${PLAN.note}\u0000${PLAN.line_id}`,
+          place: PLAN,
+          category: 'decision',
+          write_id: `${S2}.1`,
+          t: '2026-03-04T10:00:00.000Z',
+          citations: [{ relation: 'mentions', target: BERTH }],
+        },
+      ]);
+      // The records behind the count show every write that may be the source.
+      const memories =
+        value.state === 'complete'
+          ? value.counted.flatMap((i) => i.cited.filter((c) => c.kind === 'place'))
+          : [];
+      expect(
+        memories.filter((c) => c.role === 'memory').map((c) => [c.line_id, c.write_id]),
+      ).toEqual([
+        [BERTH.line_id, `${S1}.1`],
+        [BERTH.line_id, `${S3}.1`],
+      ]);
+    }
+    expect(results[0]).toEqual(results[1]);
+
+    // One write alone made the source: it is named, with its time.
+    const single = breakdownOf(inputOf({ lines: [one, dest], links: NAMES_BERTH }));
+    expect(single.decisions[0]?.citations).toEqual([
+      { relation: 'mentions', target: BERTH, write_id: `${S1}.1`, t: '2026-03-04T08:00:00.000Z' },
+    ]);
+
+    // Tied sources that disagree stay unresolved, and no write is named there either.
+    const same = written(BERTH, `${S2}.1`, '2026-03-04T08:00:00Z', { category: 'rule' });
+    const later = written(PLAN, `${S2}.2`, '2026-03-04T10:00:00Z', { category: 'decision' });
+    for (const pair of [
+      [one, same],
+      [same, one],
+    ]) {
+      const breakdown = breakdownOf(inputOf({ lines: [...pair, later], links: NAMES_BERTH }));
+      expect(breakdown.unresolved.map((g) => g.citations)).toEqual([
+        [{ relation: 'mentions', target: BERTH, unresolvedReason: 'time-unknown' }],
+      ]);
+    }
+  });
+
+  it('takes the first of one session\u2019s writes in a second by their numbers, in both orders', () => {
+    // Another session wrote the rule note a day before. Then, within one second, session
+    // two wrote the decision citing the whole note, wrote to that note, and wrote the
+    // decision again. When it first wrote the decision, the note was not yet its own.
+    const earlier = written(BERTH, `${S1}.1`, '2026-03-03T08:00:00Z', { category: 'rule' });
+    const berthTwo = at(BERTH.note, '111111111112');
+    const first = written(PLAN, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const between = written(berthTwo, `${S2}.2`, '2026-03-04T09:00:00Z', { category: 'rule' });
+    const again = written(PLAN, `${S2}.3`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const links = [
+      link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+      link('relation', PLAN, { vault: VAULT, note: BERTH.note }, 'mentions'),
+    ];
+    const results = [
+      [earlier, first, between, again],
+      [again, between, first, earlier],
+    ].map((lines) => reusedOf(inputOf({ lines, links })));
+    for (const value of results) {
+      expect(value.state).toBe('complete');
+      expect(value.state === 'complete' && [value.count, value.of]).toEqual([1, 1]);
+      const breakdown = value.state === 'complete' ? value.breakdown : undefined;
+      expect(breakdown?.citations).toBe(1);
+      expect(breakdown?.decisions.map((g) => [g.place, g.write_id, g.citations])).toEqual([
+        [PLAN, `${S2}.1`, [{ relation: 'mentions', target: { vault: VAULT, note: BERTH.note } }]],
+      ]);
+      expect(breakdown?.unresolved).toEqual([]);
+    }
+
+    // The numbers count as numbers: write 9 is before write 10.
+    const ninth = written(PLAN, `${S2}.9`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const tenth = written(berthTwo, `${S2}.10`, '2026-03-04T09:00:00Z', { category: 'rule' });
+    const eleventh = written(PLAN, `${S2}.11`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    for (const lines of [
+      [earlier, ninth, tenth, eleventh],
+      [eleventh, tenth, ninth, earlier],
+    ]) {
+      const breakdown = breakdownOf(inputOf({ lines, links }));
+      expect(breakdown.decisions.map((g) => [g.place, g.write_id])).toEqual([[PLAN, `${S2}.9`]]);
+      expect(breakdown.unresolved).toEqual([]);
+    }
+
+    // The same holds for a source: its session's first write of the line is the one cited.
+    const sourceAgain = written(BERTH, `${S1}.2`, '2026-03-03T08:00:00Z', { category: 'rule' });
+    const dest = written(PLAN, `${S2}.1`, '2026-03-04T10:00:00Z', { category: 'decision' });
+    for (const lines of [
+      [earlier, sourceAgain, dest],
+      [sourceAgain, earlier, dest],
+    ]) {
+      const breakdown = breakdownOf(inputOf({ lines, links: NAMES_BERTH }));
+      expect(breakdown.decisions[0]?.citations).toEqual([
+        { relation: 'mentions', target: BERTH, write_id: `${S1}.1`, t: '2026-03-03T08:00:00.000Z' },
+      ]);
+    }
+  });
 });

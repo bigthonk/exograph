@@ -197,7 +197,7 @@ export interface NoteWrite {
 
 export interface Lines {
   get: (place: PlaceRef) => Line | undefined;
-  /** All distinct observations at `place` that could be its first writing (`from <= min(to)`), conditioned on `min(to)` and sorted deterministically. */
+  /** All distinct observations at `place` that could be its first writing (none is known to precede them), conditioned on `min(to)` and sorted deterministically. */
   earliestOf: (place: PlaceRef) => readonly Line[];
   /** All distinct observations at `place` matching any `write_id` in `writeIds`, conditioned on their minimum upper bound and sorted deterministically. */
   matchingWritesOf: (place: PlaceRef, writeIds: ReadonlySet<string>) => readonly Line[];
@@ -237,17 +237,45 @@ function lineSignature(line: Line): string {
   ].join(SEP);
 }
 
+/** What is known of when one write was made, and by which session. */
+export interface WriteView {
+  session?: string | undefined;
+  write_id?: string | undefined;
+  when: Moment;
+}
+
+/**
+ * Those of `all` that can be the first: no other is known to precede them, by the numbers
+ * of one session's writes or else by time.
+ */
+export function firstWrites<T extends WriteView>(all: readonly T[]): T[] {
+  const firsts = all.filter((w) => !all.some((o) => precedesWrite(o, w) === 'yes'));
+  if (firsts.length > 0 || all.length === 0) return firsts;
+  // Numbers and times that contradict each other can rule every write out. Time alone
+  // always leaves one.
+  const minTo = Math.min(...all.map((w) => w.when.to));
+  return all.filter((w) => w.when.from <= minTo);
+}
+
 function possibleFirst(all: readonly Line[]): Line[] {
   if (all.length === 0) return [];
   let minTo = Infinity;
   for (const line of all) {
     if (line.when.to < minTo) minTo = line.when.to;
   }
-  // An observation `L` can be the first writing iff `L.when.from <= minTo`.
+  // An observation can be the first writing iff none is known to precede it: within one
+  // session by the numbers of its writes, across sessions iff `when.from <= minTo`.
   // Conditioned on being the first writing, its moment cannot exceed `minTo`.
+  const firsts = firstWrites(
+    all.map((line) => ({
+      line,
+      session: line.session,
+      write_id: line.obs.write_id,
+      when: line.when,
+    })),
+  );
   const candidates: Line[] = [];
-  for (const line of all) {
-    if (line.when.from > minTo) continue;
+  for (const { line } of firsts) {
     const to = Math.min(line.when.to, minTo);
     const conditioned: Line =
       to === line.when.to

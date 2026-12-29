@@ -5,11 +5,13 @@
 
 import type { ObsLine } from '../../api/generated';
 import {
+  firstWrites,
   isNote,
   isWithin,
   noteKey,
   placeKey,
   precedesWrite,
+  reads,
   sessionOf,
   timeOf,
   type Answer,
@@ -18,6 +20,7 @@ import {
   type Lines,
   type Moment,
   type Window,
+  type WriteView,
 } from './records';
 import type {
   DownstreamBreakdown,
@@ -141,19 +144,79 @@ function finalizeBucket(bucket: Map<string, GroupBuilder>): {
   return { groups, citationCount };
 }
 
+/**
+ * The citation of a source, linked by its place. `firsts` are the observations that can be
+ * its first writing. The write and time are given only when one observation alone can be:
+ * with several, naming one of them would show a guess as established.
+ */
 function buildTargetCitation(
   relation: string,
   targetPlace: PlaceRef,
-  targetLine: Line | undefined,
+  firsts: readonly Line[],
   can: (vault: string | undefined) => boolean,
 ): DownstreamCitation {
-  const targetTime = targetLine ? timeOfLine(targetLine) : undefined;
+  const only = firsts.length === 1 ? firsts[0] : undefined;
+  const targetTime = only ? timeOfLine(only) : undefined;
   return {
     relation,
-    target: targetLine ? targetLine.place : targetPlace,
-    ...(targetLine && hasVisibleReplacement(targetLine.obs, can) ? { replaced: true } : {}),
-    ...(targetLine?.obs.write_id === undefined ? {} : { write_id: targetLine.obs.write_id }),
+    target: firsts[0]?.place ?? targetPlace,
+    ...(firsts.some((line) => hasVisibleReplacement(line.obs, can)) ? { replaced: true } : {}),
+    ...(only?.obs.write_id === undefined ? {} : { write_id: only.obs.write_id }),
     ...(targetTime === undefined ? {} : { t: targetTime }),
+  };
+}
+
+function firstsOf(lines: Lines, place: PlaceRef): readonly Line[] {
+  return place.line_id === undefined ? [] : lines.earliestOf(place);
+}
+
+/** Every write the log lists for each line, once per write id. */
+function writeHintsByPlace(
+  input: ValueInput,
+  can: (vault: string | undefined) => boolean,
+): Map<string, Map<string, WriteHint>> {
+  const byPlace = new Map<string, Map<string, WriteHint>>();
+  if (input.writes.state !== 'read') return byPlace;
+  for (const write of input.writes.records) {
+    if (!can(write.vault)) continue;
+    const t = timeOf(write.t);
+    const session = sessionOf(write.write_id);
+    for (const line of write.lines) {
+      const key = placeKey({ vault: write.vault, note: write.note, line_id: line.line_id });
+      const hints = byPlace.get(key) ?? new Map<string, WriteHint>();
+      const existing = hints.get(write.write_id);
+      if (!existing || (t !== undefined && (existing.t === undefined || t < existing.t))) {
+        hints.set(write.write_id, {
+          write_id: write.write_id,
+          ...(t === undefined ? {} : { t, rawT: write.t }),
+          ...(session === undefined ? {} : { session }),
+        });
+      }
+      byPlace.set(key, hints);
+    }
+  }
+  return byPlace;
+}
+
+/** A destination write known from the log alone: its line was not read. */
+function unreadDestination(key: string, place: PlaceRef, hint: WriteHint): DestinationMeta {
+  return {
+    key,
+    place,
+    ...(hint.session === undefined ? {} : { session: hint.session }),
+    write_id: hint.write_id,
+    ...(hint.t === undefined ? {} : { when: { from: hint.t, to: hint.t + 999 } }),
+    isCut: false,
+    hasLine: false,
+  };
+}
+
+/** A write whose time the log does not give can have been made at any time. */
+export function writeViewOf(dest: DestinationMeta): WriteView {
+  return {
+    session: dest.session,
+    write_id: dest.write_id,
+    when: dest.when ?? { from: -Infinity, to: Infinity },
   };
 }
 
@@ -172,12 +235,48 @@ export function destinationCandidatesFor(
     const key = placeKey(place);
     const ids = new Set<string>();
     for (const ref of input.destinationWrites) {
-      if (placeKey(ref) === key) ids.add(ref.write_id);
+      if (placeKey(ref) === key && !ref.unread) ids.add(ref.write_id);
     }
     if (ids.size === 0) return [];
     return lines.matchingWritesOf(place, ids);
   }
   return lines.earliestOf(place);
+}
+
+/**
+ * The selected writes of `place` that the read did not return and that can still be its
+ * first writing: none of the read `candidates` is known to precede them. Each is known
+ * from the log alone.
+ */
+export function unreadDestinationsFor(
+  input: ValueInput,
+  place: PlaceRef,
+  candidates: readonly Line[],
+): readonly DestinationMeta[] {
+  const key = placeKey(place);
+  const ids = new Set<string>();
+  for (const ref of input.destinationWrites ?? []) {
+    if (ref.unread && placeKey(ref) === key) ids.add(ref.write_id);
+  }
+  if (ids.size === 0) return [];
+  const hints = writeHintsByPlace(input, reads(input)).get(key);
+  return [...ids]
+    .sort()
+    .map((write_id) => {
+      const session = sessionOf(write_id);
+      const hint = hints?.get(write_id) ?? { write_id, ...(session ? { session } : {}) };
+      return unreadDestination(key, place, hint);
+    })
+    .filter(
+      (dest) =>
+        !candidates.some(
+          (c) =>
+            precedesWrite(
+              { session: c.session, write_id: c.obs.write_id, when: c.when },
+              writeViewOf(dest),
+            ) === 'yes',
+        ),
+    );
 }
 
 /**
@@ -195,10 +294,8 @@ function evaluateLineCandidate(
     write_id?: string | undefined;
     when: Moment;
   }) => Answer,
-  relation: string,
-  can: (vault: string | undefined) => boolean,
+  citation: DownstreamCitation,
 ): EdgeOutcome {
-  const citation = buildTargetCitation(relation, targetLine.place, targetLine, can);
   const cut = isCutObs(targetLine.obs);
 
   // Definitive exclusions first — even if the source observation was shortened (`cut`).
@@ -277,8 +374,8 @@ export function evaluateCitationEdge(
 ): EdgeOutcome {
   if (!served) return { status: 'excluded' };
 
-  const targetLine = edge.to.line_id === undefined ? undefined : lines.get(edge.to);
-  const baseCitation = buildTargetCitation(edge.name, edge.to, targetLine, can);
+  const candidates = firstsOf(lines, edge.to);
+  const baseCitation = buildTargetCitation(edge.name, edge.to, candidates, can);
 
   const destWhen = dest.when;
   if (destWhen === undefined) {
@@ -311,12 +408,11 @@ export function evaluateCitationEdge(
 
   // Line-level link: evaluate all overlapping possible-first observations (permutation-invariant).
   if (edge.to.line_id !== undefined) {
-    const candidates = lines.earliestOf(edge.to);
     if (candidates.length === 0) {
       return { status: 'unresolved', reason: 'line-missing', citation: baseCitation, sources: [] };
     }
     const outcomes = candidates.map((cand) =>
-      evaluateLineCandidate(dest, inside, cand, compareOrder, edge.name, can),
+      evaluateLineCandidate(dest, inside, cand, compareOrder, baseCitation),
     );
     return combineOutcomes(outcomes, baseCitation);
   }
@@ -424,6 +520,11 @@ export function evaluateCitationEdge(
  * Evaluate an edge across all tied/overlapping destination candidates for one observation
  * identity. If candidates disagree on eligibility (e.g. tied writes by different sessions),
  * returns `unresolved` (`time-unknown`) — 100% permutation-invariant.
+ *
+ * `unread` are the selected writes of the line that the read did not return and that can
+ * be its first writing. The log and the read then disagree on who wrote the line first, so
+ * unless every write, read or not, rules the citation out, it is `unresolved`
+ * (`missing-write`) and never confirmed.
  */
 export function evaluateDestinationCandidates(
   candidates: readonly Line[],
@@ -432,10 +533,10 @@ export function evaluateDestinationCandidates(
   window: Window,
   lines: Lines,
   can: (vault: string | undefined) => boolean,
+  unread: readonly DestinationMeta[] = [],
 ): EdgeOutcome {
   if (candidates.length === 0) return { status: 'excluded' };
-  const targetLine = edge.to.line_id === undefined ? undefined : lines.get(edge.to);
-  const fallbackCitation = buildTargetCitation(edge.name, edge.to, targetLine, can);
+  const fallbackCitation = buildTargetCitation(edge.name, edge.to, firstsOf(lines, edge.to), can);
   const outcomes = candidates.map((line) => {
     const dest: DestinationMeta = {
       key: line.key,
@@ -448,7 +549,22 @@ export function evaluateDestinationCandidates(
     };
     return evaluateCitationEdge(dest, edge, served, window, lines, can);
   });
-  return combineOutcomes(outcomes, fallbackCitation);
+  const combined = combineOutcomes(outcomes, fallbackCitation);
+  if (unread.length === 0) return combined;
+  const ruledOut = unread.every(
+    (dest) => evaluateCitationEdge(dest, edge, served, window, lines, can).status === 'excluded',
+  );
+  if (combined.status === 'excluded') {
+    return ruledOut
+      ? combined
+      : { status: 'unresolved', reason: 'missing-write', citation: fallbackCitation, sources: [] };
+  }
+  return {
+    status: 'unresolved',
+    reason: 'missing-write',
+    citation: combined.citation,
+    sources: combined.sources,
+  };
 }
 
 /**
@@ -468,27 +584,9 @@ export function buildDownstreamBreakdown(
   const unclassified = new Map<string, GroupBuilder>();
   const unresolved = new Map<string, GroupBuilder>();
 
-  // Index write metadata by visible line identity for missing-line destinations only.
-  // Never borrow metadata across different write IDs for an already-read observation.
-  const writeByPlace = new Map<string, WriteHint>();
-  if (input.writes.state === 'read') {
-    for (const write of input.writes.records) {
-      if (!can(write.vault)) continue;
-      const t = timeOf(write.t);
-      const session = sessionOf(write.write_id);
-      for (const line of write.lines) {
-        const key = placeKey({ vault: write.vault, note: write.note, line_id: line.line_id });
-        const existing = writeByPlace.get(key);
-        if (!existing || (t !== undefined && (existing.t === undefined || t < existing.t))) {
-          writeByPlace.set(key, {
-            write_id: write.write_id,
-            ...(t === undefined ? {} : { t, rawT: write.t }),
-            ...(session === undefined ? {} : { session }),
-          });
-        }
-      }
-    }
-  }
+  // Every write the log lists for a line identity, for destinations whose line was not
+  // read. Never borrow metadata across different write IDs for an already-read observation.
+  const writesByPlace = writeHintsByPlace(input, can);
 
   // Pass 1: Visible destination observations read in `input.lines`.
   // Evaluates all possible-first destination candidates (or verified snapshot writes) so
@@ -505,8 +603,11 @@ export function buildDownstreamBreakdown(
     const categories = new Set(candidates.map((c) => c.obs.category));
     const singleCategory = categories.size === 1 ? primary.obs.category : undefined;
     const replaced = candidates.some((c) => hasVisibleReplacement(c.obs, can));
-    const lineTime = candidates.length === 1 ? timeOfLine(primary) : undefined;
-    const writeId = candidates.length === 1 ? primary.obs.write_id : undefined;
+    const unread = unreadDestinationsFor(input, rep.place, candidates);
+    // The write and time of the line are shown only when one write alone can be its first.
+    const single = candidates.length === 1 && unread.length === 0;
+    const lineTime = single ? timeOfLine(primary) : undefined;
+    const writeId = single ? primary.obs.write_id : undefined;
 
     const base = {
       key: rep.key,
@@ -524,6 +625,7 @@ export function buildDownstreamBreakdown(
         window,
         lines,
         can,
+        unread,
       );
       if (outcome.status === 'excluded') continue;
       if (outcome.status === 'unresolved') {
@@ -606,14 +708,13 @@ export function buildDownstreamBreakdown(
 
       if (link.from.line_id === undefined) {
         const place: NoteRef = { vault: link.from.vault, note: link.from.note };
-        const targetLine = targetPlace.line_id === undefined ? undefined : lines.get(targetPlace);
         addToBucket(
           unresolved,
           {
             key: `${noteKey(place)}${SEP}missing-identity`,
             place,
           },
-          buildTargetCitation(link.name, targetPlace, targetLine, can),
+          buildTargetCitation(link.name, targetPlace, firstsOf(lines, targetPlace), can),
           'missing-identity',
         );
         continue;
@@ -627,28 +728,30 @@ export function buildDownstreamBreakdown(
       if (lines.get(fromPlace)) continue;
 
       const fromKey = placeKey(fromPlace);
-      const hint = writeByPlace.get(fromKey);
-      const dest: DestinationMeta = {
-        key: fromKey,
-        place: fromPlace,
-        ...(hint?.session === undefined ? {} : { session: hint.session }),
-        ...(hint?.write_id === undefined ? {} : { write_id: hint.write_id }),
-        ...(hint?.t === undefined ? {} : { when: { from: hint.t, to: hint.t + 999 } }),
-        isCut: false,
-        hasLine: false,
-      };
-      const outcome = evaluateCitationEdge(
-        dest,
-        { name: link.name, to: targetPlace },
-        servedByLine.get(fromKey)?.has(noteKey(noteOf(targetPlace))) ?? false,
-        window,
-        lines,
-        can,
+      // Each write the log lists for the line may be its first unless another is known to
+      // precede it. They are judged one by one, in an order the input's order cannot change.
+      const hints = [...(writesByPlace.get(fromKey)?.values() ?? [])].map((hint) => {
+        const dest = unreadDestination(fromKey, fromPlace, hint);
+        return { ...writeViewOf(dest), dest, hint };
+      });
+      const firsts = firstWrites(hints).sort((a, b) =>
+        a.hint.write_id < b.hint.write_id ? -1 : a.hint.write_id > b.hint.write_id ? 1 : 0,
+      );
+      const dests: readonly DestinationMeta[] =
+        firsts.length > 0
+          ? firsts.map(({ dest }) => dest)
+          : [{ key: fromKey, place: fromPlace, isCut: false, hasLine: false }];
+      const edge = { name: link.name, to: targetPlace };
+      const isServed = servedByLine.get(fromKey)?.has(noteKey(noteOf(targetPlace))) ?? false;
+      const outcome = combineOutcomes(
+        dests.map((dest) => evaluateCitationEdge(dest, edge, isServed, window, lines, can)),
+        buildTargetCitation(link.name, targetPlace, firstsOf(lines, targetPlace), can),
       );
       if (outcome.status === 'excluded') continue;
 
       const reason: UnresolvedReason =
         outcome.status === 'unresolved' ? outcome.reason : 'missing-line';
+      const hint = firsts.length === 1 ? firsts[0]?.hint : undefined;
       addToBucket(
         unresolved,
         {

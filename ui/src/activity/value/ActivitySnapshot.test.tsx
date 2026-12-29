@@ -1009,4 +1009,129 @@ describe('Inspect recall and citations in the write log', () => {
     );
     expect(api.calls.filter((c) => c.tool === 'links')).toHaveLength(12);
   });
+
+  it.each([
+    ['the earlier write listed first', true],
+    ['the later write listed first', false],
+  ])(
+    'leaves the decision unresolved when the read lost the earlier of two selected writes of its line (%s)',
+    async (_order, earlierFirst) => {
+      const user = userEvent.setup();
+      const baseWrite = answers.activity.writes[0];
+      const berthRead = answers.reads.find((r) => r.loc.note === 'berths.md');
+      const craneRead = answers.reads.find((r) => r.loc.note === 'crane.md');
+      if (!baseWrite || !berthRead || !craneRead) throw new Error('missing captured fixtures');
+      const berthLine = berthRead.lines[0];
+      const craneLine = craneRead.lines[0];
+      if (!berthLine || !craneLine) throw new Error('missing captured lines');
+
+      // Scout wrote A yesterday. Today scout wrote decision D citing A at 09:00, and relay
+      // wrote the same line again at 10:00. Activity lists both writes of D. The note was
+      // restored before it was read, and the read returns relay's copy only: counted alone,
+      // it would be one decision that another session took from scout's memory.
+      const decision = {
+        line_id: craneLine.loc.line_id,
+        category: 'decision',
+        provenance: 'stated',
+        text: '- [decision] Decision citing A #stated',
+      };
+      const scoutWrite = {
+        ...baseWrite,
+        author: berthLine.author,
+        note: 'crane.md',
+        write_id: 'ff83a7d384a9.2',
+        t: '2026-12-25T09:00:00Z',
+        lines: [decision],
+      };
+      const relayWrite = {
+        ...baseWrite,
+        author: craneLine.author,
+        note: 'crane.md',
+        write_id: 'b6a299afd7b6.1',
+        t: '2026-12-25T10:00:00Z',
+        lines: [decision],
+      };
+      const listed = earlierFirst ? [scoutWrite, relayWrite] : [relayWrite, scoutWrite];
+      const api = server((route, args) => {
+        const { note, line_id } = args as { note?: string; line_id?: string };
+        if (route === 'activity' && (args as { since?: string }).since) {
+          return { more: false, writes: listed };
+        }
+        if (route === 'activity') {
+          return {
+            more: false,
+            writes: [
+              {
+                vault: 'org',
+                note: 'berths.md',
+                author: berthLine.author,
+                write_id: 'ff83a7d384a9.1',
+                lines: [],
+                t: '2026-12-24T08:00:00Z',
+              },
+              ...listed,
+            ],
+          };
+        }
+        if (route === 'links') {
+          if (line_id !== craneLine.loc.line_id) return { more: false, edges: [] };
+          const from = craneLine.loc;
+          return {
+            more: false,
+            edges: [
+              { from, to: { vault: 'org', note: 'berths.md' }, kind: 'evidence', depth: 1 },
+              { from, to: berthLine.loc, kind: 'relation', name: 'mentions', depth: 1 },
+            ],
+          };
+        }
+        if (route === 'read' && note === 'berths.md') {
+          return {
+            loc: { vault: 'org', note: 'berths.md' },
+            truncated: false,
+            lines: [{ ...berthLine, write_id: 'ff83a7d384a9.1', written: '2026-12-24' }],
+          };
+        }
+        if (route === 'read' && note === 'crane.md') {
+          return {
+            loc: { vault: 'org', note: 'crane.md' },
+            truncated: false,
+            lines: [{ ...craneLine, write_id: 'b6a299afd7b6.1' }],
+          };
+        }
+        return undefined;
+      });
+
+      render(
+        signedIn(<ActivityPage />, {
+          api,
+          path: '/activity?vault=org&since=2026-12-25&until=2026-12-25',
+        }),
+      );
+      await user.click(await screen.findByRole('button', { name: /Inspect recall/ }));
+      const reuse = await screen.findByRole('article', { name: 'Reused across sessions' });
+      expect(reuse).toHaveAttribute('data-state', 'partial');
+      expect(reuse).toHaveTextContent('None found so far');
+      const summary = within(reuse).getByRole('region', { name: 'Downstream breakdown' });
+      expect(summary).toHaveTextContent(
+        'None found so far: no cross-session citations in the checked visible records.',
+      );
+      expect(summary).not.toHaveTextContent('Distinct downstream decisions');
+      expect(summary).toHaveTextContent(
+        'Not settled by the records: 1 citation across 1 destination (unresolved citations are excluded from confirmed counts).',
+      );
+      await user.click(within(reuse).getByRole('button', { name: /Show downstream breakdown/ }));
+      expect(
+        within(reuse).queryByRole('heading', { name: /Distinct downstream decisions/ }),
+      ).toBeNull();
+      expect(
+        within(reuse).getByRole('heading', { name: 'Not settled by the records (1)' }),
+      ).toBeVisible();
+      expect(reuse).toHaveTextContent(
+        'The log lists a write of this line that the read did not return, so which session wrote it first is not settled.',
+      );
+      // Neither write is given as the line's own: which was first is the open question.
+      expect(reuse).not.toHaveTextContent('Write b6a299afd7b6.1');
+      expect(reuse).not.toHaveTextContent('Write ff83a7d384a9.2');
+    },
+  );
 });
