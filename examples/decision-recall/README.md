@@ -144,6 +144,9 @@ walk and recorded as `scheduled_replacements` on the surviving line. Follow
 only a single remaining link in the same vault and parent directory. An expired
 destination (`valid.to <= today`) drops out. Same-note context fills spare
 slots only when a direct match holds every token in that note and cannot lead.
+Python callers such as [project vocabulary](../project-vocabulary/) can use
+`find(search, question, include_context=False)` to omit those extra lines
+before counting candidates.
 
 ### Explicit reranking and abstention
 

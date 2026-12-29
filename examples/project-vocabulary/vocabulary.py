@@ -13,7 +13,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "decision-recall"))
-from recall import Incomplete, Search, claim, find, session  # noqa: E402
+from recall import Incomplete, Search, claim, find as recall_find, session  # noqa: E402
 
 MAX_REWRITES = 8
 MAX_SWAPS = 3  # terms replaced in one rewrite
@@ -22,6 +22,12 @@ MAX_TERMS = 12  # listed in an answer
 MAX_BYTES = 32 * 1024
 FOUND = 5  # find() gives no more, and does not say when there were
 TERM = re.compile(r'Term: "([^"]{1,80})" (?:can mean "([^"]{1,80})"|is retired)')
+
+
+def find(search, question):
+    """Use the same matches for the baseline, the original question and each rewrite."""
+    # A line from the same note may share only the qualifier and lack the term itself.
+    return recall_find(search, question, include_context=False)
 
 
 def spans(text):

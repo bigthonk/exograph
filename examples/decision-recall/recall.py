@@ -1295,7 +1295,7 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
             cited_source_notes, retired_alias_notes, incomplete)
 
 
-def rank_matches(query, capitals, lines, aliases, today):
+def rank_matches(query, capitals, lines, aliases, today, include_context=True):
     """Rank the scanned lines for one query with the given alias vocabulary."""
     ranked = {}
     wanted = set(query)
@@ -1312,7 +1312,7 @@ def rank_matches(query, capitals, lines, aliases, today):
             if not shared:
                 continue
             if not hit.get("superseded_by"):
-                if not expired(hit, today) and 2 * len(shared) >= len(wanted):
+                if include_context and not expired(hit, today) and 2 * len(shared) >= len(wanted):
                     fragments.append((hit, text, sorted(shared)))
                 continue
         try:
@@ -1375,7 +1375,7 @@ def rank_matches(query, capitals, lines, aliases, today):
     return ranked, incomplete
 
 
-def find(search, question):
+def find(search, question, *, include_context=True):
     if len(question.encode()) > 256:
         raise ValueError("query too long")
     query = tokens(question)
@@ -1433,7 +1433,7 @@ def find(search, question):
                    if (pair[2]["vault"], pair[2]["note"]) not in retired_alias_notes]
             for proj, pairs in aliases.items()
         }
-        ranked, incomplete = rank_matches(query, capitals, lines, usable, today)
+        ranked, incomplete = rank_matches(query, capitals, lines, usable, today, include_context)
         candidate_vault_ids = {
             (entry["hit"]["loc"]["vault"], entry["hit"]["loc"].get("line_id"))
             for entry in ranked.values() if entry["hit"]["loc"].get("line_id")
