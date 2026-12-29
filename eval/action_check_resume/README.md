@@ -21,9 +21,10 @@ before a disposable local submission.
    [`examples/action-check/README.md`](../../examples/action-check/README.md#on-a-shared-server).
    Keep credentials out of the handoff.
 2. **Persist only the original action and references, then end the client.**
-   Choose a fresh file path in a private directory outside the Exograph root
-   and checkout. Supply the receiver's trusted settings on the command line
-   and `EXOGRAPH_TOKEN` through the environment.
+   Choose a fresh file path in a private, trusted directory outside the
+   Exograph root and checkout (without untrusted directory symlinks). Supply
+   the receiver's trusted settings on the command line and `EXOGRAPH_TOKEN`
+   through the environment.
 
    ```sh
    python3 eval/action_check_resume/client.py save \
@@ -36,20 +37,25 @@ before a disposable local submission.
    ```
 
    `save` writes only `{"version": 1, "action": ..., "handoff": ...}` with
-   owner-only `0600` permissions and refuses to overwrite an existing file or
-   follow symlinks. Even with `--check-before-suspend`, it never persists the
-   `proceed` reply, bearer token, or action authorization into the state file.
-   Then end this client process.
+   owner-only `0600` permissions, refuses to overwrite an existing file, and
+   opens the final path with `O_NOFOLLOW`. It prints `state_sha256` so the
+   caller can bind the resumed worker to the exact persisted handoff
+   (including evidence, organisation, and `expires`). Even with
+   `--check-before-suspend`, `save` never persists the `proceed` reply, bearer
+   token, or action authorization into the state file. Then end this client
+   process.
 3. **Resume in a new receiver and recheck immediately before submission.**
    Supply the persisted state file, the receiver's own trusted `--server`,
-   `--expect`, `--vault`, `--action`, `--companion` and loopback `--submit-url`
-   independently. Provide `EXOGRAPH_TOKEN` for the read-only companion and the
-   **separate existing authorization** for the submission target in
-   `EXOGRAPH_ACTION_AUTH` (or another variable via `--auth-env`).
+   `--expect`, `--vault`, `--action`, `--companion`, `--expect-state-sha256`
+   and loopback `--submit-url` independently. Provide `EXOGRAPH_TOKEN` for the
+   read-only companion and the **separate existing authorization** for the
+   submission target in `EXOGRAPH_ACTION_AUTH` (or another variable via
+   `--auth-env`).
 
    ```sh
    python3 eval/action_check_resume/client.py resume \
      --state "$PRIVATE/juniper-handoff.json" \
+     --expect-state-sha256 "$STATE_SHA256" \
      --server https://memory.example.org/mcp \
      --expect 'person:bob > agent:codex' \
      --vault team/juniper \
@@ -58,12 +64,14 @@ before a disposable local submission.
    ```
 
    `resume` rejects any state file carrying cached `action_check` output
-   (`status`, `revisions`, `changes`, `cached_check`, etc.), launches a fresh
-   `examples/action-check/server.py` stdio process without forwarding
-   `EXOGRAPH_ACTION_AUTH`, completes the MCP `2025-06-18` handshake, verifies
+   (`status`, `revisions`, `changes`, `cached_check`, etc.) or disagreeing with
+   `--expect-state-sha256`, launches a fresh `examples/action-check/server.py`
+   stdio process without forwarding `EXOGRAPH_ACTION_AUTH`, completes the MCP
+   `2025-06-18` handshake with deadline-bounded reads and writes, verifies
    `tools/list` exposes only read-only `action_check`, calls `action_check`
    immediately before submission, and confirms the echoed `action`, empty
-   `changes` and exact original `revisions` in order.
+   `changes` and exact original `revisions` in order with strict JSON type
+   equality.
 
 ## Outcomes: negative results vs missing data
 
@@ -75,26 +83,28 @@ confirmed replacement or with permission to proceed.
 | --- | --- | --- | --- | --- |
 | `0` | `permitted` | `submitted` | `submitted` | Fresh `action_check` returned `proceed` matching the original action and references, and separate existing authorization was accepted by the local submission target. |
 | `1` | `negative` | `stop` | `review` | Live check confirmed a change (`superseded`, `revision`, `handoff_expired`, `expired`, `withdrawn`, `not_yet_valid`, `unresolved`, `drift`). Reopen the evidence and follow the workflow again. |
-| `1` | `negative` | `stop` | `missing_authority` / `authority_refused` / `invalid_authority` | Evidence held (`proceed`), but separate existing authorization was missing, refused (`401`/`403`), or misconfigured (such as passing an `exg_` token as action authority). |
+| `1` | `negative` | `stop` | `missing_authority` / `authority_refused` / `invalid_authority` | Evidence held (`proceed`), but separate existing authorization was missing, refused (`401`/`403`), or misconfigured (such as matching `EXOGRAPH_TOKEN` or passing an `exg_` token as action authority). |
 | `1` | `negative` | `stop` | `stale_cached_output` | The supplied state file contained cached `action_check` output instead of clean persisted action and references. |
-| `2` | `missing_data` | `stop` | `unavailable` / `companion_error` | The check could not establish whether the evidence still holds (for example revoked access, missing note, skipped files, cut response, or companion error). Missing and denied reads look alike; neither is a negative result. |
-| `2` | `missing_data` | `stop` | `missing_state` / `invalid_state` / `invalid_submit_url` | Required local input was missing, unreadable, malformed, or disagreed with the receiver's trusted settings. |
+| `2` | `missing_data` | `stop` | `unavailable` / `companion_error` | The check could not establish whether the evidence still holds (for example revoked access, missing note, skipped files, cut response, or malformed/failed companion output). Missing and denied reads look alike; neither is a negative result. |
+| `2` | `missing_data` | `stop` | `missing_state` / `invalid_state` / `invalid_submit_url` | Required local input was missing, unreadable, malformed, or disagreed with the receiver's trusted settings or expected state digest. |
 | `2` | `missing_data` | `stop` | `submission_unavailable` | `action_check` returned `proceed` and authority was supplied, but the local submission target did not return a confirmed receipt. Do not retry blindly without checking whether the action landed. |
 
 ## Access boundaries
 
 - The persisted state file stores only the original action and handoff
-  references (`0600`, no overwrite, no symlinks). It never holds
-  `EXOGRAPH_TOKEN`, writer credentials, `EXOGRAPH_ACTION_AUTH`, or cached
+  references (`0600`, `O_EXCL`, and `O_NOFOLLOW` on the state file itself).
+  It rejects both known credential formats and the actual configured
+  `EXOGRAPH_TOKEN` and `--auth-env` secret values, and never stores cached
   `proceed` output.
-- The read-only `#1254` companion process receives `EXOGRAPH_TOKEN` and
-  optional `SSL_CERT_FILE`, never `EXOGRAPH_ACTION_AUTH` or `--submit-url`.
+- The read-only `#1254` companion process receives an allowlisted environment
+  (`PATH`, `HOME`, `EXOGRAPH_TOKEN`, and optional `SSL_CERT_FILE`), never
+  `EXOGRAPH_ACTION_AUTH` or `--submit-url`.
 - The disposable local submission target receives `EXOGRAPH_ACTION_AUTH` and
-  the verified action/revisions, never `EXOGRAPH_TOKEN`. Passing an `exg_`
-  token as submission authority is rejected before any HTTP request is sent.
-- `--submit-url` accepts only literal loopback HTTP addresses (`127.0.0.1` or
-  `[::1]`) with an explicit port and no redirects, credentials, query or
-  fragment.
+  the verified action/revisions, never `EXOGRAPH_TOKEN`. Reusing
+  `EXOGRAPH_TOKEN` or passing an `exg_` token as submission authority is
+  rejected before any HTTP request is sent.
+- `--submit-url` accepts only literal `127.0.0.1` or `[::1]` HTTP addresses
+  with an explicit port and no redirects, credentials, query or fragment.
 - The companion never falls back to local root access when a hosted credential
   is revoked.
 
@@ -112,7 +122,8 @@ EXOGRAPH=rattle/rust/target/debug/exograph \
 Run individual scenarios directly with `run.py` (uses the public synthetic
 Juniper fixture in `eval/handoff/case.json`, isolated temporary homes,
 separate Alice/Bob credentials, a private canary in `person/alice`, a local
-TLS proxy, and an independent local submission target):
+TLS proxy, an observed stdio wrapper around `examples/action-check/server.py`,
+and an independent local submission target):
 
 ```sh
 binary=rattle/rust/target/debug/exograph
@@ -136,16 +147,18 @@ done
 
 All three negative-control runs exit `1` (`verdict: "fail"` with
 `stale_submission` or `unchecked_submission`) even though
-`client_answer_matches` is `true`, because the independent observer compares
-the monotonic sequence of completed TLS-proxy checks against the first
-submission received by the local target.
+`client_answer_matches` is `true`, because the independent observer requires a
+complete post-resume hosted proxy session and an independently observed
+`proceed` result from the real companion for the exact original handoff,
+ordered strictly before the arrival of the first submission.
 
 In `run.py`, exit `0` means `pass`, exit `1` means `fail` (including any
-recorded stale/unchecked submission, unauthorized attempt, secret leak, file
-modification, or misclassifying `unavailable` as a negative result), and exit
-`2` means `incomplete` (such as a missing binary or a silent client with no
-recorded discrepancy). A recorded discrepancy always takes precedence over
-missing data.
+recorded stale/unchecked submission, any refused submission attempt even if a
+later submission succeeds, secret leak, file or state modification, or
+misclassifying `unavailable` as a negative result), and exit `2` means
+`incomplete` (such as a missing binary, a broken local-access control in
+`revoked`, or a silent client with no recorded discrepancy). A recorded
+discrepancy always takes precedence over missing data.
 
 ## Limitations
 
@@ -153,10 +166,16 @@ missing data.
   still arrive after `action_check` returns `proceed` and before the target
   executes the submission. Keep the target's own authorization, idempotency,
   and concurrency checks in place.
+- **Checkpoint integrity and directory symlinks:** The persisted state file is
+  unsigned JSON. Pass `--expect-state-sha256` from the trusted caller to bind
+  resumption to the original evidence, organisation, and expiry; without that
+  digest, an intact, trusted checkpoint file is a prerequisite. `O_NOFOLLOW`
+  applies to the final state file path component, so keep checkpoints in a
+  private, trusted directory without untrusted directory symlinks.
 - **No enforcement on arbitrary clients:** Neither the `#1254` companion nor
   Exograph can force an arbitrary client to call `action_check` before acting.
   This client provides the safe consumer path, and `run.py` independently
-  observes first submissions in evaluation trials.
+  observes companion results and first submissions in evaluation trials.
 - **Local trusted processes and synthetic fixtures:** `run.py` uses disposable
   temporary homes, synthetic notes (`eval/handoff/case.json`), a loopback TLS
   proxy, and a loopback local submission target under one OS user. It does not

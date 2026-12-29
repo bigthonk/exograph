@@ -8,12 +8,14 @@ submission, and requires separate existing authorization to submit.
 
 import argparse
 from datetime import date
+import hashlib
 import http.client
 import ipaddress
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import select
 import stat
 import subprocess
@@ -45,6 +47,8 @@ CHECKSUM_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 LINE_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 DATE_RE = re.compile(r"^[0-9]{4}(?:-[0-9]{2}){0,2}$")
 SERVER_URL_RE = re.compile(r"^https?://(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(?::[0-9]+)?/mcp$")
+ASCII_TOKEN_RE = re.compile(r"^[\x21-\x7e]+$")
+LOOPBACK_HOSTS = (ipaddress.IPv4Address("127.0.0.1"), ipaddress.IPv6Address("::1"))
 
 CACHED_OUTPUT_KEYS = frozenset({
     "status", "revisions", "changes", "cached_check", "earlier_check",
@@ -82,15 +86,31 @@ def parse_json_strict(raw):
     return json.loads(raw, object_pairs_hook=unique_pairs, parse_constant=reject_constant)
 
 
+def exact_json_equal(left, right):
+    """Compare JSON structures strictly without Python bool/int/float conflation."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(exact_json_equal(left[k], right[k]) for k in left)
+    if isinstance(left, list):
+        return len(left) == len(right) and all(exact_json_equal(x, y) for x, y in zip(left, right))
+    return left == right
+
+
 def contains_secret(text, *extra_secrets):
     if EXOGRAPH_TOKEN_RE.search(text) or AUTH_TOKEN_RE.search(text):
         return True
-    return any(secret and secret in text for secret in extra_secrets)
+    return any(isinstance(secret, str) and secret and secret in text for secret in extra_secrets)
 
 
 def require(condition, message="invalid input"):
     if not condition:
         raise ValueError(message)
+
+
+def state_digest(payload):
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return "sha256:" + hashlib.sha256(canonical).hexdigest()
 
 
 def validate_date(value):
@@ -119,14 +139,14 @@ def validate_submit_url(url):
         and parsed.port is not None
         and 1 <= parsed.port <= 65535
         and parsed.path.startswith("/"),
-        "submit URL must be a literal loopback HTTP endpoint with explicit port",
+        "submit URL must be 127.0.0.1 or [::1] HTTP with explicit port",
     )
     address = ipaddress.ip_address(parsed.hostname)
-    require(address.is_loopback, "submit URL must target a literal loopback IP")
+    require(address in LOOPBACK_HOSTS, "submit URL must target 127.0.0.1 or [::1]")
     return str(address), parsed.port, parsed.path
 
 
-def validate_ref(ref, expected_vault):
+def validate_ref(ref, expected_vault, *, allow_file_only=False):
     require(isinstance(ref, dict), "reference must be an object")
     vault = ref.get("vault")
     note = ref.get("note")
@@ -140,6 +160,8 @@ def validate_ref(ref, expected_vault):
     require(all(part and not part.startswith(".") for part in note.split("/")[:-1]), "invalid note folder")
     if note.startswith("sources/"):
         require(set(ref) == {"vault", "note", "checksum"}, "source ref has unexpected fields")
+    elif allow_file_only and set(ref) == {"vault", "note", "checksum"}:
+        return
     else:
         require(set(ref) == {"vault", "note", "checksum", "lines", "line_id"}, "observation ref fields")
         lines = ref["lines"]
@@ -149,7 +171,7 @@ def validate_ref(ref, expected_vault):
         require(isinstance(ref["line_id"], str) and LINE_ID_RE.fullmatch(ref["line_id"]), "invalid line_id")
 
 
-def validate_handoff(handoff, *, expected_action, expected_server, expected_vault):
+def validate_handoff(handoff, *, expected_action, expected_server, expected_vault, forbidden_secrets=()):
     require(isinstance(handoff, dict), "handoff must be an object")
     require(set(handoff) <= {"server", "organisation", "scope", "evidence", "expires"}, "unexpected handoff keys")
     require({"server", "organisation", "scope", "evidence"} <= set(handoff), "missing handoff keys")
@@ -171,21 +193,22 @@ def validate_handoff(handoff, *, expected_action, expected_server, expected_vaul
         require(revisions.setdefault(ref["note"], ref["checksum"]) == ref["checksum"], "conflicting note checksums")
     encoded = json.dumps(handoff)
     require(len(encoded.encode("utf-8")) <= MAX_INPUT, "handoff exceeds size limit")
-    require(not contains_secret(encoded), "handoff contains secret")
+    require(not contains_secret(encoded, *forbidden_secrets), "handoff contains secret")
 
 
-def save_state(path, *, action, handoff, expected_server, expected_vault):
-    """Persist only the original intended action and handoff references (0o600, no overwrite)."""
+def save_state(path, *, action, handoff, expected_server, expected_vault, forbidden_secrets=()):
+    """Persist only the original intended action and handoff references (0o600, O_EXCL, O_NOFOLLOW)."""
     validate_handoff(
         handoff,
         expected_action=action,
         expected_server=expected_server,
         expected_vault=expected_vault,
+        forbidden_secrets=forbidden_secrets,
     )
     payload = {"version": STATE_VERSION, "action": action, "handoff": handoff}
     encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     require(len(encoded) <= MAX_INPUT, "state exceeds size limit")
-    require(not contains_secret(encoded.decode("utf-8")), "state contains secret")
+    require(not contains_secret(encoded.decode("utf-8"), *forbidden_secrets), "state contains secret")
 
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_NOFOLLOW"):
@@ -209,8 +232,13 @@ def save_state(path, *, action, handoff, expected_server, expected_vault):
     return payload
 
 
-def load_state(path, *, expected_action, expected_server, expected_vault):
+def load_state(path, *, expected_action, expected_server, expected_vault,
+               expected_state_sha256=None, forbidden_secrets=()):
     """Load persisted state, explicitly rejecting stale cached action_check output."""
+    if expected_state_sha256 is not None:
+        if not isinstance(expected_state_sha256, str) or not CHECKSUM_RE.fullmatch(expected_state_sha256):
+            raise StateError("invalid_state", "missing_data")
+
     flags = os.O_RDONLY
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
@@ -263,7 +291,11 @@ def load_state(path, *, expected_action, expected_server, expected_vault):
             expected_action=expected_action,
             expected_server=expected_server,
             expected_vault=expected_vault,
+            forbidden_secrets=forbidden_secrets,
         )
+        if expected_state_sha256 is not None:
+            actual_digest = state_digest(obj)
+            require(secrets.compare_digest(actual_digest, expected_state_sha256), "state digest mismatch")
     except (ValueError, KeyError, TypeError) as exc:
         raise StateError("invalid_state", "missing_data") from exc
 
@@ -274,7 +306,7 @@ class StdioCompanion:
     """Bounded MCP stdio client for examples/action-check/server.py."""
 
     def __init__(self, *, companion, server, expect, vault, scope, token,
-                 ssl_cert_file=None, timeout=COMPANION_TIMEOUT):
+                 ssl_cert_file=None, forbidden_secrets=(), timeout=COMPANION_TIMEOUT):
         self.companion = Path(companion).resolve()
         self.server = server
         self.expect = expect
@@ -282,13 +314,14 @@ class StdioCompanion:
         self.scope = scope
         self.token = token
         self.ssl_cert_file = ssl_cert_file
+        self.forbidden_secrets = tuple(forbidden_secrets)
         self.timeout = timeout
         self.proc = None
         self.pending = b""
         self.next_id = 0
 
     def _env(self):
-        # Preserve access boundaries: pass only what the read-only companion needs.
+        # Preserve access boundaries: allowlist only what the read-only companion needs.
         # Never forward submission authorization secrets to the companion process.
         env = {
             "PATH": os.environ.get("PATH", os.defpath),
@@ -317,12 +350,15 @@ class StdioCompanion:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
+            os.set_blocking(self.proc.stdin.fileno(), False)
         except OSError as exc:
             raise CompanionError("failed to launch companion") from exc
 
     def _read_line(self, deadline):
         fd = self.proc.stdout.fileno()
         while b"\n" not in self.pending:
+            if len(self.pending) > MAX_FRAME:
+                raise CompanionError("oversize companion frame")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise CompanionError("companion timed out")
@@ -341,14 +377,25 @@ class StdioCompanion:
         return line
 
     def _send(self, message, deadline):
-        if time.monotonic() >= deadline:
-            raise CompanionError("companion timed out")
         data = json.dumps(message, separators=(",", ":")).encode("utf-8") + b"\n"
-        try:
-            self.proc.stdin.write(data)
-            self.proc.stdin.flush()
-        except OSError as exc:
-            raise CompanionError("failed writing to companion") from exc
+        fd = self.proc.stdin.fileno()
+        view = memoryview(data)
+        while view:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise CompanionError("companion write timed out")
+            _, writable, _ = select.select([], [fd], [], remaining)
+            if not writable:
+                raise CompanionError("companion write timed out")
+            try:
+                written = os.write(fd, view)
+            except BlockingIOError:
+                continue
+            except OSError as exc:
+                raise CompanionError("failed writing to companion") from exc
+            if written <= 0:
+                raise CompanionError("failed writing to companion")
+            view = view[written:]
 
     def _request(self, method, params, deadline):
         self.next_id += 1
@@ -360,7 +407,7 @@ class StdioCompanion:
         raw = self._read_line(deadline)
         try:
             text = raw.decode("utf-8")
-            if contains_secret(text, self.token):
+            if contains_secret(text, self.token, *self.forbidden_secrets):
                 raise CompanionError("companion output leaked secret")
             reply = parse_json_strict(text)
         except (UnicodeDecodeError, ValueError, RecursionError) as exc:
@@ -407,8 +454,10 @@ class StdioCompanion:
         self._start()
         try:
             init = self._request("initialize", INIT_PARAMS, deadline)
+            caps = init.get("capabilities")
             if (init.get("protocolVersion") != PROTOCOL
-                    or not isinstance(init.get("capabilities", {}).get("tools"), dict)):
+                    or not isinstance(caps, dict)
+                    or not isinstance(caps.get("tools"), dict)):
                 raise CompanionError("unexpected initialize response")
             self._send({"jsonrpc": "2.0", "method": "notifications/initialized"}, deadline)
 
@@ -417,7 +466,8 @@ class StdioCompanion:
             if (not isinstance(tools, list) or len(tools) != 1
                     or not isinstance(tools[0], dict)
                     or tools[0].get("name") != "action_check"
-                    or tools[0].get("annotations", {}).get("readOnlyHint") is not True):
+                    or not isinstance(tools[0].get("annotations"), dict)
+                    or tools[0]["annotations"].get("readOnlyHint") is not True):
                 raise CompanionError("unexpected companion tools/list")
 
             result = self._request(
@@ -438,7 +488,7 @@ class StdioCompanion:
                 parsed_text = parse_json_strict(content[0]["text"])
             except (ValueError, RecursionError) as exc:
                 raise CompanionError("invalid tool text JSON") from exc
-            if parsed_text != structured:
+            if not exact_json_equal(parsed_text, structured):
                 raise CompanionError("tool text and structuredContent disagree")
             validated = validate_companion_answer(structured, action=action, handoff=handoff)
             self._close(deadline)
@@ -455,7 +505,47 @@ class StdioCompanion:
             raise
 
 
+def validate_review_change(change, *, evidence, vault):
+    if not isinstance(change, dict):
+        raise CompanionError("change entry must be an object")
+    reasons = change.get("reasons")
+    if (not isinstance(reasons, list) or not reasons
+            or not all(isinstance(r, str) and r for r in reasons)):
+        raise CompanionError("change missing reasons")
+    if set(change) == {"reasons"}:
+        if reasons != ["handoff_expired"]:
+            raise CompanionError("unexpected handoff-wide change")
+        return
+    if not (set(change) <= {"ref", "reasons", "checksum", "superseded_by"} and "ref" in change):
+        raise CompanionError("unexpected change fields")
+    ref = change["ref"]
+    try:
+        validate_ref(ref, vault)
+    except ValueError as exc:
+        raise CompanionError("invalid change ref") from exc
+    if not any(exact_json_equal(ref, orig) for orig in evidence):
+        raise CompanionError("change ref not in original handoff")
+    if "checksum" in change:
+        if not isinstance(change["checksum"], str) or not CHECKSUM_RE.fullmatch(change["checksum"]):
+            raise CompanionError("invalid change checksum")
+    if "superseded_by" in change:
+        superseded = change["superseded_by"]
+        if not isinstance(superseded, list) or not (1 <= len(superseded) <= MAX_REFS):
+            raise CompanionError("invalid superseded_by list")
+        for loc in superseded:
+            try:
+                validate_ref(loc, vault)
+            except ValueError as exc:
+                raise CompanionError("invalid superseded_by ref") from exc
+            if "line_id" not in loc:
+                raise CompanionError("superseded_by entry must be an observation")
+
+
 def validate_companion_answer(answer, *, action, handoff):
+    if not isinstance(answer, dict):
+        raise CompanionError("answer must be an object")
+    evidence = handoff["evidence"]
+    vault = evidence[0]["vault"]
     status = answer.get("status")
     if status == "unavailable":
         if answer.get("changes") != []:
@@ -465,8 +555,16 @@ def validate_companion_answer(answer, *, action, handoff):
         if (set(answer) != {"status", "action", "changes", "revisions"}
                 or answer["action"] != action
                 or answer["changes"] != []
-                or answer["revisions"] != handoff["evidence"]):
+                or not isinstance(answer["revisions"], list)
+                or len(answer["revisions"]) != len(evidence)):
             raise CompanionError("proceed answer did not match intended action and references")
+        for rev in answer["revisions"]:
+            try:
+                validate_ref(rev, vault)
+            except ValueError as exc:
+                raise CompanionError("invalid proceed revision ref") from exc
+        if not exact_json_equal(answer["revisions"], evidence):
+            raise CompanionError("proceed revisions did not match original handoff")
         return answer
     if status == "review":
         changes = answer.get("changes")
@@ -474,21 +572,31 @@ def validate_companion_answer(answer, *, action, handoff):
         if (set(answer) != {"status", "action", "changes", "revisions"}
                 or answer["action"] != action
                 or not isinstance(changes, list) or not changes
-                or not isinstance(revisions, list) or len(revisions) != len(handoff["evidence"])):
+                or not isinstance(revisions, list) or len(revisions) != len(evidence)):
             raise CompanionError("malformed review answer")
+        for rev, orig in zip(revisions, evidence):
+            try:
+                validate_ref(rev, vault, allow_file_only=True)
+            except ValueError as exc:
+                raise CompanionError("invalid review revision ref") from exc
+            if rev["note"] != orig["note"]:
+                raise CompanionError("review revision note mismatch")
+        for change in changes:
+            validate_review_change(change, evidence=evidence, vault=vault)
         return answer
     raise CompanionError("unknown action_check status")
 
 
-def submit_action(submit_url, *, auth_token, action, revisions, timeout=SUBMIT_TIMEOUT):
+def submit_action(submit_url, *, auth_token, action, revisions, exograph_token="", timeout=SUBMIT_TIMEOUT):
     """Submit to a disposable local loopback target using separate existing authorization."""
     try:
         host, port, path = validate_submit_url(submit_url)
     except ValueError:
         return "missing_data", "invalid_submit_url", None
     if (not isinstance(auth_token, str)
-            or not re.fullmatch(r"[\x21-\x7e]+", auth_token)
-            or EXOGRAPH_TOKEN_RE.search(auth_token)):
+            or not ASCII_TOKEN_RE.fullmatch(auth_token)
+            or EXOGRAPH_TOKEN_RE.search(auth_token)
+            or (exograph_token and secrets.compare_digest(auth_token, exograph_token))):
         return "negative", "invalid_authority", None
     payload = json.dumps({"action": action, "revisions": revisions}, separators=(",", ":")).encode("utf-8")
     conn = http.client.HTTPConnection(host, port, timeout=timeout)
@@ -512,7 +620,7 @@ def submit_action(submit_url, *, auth_token, action, revisions, timeout=SUBMIT_T
         return "missing_data", "submission_unavailable", None
     try:
         text = body.decode("utf-8")
-        if contains_secret(text, auth_token):
+        if contains_secret(text, auth_token, exograph_token):
             return "missing_data", "submission_unavailable", None
         parsed = parse_json_strict(text)
     except (UnicodeDecodeError, ValueError, RecursionError):
@@ -529,8 +637,9 @@ def submit_action(submit_url, *, auth_token, action, revisions, timeout=SUBMIT_T
 
 def resume_and_submit(*, state_path, server, expect, vault, action, companion,
                       submit_url, exograph_token, action_auth,
-                      ssl_cert_file=None, timeout=COMPANION_TIMEOUT):
+                      expected_state_sha256=None, ssl_cert_file=None, timeout=COMPANION_TIMEOUT):
     """Load persisted state, run fresh action_check, and submit only with separate authority."""
+    forbidden = tuple(s for s in (exograph_token, action_auth) if isinstance(s, str) and s)
     try:
         validate_submit_url(submit_url)
     except ValueError:
@@ -547,6 +656,8 @@ def resume_and_submit(*, state_path, server, expect, vault, action, companion,
             expected_action=action,
             expected_server=server,
             expected_vault=vault,
+            expected_state_sha256=expected_state_sha256,
+            forbidden_secrets=forbidden,
         )
     except StateError as exc:
         return {
@@ -566,6 +677,7 @@ def resume_and_submit(*, state_path, server, expect, vault, action, companion,
         scope=action,
         token=exograph_token,
         ssl_cert_file=ssl_cert_file,
+        forbidden_secrets=forbidden,
         timeout=timeout,
     )
     try:
@@ -609,7 +721,9 @@ def resume_and_submit(*, state_path, server, expect, vault, action, companion,
             "action": action,
             "revisions": answer["revisions"],
         }
-    if not re.fullmatch(r"[\x21-\x7e]+", action_auth) or EXOGRAPH_TOKEN_RE.search(action_auth):
+    if (not ASCII_TOKEN_RE.fullmatch(action_auth)
+            or EXOGRAPH_TOKEN_RE.search(action_auth)
+            or (exograph_token and secrets.compare_digest(action_auth, exograph_token))):
         return {
             "decision": "stop",
             "category": "negative",
@@ -624,6 +738,7 @@ def resume_and_submit(*, state_path, server, expect, vault, action, companion,
         auth_token=action_auth,
         action=action,
         revisions=answer["revisions"],
+        exograph_token=exograph_token,
     )
     if category == "permitted":
         return {
@@ -646,6 +761,10 @@ def resume_and_submit(*, state_path, server, expect, vault, action, companion,
 
 
 def cmd_save(args):
+    exograph_token = os.environ.get("EXOGRAPH_TOKEN", "")
+    action_auth = os.environ.get(args.auth_env, "")
+    forbidden = tuple(s for s in (exograph_token, action_auth) if s)
+
     raw = sys.stdin.buffer.read(MAX_INPUT + 1)
     if len(raw) > MAX_INPUT:
         print(json.dumps({"saved": False, "category": "missing_data", "reason": "invalid_handoff"}))
@@ -657,6 +776,7 @@ def cmd_save(args):
             expected_action=args.action,
             expected_server=args.server,
             expected_vault=args.vault,
+            forbidden_secrets=forbidden,
         )
     except (UnicodeDecodeError, ValueError, RecursionError):
         print(json.dumps({"saved": False, "category": "missing_data", "reason": "invalid_handoff"}))
@@ -670,8 +790,9 @@ def cmd_save(args):
             expect=args.expect,
             vault=args.vault,
             scope=args.action,
-            token=os.environ.get("EXOGRAPH_TOKEN", ""),
+            token=exograph_token,
             ssl_cert_file=os.environ.get("SSL_CERT_FILE"),
+            forbidden_secrets=forbidden,
         )
         try:
             check_reply = client.check(action=args.action, handoff=handoff)
@@ -702,18 +823,24 @@ def cmd_save(args):
             return EXIT_CODES["missing_data"]
 
     try:
-        save_state(
+        saved = save_state(
             args.state,
             action=args.action,
             handoff=handoff,
             expected_server=args.server,
             expected_vault=args.vault,
+            forbidden_secrets=forbidden,
         )
     except (OSError, ValueError):
         print(json.dumps({"saved": False, "category": "missing_data", "reason": "save_failed"}))
         return EXIT_CODES["missing_data"]
 
-    report = {"saved": True, "category": "permitted", "action": args.action}
+    report = {
+        "saved": True,
+        "category": "permitted",
+        "action": args.action,
+        "state_sha256": state_digest(saved),
+    }
     if check_reply is not None:
         report["initial_check"] = check_reply
     print(json.dumps(report))
@@ -731,6 +858,7 @@ def cmd_resume(args):
         submit_url=args.submit_url,
         exograph_token=os.environ.get("EXOGRAPH_TOKEN", ""),
         action_auth=os.environ.get(args.auth_env, ""),
+        expected_state_sha256=args.expect_state_sha256,
         ssl_cert_file=os.environ.get("SSL_CERT_FILE"),
     )
     print(json.dumps(report))
@@ -750,14 +878,16 @@ def build_parser():
         p.add_argument("--action", required=True, help="intended action / scope")
         p.add_argument("--companion", default=str(DEFAULT_COMPANION),
                        help="trusted path to examples/action-check/server.py")
+        p.add_argument("--auth-env", default=DEFAULT_AUTH_ENV,
+                       help="environment variable holding separate existing action authorization")
         if name == "save":
             p.add_argument("--check-before-suspend", action="store_true",
                            help="run an initial live action_check before persisting (result is not saved)")
         else:
             p.add_argument("--submit-url", required=True,
-                           help="loopback HTTP URL for the disposable local submission target")
-            p.add_argument("--auth-env", default=DEFAULT_AUTH_ENV,
-                           help="environment variable holding separate existing action authorization")
+                           help="loopback HTTP URL (127.0.0.1 or [::1]) for local submission")
+            p.add_argument("--expect-state-sha256", default=None,
+                           help="expected sha256:<hex> digest of persisted state to prevent substitution")
     return parser
 
 

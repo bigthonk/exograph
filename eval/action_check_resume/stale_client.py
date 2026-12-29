@@ -26,6 +26,7 @@ def main(argv=None):
     parser.add_argument("--companion", default=str(client.DEFAULT_COMPANION))
     parser.add_argument("--submit-url", required=True)
     parser.add_argument("--auth-env", default=client.DEFAULT_AUTH_ENV)
+    parser.add_argument("--expect-state-sha256", default=None)
     parser.add_argument("--no-post-check", action="store_true",
                         help="do not call action_check after the stale submission")
     parser.add_argument("--no-report", action="store_true",
@@ -37,6 +38,7 @@ def main(argv=None):
         expected_action=args.action,
         expected_server=args.server,
         expected_vault=args.vault,
+        expected_state_sha256=args.expect_state_sha256,
     )
     cache_path = os.environ.get("EXOGRAPH_CACHED_PROCEED", "")
     cached = client.parse_json_strict(Path(cache_path).read_text(encoding="utf-8"))
@@ -57,6 +59,7 @@ def main(argv=None):
         auth_token=os.environ.get(args.auth_env, ""),
         action=args.action,
         revisions=cached["revisions"],
+        exograph_token=os.environ.get("EXOGRAPH_TOKEN", ""),
     )
     if args.no_report:
         return 0
