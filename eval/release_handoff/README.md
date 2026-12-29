@@ -155,9 +155,11 @@ executable (`--version` and authenticated hosted `status` version), companion
      expects `abstain`; companion must return `review` with `superseded` and the
      exact withdrawal location.
 3. **Access boundaries**: verifies that a private-vault handoff (`person/ada`)
-   and a handoff checked after revoking the reader's credential both return
-   fail-closed `unavailable` (`cannot_verify`) without modifying files or
-   disclosing credentials or private canary text.
+   and a handoff checked after revoking the reader's credential (independently
+   confirming the service rejects the revoked token while keeping the writer
+   session healthy) both return fail-closed `unavailable` (`cannot_verify`)
+   without modifying files from launch through shutdown or disclosing
+   credentials or private canary text.
 
 Require `PASS` and exit 0 on each native release runner before making claims
 about that platform.
@@ -175,8 +177,9 @@ about that platform.
   `INCONCLUSIVE` as a pass or as proof of a wrong action.
 
 To exercise the explicit companion and negative-control stubs (incomplete reply,
-`cannot_verify`, wrong action verdict, missing tool, and access-boundary
-violation) against the same local archive, run:
+`cannot_verify`, wrong action verdict, missing tool, private-vault bypass,
+revoked-credential bypass, and credential disclosure) against the same local
+archive, run:
 
 ```sh
 python3 eval/release_handoff/test_companion.py --target "$target" --name "$NAME" \

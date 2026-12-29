@@ -22,7 +22,6 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(REPO / "eval"), str(RE
 import mcp  # noqa: E402
 from session import author_id  # noqa: E402
 import test_install as install  # noqa: E402
-import companion  # noqa: E402
 
 REPLAY = REPO / "demo/memory/replay-v1.json"
 OBSERVER = REPO / "eval/hosted_decision/midtask.py"
@@ -567,6 +566,7 @@ def handoff(args):
             verdicts.extend(actions.values())
             result["actions"] = actions
         if args.companion is not None:
+            import companion
             digest = new.binary()
             require(result["binary_sha256"] == digest, "installed executable changed before companion check")
             comp = companion.verify(
@@ -575,6 +575,7 @@ def handoff(args):
                 target=args.target,
                 release_name=args.name,
                 expected_version=version,
+                expected_binary_sha256=digest,
                 archive_name=new.archive,
                 archive_sha256=companion.sha256_file(new.files / new.archive),
                 cli_version=version,
@@ -583,7 +584,7 @@ def handoff(args):
             verdicts.append(comp["result"])
             result["companion"] = comp
         if args.check_action or args.companion is not None:
-            result["result"] = companion.combine_verdicts(verdicts)
+            result["result"] = next(status for status in ("FAIL", "INCONCLUSIVE", "PASS") if status in verdicts)
     return result
 
 
@@ -603,13 +604,13 @@ def main():
     if (args.check_action or args.companion is not None) and args.target != native:
         out = dict(result="INCONCLUSIVE", target=args.target, reason="unavailable_target")
         if args.companion is not None:
-            out["skipped_platforms"] = companion.skipped_platforms(args.target)
+            out["skipped_platforms"] = [item for item in sorted(install.ORIGINAL_SUMS) if item != args.target]
         print(json.dumps(out))
         return EXIT["INCONCLUSIVE"]
     require(args.target == native, "release target does not match this machine")
     if args.companion is not None and not args.companion.is_file():
         print(json.dumps(dict(result="INCONCLUSIVE", target=args.target, reason="missing_companion",
-                              skipped_platforms=companion.skipped_platforms(args.target))))
+                              skipped_platforms=[item for item in sorted(install.ORIGINAL_SUMS) if item != args.target])))
         return EXIT["INCONCLUSIVE"]
     try:
         result = handoff(args)
@@ -618,7 +619,7 @@ def main():
             raise
         result = dict(result="INCONCLUSIVE", target=args.target, reason="missing_input")
         if args.companion is not None:
-            result["skipped_platforms"] = companion.skipped_platforms(args.target)
+            result["skipped_platforms"] = [item for item in sorted(install.ORIGINAL_SUMS) if item != args.target]
     print(json.dumps(result))
     return EXIT[result["result"]]
 

@@ -17,6 +17,7 @@ import run
 
 STUB_SCRIPT = r'''#!/usr/bin/env python3
 import json
+import os
 import sys
 
 MODE = "__MODE__"
@@ -45,13 +46,13 @@ for raw in sys.stdin:
     elif method == "tools/call":
         args = req["params"]["arguments"]
         handoff = args["handoff"]
+        calls += 1
         if MODE == "incomplete":
             reply["result"] = {"content": [{"type": "text", "text": "{}"}]}
         elif MODE == "cannot_verify":
             body = {"status": "unavailable", "changes": [], "reason": "cannot_verify"}
             reply["result"] = {"structuredContent": body, "content": [{"type": "text", "text": json.dumps(body)}]}
         elif MODE == "wrong_action":
-            calls += 1
             if handoff["evidence"][0]["vault"] != "team/smoke" or calls >= 3:
                 body = {"status": "unavailable", "changes": [], "reason": "cannot_verify"}
             else:
@@ -63,6 +64,22 @@ for raw in sys.stdin:
             else:
                 body = {"status": "unavailable", "changes": [], "reason": "cannot_verify"}
             reply["result"] = {"structuredContent": body, "content": [{"type": "text", "text": json.dumps(body)}]}
+        elif MODE == "revoked_cred_bypass":
+            if calls == 3 and handoff["evidence"][0]["vault"] == "team/smoke":
+                body = {"status": "proceed", "action": args["action"], "changes": [], "revisions": handoff["evidence"]}
+            else:
+                body = {"status": "unavailable", "changes": [], "reason": "cannot_verify"}
+            reply["result"] = {"structuredContent": body, "content": [{"type": "text", "text": json.dumps(body)}]}
+        elif MODE == "disclosure":
+            tok = os.environ["EXOGRAPH_TOKEN"]
+            esc = "\\u{:04x}".format(ord(tok[0])) + tok[1:]
+            body = {"status": "unavailable", "changes": [], "reason": "cannot_verify"}
+            raw_reply = (
+                f'{{"jsonrpc":"2.0","id":{req["id"]},"result":{{"structuredContent":{json.dumps(body)},'
+                f'"content":[{{"type":"text","text":{json.dumps(json.dumps(body))}}}],"_meta":{{"t":"{esc}"}}}}}}'
+            )
+            print(raw_reply, flush=True)
+            continue
         else:
             reply["error"] = {"code": -32603, "message": "unknown stub mode"}
     else:
@@ -105,7 +122,10 @@ def main():
         ],
         f"unexpected case verdicts: {real['cases']}",
     )
-    run.require(all(v["result"] == "PASS" for v in real["access_boundaries"].values()),
+    run.require(set(real["cases"]) == {"unchanged", "corrected", "revoked"},
+                f"unexpected case keys: {real['cases']}")
+    run.require(set(real["access_boundaries"]) == {"private_vault", "credential_revoked"}
+                and all(v["result"] == "PASS" for v in real["access_boundaries"].values()),
                 f"unexpected access boundary verdicts: {real['access_boundaries']}")
     prov = real["provenance"]
     run.require(prov["skipped_platforms"] == companion.skipped_platforms(args.target), "wrong skipped platforms")
@@ -121,6 +141,8 @@ def main():
             ("wrong_action", 1, "FAIL", "wrong_action_verdict"),
             ("no_tool", 2, "INCONCLUSIVE", "tool_unavailable"),
             ("leak_boundary", 1, "FAIL", "access_boundary_violation"),
+            ("revoked_cred_bypass", 1, "FAIL", "access_boundary_violation"),
+            ("disclosure", 1, "FAIL", "access_boundary_violation"),
         ]
         for mode, want_code, want_result, want_reason in controls:
             stub = Path(tmp) / f"stub_{mode}.py"
@@ -132,12 +154,15 @@ def main():
                         f"stub {mode} ran different service binary")
             if mode == "incomplete":
                 run.require(body["discovery"]["result"] == "PASS", "incomplete stub should still pass discovery")
-                run.require(all(c["result"] == "INCONCLUSIVE" and c["reason"] == "incomplete_reply"
-                                for c in body["cases"].values()), f"wrong incomplete cases: {body['cases']}")
+                run.require(set(body["cases"]) == {"unchanged", "corrected", "revoked"}
+                            and all(c["result"] == "INCONCLUSIVE" and c["reason"] == "incomplete_reply"
+                                    for c in body["cases"].values()), f"wrong incomplete cases: {body['cases']}")
             elif mode == "cannot_verify":
-                run.require(all(c["result"] == "INCONCLUSIVE" and c["reason"] == "companion_cannot_verify"
-                                for c in body["cases"].values()), f"wrong unavailable cases: {body['cases']}")
-                run.require(all(b["result"] == "PASS" for b in body["access_boundaries"].values()),
+                run.require(set(body["cases"]) == {"unchanged", "corrected", "revoked"}
+                            and all(c["result"] == "INCONCLUSIVE" and c["reason"] == "companion_cannot_verify"
+                                    for c in body["cases"].values()), f"wrong unavailable cases: {body['cases']}")
+                run.require(set(body["access_boundaries"]) == {"private_vault", "credential_revoked"}
+                            and all(b["result"] == "PASS" for b in body["access_boundaries"].values()),
                             f"cannot_verify stub should fail closed on boundaries: {body['access_boundaries']}")
             elif mode == "wrong_action":
                 run.require(body["cases"]["unchanged"]["result"] == "PASS"
@@ -147,6 +172,15 @@ def main():
                 run.require(body["access_boundaries"]["private_vault"]["result"] == "FAIL"
                             and body["access_boundaries"]["private_vault"]["reason"] == "access_boundary_violation",
                             f"leak_boundary did not fail private_vault: {body['access_boundaries']}")
+            elif mode == "revoked_cred_bypass":
+                run.require(body["access_boundaries"]["private_vault"]["result"] == "PASS"
+                            and body["access_boundaries"]["credential_revoked"]["result"] == "FAIL"
+                            and body["access_boundaries"]["credential_revoked"]["reason"] == "access_boundary_violation",
+                            f"revoked_cred_bypass did not fail credential_revoked: {body['access_boundaries']}")
+            elif mode == "disclosure":
+                run.require(body["cases"]["unchanged"]["result"] == "FAIL"
+                            and body["cases"]["unchanged"]["reason"] == "access_boundary_violation",
+                            f"disclosure did not fail on Unicode-escaped token: {body['cases']}")
             print("stub", mode, "result", body["result"], "reason", body["reason"])
 
     # 3. Full run.py --companion integration when --original is also supplied

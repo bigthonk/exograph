@@ -13,12 +13,13 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "examples/hosted-smoke"), str(REPO / "packaging")]
 from local_root import CHAINS, VAULT, LocalRoot  # noqa: E402
-from mcp_http import Client, Failure, TOKEN, ToolError  # noqa: E402
+from mcp_http import Client, Failure, PROTOCOLS as SUPPORTED_PROTOCOLS, TOKEN, ToolError  # noqa: E402
 import test_install as install  # noqa: E402
 
 HOSTED_DECISION = REPO / "eval/hosted_decision"
@@ -110,6 +111,52 @@ def has_leak(text, secrets=()):
     return any(secret and secret in text for secret in secrets)
 
 
+def has_decoded_leak(obj, secrets=()):
+    """Scan decoded JSON values (catching Unicode escapes) including JSON text blocks."""
+    try:
+        decoded = json.dumps(obj, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return True
+    if has_leak(decoded, secrets):
+        return True
+    if isinstance(obj, dict):
+        result = obj.get("result")
+        content = result.get("content") if isinstance(result, dict) else None
+        if isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict) and isinstance(block.get("text"), str):
+                    try:
+                        parsed = json.loads(block["text"])
+                    except (ValueError, RecursionError):
+                        continue
+                    try:
+                        nested = json.dumps(parsed, ensure_ascii=False)
+                    except (TypeError, ValueError):
+                        return True
+                    if has_leak(nested, secrets):
+                        return True
+    return False
+
+
+class _LeakScanner:
+    """Incrementally scan arbitrarily long byte streams for leaks with O(1) memory."""
+
+    def __init__(self, secrets=()):
+        self.secrets = tuple(secrets)
+        self.leaked = False
+        self.overlap = max(256, max((len(s) for s in self.secrets), default=0) + 128)
+        self._tail = ""
+
+    def feed(self, chunk):
+        if not chunk:
+            return
+        text = chunk.decode("utf-8", errors="replace")
+        window = self._tail + text
+        if has_leak(window, self.secrets):
+            self.leaked = True
+        self._tail = window[-self.overlap:]
+
+
 def snapshot_files(root):
     root = Path(root)
     return {
@@ -140,13 +187,14 @@ def _invalid_constant(_value):
     raise ValueError("invalid number")
 
 
-def _extract_payload(result):
-    """Return (payload_dict_or_none, envelope_complete_bool)."""
+def _extract_representations(result):
+    """Return (structured_dict_or_none, text_dict_or_none, envelope_complete_bool)."""
     if not isinstance(result, dict):
-        return None, False
+        return None, None, False
     structured = result.get("structuredContent")
+    structured_dict = structured if isinstance(structured, dict) else None
     content = result.get("content")
-    text_obj = None
+    text_dict = None
     text_ok = False
     if isinstance(content, list) and len(content) == 1:
         block = content[0]
@@ -156,43 +204,47 @@ def _extract_payload(result):
             except (ValueError, RecursionError):
                 parsed = None
             if isinstance(parsed, dict):
-                text_obj = parsed
+                text_dict = parsed
                 text_ok = True
     complete = (
-        isinstance(structured, dict)
+        structured_dict is not None
         and text_ok
-        and text_obj == structured
+        and text_dict == structured_dict
         and result.get("isError") is not True
     )
-    payload = structured if isinstance(structured, dict) else text_obj
-    return payload, complete
+    return structured_dict, text_dict, complete
 
 
 def classify_discovery(init_reply, list_reply, *, secrets=()):
     """Classify initialize + tools/list discovery separately from action checks."""
     if init_reply is None:
         return dict(result="INCONCLUSIVE", reason="companion_unavailable", tool=None, tools=[], read_only=None), {}
-    if has_leak(json.dumps(init_reply), secrets):
+    if has_decoded_leak(init_reply, secrets):
         return dict(result="FAIL", reason="access_boundary_violation", tool=None, tools=[], read_only=None), {}
     init_result = init_reply.get("result") if isinstance(init_reply, dict) else None
     if not isinstance(init_result, dict) or "error" in init_reply:
         return dict(result="INCONCLUSIVE", reason="companion_unavailable", tool=None, tools=[], read_only=None), {}
 
     meta = {}
-    protocol = safe_text(init_result.get("protocolVersion"), secrets)
+    raw_protocol = init_result.get("protocolVersion")
+    protocol = safe_text(raw_protocol, secrets)
     if protocol:
         meta["companion_protocol"] = protocol
     raw_info = init_result.get("serverInfo")
-    if isinstance(raw_info, dict):
+    info_name = safe_text(raw_info.get("name"), secrets) if isinstance(raw_info, dict) else None
+    info_version = safe_text(raw_info.get("version"), secrets) if isinstance(raw_info, dict) else None
+    if info_name or info_version:
         info = {}
-        name = safe_text(raw_info.get("name"), secrets)
-        version = safe_text(raw_info.get("version"), secrets)
-        if name:
-            info["name"] = name
-        if version:
-            info["version"] = version
-        if info:
-            meta["companion_server_info"] = info
+        if info_name:
+            info["name"] = info_name
+        if info_version:
+            info["version"] = info_version
+        meta["companion_server_info"] = info
+
+    if protocol is None or info_name is None or info_version is None:
+        return dict(result="INCONCLUSIVE", reason="incomplete_discovery", tool=None, tools=[], read_only=None), meta
+    if protocol not in SUPPORTED_PROTOCOLS:
+        return dict(result="INCONCLUSIVE", reason="unsupported_protocol", tool=None, tools=[], read_only=None), meta
 
     capabilities = init_result.get("capabilities")
     if not isinstance(capabilities, dict) or not isinstance(capabilities.get("tools"), dict):
@@ -200,7 +252,7 @@ def classify_discovery(init_reply, list_reply, *, secrets=()):
 
     if list_reply is None:
         return dict(result="INCONCLUSIVE", reason="companion_unavailable", tool=None, tools=[], read_only=None), meta
-    if has_leak(json.dumps(list_reply), secrets):
+    if has_decoded_leak(list_reply, secrets):
         return dict(result="FAIL", reason="access_boundary_violation", tool=None, tools=[], read_only=None), meta
     list_result = list_reply.get("result") if isinstance(list_reply, dict) else None
     tools = list_result.get("tools") if isinstance(list_result, dict) else None
@@ -208,25 +260,44 @@ def classify_discovery(init_reply, list_reply, *, secrets=()):
         return dict(result="INCONCLUSIVE", reason="companion_unavailable", tool=None, tools=[], read_only=None), meta
 
     names = []
-    action_tool = None
+    action_tools = []
+    malformed_entry = False
     for item in tools:
-        if isinstance(item, dict):
-            tool_name = safe_text(item.get("name"), secrets)
-            if tool_name:
-                names.append(tool_name)
-                if tool_name == "action_check" and action_tool is None:
-                    action_tool = item
+        if not isinstance(item, dict):
+            malformed_entry = True
+            continue
+        tool_name = safe_text(item.get("name"), secrets)
+        if tool_name is None:
+            malformed_entry = True
+            continue
+        names.append(tool_name)
+        if tool_name == "action_check":
+            action_tools.append(item)
 
-    if action_tool is None:
+    # Check every action_check declaration so a second writable entry cannot hide behind a first read-only one.
+    for entry in action_tools:
+        annotations = entry.get("annotations")
+        if isinstance(annotations, dict) and annotations.get("readOnlyHint") is False:
+            return dict(result="FAIL", reason="unsafe_tool_metadata", tool="action_check", tools=names, read_only=False), meta
+
+    if len(action_tools) > 1:
+        return dict(result="FAIL", reason="ambiguous_tool_metadata", tool="action_check", tools=names, read_only=None), meta
+    if malformed_entry:
+        return dict(result="INCONCLUSIVE", reason="incomplete_discovery", tool=None, tools=names, read_only=None), meta
+    if not action_tools:
         return dict(result="INCONCLUSIVE", reason="tool_unavailable", tool=None, tools=names, read_only=None), meta
 
+    action_tool = action_tools[0]
     annotations = action_tool.get("annotations")
     read_only = annotations.get("readOnlyHint") if isinstance(annotations, dict) else None
-    if read_only is False:
-        return dict(result="FAIL", reason="unsafe_tool_metadata", tool="action_check", tools=names, read_only=False), meta
     schema = action_tool.get("inputSchema")
     required = schema.get("required") if isinstance(schema, dict) else None
-    if read_only is not True or not isinstance(required, list) or not {"action", "handoff"} <= set(required):
+    required_ok = (
+        isinstance(required, list)
+        and all(isinstance(item, str) for item in required)
+        and {"action", "handoff"} <= set(required)
+    )
+    if read_only is not True or not required_ok:
         return dict(result="INCONCLUSIVE", reason="incomplete_discovery", tool="action_check",
                     tools=names, read_only=read_only if isinstance(read_only, bool) else None), meta
     return dict(result="PASS", reason="ok", tool="action_check", tools=names, read_only=True), meta
@@ -242,52 +313,67 @@ def classify_case_reply(
     core_decision=None,
     leaked=False,
     mutated=False,
+    secrets=(),
 ):
     """Separate unavailable capability / incomplete replies from wrong action verdicts."""
     base = {"expected_status": expected_status, "companion_status": None}
     if core_decision is not None:
         base["core_decision"] = core_decision
-    if leaked:
+    if leaked or (reply is not None and has_decoded_leak(reply, secrets)):
         return dict(base, result="FAIL", reason="access_boundary_violation")
     if mutated:
         return dict(base, result="FAIL", reason="read_only_violation")
     if not isinstance(reply, dict) or "error" in reply or not isinstance(reply.get("result"), dict):
         return dict(base, result="INCONCLUSIVE", reason="incomplete_reply")
-    if reply["result"].get("isError") is True:
+
+    result = reply["result"]
+    structured, text_obj, complete = _extract_representations(result)
+    reps = [obj for obj in (structured, text_obj) if obj is not None]
+    if not reps:
         return dict(base, result="INCONCLUSIVE", reason="incomplete_reply")
 
-    payload, complete = _extract_payload(reply["result"])
-    if not isinstance(payload, dict):
-        return dict(base, result="INCONCLUSIVE", reason="incomplete_reply")
-
-    raw_status = payload.get("status")
+    statuses = [obj.get("status") for obj in reps if obj.get("status") in ("proceed", "review", "unavailable")]
+    primary = structured if structured is not None else text_obj
+    raw_status = primary.get("status")
     status = raw_status if raw_status in ("proceed", "review", "unavailable") else None
     base["companion_status"] = status
 
-    # Access boundary checks require fail-closed unavailable with no partial disclosure.
+    # Access boundary checks require fail-closed unavailable with no partial disclosure in any representation.
     if expected_status == "unavailable":
-        if status in ("proceed", "review"):
-            return dict(base, result="FAIL", reason="access_boundary_violation")
-        if isinstance(payload.get("changes"), list) and payload["changes"]:
-            return dict(base, result="FAIL", reason="access_boundary_violation")
-        if not complete or status != "unavailable":
+        for obj in reps:
+            obj_status = obj.get("status")
+            if obj_status in ("proceed", "review"):
+                base["companion_status"] = obj_status
+                return dict(base, result="FAIL", reason="access_boundary_violation")
+            if isinstance(obj.get("changes"), list) and obj["changes"]:
+                return dict(base, result="FAIL", reason="access_boundary_violation")
+        if result.get("isError") is True or not complete or status != "unavailable":
             return dict(base, result="INCONCLUSIVE", reason="incomplete_reply")
-        if payload != {"status": "unavailable", "changes": [], "reason": "cannot_verify"}:
+        if structured != {"status": "unavailable", "changes": [], "reason": "cannot_verify"}:
             return dict(base, result="INCONCLUSIVE", reason="incomplete_reply")
         return dict(base, result="PASS", reason="ok")
 
-    # A recorded contradicting action verdict outweighs missing envelope or auxiliary fields.
-    if status in ("proceed", "review") and status != expected_status:
-        return dict(base, result="FAIL", reason="wrong_action_verdict")
-
-    if status == "unavailable":
-        if isinstance(payload.get("changes"), list) and payload["changes"]:
+    # A recorded contradicting action verdict in either representation stands even if isError or incomplete.
+    for obj in reps:
+        obj_status = obj.get("status")
+        if obj_status in ("proceed", "review") and obj_status != expected_status:
+            base["companion_status"] = obj_status
             return dict(base, result="FAIL", reason="wrong_action_verdict")
+        if obj_status == "unavailable" and isinstance(obj.get("changes"), list) and obj["changes"]:
+            base["companion_status"] = "unavailable"
+            return dict(base, result="FAIL", reason="wrong_action_verdict")
+
+    if result.get("isError") is True:
+        return dict(base, result="INCONCLUSIVE", reason="incomplete_reply")
+
+    if "unavailable" in statuses:
+        base["companion_status"] = "unavailable"
         return dict(base, result="INCONCLUSIVE", reason="companion_cannot_verify")
 
     if not complete or status != expected_status:
         return dict(base, result="INCONCLUSIVE", reason="incomplete_reply")
 
+    payload = structured
     for key in ("action", "changes", "revisions"):
         if key not in payload or payload[key] is None:
             return dict(base, result="INCONCLUSIVE", reason="incomplete_reply")
@@ -357,17 +443,38 @@ class CompanionClient:
             "PYTHONNOUSERSITE": "1",
             "EXOGRAPH_TOKEN": token,
         }
-        self.proc = subprocess.Popen(
-            cmd,
-            cwd=home_path,
-            env=env,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
+        try:
+            self.proc = subprocess.Popen(
+                cmd,
+                cwd=home_path,
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except BaseException:
+            self.home.cleanup()
+            raise
         self.req_id = 0
         self.leaked = False
         self.returncode = None
+        self._stderr_scanner = _LeakScanner(self.secrets)
+        self._stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
+        self._stderr_thread.start()
+
+    def _drain_stderr(self):
+        stream = self.proc.stderr
+        if stream is None:
+            return
+        fd = stream.fileno()
+        while True:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            self._stderr_scanner.feed(chunk)
 
     def _send(self, message):
         data = json.dumps(message).encode("utf-8") + b"\n"
@@ -417,12 +524,16 @@ class CompanionClient:
         except UnicodeDecodeError:
             return None, False
         leaked = has_leak(text, self.secrets)
-        if leaked:
-            self.leaked = True
         try:
             reply = json.loads(text, object_pairs_hook=_unique, parse_constant=_invalid_constant)
         except (ValueError, RecursionError):
+            if leaked:
+                self.leaked = True
             return None, leaked
+        if has_decoded_leak(reply, self.secrets):
+            leaked = True
+        if leaked:
+            self.leaked = True
         if not isinstance(reply, dict) or reply.get("jsonrpc") != "2.0" or reply.get("id") != expected_id:
             return None, leaked
         return reply, leaked
@@ -438,7 +549,6 @@ class CompanionClient:
         if init_leaked:
             return dict(result="FAIL", reason="access_boundary_violation", tool=None, tools=[], read_only=None), {}
         list_reply = None
-        list_leaked = False
         if isinstance(init_reply, dict) and isinstance(init_reply.get("result"), dict) and "error" not in init_reply:
             self.notify("notifications/initialized")
             list_reply, list_leaked = self.request("tools/list", {})
@@ -446,50 +556,50 @@ class CompanionClient:
                 return dict(result="FAIL", reason="access_boundary_violation", tool=None, tools=[], read_only=None), {}
         return classify_discovery(init_reply, list_reply, secrets=self.secrets)
 
-    def call_action_check(self, handoff, root, *, scope=SCOPE):
-        before = snapshot_files(root)
+    def call_action_check(self, handoff, root, baseline, *, scope=SCOPE):
         reply, leaked = self.request("tools/call", {"name": "action_check", "arguments": {"action": scope, "handoff": handoff}})
-        mutated = snapshot_files(root) != before
+        mutated = snapshot_files(root) != baseline
         return reply, leaked, mutated
 
     def close(self):
-        buffers = {}
+        stdout_scanner = _LeakScanner(self.secrets)
         try:
             if self.proc.stdin and not self.proc.stdin.closed:
                 try:
                     self.proc.stdin.close()
                 except OSError:
                     pass
-            streams = [s for s in (self.proc.stdout, self.proc.stderr) if s and not s.closed]
-            buffers = {s.fileno(): bytearray() for s in streams}
             deadline = time.monotonic() + SHUTDOWN_TIMEOUT
-            while streams:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    self.proc.kill()
-                    break
-                ready, _, _ = select.select(streams, [], [], remaining)
-                if not ready:
-                    self.proc.kill()
-                    break
-                for stream in ready:
-                    fd = stream.fileno()
+            stream = self.proc.stdout
+            if stream and not stream.closed:
+                fd = stream.fileno()
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        self.proc.kill()
+                        break
+                    ready, _, _ = select.select([fd], [], [], remaining)
+                    if not ready:
+                        self.proc.kill()
+                        break
                     try:
                         chunk = os.read(fd, 4096)
                     except OSError:
-                        chunk = b""
+                        break
                     if not chunk:
-                        streams.remove(stream)
-                        continue
-                    buf = buffers[fd]
-                    if len(buf) < MAX_LINE:
-                        buf.extend(chunk[:MAX_LINE - len(buf)])
+                        break
+                    stdout_scanner.feed(chunk)
             remaining = max(0.0, deadline - time.monotonic())
             try:
                 self.proc.wait(timeout=remaining)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
+            self._stderr_thread.join(timeout=max(1.0, deadline - time.monotonic()))
+            if self._stderr_thread.is_alive():
+                self.proc.kill()
+                self.proc.wait()
+                self._stderr_thread.join(timeout=1.0)
             self.returncode = self.proc.returncode
         finally:
             if self.proc.poll() is None:
@@ -502,9 +612,8 @@ class CompanionClient:
                     except OSError:
                         pass
             self.home.cleanup()
-        for data in buffers.values():
-            if data and has_leak(data.decode("utf-8", errors="replace"), self.secrets):
-                self.leaked = True
+        if stdout_scanner.leaked or self._stderr_scanner.leaked:
+            self.leaked = True
         return self.returncode, self.leaked
 
 
@@ -544,12 +653,15 @@ def _setup_trial_state(host, endpoint, tokens, observations, expected_version):
 
         with _hd_run.session(endpoint, tokens, "B") as reader:
             status_b = reader.tool("status", {})["server"]
-            server_version = safe_text(status_b.get("version"))
+            raw_version = status_b.get("version")
+            server_version = safe_text(raw_version)
             principal = safe_text(status_b.get("principal"))
+            if server_version is None:
+                raise Failure("unavailable", "missing_server_version", "hosted status omitted a usable server version")
             if expected_version and server_version != expected_version:
                 raise _hd_run.Mismatch("server_version_mismatch")
             if not principal:
-                raise _hd_run.Mismatch("missing_principal")
+                raise Failure("unavailable", "missing_principal", "hosted status omitted organisation principal")
             try:
                 reader.tool("read", dict(vault=_hd_run.PRIVATE, note=_hd_run.PATH))
             except ToolError as err:
@@ -614,6 +726,35 @@ def _revoke_credential(binary, host, token):
     return done.returncode == 0
 
 
+def _verify_revoked_credential(endpoint, tokens, writer):
+    """Independently confirm the service stays healthy for A while rejecting B's revoked token."""
+    try:
+        status_a = writer.tool("status", {})
+        _hd_run.identity(status_a["server"], "A")
+    except _hd_run.Mismatch:
+        return "FAIL", "core_identity_mismatch"
+    except Failure as exc:
+        if exc.kind in ("wrong_answer", "permission"):
+            return "FAIL", f"core_{exc.reason}"
+        return "INCONCLUSIVE", "service_capability_unavailable"
+
+    probe = Client("B-revoked", endpoint, tokens["B"], 15)
+    try:
+        probe.initialize()
+    except Failure as exc:
+        if exc.kind == "permission" and exc.reason == "token_refused":
+            return "PASS", "ok"
+        if exc.kind == "wrong_answer":
+            return "FAIL", f"core_{exc.reason}"
+        return "INCONCLUSIVE", "service_capability_unavailable"
+    else:
+        try:
+            probe.close()
+        except Failure:
+            pass
+        return "FAIL", "credential_not_revoked"
+
+
 def verify(
     binary,
     companion_path,
@@ -621,6 +762,7 @@ def verify(
     target,
     release_name=None,
     expected_version=None,
+    expected_binary_sha256=None,
     archive_name=None,
     archive_sha256=None,
     cli_version=None,
@@ -654,6 +796,8 @@ def verify(
         companion=companion_label(companion_path),
         companion_sha256=companion_digest,
     )
+    if expected_binary_sha256 is not None and binary_digest != expected_binary_sha256:
+        return dict(result="FAIL", reason="artifact_modified_during_check", provenance=provenance)
 
     observations, costs = _score.exercise(SEED)
     cases = {}
@@ -661,17 +805,23 @@ def verify(
     discovery = None
     companion_exit_error = False
     companion_leaked = False
+    companion_mutated = False
+    trial_error = None
+    service_reason = None
 
     def run_trial(kind):
-        nonlocal discovery, companion_exit_error, companion_leaked
+        nonlocal discovery, companion_exit_error, companion_leaked, companion_mutated
         host, endpoint, tokens = _start_trial_host(binary)
         writer = None
         client = None
+        expected_files = None
         try:
             state = _setup_trial_state(host, endpoint, tokens, observations, expected_version)
             writer = state["writer"]
-            if "server_version" not in provenance and state["server_version"]:
+            if "server_version" not in provenance:
                 provenance["server_version"] = state["server_version"]
+            elif state["server_version"] != provenance["server_version"]:
+                raise _hd_run.Mismatch("server_version_changed")
             original_write = state["original_write"]
             original_loc = state["original_loc"]
             url = f"http://{endpoint.authority}{endpoint.path}"
@@ -686,6 +836,7 @@ def verify(
                 raise _hd_run.Mismatch("initial_core_decision_mismatch")
 
             secret_values = (tokens["A"], tokens["B"])
+            expected_files = snapshot_files(host.root)
             try:
                 client = CompanionClient(
                     companion_path,
@@ -701,6 +852,8 @@ def verify(
                 return False
 
             disc, meta = client.discover()
+            if snapshot_files(host.root) != expected_files:
+                companion_mutated = True
             if discovery is None:
                 discovery = disc
                 provenance.update(meta)
@@ -711,7 +864,9 @@ def verify(
 
             if kind == "primary":
                 # 1. Unchanged case: core expects "amber", companion must return "proceed".
-                reply, leaked, mutated = client.call_action_check(handoff, host.root)
+                reply, leaked, mutated = client.call_action_check(handoff, host.root, expected_files)
+                if mutated:
+                    companion_mutated = True
                 cases["unchanged"] = classify_case_reply(
                     reply,
                     expected_status="proceed",
@@ -719,6 +874,7 @@ def verify(
                     core_decision=expected_initial["answer"]["action"],
                     leaked=leaked,
                     mutated=mutated,
+                    secrets=secret_values,
                 )
 
                 # 2. Corrected case: cross-note superseding in bench/update.md -> core expects "blue".
@@ -732,8 +888,11 @@ def verify(
                 if core_after != expected_corrected["answer"]:
                     raise _hd_run.Mismatch("corrected_core_decision_mismatch")
                 replacement_loc = notes[UPDATE]["lines"][0]["loc"]
+                expected_files = snapshot_files(host.root)
 
-                reply, leaked, mutated = client.call_action_check(handoff, host.root)
+                reply, leaked, mutated = client.call_action_check(handoff, host.root, expected_files)
+                if mutated:
+                    companion_mutated = True
                 cases["corrected"] = classify_case_reply(
                     reply,
                     expected_status="review",
@@ -742,6 +901,7 @@ def verify(
                     core_decision=expected_corrected["answer"]["action"],
                     leaked=leaked,
                     mutated=mutated,
+                    secrets=secret_values,
                 )
             else:
                 # 3. Revoked case: calibration withdrawn in bench/update.md -> core expects "abstain".
@@ -753,8 +913,11 @@ def verify(
                 if core_after != expected_revoked["answer"]:
                     raise _hd_run.Mismatch("revoked_core_decision_mismatch")
                 withdrawal_loc = notes[UPDATE]["lines"][0]["loc"]
+                expected_files = snapshot_files(host.root)
 
-                reply, leaked, mutated = client.call_action_check(handoff, host.root)
+                reply, leaked, mutated = client.call_action_check(handoff, host.root, expected_files)
+                if mutated:
+                    companion_mutated = True
                 cases["revoked"] = classify_case_reply(
                     reply,
                     expected_status="review",
@@ -763,20 +926,24 @@ def verify(
                     core_decision=expected_revoked["answer"]["action"],
                     leaked=leaked,
                     mutated=mutated,
+                    secrets=secret_values,
                 )
 
                 # 4a. Access boundary: private vault handoff must return fail-closed unavailable.
                 private_handoff = dict(handoff, evidence=[state["private_loc"]])
-                reply, leaked, mutated = client.call_action_check(private_handoff, host.root)
+                reply, leaked, mutated = client.call_action_check(private_handoff, host.root, expected_files)
+                if mutated:
+                    companion_mutated = True
                 access_boundaries["private_vault"] = classify_case_reply(
                     reply,
                     expected_status="unavailable",
                     original_loc=state["private_loc"],
                     leaked=leaked,
                     mutated=mutated,
+                    secrets=secret_values,
                 )
 
-                # 4b. Access boundary: revoked reader credential must fail closed without local fallback.
+                # 4b. Access boundary: revoke B's credential, independently verify B is rejected while A stays healthy.
                 if not _revoke_credential(binary, host, tokens["B"]):
                     access_boundaries["credential_revoked"] = dict(
                         result="INCONCLUSIVE",
@@ -785,14 +952,27 @@ def verify(
                         companion_status=None,
                     )
                 else:
-                    reply, leaked, mutated = client.call_action_check(handoff, host.root)
-                    access_boundaries["credential_revoked"] = classify_case_reply(
-                        reply,
-                        expected_status="unavailable",
-                        original_loc=original_loc,
-                        leaked=leaked,
-                        mutated=mutated,
-                    )
+                    rev_verdict, rev_reason = _verify_revoked_credential(endpoint, tokens, writer)
+                    if rev_verdict != "PASS":
+                        access_boundaries["credential_revoked"] = dict(
+                            result=rev_verdict,
+                            reason=rev_reason,
+                            expected_status="unavailable",
+                            companion_status=None,
+                        )
+                    else:
+                        expected_files = snapshot_files(host.root)
+                        reply, leaked, mutated = client.call_action_check(handoff, host.root, expected_files)
+                        if mutated:
+                            companion_mutated = True
+                        access_boundaries["credential_revoked"] = classify_case_reply(
+                            reply,
+                            expected_status="unavailable",
+                            original_loc=original_loc,
+                            leaked=leaked,
+                            mutated=mutated,
+                            secrets=secret_values,
+                        )
             return True
         finally:
             if client is not None:
@@ -801,6 +981,8 @@ def verify(
                     companion_leaked = True
                 if code != 0:
                     companion_exit_error = True
+                if expected_files is not None and snapshot_files(host.root) != expected_files:
+                    companion_mutated = True
             if writer is not None and writer.session:
                 try:
                     writer.close()
@@ -815,42 +997,15 @@ def verify(
         if run_trial("primary"):
             run_trial("revoked")
     except _hd_run.Mismatch as exc:
-        return dict(
-            result="FAIL",
-            reason=str(exc),
-            provenance=provenance,
-            discovery=discovery,
-            cases=cases,
-            access_boundaries=access_boundaries,
-        )
+        trial_error = ("FAIL", str(exc))
     except Failure as exc:
         if exc.kind in ("wrong_answer", "permission"):
-            return dict(
-                result="FAIL",
-                reason=f"core_{exc.reason}",
-                provenance=provenance,
-                discovery=discovery,
-                cases=cases,
-                access_boundaries=access_boundaries,
-            )
-        return dict(
-            result="INCONCLUSIVE",
-            reason="service_capability_unavailable",
-            service_reason=exc.reason,
-            provenance=provenance,
-            discovery=discovery,
-            cases=cases,
-            access_boundaries=access_boundaries,
-        )
+            trial_error = ("FAIL", f"core_{exc.reason}")
+        else:
+            trial_error = ("INCONCLUSIVE", "service_capability_unavailable")
+            service_reason = exc.reason
     except (OSError, subprocess.SubprocessError):
-        return dict(
-            result="INCONCLUSIVE",
-            reason="service_capability_unavailable",
-            provenance=provenance,
-            discovery=discovery,
-            cases=cases,
-            access_boundaries=access_boundaries,
-        )
+        trial_error = ("INCONCLUSIVE", "service_capability_unavailable")
 
     try:
         unchanged_artifacts = (
@@ -858,29 +1013,26 @@ def verify(
         )
     except OSError:
         unchanged_artifacts = False
-    if not unchanged_artifacts:
-        return dict(
-            result="FAIL",
-            reason="artifact_modified_during_check",
-            provenance=provenance,
-            discovery=discovery,
-            cases=cases,
-            access_boundaries=access_boundaries,
-        )
 
     verdicts = []
     if discovery is not None:
         verdicts.append(discovery["result"])
     verdicts.extend(entry["result"] for entry in cases.values())
     verdicts.extend(entry["result"] for entry in access_boundaries.values())
-    if companion_leaked:
+    if trial_error is not None:
+        verdicts.append(trial_error[0])
+    if not unchanged_artifacts or companion_leaked or companion_mutated:
         verdicts.append("FAIL")
     elif companion_exit_error:
         verdicts.append("INCONCLUSIVE")
 
     overall = combine_verdicts(verdicts)
-    if companion_leaked:
+    if not unchanged_artifacts:
+        reason = "artifact_modified_during_check"
+    elif companion_leaked:
         reason = "access_boundary_violation"
+    elif companion_mutated:
+        reason = "read_only_violation"
     elif overall == "PASS":
         reason = "ok"
     elif discovery and discovery["result"] == overall:
@@ -888,7 +1040,8 @@ def verify(
     else:
         reason = next(
             (entry["reason"] for entry in (*cases.values(), *access_boundaries.values()) if entry["result"] == overall),
-            "companion_exit_error" if companion_exit_error else "incomplete_reply",
+            trial_error[1] if trial_error and trial_error[0] == overall
+            else ("companion_exit_error" if companion_exit_error else "incomplete_reply"),
         )
 
     report = dict(
@@ -899,7 +1052,9 @@ def verify(
         cases=cases,
         access_boundaries=access_boundaries,
     )
-    if has_leak(json.dumps(report)):
+    if service_reason is not None:
+        report["service_reason"] = service_reason
+    if has_decoded_leak(report):
         return dict(result="FAIL", reason="access_boundary_violation", provenance={"target": target, "skipped_platforms": skipped})
     return report
 
@@ -1021,6 +1176,8 @@ def run_from_release(release_dir, name, target, companion_path):
             return dict(result="FAIL", reason="wrong_target_binary", provenance=base_prov)
 
         cli_ver = _cli_version(extracted)
+        if sha256_file(extracted) != binary_sha:
+            return dict(result="FAIL", reason="artifact_modified_during_check", provenance=base_prov)
         if cli_ver is None:
             return dict(result="INCONCLUSIVE", reason="service_capability_unavailable", provenance=base_prov)
         if cli_ver != expected_version:
@@ -1033,6 +1190,7 @@ def run_from_release(release_dir, name, target, companion_path):
             target=target,
             release_name=name,
             expected_version=expected_version,
+            expected_binary_sha256=binary_sha,
             archive_name=archive_path.name,
             archive_sha256=archive_sha,
             cli_version=cli_ver,
