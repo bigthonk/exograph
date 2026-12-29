@@ -258,10 +258,18 @@ describe('the late correction', () => {
       'href',
       `/inspect?vault=${encodeURIComponent(HARBOR)}&note=${encodeURIComponent(REFUNDS)}`,
     );
+    // Walk sequentially by keyboard from the focused heading through every shown link to "Show 3 more items".
+    expect(evidence.getByRole('heading', { name: 'Evidence: Harbor refunds' })).toHaveFocus();
+    await user.tab();
+    expect(evidence.getByRole('button', { name: 'Back to the timelapse' })).toHaveFocus();
+    await user.tab();
+    expect(evidence.getByRole('button', { name: 'Jump to reflection cards' })).toHaveFocus();
     const links = byGroup.getAllByRole('link');
-    const lastLink = links.at(-1);
-    if (!lastLink) throw new Error('expected Inspector link');
-    lastLink.focus();
+    expect(links).toHaveLength(12);
+    for (const link of links) {
+      await user.tab();
+      expect(link).toHaveFocus();
+    }
     await user.tab();
     const more = byGroup.getByRole('button', { name: 'Show 3 more items' });
     expect(more).toHaveFocus();

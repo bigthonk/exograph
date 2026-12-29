@@ -74,10 +74,9 @@ and activate **Evidence** beside that note.
   March), either:
   1. Switch **Read time by** to **When written down**, choose **Show**, and select the
      recording day (`2026-03-10`) where the note changed;
-  2. In **When lines apply**, when the range has at least three shown days (so **Compared
-     with** is available) and the note differs between the first day and a later post-recording
-     day, move to that later day and set **Compared with** to **the first day** so the note is
-     listed again; or
+  2. In **When lines apply**, move to a post-recording day that is the third shown day or later
+     (so **Compared with** is rendered) where the note differs from the first day, and set
+     **Compared with** to **the first day** so the note is listed again; or
   3. Set **From** and **To** to a strictly post-recording day (such as `2026-03-11`) and
      choose **Show**, so every note present on that day is listed with an **Evidence** button.
 - Below the availability section, the current shared **ReflectionCards** remain unchanged and

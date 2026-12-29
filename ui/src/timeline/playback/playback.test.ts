@@ -726,8 +726,10 @@ describe('the evidence', () => {
     expect(availabilitySummary(badDay)).toMatch(/not a calendar day/);
   });
 
-  it('keeps prediction classification consistent for a cross-note prediction replacement from both notes', () => {
+  it('keeps prediction classification consistent for a cross-note prediction replacement, cut predictions, outcomes and disputes', () => {
     const C = 'cccccccccccc';
+    const D = 'dddddddddddd';
+    const E = 'eeeeeeeeeeee';
     const three = made({
       'a.md': [
         {
@@ -745,6 +747,14 @@ describe('the evidence', () => {
         {
           id: C,
           text: `[outcome] ${text(`fulfilled: fifty crates arrived, for [[b#^${B}]]`, '2026-05-02')}`,
+        },
+        {
+          id: D,
+          text: `[outcome] ${text(`unclear: rumor only, for [[b#^${B}]]`, '2026-04-15', '#inferred')}`,
+        },
+        {
+          id: E,
+          text: `[contradiction] ${text(`disputes [[b#^${B}]]`, '2026-04-20')}`,
         },
       ],
     });
@@ -765,10 +775,41 @@ describe('the evidence', () => {
     const bFromB = fromB.after.find((item) => item.loc.line_id === B);
     expect(bFromA).toMatchObject({ isPrediction: true, backdatedOnDay: false });
     expect(bFromB).toMatchObject({ isPrediction: true, backdatedOnDay: false });
+    // Linked qualifying outcome, excluded outcome (aside), and dispute are all classified as after.
+    expect(fromB.after.find((item) => item.loc.line_id === C)?.roles).toContain('Outcome');
+    expect(fromB.after.find((item) => item.loc.line_id === D)?.roles).toContain(
+      'Outcome not counted',
+    );
+    expect(fromB.after.find((item) => item.loc.line_id === E)?.roles).toContain('Dispute');
+
+    // A cut prediction with cleared `superseded_by` restored via `read.superseded` still
+    // classifies its replacement B as a prediction (never backdated).
+    const [readA, readB] = three;
+    if (!readA?.lines?.[0] || !readB) throw new Error('expected reads');
+    const cutLine = { ...readA.lines[0], cut: true as const, superseded_by: [] };
+    const cutReadA = {
+      ...readA,
+      lines: [cutLine],
+      superseded: [
+        { line: readA.lines[0].loc.lines?.[0] ?? 3, by: readA.lines[0].superseded_by ?? [] },
+      ],
+    };
+    const cutAll = reflect({ reads: [cutReadA, readB], today: '2026-06-01' });
+    const fromCutA = evidenceAvailability(
+      { reads: [cutReadA, readB], path: 'a.md', skipped: 0, failed: 0, unsure: false },
+      about(cutAll, 'team/yard', 'a.md'),
+      'team/yard',
+      '2026-03-15',
+    );
+    expect(fromCutA.after.find((item) => item.loc.line_id === B)).toMatchObject({
+      isPrediction: true,
+      backdatedOnDay: false,
+    });
   });
 
-  it('flags an unread downstream replacement even after card filtering drops its card', () => {
+  it('flags an unread downstream replacement across multiple hops even after card filtering', () => {
     const C = 'cccccccccccc';
+    const D = 'dddddddddddd';
     const chain = made({
       'a.md': [{ id: A, text: `[decision] ${text('First limit 50', '2026-02-01')}` }],
       'b.md': [
@@ -776,15 +817,19 @@ describe('the evidence', () => {
           id: B,
           text: `[supersedes] ${text(`[[a#^${A}]] Second limit 70`, '2026-02-10')}`,
         },
-      ],
-      'c.md': [
         {
           id: C,
-          text: `[supersedes] ${text(`[[b#^${B}]] Third limit 80`, '2026-03-10')}`,
+          text: `[supersedes] ${text(`[[b#^${B}]] Third limit 75`, '2026-02-15')}`,
+        },
+      ],
+      'd.md': [
+        {
+          id: D,
+          text: `[supersedes] ${text(`[[b#^${C}]] Fourth limit 80`, '2026-03-10')}`,
         },
       ],
     });
-    // Reading only a.md and b.md leaves c.md unread, while b.md carries `superseded_by` to c.md.
+    // Reading only a.md and b.md leaves d.md unread two hops past B (A -> B -> C -> unread D).
     const abOnly = chain.slice(0, 2);
     const cards = about(reflect({ reads: abOnly, today: '2026-06-01' }), 'team/yard', 'a.md');
     const info = evidenceAvailability(

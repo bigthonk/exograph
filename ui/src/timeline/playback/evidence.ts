@@ -267,14 +267,21 @@ export function evidenceAvailability(
     addEntry(entry, 'Unlinked outcome');
   }
 
-  // Track all read lines and their replacement graph across `evidence.reads`, independent of
-  // `about()` card filtering, so prediction replacements and downstream unread replacements
-  // are classified consistently from any starting note.
+  // Track all read lines (with cut replacement lists restored from `read.superseded`, as
+  // `reflections/model.ts` does) and their replacement graph across `evidence.reads`,
+  // independent of `about()` card filtering, so prediction replacements and transitive unread
+  // replacements are classified consistently from any starting note.
   const starts = new Map<string, string | undefined>();
   const readByKey = new Map<string, ObsLine>();
   const replacedBy = new Map<string, ObsLine[]>();
   for (const read of evidence.reads) {
-    for (const line of read.lines ?? []) {
+    const completeBy = new Map(
+      (read.superseded ?? []).filter((s) => !s.cut).map((s) => [s.line, s.by]),
+    );
+    for (const rawLine of read.lines ?? []) {
+      const lineNum = rawLine.loc.lines?.[0];
+      const restored = rawLine.cut && lineNum !== undefined ? completeBy.get(lineNum) : undefined;
+      const line = restored ? { ...rawLine, superseded_by: restored } : rawLine;
       if (line.loc.line_id === undefined) continue;
       const key = lineKey(line.loc);
       if (readByKey.has(key)) continue;
@@ -410,12 +417,31 @@ export function evidenceAvailability(
     .sort(placeOrder);
   const by = items.filter((item) => item.status === 'by').sort(byStampThenPlace);
 
-  const hasUnreadDownstream = [...drafts.values()].some(({ line }) =>
-    (line.superseded_by ?? []).some(
-      (loc) =>
-        loc.vault === line.loc.vault && (loc.line_id === undefined || !readByKey.has(lineKey(loc))),
-    ),
-  );
+  // Walk all transitively reachable same-vault replacements from every displayed item,
+  // using the normalized `readByKey` entries, so an unread replacement two or more hops away
+  // still marks the evidence incomplete.
+  const hasUnreadDownstream = (() => {
+    const seen = new Set<string>();
+    const queue: ObsLine[] = [...drafts.values()].map(({ line }) =>
+      line.loc.line_id !== undefined ? (readByKey.get(lineKey(line.loc)) ?? line) : line,
+    );
+    for (const current of queue) {
+      const currentKey = current.loc.line_id !== undefined ? lineKey(current.loc) : undefined;
+      if (currentKey !== undefined) {
+        if (seen.has(currentKey)) continue;
+        seen.add(currentKey);
+      }
+      for (const loc of current.superseded_by ?? []) {
+        if (loc.vault !== current.loc.vault) continue;
+        if (loc.line_id === undefined) return true;
+        const nextKey = lineKey(loc);
+        const next = readByKey.get(nextKey);
+        if (!next) return true;
+        if (!seen.has(nextKey)) queue.push(next);
+      }
+    }
+    return false;
+  })();
   const hasUnread =
     hasUnreadDownstream ||
     cards.withheld.some((item) => item.why === 'unread') ||
