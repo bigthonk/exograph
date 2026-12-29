@@ -945,6 +945,7 @@ it('keeps a pointer in doubt while a note of the title was not read to its end',
       const answer = structuredClone(await captured.call(tool, asked, options));
       if (tool !== 'read') return answer;
       const read = answer as ReadResult;
+      if (!('note' in read.loc)) throw new Error('Missing note');
       read.loc.note = path;
       for (const line of read.lines ?? []) line.loc.note = path;
       served(read, path);
