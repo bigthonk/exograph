@@ -98,6 +98,14 @@ def misconfigured(reason, detail):
 
 # ---- the guide ----
 
+def once(pairs):
+    """An object of a block. A member named twice is refused: a reader sees both, and JSON keeps one."""
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("a member is named twice")
+    return value
+
+
 def blocks(text):
     """The guide's JSON blocks by name: a `<!-- block: name -->` line, then a json fence.
 
@@ -108,7 +116,8 @@ def blocks(text):
     Inside a block no other line may hold three backticks or tildes. Outside the blocks no
     line may hold what any other block of code needs (OTHER_CODE). A block of another kind
     may not be JSON, and the page may not start with ---, which a site may take for a
-    header of settings and not for Markdown.
+    header of settings and not for Markdown. No object of a block names a member twice,
+    as the companion refuses such a request.
     """
     other = misconfigured("guide_fence", "the guide may show code only in blocks opened by a line ```json, ```sh, "
                           "```toml or ```markdown and ended by a line ``` alone: no other fence, no tab, no four "
@@ -145,10 +154,12 @@ def blocks(text):
                 raise unnamed
             elif mark.group(1) in found:
                 raise misconfigured("guide_block_twice", "the guide has two blocks named '%s'" % mark.group(1))
-            elif not read:
-                raise misconfigured("guide_block_not_json", "the guide's block '%s' is not JSON" % mark.group(1))
             else:
-                found[mark.group(1)] = read[0]
+                try:
+                    found[mark.group(1)] = json.loads("\n".join(body), object_pairs_hook=once)
+                except ValueError:
+                    raise misconfigured("guide_block_not_json", "the guide's block '%s' is not JSON, or one of "
+                                        "its objects names a member twice" % mark.group(1)) from None
             language = None
     if language is not None:
         raise other

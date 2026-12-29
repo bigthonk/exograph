@@ -184,7 +184,8 @@ class Runs(unittest.TestCase):
         self.assertEqual(sum("```" in line or "~~~" in line for line in lines), 2 * sum(opened.values()))
         # Outside its blocks the guide has no tab, no four spaces in a row and no "<" but in a block mark.
         outside = re.sub(r"^```(json|sh|toml|markdown)\n.*?\n```$", "", GUIDE, flags=re.M | re.S)
-        self.assertEqual(re.findall(r"\t| {4}|\r|^---", outside), [])
+        self.assertEqual(re.findall(r"\t| {4}", outside), [])
+        self.assertTrue(GUIDE.startswith("# "))
         self.assertEqual(outside.count("<"), len(re.findall(r"^<!-- block: [a-z-]+ -->$", outside, re.M)))
         self.assertEqual(outside.count("<"), len(BLOCKS))
         # As the guide says of its names in angle brackets: only in blocks, and this one first.
@@ -232,6 +233,21 @@ class Runs(unittest.TestCase):
         for name, (step, plant) in plants.items():
             with self.subTest(plant=name):
                 self.assertFailed(self.smoke("--guide", self.guide(plant)), step, "guide_differs")
+
+    def test_a_member_shown_twice_in_a_block_is_refused_before_anything_starts(self):
+        # The page would show two actions and the replay would send the second one only.
+        twice = in_block("call", '  "action": "schedule Juniper launch",\n',
+                         '  "action": "schedule Spruce launch",\n  "action": "schedule Juniper launch",\n')
+        # Deeper, in the saved handoff, and with the same value both times.
+        deeper = in_block("handoff", '  "organisation": "juniper-works",\n',
+                          '  "organisation": "juniper-works",\n  "organisation": "juniper-works",\n')
+        for plant in (twice, deeper):
+            with self.subTest():
+                command = self.command("--guide", self.guide(plant), "--binary", os.path.join(self.work, "absent"))
+                out, err = command.communicate(timeout=60)
+                self.output = out + err
+                self.assertFailed(json.loads(out), "service", "guide_block_not_json")
+                self.nothing_left()
 
     def test_a_guide_must_be_replayed_whole_with_one_name_for_each_value(self):
         extra = '\n<!-- block: extra -->\n```json\n{"status": "proceed"}\n```\n'
@@ -389,7 +405,8 @@ wait $!""")
         self.assertNotIn("Traceback", err)
         verdict = json.loads(out)
         self.assertEqual((command.returncode, verdict["verdict"]), (1, "fail"), self.output)
-        # The late companion started and lists its tool without the service. The first call for a note fails.
+        # The late companion started and lists its tool without the service. The capture step then
+        # fails at its first call to the service.
         self.assertEqual([(step["step"], step["result"]) for step in verdict["steps"]],
                          [("service", "pass"), ("empty", "pass"), ("discover", "pass"), ("capture", "fail")],
                          self.output)
@@ -583,6 +600,8 @@ class Parts(unittest.TestCase):
 
     def test_block_marks_are_read_strictly(self):
         self.assertEqual(blocks('<!-- block: a -->\n```json\n{"b": 1}\n```\n'), {"a": {"b": 1}})
+        same_name_apart = '<!-- block: a -->\n```json\n{"b": {"b": 1}, "c": [{"b": 1}, {"b": 1}]}\n```\n'
+        self.assertEqual(blocks(same_name_apart), {"a": {"b": {"b": 1}, "c": [{"b": 1}, {"b": 1}]}})
         others = "```sh\nls\n```\n```toml\na = 1\n```\n\n```markdown\n# a\n```\n```sh\ntrue\n```\n```sh\n1\n```\n"
         page = "# A page\n\n- a list\n  - in a list\n\n> quoted\n\n" + others
         page += '<!-- block: a -->\n```json\n{"b": 1}\n```\n' + others + "---\n\n| a | b |\n| --- | --- |\n"
@@ -603,6 +622,10 @@ class Parts(unittest.TestCase):
                              ('```json\n{}\n```\n', "guide_block_unnamed"),
                              ('```json\n```\n', "guide_block_unnamed"),
                              ('<!-- block: a -->\n```json\n```\n', "guide_block_not_json"),
+                             ('<!-- block: a -->\n```json\n{"b": 1, "b": 2}\n```\n', "guide_block_not_json"),
+                             ('<!-- block: a -->\n```json\n{"b": 1, "c": [{"d": {"e": 1, "f": 2, "e": 1}}]}\n```\n',
+                              "guide_block_not_json"),
+                             (NAMED + '```sh\n{"b": 1, "b": 2}\n```\n', "guide_block_unnamed"),
                              ('text <!-- block: a -->\n```json\n{}\n```\n', "guide_fence"),
                              (' <!-- block: a -->\n```json\n{}\n```\n', "guide_fence"),
                              (HEADER % '<pre>{"status": "proceed"}</pre>', "guide_fence"),

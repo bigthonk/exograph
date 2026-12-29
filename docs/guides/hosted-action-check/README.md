@@ -45,8 +45,8 @@ during the last step, the cleanup, changes nothing.
 | `cleanup` | The service has stopped and the temporary folder is gone |
 
 Each step's `shows` holds what it sent or got: the tools of each entry, the saved
-handoff, the three answers and the two stops. Ids, checksums and the loopback port
-differ from run to run. No token is printed.
+handoff, the three answers and the two stops. Ids, checksums, days and the loopback port
+may differ from run to run. No token is printed.
 
 ## How the guide is held to the run
 
@@ -55,6 +55,7 @@ missed, the guide is read line by line and may hold code blocks of four exact fo
 only: a line of three backticks and `json`, `sh`, `toml` or `markdown` opens one, and
 the next line of three backticks alone ends it. A JSON block without a block line is
 refused, and so is a block of another kind whose whole text is a JSON object or list.
+An object that names a member twice is refused as well, since a reader would see both.
 Every other way Markdown has to show a block of code needs a fence, an indentation or an
 HTML tag. So outside the blocks no line may hold three backticks or tildes, a tab, four
 spaces in a row, or a `<` before a letter, `/`, `!` or `?`, but for a block line. Inside
