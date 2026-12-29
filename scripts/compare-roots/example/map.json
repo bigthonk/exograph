@@ -1,0 +1,10 @@
+{
+  "format": "exograph-root-map/1",
+  "left": "office",
+  "right": "van",
+  "vaults": [
+    {"left": "team/depot", "right": "team/depot"},
+    {"left": "team/night", "right": "team/night"}
+  ],
+  "notes": []
+}

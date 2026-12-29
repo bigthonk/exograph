@@ -16,6 +16,7 @@ import { loadWindow, type RecapWindow, type Visit, type WriteChange } from '../w
 import { readEvidence } from './evidence';
 import { keyOf, questionsIn, type Question, type Ref } from './questions';
 import { READS, readReplaced, type Replaced } from './replaced';
+import { readReports, reportsIn } from './reports';
 import { viewerOf } from './seen';
 
 export interface Reading {
@@ -30,6 +31,7 @@ export interface Reading {
   checkedReminders: Set<string>;
   deniedVaults: Set<string>;
   evidence: Awaited<ReturnType<typeof readEvidence>>;
+  reports: Awaited<ReturnType<typeof readReports>>;
   /** What the player shows; null when there is no change, or no map to show it on. */
   play: { changes: RecapChange[]; graph: RecapGraph } | null;
 }
@@ -53,6 +55,13 @@ export const isCut = ({ cut, caller, vaults }: Session) =>
 /** Who reads, and what they may read: a reading holds for one such access. */
 export const accessOf = (session: Session) =>
   JSON.stringify([viewerOf(session), [...session.vaults.read].sort(), isCut(session)]);
+
+/**
+ * The author a write may be shown with, on its card and in the replay alike. None when
+ * Activity shortened the write or its author: what is left of a name is not shown as one.
+ */
+export const namedAuthor = (row: ActivityWrite | undefined) =>
+  row === undefined || row.cut || row.author.cut ? undefined : row.author;
 
 const PAGES = { activityPages: 20, graphPages: 30 };
 
@@ -199,10 +208,15 @@ function mapOf(loaded: readonly LoadedVault[], graphs: ReadonlyMap<string, Graph
 /**
  * The window's changes as the player takes them. Only a write has a time and an author.
  * A new note or link has neither, and is given none: it follows the first write to its
- * note, so that it plays with it, or comes last when no agent wrote to that note. The
- * player says in words how many changes have no time and no contributor.
+ * note, so that it plays with it, or comes last when no agent wrote to that note. A write
+ * whose card names no author has no contributor here either. The player says in words how
+ * many changes have no time and no contributor.
  */
-function playOf({ changes }: RecapWindow, { places, notes, edges }: RecapMap): Reading['play'] {
+function playOf(
+  { changes }: RecapWindow,
+  { places, notes, edges }: RecapMap,
+  rowOf: Reading['rowOf'],
+): Reading['play'] {
   if (changes.length === 0 || places.size === 0) return null;
   const at = '';
   const placeAt = (key: string) => places.get(key) ?? null;
@@ -225,12 +239,13 @@ function playOf({ changes }: RecapWindow, { places, notes, edges }: RecapMap): R
   for (const change of changes) {
     if (change.kind !== 'write') continue;
     const key = noteKey(change.vault, change.note);
+    const contributor = namedAuthor(rowOf(change))?.actor;
     for (const line of change.lineIds) {
       played.push({
         kind: 'observation',
         id: `${change.id} ${line}`,
         at: new Date(change.at).toISOString(),
-        contributor: change.contributor,
+        ...(contributor === undefined ? {} : { contributor }),
         place: placeAt(key),
       });
     }
@@ -296,6 +311,8 @@ export async function readMorning(
         (!complete.has(vault) || listed.has(noteKey(vault, note))),
     ),
   );
+  const entries = reportsIn(writes, rowOf);
+  for (const { write, cut } of entries) if (!cut) detailed.add(noteKey(write.vault, write.note));
   const replaced = await readReplaced(
     api,
     [...writes, ...carried.map(({ vault, note, line }) => ({ vault, note, lineIds: [line] }))],
@@ -309,9 +326,10 @@ export async function readMorning(
   );
   const items = [...questions.values()];
   const evidence = await readEvidence(api, items, replaced, READS * further, signal);
+  const reports = await readReports(api, entries, replaced, READS * further, signal);
   // The window reader made sure of the access before these reads. They took time as well.
   if (
-    replaced.reads > 0 &&
+    (replaced.reads > 0 || entries.length > 0) &&
     accessOf(await api.session(signal ? { signal } : {})) !== accessOf(session)
   )
     throw new Error('Recap viewer changed during the reading.');
@@ -323,8 +341,9 @@ export async function readMorning(
     checkedReminders: new Set(saved.map(keyOf)),
     deniedVaults: pages.deniedVaults,
     evidence,
+    reports,
     titleOf: (end) => map.places.get(endKey(end))?.title,
     replaced,
-    play: playOf(window, map),
+    play: playOf(window, map, rowOf),
   };
 }

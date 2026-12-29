@@ -46,7 +46,8 @@ CASES = (
         "Citations.test_revocation_matches_absence_even_with_same_path_in_org",
     )),
     Case("installed-handoff", ("sync", "init", "serve", "call"), "eval/installed_handoff/run.py", (
-        "eval/installed_handoff/clients.py", "packaging/resolve/install.py",
+        "eval/installed_handoff/clients.py", "eval/installed_handoff/release.py",
+        "packaging/resolve/install.py",
         "examples/resolve-mcp/server.py", *RESOLVER, "eval/mcp.py", "docs/contract/tools-v2.json",
         "examples/dev-memory/check.py", "examples/dev-memory/save.py", "examples/dev-memory/memory.py",
     ), programs=("git", "claude", "codex"), seconds=120),
