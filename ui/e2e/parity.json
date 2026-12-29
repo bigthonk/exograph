@@ -630,6 +630,16 @@
     },
     {
       "file": "review-compose.e2e.ts",
+      "title": "Review triage › triage dialogs align margins with the title, scroll in short windows, and keep Append in sight",
+      "areas": ["review", "accessibility"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
+      "title": "Review triage › dialogs stay reachable by sight or wheel in a short window",
+      "areas": ["editing", "accessibility"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
       "title": "human writes from the browser › Supersede on an AI #inferred line appends one #stated [supersedes] line under alice",
       "areas": ["review", "editing", "attribution"]
     },

@@ -90,9 +90,9 @@ export function Dialog({
         aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={keyDown}
-        className={`relative flex max-h-[76vh] w-full ${width} flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-lg motion-safe:animate-pop-in`}
+        className={`relative flex max-h-[76vh] w-full ${width} flex-col overflow-x-hidden overflow-y-auto rounded-xl border border-line bg-surface shadow-lg motion-safe:animate-pop-in`}
       >
-        <h2 id={titleId} className={hideTitle ? 'sr-only' : 'px-6 pt-6 text-lg text-fg'}>
+        <h2 id={titleId} className={hideTitle ? 'sr-only' : 'shrink-0 px-6 pt-6 text-lg text-fg'}>
           {title}
         </h2>
         {children}
