@@ -117,9 +117,11 @@ def ask(server, method, question, project):
     if method == "words":
         found = search.hits(question, "words")
     elif method == "finder":
+        # Use vocabulary.find so the baseline skips same-note context just like the lookup.
         answer = find(search, question)
         found = answer["candidates"]
-        printed = len(json.dumps(answer, indent=2, ensure_ascii=False).encode()) + 1  # As recall.py
+        # Format this context-free result the way recall.py prints its answer.
+        printed = len(json.dumps(answer, indent=2, ensure_ascii=False).encode()) + 1
     else:
         answer = lookup(search, question)
         found = answer["candidates"] + answer["assisted"]
