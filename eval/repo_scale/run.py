@@ -314,8 +314,8 @@ class Profile:
             yield
 
     @contextlib.contextmanager
-    def serving(self):
-        server = mcp.Server(self.binary, self.root, corpus.CALLER, check_shapes=True)
+    def serving(self, caller=corpus.CALLER):
+        server = mcp.Server(self.binary, self.root, caller, check_shapes=True)
         late = threading.Timer(self.timeout, server.proc.kill)      # a call has no deadline of its own
         late.start()
         try:

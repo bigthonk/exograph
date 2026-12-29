@@ -1,0 +1,17 @@
+id	class	project	query	note	line
+D01	exact	booking	seat hold expires	booking/rules.md	12
+D02	exact	booking	standby queue	booking/rules.md	14
+D03	synonym	booking	grey seat expires	booking/rules.md	12
+D04	synonym	booking	late list closes	booking/rules.md	14
+D05	synonym	harbour	grey seat cushion	harbour/rules.md	13
+D06	synonym	booking	scratched passenger departure	booking/rules.md	13
+D07	synonym	booking	parked seat expires	booking/rules.md	12
+D08	acronym	booking	BAT harbour staff	booking/rules.md	17
+D09	rename	booking	skiff exports	booking/rules.md	16
+D10	distractor	harbour	seat hold inspected	harbour/rules.md	12
+D11	distractor	booking	upgrade departure	booking/rules.md	19
+D12	unavailable	booking	grey seat refunds	-	-
+D13	unavailable	booking	ghost ticket signature	-	-
+D14	unavailable	booking	captain gift signature	-	-
+D15	unavailable	harbour	late list closes	-	-
+D16	unavailable	booking	grey seat cushion	-	-

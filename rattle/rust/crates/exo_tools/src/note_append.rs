@@ -1,6 +1,6 @@
-//! The `note_append` tool: the one write. The reference's
-//! `src/mcp/tools/note_append.rs` around `exo_write::append`, which does the write
-//! itself (who may write where, the checks of every line, the note, the write log).
+//! The `note_append` tool is the one write. Here `exo_write::append::append_observed`
+//! checks permission and every line, writes the log and note, and brackets the
+//! commit for optional correction capture. The reference uses no observer.
 //!
 //! What this module adds, as the reference does: the request read from the validated
 //! arguments, the number of the write within the session (`writes + 1`, kept only
@@ -68,7 +68,8 @@ fn write(ctx: &mut Ctx<'_>, call: &Call<'_>, request: &AppendRequest) -> Result<
     };
     let mut git = exo_write::GitSkeleton;
     let mut random = exo_access::OsRandom;
-    let outcome = exo_write::append(
+    let mut capture = crate::capture::Capture::default();
+    let outcome = exo_write::append::append_observed(
         &root,
         &writer,
         request,
@@ -76,6 +77,8 @@ fn write(ctx: &mut Ctx<'_>, call: &Call<'_>, request: &AppendRequest) -> Result<
         call.detailed(),
         &mut git,
         &mut random,
+        exo_write::fsio::LOCK_WAIT,
+        Some(&mut capture),
     );
     match outcome {
         Ok(result) => {

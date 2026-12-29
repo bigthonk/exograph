@@ -1,5 +1,7 @@
 import { useId, useState } from 'react';
+import { inspectLineHref } from '../../provenance/model';
 import { composeReview, themes, type Citation, type ReviewInput } from './compose';
+import type { Chain } from './history';
 
 export interface PeriodReviewProps extends ReviewInput {
   mode?: 'draft' | 'presentation';
@@ -55,7 +57,38 @@ function Sources({ label, lines }: { label: string; lines: Citation[] }) {
   );
 }
 
-/** Both modes are private and static. Presentation removes the source material from the DOM. */
+function Reversal({ steps, sources }: Chain) {
+  const title = useId();
+  return (
+    <section aria-labelledby={title} className="border-t border-line p-5">
+      <h3 id={title} className="text-lg font-semibold">
+        Reversal and restoration
+      </h3>
+      <p className="text-sm text-fg-muted">Two replacements returned to the opening wording.</p>
+      {sources.some((line) => line.contrary) && (
+        <p className="font-medium text-warning">Sources disagree</p>
+      )}
+      <ol role="list" className="mt-3 space-y-3">
+        {steps.map(({ source, words, written, effective, date }, i) => (
+          <li key={source.loc.line_id}>
+            <a href={inspectLineHref(source.loc)} className="font-semibold text-accent underline">
+              {['Opening', 'Reversal', 'Restoration'][i]} · {words}
+            </a>
+            <p className="text-sm tabular-nums text-fg-muted">
+              Written {written}
+              {effective && ' · Effective from ' + effective.from}
+              {effective?.to && ' until ' + effective.to}
+              {date && ' · Observed ' + date}
+            </p>
+          </li>
+        ))}
+      </ol>
+      <Support draft label="reversal and restoration" lines={sources} />
+    </section>
+  );
+}
+
+/** Presentation removes the source material from the DOM. */
 export function PeriodReview({ mode = 'draft', ...input }: PeriodReviewProps) {
   const title = useId();
   const draft = mode === 'draft';
@@ -63,7 +96,7 @@ export function PeriodReview({ mode = 'draft', ...input }: PeriodReviewProps) {
   const review = composeReview(input);
   const weekly = input.kind === 'week';
   if (!review) return <p role="status">Coverage unavailable for this period.</p>;
-  const { window, highlights, metrics } = review;
+  const { window, highlights, metrics, history } = review;
   return (
     <article
       key={JSON.stringify([input.kind, input.timeZone, window.from, window.through])}
@@ -112,6 +145,24 @@ export function PeriodReview({ mode = 'draft', ...input }: PeriodReviewProps) {
             </li>
           ))}
         </ol>
+      )}
+      {draft && history.checked && (
+        <>
+          {[...history.chains].map(([key, chain]) => (
+            <Reversal key={key} {...chain} />
+          ))}
+          {history.incomplete ? (
+            <p className="border-t border-line p-5 text-sm text-warning">
+              Decision history is incomplete. Some changes may be missing.
+            </p>
+          ) : (
+            history.chains.size === 0 && (
+              <p className="border-t border-line p-5 text-sm text-fg-muted">
+                No explicit reversal and restoration found in the visible evidence.
+              </p>
+            )
+          )}
+        </>
       )}
       {metrics.length > 0 && (
         <section className="border-t border-line p-5">
