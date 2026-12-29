@@ -84,15 +84,23 @@ def label(value, *, max_len=256):
     return value
 
 
-def text(value, *, max_len=1024):
-    require(
-        isinstance(value, str)
-        and 0 < len(value) <= max_len
-        and value.isprintable()
-        and bool(value.strip())
-    )
+def text(value, *, max_len=None):
+    require(isinstance(value, str) and bool(value.strip()))
+    if max_len is not None:
+        require(len(value) <= max_len)
     value.encode("utf-8")
     return value
+
+
+def explore_ref(value):
+    """Match explore.py / portfolio.py evidence_ref acceptance."""
+    require(isinstance(value, str) and 0 < len(value) <= 256 and bool(value.strip()))
+    value.encode("utf-8")
+    return value
+
+
+def _reject_constant(_value):
+    raise ValueError("invalid JSON constant")
 
 
 def values_equal(left, right):
@@ -141,17 +149,17 @@ def validate_request(request):
     require(count(request["version"]) == 1)
     request_id = label(request["id"])
     test_id = label(request["test_id"])
-    question = text(request["question"])
+    question = text(request["question"], max_len=1024)
     require(count(request["max_attempts"]) >= 1)
 
     decision_refs = request["decision_refs"]
     require(isinstance(decision_refs, list) and len(decision_refs) <= 32)
-    decision_refs = [label(ref) for ref in decision_refs]
+    decision_refs = [explore_ref(ref) for ref in decision_refs]
     require(len(set(decision_refs)) == len(decision_refs))
 
     evidence_refs = request["evidence_refs"]
     require(isinstance(evidence_refs, list) and 1 <= len(evidence_refs) <= 32)
-    evidence_refs = [label(ref) for ref in evidence_refs]
+    evidence_refs = [explore_ref(ref) for ref in evidence_refs]
     require(len(set(evidence_refs)) == len(evidence_refs))
 
     if request_id.startswith("explore-"):
@@ -164,7 +172,7 @@ def validate_request(request):
 
     hypotheses = request["hypotheses"]
     require(isinstance(hypotheses, list) and len(hypotheses) == 2)
-    hypotheses = [text(h) for h in hypotheses]
+    hypotheses = [text(h, max_len=1024) for h in hypotheses]
     require(hypotheses[0] != hypotheses[1])
 
     rules = request["outcome_rules"]
@@ -187,11 +195,11 @@ def validate_review_candidate(review):
     refs = review["evidence_refs"]
     require(isinstance(refs, list) and 1 <= len(refs) <= 32)
     for ref in refs:
-        label(ref)
+        explore_ref(ref)
     return {
         "request_id": label(review["request_id"]),
         "test_id": label(review["test_id"]),
-        "closed_ref": label(review["closed_ref"]),
+        "closed_ref": explore_ref(review["closed_ref"]),
         "reason": "premise review without executable request",
     }
 
@@ -519,7 +527,11 @@ def compare(exports, declarations):
 def read(stream):
     data = stream.read(MAX_BYTES + 1)
     require(len(data) <= MAX_BYTES)
-    return json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)
+    return json.loads(
+        data.decode("utf-8"),
+        object_pairs_hook=unique_object,
+        parse_constant=_reject_constant,
+    )
 
 
 def load(path):
@@ -527,8 +539,16 @@ def load(path):
         return read(stream)
 
 
+class _SafeParser(argparse.ArgumentParser):
+    """Avoid echoing raw CLI arguments or paths in stderr diagnostics."""
+
+    def error(self, message):
+        sys.stderr.write("overlap.py: invalid arguments, proposals, or declarations\n")
+        self.exit(2)
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = _SafeParser(description=__doc__, allow_abbrev=False)
     parser.add_argument(
         "--declarations",
         required=True,

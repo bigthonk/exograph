@@ -458,6 +458,64 @@ class QuestionOverlapTests(unittest.TestCase):
             pair3["citations"]["mismatched_dimensions"], ["observable_outcome"]
         )
 
+        # Intervention-only mismatch (population, outcome, threshold all match) -> distinct.
+        decl4 = deepcopy(self.declarations)
+        decl4[NORTHSTAR_ID]["intervention"]["action"] = "retry_twice"
+        pair4 = pair_map(overlap.compare([self.novel, planned], decl4))[
+            pair_key(RETRY_ID, NORTHSTAR_ID)
+        ]
+        self.assertEqual(pair4["classification"], "distinct")
+        self.assertEqual(
+            pair4["citations"]["mismatched_dimensions"], ["intervention"]
+        )
+
+    def test_accepts_long_explore_novelty_reason_and_padded_evidence_refs(self):
+        # Producer explore.py allows 256-char refs with surrounding whitespace and
+        # concatenates citations into a novelty_reason exceeding 1,024 characters.
+        refs = [f" ref-{i}-" + ("x" * 190) + " " for i in range(6)]
+        snap = {
+            "complete": True,
+            "readable_refs": refs,
+            "policy": {
+                "projects": ["Quill", "Atlas"],
+                "topics": ["writes"],
+                "limit": 3,
+                "per_topic": 1,
+                "minutes": 10,
+            },
+            "records": [
+                {
+                    "ref": ref,
+                    "project": "Quill" if i % 2 == 0 else "Atlas",
+                    "seq": i + 1,
+                    "trigger": "retry_after_ack_loss",
+                    "symptom": "duplicate_save",
+                }
+                for i, ref in enumerate(refs)
+            ],
+            "history": [],
+        }
+        generated = explore.propose(snap)
+        self.assertEqual(generated["coverage"], "complete")
+        candidate = generated["candidates"][0]
+        self.assertGreater(len(candidate["novelty_reason"]), 1024)
+        gen_id = candidate["request"]["id"]
+
+        planned = deepcopy(self.planned)
+        planned["candidates"] = [
+            c for c in planned["candidates"] if c["request"]["id"] == NORTHSTAR_ID
+        ]
+        decl = {
+            gen_id: deepcopy(self.declarations[RETRY_ID]),
+            NORTHSTAR_ID: deepcopy(self.declarations[NORTHSTAR_ID]),
+        }
+        report = overlap.compare([generated, planned], decl)
+        self.assertEqual(report["status"], "complete")
+        self.assertEqual(
+            pair_map(report)[pair_key(gen_id, NORTHSTAR_ID)]["classification"],
+            "equivalent",
+        )
+
     def test_rejects_malformed_tampered_and_oversized_inputs(self):
         # Oversized stream
         self.assertEqual(
@@ -526,6 +584,27 @@ class QuestionOverlapTests(unittest.TestCase):
             double_stdin = self.run_cli(["-", "-"], DECL_PATH, stdin_data=json.dumps(self.novel))
             self.assertEqual(double_stdin.returncode, 2)
             self.assertEqual(double_stdin.stdout, "")
+
+            # Nonstandard JSON numeric constants (NaN, Infinity, -Infinity) must exit 2
+            # even inside otherwise ignored fields like estimated_resources.
+            base_planned = deepcopy(self.planned)
+            base_planned["candidates"] = [base_planned["candidates"][0]]
+            for constant in ("NaN", "Infinity", "-Infinity"):
+                with self.subTest(constant=constant):
+                    bad_json = json.dumps(base_planned).replace(
+                        '"minutes": 6', f'"minutes": {constant}'
+                    )
+                    bad_path = Path(home) / f"bad-{constant}.json"
+                    bad_path.write_text(bad_json, encoding="utf-8")
+                    res_const = self.run_cli([str(bad_path)], DECL_PATH)
+                    self.assertEqual(res_const.returncode, 2)
+                    self.assertEqual(res_const.stdout, "")
+
+            # CLI argument errors must not echo flag-like project names on stderr.
+            bad_arg = self.run_cli(["--SecretVault.json"], DECL_PATH)
+            self.assertEqual(bad_arg.returncode, 2)
+            self.assertEqual(bad_arg.stdout, "")
+            self.assertNotIn("SecretVault", bad_arg.stderr)
 
 
 if __name__ == "__main__":
