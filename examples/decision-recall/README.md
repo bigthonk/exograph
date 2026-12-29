@@ -21,8 +21,9 @@ without giving `decide` a reason to move it.
 
 Use this opt-in example to find lines worth reading in a small project. Each
 candidate gives the text, the reason it matched and the source location.
-The command line also names [the candidate to read first](#the-first-answer)
-and lists what speaks against it.
+By default, `recall.py` returns the candidates of a single scan (`find`).
+Add `--decide` to check the notes and explain [which candidate to read first](#the-first-answer)
+or why none was chosen.
 `current_answer` is always null. Check the cited line, its provenance, dates and
 conflicts before relying on it. The finder leaves normal search and the
 [current-answer example](../current-answer/) unchanged.
@@ -47,9 +48,9 @@ python3 "$example/compare.py" --binary "$EXOGRAPH"
 The copy is disposable. For an already indexed local root, run only
 `recall.py` with your own root, identity and optional vault-relative directory.
 Use trusted local identity flags as you would for `exograph serve`. The finder
-only calls read-only MCP tools over stdio: `search` for the candidates, then
-`links` and `read` on the notes of those candidates for the first answer. No
-model or network service is needed.
+calls only `search` over stdio. With `--decide`, the command can also call
+`read` and `links` after the scan. All three MCP tools are read-only.
+No model or network service is needed.
 
 - On October 10 Cobalt required photo proof. On October 16 a different session
   recorded `Alias: "image receipt" = "photo proof"` in `cobalt/language.md`.
@@ -146,10 +147,9 @@ the path as incomplete.
 
 ## The first answer
 
-`recall.py` prints the answer of `decide`. It makes the same scan as `find`,
-which is the finder described above and is unchanged. Then it reads what the
-notes of the candidates say about their own standing, and adds five members to
-the answer: `outcome`, `first`, `first_choice`, `competing` and `ruled_out`.
+`recall.py --decide` makes the same scan as the default finder. It then checks
+the standing of the candidates' notes and adds `outcome`, `first`, `first_choice`,
+`competing` and `ruled_out` to the answer.
 
 ```sh
 root=$(mktemp -d)
@@ -157,7 +157,11 @@ cp -R "$example/development/." "$root/"
 "$EXOGRAPH" sync --root "$root" --no-fetch
 python3 "$example/recall.py" --binary "$EXOGRAPH" --root "$root" \
   --as agent:wren --for person:noa --project damson "freezer aisle gloves"
-python3 "$example/recall.py" --binary "$EXOGRAPH" --root "$root" \
+python3 "$example/recall.py" --decide --binary "$EXOGRAPH" --root "$root" \
+  --as agent:wren --for person:noa --project damson "freezer aisle gloves"
+python3 "$example/recall.py" --decide --binary "$EXOGRAPH" --root "$root" \
+  --as agent:wren --for person:noa --project damson "freezer aisle gloves optional"
+python3 "$example/recall.py" --decide --binary "$EXOGRAPH" --root "$root" \
   --as agent:wren --for person:noa --project medlar "conveyor belt speed"
 python3 "$example/compare.py" --binary "$EXOGRAPH" --second
 ```
@@ -171,6 +175,8 @@ see rules it out.** Three things do:
   archived handbook says gloves are optional and the rules say they are
   mandatory. The scan lists the handbook first, by path. `decide` lists it
   under `ruled_out` with `"says": "status: archived"` and puts the rule first.
+  Adding `optional` matches only the handbook, so `--decide` returns
+  `nothing_found` with `first` set to null.
 - **A replacement in force.** A relation between two notes says that another
   note took this one's place (`supersedes`, `replaces` or `deprecates` in the
   new note, `superseded_by`, `replaced_by` or `deprecated_by` in the old one),

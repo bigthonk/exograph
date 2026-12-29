@@ -995,12 +995,15 @@ def main():
     parser.add_argument("--as", dest="caller", required=True)
     parser.add_argument("--for", dest="principal", action="append", default=[])
     parser.add_argument("--project", help="narrow to this vault-relative directory")
+    parser.add_argument("--decide", action="store_true",
+                        help="check the candidates' notes and explain the first choice or abstention")
     parser.add_argument("query")
     args = parser.parse_args()
     flags = ["--as", args.caller] + [x for who in args.principal for x in ("--for", who)]
     try:
         with session(args.binary, args.root, flags) as server:
-            answer = decide(Search(server, args.project), args.query)
+            method = decide if args.decide else find
+            answer = method(Search(server, args.project), args.query)
     except Incomplete as missing:
         parser.error(f"incomplete search, which is not a negative result ({missing}): "
                      "narrow the project or query and retry")

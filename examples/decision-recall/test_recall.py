@@ -1122,6 +1122,20 @@ class First(unittest.TestCase):
                           "s4_standing/rules.md:12"])
         self.assertEqual(standing["ruled_out"], [])
 
+    def test_the_command_line_defaults_to_the_scan_alone(self):
+        query = "freezer aisle gloves"
+        expected = recall.find(recall.Search(self.server, "damson"), query)
+        self.assertEqual(spot(expected["candidates"][0]), "damson/handbook.md:13")
+        argv = ["recall.py", "--binary", BINARY, "--root", str(self.root), *self.reader,
+                "--project", "damson", query]
+        with (patch.object(sys, "argv", argv),
+              patch.object(recall, "session", return_value=contextlib.nullcontext(self.server)),
+              patch.object(self.server, "request", wraps=self.server.request) as request,
+              contextlib.redirect_stdout(io.StringIO()) as output):
+            recall.main()
+        self.assertEqual([call.args[1]["name"] for call in request.call_args_list], ["search"])
+        self.assertEqual(json.loads(output.getvalue()), expected)
+
     def test_the_command_line_says_which_kind_of_nothing(self):
         server = self.grown({"quince/flow.md": note(
             "Flow", f"- [decision] Basalt vents stay sealed {STAMP}",
@@ -1131,11 +1145,22 @@ class First(unittest.TestCase):
         def run(*args):
             return subprocess.run(
                 [sys.executable, str(recall.HERE / "recall.py"), "--binary", BINARY, *self.reader,
-                 *args], capture_output=True, text=True, check=False)
+                 "--decide", *args], capture_output=True, text=True, check=False)
 
         found = run("--root", str(self.grown_root), "--project", "damson", "freezer aisle gloves")
         self.assertEqual(found.returncode, 0, found.stderr)
-        self.assertEqual(json.loads(found.stdout)["first"]["loc"]["note"], "damson/rules.md")
+        answer = json.loads(found.stdout)
+        self.assertEqual(answer["first"]["loc"]["note"], "damson/rules.md")
+        self.assertEqual(answer["first_choice"]["reason"], "moved_up")
+        passed, = answer["first_choice"]["passed_over"]
+        self.assertEqual((spot(passed), passed["by"]), ("damson/handbook.md:13", "status"))
+        retired = run("--root", str(self.grown_root), "--project", "damson",
+                      "freezer aisle gloves optional")
+        self.assertEqual(retired.returncode, 0, retired.stderr)
+        answer = json.loads(retired.stdout)
+        self.assertEqual((answer["outcome"], answer["first"], answer["candidates"]),
+                         ("nothing_found", None, []))
+        self.assertEqual(answer["ruled_out"][0]["ruled_out"]["says"], "status: archived")
         nothing = run("--root", str(self.grown_root), "--project", "medlar", "parcel weight cap")
         self.assertEqual((nothing.returncode, json.loads(nothing.stdout)["outcome"]),
                          (0, "nothing_found"))
