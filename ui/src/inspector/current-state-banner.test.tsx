@@ -3902,7 +3902,7 @@ describe('where the status of a line is shown (issue 1518)', () => {
     expect(aboveNote()).toBe(above);
   });
 
-  it('below 1100px, keeps the status of a bookmarked line above the note, also when that line is clicked, and moves it to the drawer with the next line chosen', async () => {
+  it('below 1100px, keeps the bookmark space and exposes status in the open drawer for the same or another line', async () => {
     setViewportWidth(390);
     const user = userEvent.setup();
     const router = renderApp(makeClient({}), `${NOTE_HREF}&line=${LINE_A_ID}`);
@@ -3916,21 +3916,20 @@ describe('where the status of a line is shown (issue 1518)', () => {
     await user.click(option(A_TEXT));
     const drawer = await screen.findByRole('dialog', { name: 'Why this line' });
     expect(await within(drawer).findByRole('heading', { name: 'Evidence' })).toBeInTheDocument();
-    expect(statuses()).toEqual([bookmarked]);
-    expect(drawer).not.toContainElement(bookmarked);
-    expect(aboveNote()).toBe(above);
+    expect(drawer).toContainElement(await status('replaced'));
+    expect(bookmarked.parentElement).toHaveAttribute('aria-hidden', 'true');
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(statuses()).toEqual([bookmarked]);
     expect(aboveNote()).toBe(above);
 
-    // Another line, chosen here: its status is in its drawer and none is above the note.
+    // Another line uses the same space once the drawer closes.
     await user.click(option('Export weekly snapshots'));
     const next = await screen.findByRole('dialog', { name: 'Why this line' });
     expect(next).toContainElement(await status('current'));
-    expect(aboveNote()).not.toContain('Line status');
+    expect(bookmarked.parentElement).toHaveAttribute('aria-hidden', 'true');
     await user.keyboard('{Escape}');
-    expect(statuses()).toHaveLength(0);
+    expect(before(await status('current'), note())).toBe(true);
 
     // Back is the address again: the bookmarked line, with its status above the note.
     await act(async () => {
@@ -3984,6 +3983,43 @@ describe('where the status of a line is shown (issue 1518)', () => {
     expect(await screen.findByRole('dialog', { name: 'Why this line' })).toContainElement(
       await status('replaced'),
     );
+  });
+
+  it('shows the successor reached from a bookmark even after visiting it with the keys', async () => {
+    setViewportWidth(390);
+    const user = userEvent.setup();
+    const router = renderApp(terminalB(), policyHref(LINE_A_ID));
+    await status('replaced');
+    screen.getByRole('listbox').focus();
+    await user.keyboard('{ArrowDown}');
+    expect(lineOf(router)).toBe(LINE_B_ID);
+    expect(before(await status('current'), note())).toBe(true);
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    const original = await status('replaced');
+    await user.click(within(original).getByRole('link', { name: 'Follow applicable successor' }));
+    expect(lineOf(router)).toBe(LINE_B_ID);
+    expect(before(await status('current'), note())).toBe(true);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps Escape working when Retry verification removes the focused button', async () => {
+    setViewportWidth(390);
+    const user = userEvent.setup();
+    renderApp(makeClient({ links: () => new ApiError(503, 'internal', 'Busy') }), NOTE_HREF);
+    const list = await screen.findByRole('listbox');
+    await user.click(option(A_TEXT));
+    const dialog = await screen.findByRole('dialog');
+    const retry = await within(dialog).findByRole('button', { name: 'Retry verification' });
+    retry.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(dialog).toHaveFocus();
+    });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(list).toHaveFocus();
   });
 
   it('keeps the status reachable when the date hides a line chosen in the drawer', async () => {

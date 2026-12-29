@@ -73,6 +73,12 @@ export function LineageDrawer({
     };
   }, [panel, returnFocus]);
 
+  // A link or Retry verification can disappear on any render. Keep Escape and Tab
+  // working when the focused control is removed and the page behind is inert.
+  useEffect(() => {
+    if (document.activeElement === document.body) panel.current?.focus({ preventScroll: true });
+  });
+
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault();

@@ -160,7 +160,7 @@ test.describe('choosing a line leaves it where it is', () => {
     const fork = append('fork.md', [MONDAY], { title: 'Fork' });
     monday = fork.written[0]?.line_id ?? '';
     expect(monday).toMatch(/^[0-9a-f]{12}$/);
-    // Two lines that both replace it: a status with two branches, the tallest there is.
+    // The two replacement branches in the reproduction for issue 1518.
     said.category = 'supersedes';
     append(
       'fork.md',
@@ -391,5 +391,19 @@ test.describe('choosing a line leaves it where it is', () => {
         await expectInSight(row, what);
       });
     }
+    await page.setViewportSize({ width: 800, height: 1400 });
+    const first = line(page, PLAIN[0]);
+    await open(page, server(), href('plain.md'));
+    const id = await first.getAttribute('data-line-id');
+    if (!id) throw new Error('missing first line');
+    await open(page, server(), href('plain.md', id));
+    await expectStatus(page, page.getByRole('main'), 'current', 'plain bookmark');
+    await lines(page).focus();
+    const before = await topOf(first);
+    const stop = await watchTop(first);
+    await page.keyboard.press('ArrowDown');
+    await expect(line(page, PLAIN[1])).toHaveAttribute('aria-selected', 'true');
+    await statusIs(page, 'current', 'after ArrowDown');
+    expectUnmoved(await stop(), before, 'leaving a narrow bookmark');
   });
 });
