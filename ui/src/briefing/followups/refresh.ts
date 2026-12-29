@@ -8,13 +8,16 @@
 // the day. An endorsement counts for the lines it points at, so it says nothing of a line
 // that replaces one of them.
 
-import { isDay } from '../time';
+import type { ObsLine } from '../../api/generated';
+import { lineKinds, parseLine } from '../../provenance';
+import { daysOf, isDay } from '../time';
 import {
   fateOf,
+  identify,
   indexLines,
   isIncomplete,
   isShortened,
-  partialLines,
+  knownLines,
   passage,
   refKey,
   timing,
@@ -119,13 +122,66 @@ const keptKey = ({ original, answer }: Kept) => `${refKey(original)} ${refKey(an
 const pick = ({ vault, note, line }: Reference): Reference => ({ vault, note, line });
 
 interface Reading {
+  /** The lines with their id and their text. */
   entries: Map<string, Entry>;
+  /** Every line whose id the reading has, with or without its text. */
+  known: Map<string, ObsLine>;
   /** The paths of the notes a pointer's target can mean, by title or path in lower case. */
   named: Map<string, Set<string>>;
+  /** The notes with a line that the reading cannot tell the id of. */
+  opaque: Set<string>;
   asOf: string;
   recorded: string;
-  /** Notes of the vault were left unread, so a line that was not found may still exist. */
+  /** Not every line was read whole, so a line that was not found may still exist. */
   incomplete: boolean;
+}
+
+/** Whether a line of note text reads as an observation that is on record for the day. */
+function observes(raw: string, asOf: string, recorded: string): boolean {
+  // Most text is no list item with a tag: that much is told without reading the line.
+  if (!raw.trimStart().startsWith('- [')) return false;
+  const { category, stamp, date, effective } = parseLine(raw);
+  if (category === undefined) return false;
+  const after = (text: string | undefined, day: string) => {
+    const days = text === undefined ? undefined : daysOf(text);
+    return days !== undefined && days.first > day;
+  };
+  // By what the line says of itself, it was written down or starts later.
+  return !after(stamp?.date, recorded) && !after(date, recorded) && !after(effective?.from, asOf);
+}
+
+/**
+ * What the reading holds and does not have whole: a line the server shortened, a line
+ * without the id or the text to find it by, and note text that reads as an observation
+ * and came without one. Any of them may be an endorsement that is not seen, unless its
+ * own stamp or day puts it after the day asked about.
+ */
+function unseenOf(project: RefreshInput['project'], asOf: string, recorded: string) {
+  const opaque = new Set<string>();
+  let partial = false;
+  for (const note of project.notes) {
+    const numbered = new Set<number>();
+    for (const line of note.lines) {
+      const { vault, note: path, line_id: id, lines, cut } = line.loc;
+      if (lines) numbered.add(lines[0]);
+      if (identify(note, line) && !isShortened(line)) continue;
+      if (timing(line, recorded, 'replacement', asOf) === 'future') continue;
+      partial = true;
+      if (vault !== note.vault || path !== note.path || !id || cut) opaque.add(note.path);
+    }
+    // Frontmatter and fenced code hold no observations, as the server reads a note. That
+    // can be told only of a text read from its first line on without a break.
+    const numbers = [...note.text.keys()].sort((a, b) => a - b);
+    const whole = numbers.every((number, i) => number === i + 1);
+    const kinds = whole ? lineKinds(numbers.map((number) => note.text.get(number) ?? '')) : [];
+    for (const [i, number] of numbers.entries()) {
+      if (numbered.has(number) || (kinds[i] ?? 'text') !== 'text') continue;
+      if (!observes(note.text.get(number) ?? '', asOf, recorded)) continue;
+      partial = true;
+      opaque.add(note.path);
+    }
+  }
+  return { partial, opaque };
 }
 
 function readingOf({ project, asOf, recorded = asOf }: Omit<RefreshInput, 'kept'>): Reading {
@@ -136,14 +192,13 @@ function readingOf({ project, asOf, recorded = asOf }: Omit<RefreshInput, 'kept'
       named.set(key, (named.get(key) ?? new Set()).add(path));
     }
   }
-  // A line that was not read whole may be an endorsement whose pointer was left out,
-  // unless its stamp or its day puts it after the day asked about.
-  const partial = partialLines(project).some(
-    (line) => timing(line, recorded, 'replacement', asOf) !== 'future',
-  );
+  const entries = indexLines(project);
+  const { partial, opaque } = unseenOf(project, asOf, recorded);
   return {
-    entries: indexLines(project),
+    entries,
+    known: knownLines(project),
     named,
+    opaque,
     asOf,
     recorded,
     // An endorsement can be in any note of the vault, and nothing on the endorsed line
@@ -160,27 +215,30 @@ interface Judged {
 }
 
 function endorsements(reading: Reading, target: Entry, kept: readonly Reference[]): Judged {
-  const { entries, named, asOf, recorded } = reading;
+  const { entries, known, named, opaque, asOf, recorded } = reading;
   const found: Approval[] = [];
   const judged = new Set<string>();
   let unknown = false;
   // Whether a pointer is at the target: yes, no, or not to be told.
-  const aims = (p: Entry['line']['pointers'][number]) => {
+  const aims = (p: ObsLine['pointers'][number]) => {
     if (p.type !== 'endorses' || p.line_id !== target.ref.line) return 'no';
-    // A title that two notes share names neither when both hold a line with this id.
-    const notes = [...(named.get(p.target.toLowerCase()) ?? [])].filter((path) =>
-      entries.has(refKey({ ...target.ref, note: path })),
-    );
+    const notes = [...(named.get(p.target.toLowerCase()) ?? [])];
     if (!notes.includes(target.ref.note)) return 'no';
-    return notes.length > 1 || !p.resolved ? 'unsure' : 'yes';
+    // A title that two notes share names neither when the other holds a line with this
+    // id, read with its text or not, or has a line whose id cannot be told.
+    const rival = notes.some(
+      (path) =>
+        path !== target.ref.note &&
+        (known.has(refKey({ ...target.ref, note: path })) || opaque.has(path)),
+    );
+    return rival || !p.resolved ? 'unsure' : 'yes';
   };
   const names = new Set(kept.map(refKey));
-  for (const entry of entries.values()) {
-    const { line, ref } = entry;
+  for (const [key, line] of known) {
     const aimed = line.pointers.map(aims);
     // A line the record names is judged whatever its pointers say: they may have been left
     // out of a shortened line, and the day it was written down still rules it out or not.
-    if (!aimed.includes('yes') && !aimed.includes('unsure') && !names.has(refKey(ref))) continue;
+    if (!aimed.includes('yes') && !aimed.includes('unsure') && !names.has(key)) continue;
     const when = timing(line, recorded, 'replacement', asOf);
     const whole = !isShortened(line);
     // What is surely no approval on the day, whatever else is not known of it: a line that
@@ -190,15 +248,18 @@ function endorsements(reading: Reading, target: Entry, kept: readonly Reference[
       when === 'future' ||
       (whole && (line.provenance !== 'stated' || line.author.kind !== 'human' || !line.valid));
     if (never) {
-      judged.add(refKey(ref));
+      judged.add(key);
       continue;
     }
-    if (!aimed.includes('yes') || when !== 'visible' || !whole) {
+    // Without its text it cannot be shown, and with a part left out, a pointer in doubt or
+    // no exact day it cannot be judged.
+    const entry = entries.get(key);
+    if (!entry || !aimed.includes('yes') || when !== 'visible' || !whole) {
       unknown = true;
       continue;
     }
-    const fate = fateOf(entries, entry, asOf, recorded);
-    const shown = { ...passage(ref, entry), of: target.ref };
+    const fate = fateOf(entries, entry, asOf, reading);
+    const shown = { ...passage(entry.ref, entry), of: target.ref };
     if (fate.by.length || fate.ended) {
       found.push({ ...shown, state: 'withdrawn', by: fate.by.map((one) => passage(one.ref, one)) });
     } else if (fate.unchecked) {
@@ -207,7 +268,7 @@ function endorsements(reading: Reading, target: Entry, kept: readonly Reference[
     } else {
       found.push({ ...shown, state: 'holds', by: [] });
     }
-    judged.add(refKey(ref));
+    judged.add(key);
   }
   // An endorsement that held then and is not among the lines read now is missing data.
   if (kept.some((ref) => !judged.has(refKey(ref)))) unknown = true;
@@ -227,7 +288,7 @@ interface Walk {
 }
 
 function walk(reading: Reading, start: Entry): Walk {
-  const { entries, asOf, recorded } = reading;
+  const { entries, asOf } = reading;
   const done: Array<{ entry: Entry; state: Trail['state'] }> = [];
   const seen = new Set<string>();
   let unchecked = false;
@@ -235,7 +296,7 @@ function walk(reading: Reading, start: Entry): Walk {
     const key = refKey(entry.ref);
     if (seen.has(key)) return;
     seen.add(key);
-    const fate = fateOf(entries, entry, asOf, recorded);
+    const fate = fateOf(entries, entry, asOf, reading);
     unchecked ||= fate.unchecked;
     for (const next of fate.by) visit(next);
     const state = fate.by.length
@@ -296,7 +357,7 @@ function refresh(reading: Reading, { records, kept }: Group): Refreshed {
   const shown = { original, answer, replacements: replaced, approvals: own.found };
   if (unchecked) return result('inaccessible', 'replacement', shown);
   // A line that replaces the question may answer it, too.
-  if (fateOf(entries, source, asOf, recorded).unchecked) {
+  if (fateOf(entries, source, asOf, reading).unchecked) {
     return result('inaccessible', 'question-replacement', shown);
   }
   const [tip, ...others] = standing;

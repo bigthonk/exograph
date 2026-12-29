@@ -148,7 +148,7 @@ export const isIncomplete = (gaps: FollowupInput['project']['gaps']) =>
 type ReadNote = FollowupInput['project']['notes'][number];
 
 /** A line of a note with its id and text, when the reading has both. */
-function identify(note: ReadNote, line: ObsLine): Entry | undefined {
+export function identify(note: ReadNote, line: ObsLine): Entry | undefined {
   const loc = line.loc;
   if (loc.vault !== note.vault || loc.note !== note.path || !loc.line_id || !loc.lines) {
     return undefined;
@@ -172,13 +172,19 @@ export function indexLines(project: FollowupInput['project']): Map<string, Entry
 }
 
 /**
- * The lines that the reading does not have whole: one the server shortened, and one
- * without the id or the text to find it by. Such a line may say more than is seen.
+ * Every line whose id the reading has, with or without its text: enough to tell which
+ * line is meant and when it was written down, though not to show it.
  */
-export function partialLines(project: FollowupInput['project']): ObsLine[] {
-  return project.notes.flatMap((note) =>
-    note.lines.filter((line) => isShortened(line) || !identify(note, line)),
-  );
+export function knownLines(project: FollowupInput['project']): Map<string, ObsLine> {
+  const known = new Map<string, ObsLine>();
+  for (const note of project.notes) {
+    for (const line of note.lines) {
+      const { vault, note: path, line_id: id } = line.loc;
+      if (vault !== note.vault || path !== note.path || !id) continue;
+      known.set(refKey({ vault, note: path, line: id }), line);
+    }
+  }
+  return known;
 }
 
 /** What ends a line by `asOf`, from what was written down by `recorded`. */
@@ -195,7 +201,8 @@ export function fateOf(
   entries: ReadonlyMap<string, Entry>,
   { line, raw }: Pick<Entry, 'line' | 'raw'>,
   asOf: string,
-  recorded?: string,
+  /** For `./refresh`: what was written down by another day, and every line it can tell. */
+  later?: { recorded: string; known: ReadonlyMap<string, ObsLine> },
 ): Fate {
   const named = line.superseded_by ?? [];
   // valid.to can be derived from a *later writing*, even one backdated into
@@ -206,24 +213,30 @@ export function fateOf(
   const by: Entry[] = [];
   let unchecked = false;
   for (const loc of named) {
-    const replacement =
-      loc.line_id && entries.get(refKey({ vault: loc.vault, note: loc.note, line: loc.line_id }));
+    const key = loc.line_id && refKey({ vault: loc.vault, note: loc.note, line: loc.line_id });
+    const replacement = key ? entries.get(key) : undefined;
+    if (later && key) {
+      // A line that was written down or starts later replaces nothing yet. Its id and
+      // its stamp say so, whether or not its text was read.
+      const told = later.known.get(key);
+      if (told && timing(told, later.recorded, 'replacement', asOf) === 'future') continue;
+    }
     if (!replacement || loc.cut || replacement.line.loc.checksum !== loc.checksum) {
       unchecked = true;
       continue;
     }
     // A replacement needs no day gap. Once the entire stamp period has
     // passed we can tell that it was written by the cutoff.
-    if (recorded === undefined) {
+    if (!later) {
       const when = timing(replacement.line, asOf, 'replacement');
       if (when === 'visible') by.push(replacement);
       if (when === 'unknown') unchecked = true;
       continue;
     }
-    // For `./refresh`: a shortened replacement may lack what names its own replacement.
-    const when = timing(replacement.line, recorded, 'replacement', asOf);
+    // A shortened replacement may lack what names its own replacement.
+    const when = timing(replacement.line, later.recorded, 'replacement', asOf);
     if (when === 'visible' && !isShortened(replacement.line)) by.push(replacement);
-    else if (when !== 'future') unchecked = true;
+    else unchecked = true;
   }
   return { ended, by, unchecked };
 }

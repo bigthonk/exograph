@@ -150,13 +150,16 @@ by its own date.
 - `question-replacement`: the same of a line that replaces the question. It may answer the
   question otherwise, so an answer that holds with its endorsement is not confirmed.
 - `approval`: an endorsement that a record names, or a line that may be one, cannot be read
-  or placed, or two notes of one title hold the line it names. A line that is surely none
-  on the day does not count here: one written down or starting later, one by an agent, one
-  that is not stated.
+  or placed: it is not in the reading, came without its text, or has a stamp of a month
+  that is not over. Or its pointer is in doubt: the server did not resolve it, or another
+  note of the same title holds a line with that id or has a line whose id cannot be told.
+  A line that is surely none on the day does not count here: one written down or starting
+  later, one by an agent, one that is not stated.
 - `incomplete`: no approval was found, and not every line of the vault was read whole.
   The reading has a note or listing gap, the project is one folder, or a line that is on
-  record for the day was shortened or came without its id or text. An endorsement can be
-  in any note of the vault, and nothing on the endorsed line names it.
+  record for the day was shortened, came without its id or its text, or stands in the text
+  of a note with no observation for it. An endorsement can be in any note of the vault,
+  and nothing on the endorsed line names it.
 
 What was found is never taken back by that: an answer with an endorsement that holds is
 `answered` in an incomplete reading too, and a replacement that was read is shown. The
@@ -165,7 +168,17 @@ card offers Reopen and Dismiss on every result but `answered`.
 A line that the server shortened in any part (the line, its place, its author, its days or
 a pointer; contract 3.2) may lack a member that was left out. So no finding rests on one,
 and nothing is read from what it lacks: only a stamp or date after `recorded`, or a start
-after `asOf`, rules such a line out.
+after `asOf`, rules such a line out. That much is read of every line the reading knows by
+its id, with or without its text, so a line that was written down later changes nothing
+about an earlier record, however little of it was read.
+
+Whether the reading is whole is judged from the reading itself: its gaps, its lines, and
+the text of its notes. Text that reads as an observation (`- [category] words`, outside
+frontmatter and fenced code) and has no line of the reading at its number counts as a
+line that was not read, unless its own stamp or date puts it later. The loader leaves out
+an observation without line numbers and reports no gap for it, and this is how such a
+line is still seen. What the server returned neither as a line nor as text cannot be
+seen, and neither can a note that the listing does not name.
 
 A record with `disposition: 'dismissed'` comes back as `dismissed`, with nothing of the
 notes, and it takes every other record of the same question and answer with it, whichever
@@ -181,7 +194,9 @@ itself gives it another id (contract 4.4), and a record that needs that line the
 Limits:
 
 - Only the supplied reading is looked at, for one vault. So in a project of one folder a
-  lost approval reads as `incomplete` and not as `unresolved`. The server names no
+  lost approval reads as `incomplete` and not as `unresolved`. So does one in a note whose
+  text has an observation outside what the server gave as lines: for example a note read
+  from a later line on, where fenced code cannot be told from text. The server names no
   replacement that the viewer may not read, so such an answer still reads as holding.
 - Each question and answer is judged by itself. A question with two kept answers gets two
   results, and nothing here combines them or looks for a dispute between them. An objection

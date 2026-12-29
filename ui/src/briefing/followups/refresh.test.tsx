@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 
-import type { ObsLine } from '../../api/generated';
+import type { ApiClient } from '../../api/client';
+import type { ObsLine, ReadResult } from '../../api/generated';
 import { loadProject, type Loaded } from '../load';
 import {
   buildFollowups,
@@ -28,9 +29,21 @@ const [BEFORE, CORRECTED, CONFIRMED] = RECORDED;
 const LAST = 16;
 
 /** One captured reading, free to change, with its lines by what each is for. */
-async function reading(recorded: string) {
+/** The captured server, with `served` changing what it answers to `read` before the loader has it. */
+function server(recorded: string, served?: (read: ReadResult) => void): ApiClient {
+  const captured = turnstileClient(recorded);
+  if (!served) return captured;
+  const call: ApiClient['call'] = async (tool, args, options) => {
+    const answer = structuredClone(await captured.call(tool, args, options));
+    if (tool === 'read') served(answer as ReadResult);
+    return answer;
+  };
+  return { ...captured, call };
+}
+
+async function reading(recorded: string, served?: (read: ReadResult) => void) {
   const project = structuredClone(
-    await loadProject(turnstileClient(recorded), { vault, folder: null }),
+    await loadProject(server(recorded, served), { vault, folder: null }),
   );
   const [entrance] = project.notes;
   if (!entrance) throw new Error('Missing note');
@@ -38,6 +51,11 @@ async function reading(recorded: string) {
     const found = entrance.lines.find((one) => one.loc.line_id === id);
     if (!found) throw new Error(`Missing line ${id}`);
     return found;
+  };
+  /** The note without the line: neither its observation nor its text. */
+  const drop = (id: string) => {
+    entrance.text.delete(at(id).loc.lines?.[0] ?? 0);
+    entrance.lines = entrance.lines.filter((one) => one.loc.line_id !== id);
   };
   /** A line as the server would give it, after the last one of the note. */
   const add = (id: string, raw: string, like: ObsLine, change: Partial<ObsLine>) => {
@@ -80,7 +98,7 @@ async function reading(recorded: string) {
     const [first] = refreshFollowups(input(kept));
     return `${first?.status ?? ''}/${first?.reason ?? ''}`;
   };
-  return { project, entrance, at, add, replace, input, now };
+  return { project, entrance, at, add, drop, replace, input, now };
 }
 
 it('keeps ids and no words: each answer set aside, every line of a dismissal', async () => {
@@ -332,7 +350,7 @@ it('says what it could not read, and takes no missing line for a finding', async
 
   // The endorsement that held then.
   const unread = await reading(BEFORE);
-  unread.entrance.lines = unread.entrance.lines.filter((one) => one.loc.line_id !== lines.approval);
+  unread.drop(lines.approval);
   expect(unread.now()).toBe('inaccessible/approval');
   // Without one on file, nothing is missing: it never had an approval.
   expect(unread.now([{ ...KEPT, approvals: [] }])).toBe('unresolved/no-approval');
@@ -640,20 +658,32 @@ it('rests no finding on a line that the server shortened in any part', async () 
 });
 
 it('takes no line it cannot find for proof that nobody endorsed the correction', async () => {
-  const changes: Array<[string, (line: ObsLine, text: Map<number, string>) => void]> = [
+  // The line may be the endorsement, and nothing tells which line it is: no approval was
+  // found, and that is no finding. With its id, the line is known to be the endorsement,
+  // and without its text it cannot be shown or checked.
+  const changes: Array<[string, string, (line: ObsLine, text: Map<number, string>) => void]> = [
     [
       'its id was left out',
+      'inaccessible/incomplete',
       (line) => {
         delete line.loc.line_id;
         line.loc.cut = true;
       },
     ],
-    ['it has no id', (line) => delete line.loc.line_id],
-    ['it has no line numbers', (line) => delete line.loc.lines],
-    ['its text was not read', (line, text) => text.delete(line.loc.lines?.[0] ?? 0)],
-    ['it is placed in another note', (line) => (line.loc = { ...line.loc, note: 'projects/x.md' })],
+    ['it has no id', 'inaccessible/incomplete', (line) => delete line.loc.line_id],
+    [
+      'it is placed in another note',
+      'inaccessible/incomplete',
+      (line) => (line.loc = { ...line.loc, note: 'projects/x.md' }),
+    ],
+    ['it has no line numbers', 'inaccessible/approval', (line) => delete line.loc.lines],
+    [
+      'its text was not read',
+      'inaccessible/approval',
+      (line, text) => text.delete(line.loc.lines?.[0] ?? 0),
+    ],
   ];
-  for (const [what, change] of changes) {
+  for (const [what, expected, change] of changes) {
     const { at, input, entrance } = await reading(CONFIRMED);
     change(at(lines.confirmation), entrance.text);
     const status = (recorded: string) => {
@@ -661,10 +691,178 @@ it('takes no line it cannot find for proof that nobody endorsed the correction',
       return `${first?.status ?? ''}/${first?.reason ?? ''}`;
     };
     // The reading reports no gap, and still it does not show that there is no endorsement.
-    expect([what, status(CONFIRMED)]).toEqual([what, 'inaccessible/incomplete']);
+    expect([what, status(CONFIRMED)]).toEqual([what, expected]);
     // The day before, the line was not on record by its stamp: nothing is missing.
     expect([what, status(CORRECTED)]).toEqual([what, 'unresolved/unapproved-replacement']);
   }
+});
+
+it('takes no line the loader left out for proof either, by the text of the note', async () => {
+  const number = (read: ReadResult, id: string) =>
+    read.lines?.find((one) => one.loc.line_id === id)?.loc.lines?.[0] ?? 0;
+  // What the server may answer for the endorsement of the correction. The loader keeps no
+  // observation without line numbers and reports no gap for it.
+  const served: Array<[string, (read: ReadResult) => void]> = [
+    [
+      'a shortened place without line numbers',
+      (read) => {
+        const line = read.lines?.find((one) => one.loc.line_id === lines.confirmation);
+        if (!line) throw new Error('Missing line');
+        line.loc.cut = true;
+        delete line.loc.lines;
+      },
+    ],
+    [
+      'no observation at all for the line of text',
+      (read) => {
+        read.lines = (read.lines ?? []).filter((one) => one.loc.line_id !== lines.confirmation);
+      },
+    ],
+  ];
+  for (const [what, change] of served) {
+    const { project, entrance, input } = await reading(CONFIRMED, change);
+    expect(project.gaps).toEqual([]);
+    expect(entrance.lines.map((one) => one.loc.line_id)).not.toContain(lines.confirmation);
+    const status = (recorded: string) => {
+      const [first] = refreshFollowups({ ...input(), recorded });
+      return `${first?.status ?? ''}/${first?.reason ?? ''}`;
+    };
+    // The text of the note still has a line that reads as an observation there.
+    expect([what, status(CONFIRMED)]).toEqual([what, 'inaccessible/incomplete']);
+    // By its own stamp that line was written down on the 11th: the day before, nothing is missing.
+    expect([what, status(CORRECTED)]).toEqual([what, 'unresolved/unapproved-replacement']);
+  }
+  // Text that is no observation is no sign of one: prose, a checkbox, a link, an empty tag,
+  // and an example in fenced code, which the server does not read as a line either.
+  const plain = await reading(CORRECTED, (read) => {
+    const last = Math.max(...(read.lines ?? []).map((one) => one.loc.lines?.[1] ?? 0));
+    const more = [
+      'Notes on the gate.',
+      '- [ ] ask Nora',
+      '- [x] asked',
+      '- [see](https://example.org)',
+      '- [decision]',
+      '```md',
+      '- [endorsed] An example of an endorsement #stated (by:nora 2026-01-12) (2026-01-12)',
+      '```',
+    ];
+    read.text = `${read.text.replace(/\n$/, '')}\n${more.join('\n')}\n`;
+    expect(number(read, lines.correction)).toBeLessThanOrEqual(last);
+  });
+  expect(plain.now()).toBe('unresolved/unapproved-replacement');
+  // Without the start of the note, a fence cannot be told from its end: the example counts.
+  plain.entrance.text.delete(1);
+  expect(plain.now()).toBe('inaccessible/incomplete');
+  // A line that reads as one, without a stamp to put it later, is.
+  for (const [raw, expected] of [
+    ['- [endorsed] Looks closed to me', 'inaccessible/incomplete'],
+    ['- [endorsed] Looks closed to me #stated (by:nora 2026-03-10)', 'inaccessible/incomplete'],
+    [
+      '- [endorsed] Looks closed to me #stated (by:nora 2026-03-11)',
+      'unresolved/unapproved-replacement',
+    ],
+    [
+      '- [endorsed] Looks closed to me #stated (by:nora 2026-03-10) (2026-03-12)',
+      'unresolved/unapproved-replacement',
+    ],
+    [
+      '- [endorsed] @effective:2026-02-17 Closed #stated (by:nora 2026-03-10)',
+      'unresolved/unapproved-replacement',
+    ],
+  ] as const) {
+    const some = await reading(CORRECTED);
+    some.entrance.text.set(90, raw);
+    expect([raw, some.now()]).toEqual([raw, expected]);
+  }
+});
+
+it('rules out a line that was written down later by its id and stamp, without its text', async () => {
+  // The correction is on file without its text. By its stamp it was written on 10 March.
+  const { at, entrance, input } = await reading(CONFIRMED);
+  entrance.text.delete(at(lines.correction).loc.lines?.[0] ?? 0);
+  const status = (recorded: string, kept = [KEPT]) => {
+    const [first] = refreshFollowups({ ...input(kept), recorded });
+    return `${first?.status ?? ''}/${first?.reason ?? ''}`;
+  };
+  expect(status(BEFORE)).toBe('answered/endorsed');
+  expect(status(CORRECTED)).toBe('inaccessible/replacement');
+  // The report names it by a place the server shortened. The id still finds the line and
+  // its stamp: later it is not on record, and once it is, the place is not good enough.
+  const named = await reading(CONFIRMED);
+  named.at(lines.report).superseded_by = [{ ...named.at(lines.correction).loc, cut: true }];
+  const [then] = refreshFollowups({ ...named.input(), recorded: BEFORE });
+  expect(`${then?.status ?? ''}/${then?.reason ?? ''}`).toBe('answered/endorsed');
+  expect(named.now()).toBe('inaccessible/replacement');
+  // The same of the endorsement that the record names, written down on 12 January.
+  const other = await reading(BEFORE);
+  other.entrance.text.delete(other.at(lines.approval).loc.lines?.[0] ?? 0);
+  const [early] = refreshFollowups({ ...other.input(), recorded: '2026-01-10' });
+  expect(`${early?.status ?? ''}/${early?.reason ?? ''}`).toBe('unresolved/no-approval');
+  expect(other.now()).toBe('inaccessible/approval');
+  // And of one without line numbers, which the reading still knows by its id.
+  delete other.at(lines.approval).loc.lines;
+  const [still] = refreshFollowups({ ...other.input(), recorded: '2026-01-10' });
+  expect(`${still?.status ?? ''}/${still?.reason ?? ''}`).toBe('unresolved/no-approval');
+});
+
+it('keeps a pointer in doubt while another note of the title may hold the line', async () => {
+  const copy = 'projects/entrance-copy.md';
+  const twin = async (change: (lines: ObsLine[], text: Map<number, string>) => ObsLine[]) => {
+    const all = await reading(BEFORE);
+    const text = new Map(all.entrance.text);
+    const copied = structuredClone(all.entrance.lines).map((one) => ({
+      ...one,
+      loc: { ...one.loc, note: copy },
+    }));
+    all.project.notes.push({ ...all.entrance, path: copy, text, lines: change(copied, text) });
+    return all.now();
+  };
+  const report = (all: ObsLine[]) => {
+    const found = all.find((one) => one.loc.line_id === lines.report);
+    if (!found) throw new Error('Missing line');
+    return found;
+  };
+  expect(await twin((all) => all)).toBe('inaccessible/approval');
+  // The copy of the report came without its text: it is the same line all the same.
+  expect(
+    await twin((all, text) => {
+      text.delete(report(all).loc.lines?.[0] ?? 0);
+      return all;
+    }),
+  ).toBe('inaccessible/approval');
+  // Without its id, the line may be the report: it cannot be told that it is not.
+  expect(
+    await twin((all) => {
+      delete report(all).loc.line_id;
+      return all;
+    }),
+  ).toBe('inaccessible/approval');
+  // The loader has no observation for it, and the text has the line.
+  expect(await twin((all) => all.filter((one) => one !== report(all)))).toBe(
+    'inaccessible/approval',
+  );
+  // Its place was shortened, and what is left of the id is not the id.
+  expect(
+    await twin((all) => {
+      report(all).loc = { ...report(all).loc, line_id: lines.report.slice(0, 5), cut: true };
+      return all;
+    }),
+  ).toBe('inaccessible/approval');
+  // It is placed in a note that the reading does not have.
+  expect(
+    await twin((all) => {
+      report(all).loc = { ...report(all).loc, note: 'projects/elsewhere.md' };
+      return all;
+    }),
+  ).toBe('inaccessible/approval');
+  // The other note is whole and has no such line: the title alone puts nothing in doubt.
+  expect(
+    await twin((all, text) => {
+      const gone = all.filter((one) => one.loc.line_id !== lines.question);
+      for (const one of gone) text.delete(one.loc.lines?.[0] ?? 0);
+      return all.filter((one) => one.loc.line_id === lines.question);
+    }),
+  ).toBe('answered/endorsed');
 });
 
 it('tells an approval that was taken back from one that never was', async () => {
@@ -828,15 +1026,15 @@ it('dismisses a follow-up whose answer was set aside and then replaced', async (
 });
 
 it('reads two records of one question and answer as one, in either order', async () => {
-  const { entrance, input } = await reading(BEFORE);
+  const { drop, input } = await reading(BEFORE);
   const bare: Kept = { ...KEPT, approvals: [] };
   const both = (kept: Kept[]) => {
     const result = refreshFollowups(input(kept));
     return result.map((one) => `${one.status}/${one.reason} ${one.records.join()}`);
   };
   expect(both([bare, KEPT])).toEqual(['answered/endorsed 0,1']);
-  // The endorsement that one of them names is not among the lines read.
-  entrance.lines = entrance.lines.filter((one) => one.loc.line_id !== lines.approval);
+  // The endorsement that one of them names is not in the note any more.
+  drop(lines.approval);
   expect(both([bare])).toEqual(['unresolved/no-approval 0']);
   expect(both([bare, KEPT])).toEqual(['inaccessible/approval 0,1']);
   expect(both([KEPT, bare, KEPT])).toEqual(['inaccessible/approval 0,1,2']);
