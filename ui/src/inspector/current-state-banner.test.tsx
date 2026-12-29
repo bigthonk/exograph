@@ -4485,10 +4485,14 @@ describe('addressed line visibility and narrow banner quote (issue 1526)', () =>
     const loadingBanner = await screen.findByRole('region', { name: 'Line status' });
     expect(loadingBanner).toHaveAttribute('data-current-state', 'loading');
     expect(within(loadingBanner).getByRole('blockquote')).toHaveTextContent(A_TEXT);
-    expect(within(loadingBanner).getByRole('button', { name: 'Show in note' })).toBeVisible();
+    const loadingShowBtn = within(loadingBanner).getByRole('button', { name: 'Show in note' });
+    expect(loadingShowBtn).toBeVisible();
+    loadingShowBtn.focus();
+    expect(loadingShowBtn).toHaveFocus();
     expect(scrolls).toEqual([]);
 
-    // Once verified as replaced, the quote remains (struck through) alongside Show in note.
+    // Once verified as replaced, the quote remains (struck through) and the focused Show in note
+    // button stays mounted and keeps keyboard focus so Enter still activates it.
     releaseLinks?.();
     await waitFor(() => {
       expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
@@ -4500,10 +4504,13 @@ describe('addressed line visibility and narrow banner quote (issue 1526)', () =>
     const quote = within(banner).getByRole('blockquote');
     expect(quote).toHaveTextContent(A_TEXT);
     expect(quote.querySelector('.line-through')).not.toBeNull();
+    const readyShowBtn = within(banner).getByRole('button', { name: 'Show in note' });
+    expect(readyShowBtn).toBe(loadingShowBtn);
+    expect(readyShowBtn).toHaveFocus();
     expect(scrolls).toEqual([]);
 
-    // Show in note scrolls to the selected line and moves focus to the listbox.
-    await user.click(within(banner).getByRole('button', { name: 'Show in note' }));
+    // Activating Show in note via keyboard Enter scrolls to the selected line and focuses the listbox.
+    await user.keyboard('{Enter}');
     expect(scrolls).toEqual([{ lineId: LINE_A_ID, arg: { block: 'center' } }]);
     expect(screen.getByRole('listbox')).toHaveFocus();
 
@@ -4596,5 +4603,105 @@ describe('addressed line visibility and narrow banner quote (issue 1526)', () =>
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('listbox')).toHaveFocus();
+  });
+
+  it('from 1100px, re-scrolls when returning via history Forward after visiting a missing line', async () => {
+    const user = userEvent.setup();
+    const scrolls = spyOptionScrolls();
+    const router = renderApp(
+      makeClient({ read: () => noteWithTerminalB() }),
+      policyHref('ffffffffffff'),
+    );
+
+    await screen.findByRole('option', { name: new RegExp(B_TEXT) });
+    expect(scrolls).toEqual([]);
+
+    // Select B in the list (nearest), go Back to the missing line, then Forward to B.
+    await user.click(screen.getByRole('option', { name: new RegExp(B_TEXT) }));
+    expect(scrolls).toEqual([{ lineId: LINE_B_ID, arg: { block: 'nearest' } }]);
+    scrolls.length = 0;
+
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    await waitFor(() => {
+      expect(new URLSearchParams(router.state.location.search).get('line')).toBe('ffffffffffff');
+    });
+    expect(scrolls).toEqual([]);
+
+    await act(async () => {
+      await router.navigate(1);
+    });
+    await waitFor(() => {
+      expect(scrolls).toEqual([{ lineId: LINE_B_ID, arg: { block: 'center' } }]);
+    });
+  });
+
+  it('below 1100px, preserves a bookmark-origin drawer successor scroll if the drawer closes before a delayed span arrives', async () => {
+    setViewportWidth(390);
+    const user = userEvent.setup();
+    const scrolls = spyOptionScrolls();
+    const base = noteWithTerminalB();
+    const text = base.text.split('\n');
+    let releaseSpan2: (() => void) | undefined;
+    const span2Ready = new Promise<void>((resolve) => {
+      releaseSpan2 = resolve;
+    });
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (!args['lines']) {
+            return {
+              ...base,
+              text: text.slice(0, 8).join('\n'),
+              lines: base.lines?.slice(0, 1) ?? [],
+              loc: { ...base.loc, lines: [1, 8] },
+              truncated: true,
+              next: [9, 20],
+            };
+          }
+          if ((args['lines'] as number[])[1] === 20) {
+            return span2Ready.then(() => ({
+              ...base,
+              text: text.slice(8).join('\n'),
+              lines: base.lines?.slice(1) ?? [],
+              loc: { ...base.loc, lines: [9, 10] },
+              truncated: false,
+            }));
+          }
+          return {
+            ...base,
+            text: text[8],
+            lines: base.lines?.slice(1, 2),
+            loc: { ...base.loc, lines: [9, 9] },
+            truncated: false,
+          };
+        },
+      }),
+      policyHref(LINE_A_ID),
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    await user.click(within(banner).getByRole('button', { name: 'Inspect historical citation' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Why this line' });
+    scrolls.length = 0;
+
+    // Follow successor B while span 2 is still delayed, then close the drawer before span 2 arrives.
+    await user.click(
+      await within(drawer).findByRole('link', { name: 'Follow applicable successor' }),
+    );
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(scrolls).toEqual([]);
+
+    // Once span 2 arrives, the pending drawer navigation still brings B into view.
+    releaseSpan2?.();
+    await screen.findByRole('option', { name: new RegExp(B_TEXT) });
+    await waitFor(() => {
+      expect(scrolls).toEqual([{ lineId: LINE_B_ID, arg: { block: 'center' } }]);
+    });
   });
 });

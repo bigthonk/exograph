@@ -533,45 +533,12 @@ export function CurrentStateBanner({
   if (query.status === 'idle') return null;
 
   const lineBody = raw === undefined ? undefined : parseLine(raw).body;
+  const loading = query.status === 'loading';
+  const evaluation = query.status === 'ready' ? query.evaluation : undefined;
+  const retry = query.status === 'ready' ? query.retry : undefined;
 
-  if (query.status === 'loading') {
-    return (
-      <section
-        aria-label="Line status"
-        aria-busy="true"
-        data-current-state="loading"
-        className={`mb-4 flex min-w-0 flex-col gap-2 rounded-lg border p-4 ${CONTAINER_STYLE.loading}`}
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <span
-            className={`inline-flex items-center rounded-sm border px-2 py-1 text-sm font-medium ${BADGE_STYLE.loading}`}
-          >
-            Checking status…
-          </span>
-          <span className="text-sm text-fg-muted">
-            Verifying replacements, effective dates, and contradictions before labeling this line.
-          </span>
-        </div>
-        {quoteLine && !hiddenByDate && lineBody ? (
-          <blockquote className="min-w-0 border-l-2 border-line-control pl-3">
-            <p className="min-w-0">
-              <LineText text={lineBody} />
-            </p>
-          </blockquote>
-        ) : null}
-        {onShowInNote ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="secondary" onClick={onShowInNote}>
-              Show in note
-            </Button>
-          </div>
-        ) : null}
-      </section>
-    );
-  }
-
-  const { evaluation, retry } = query;
   const singleCleanSuccessor =
+    evaluation &&
     evaluation.state === 'replaced' &&
     !evaluation.ambiguous &&
     evaluation.successors.length === 1 &&
@@ -580,176 +547,231 @@ export function CurrentStateBanner({
       : undefined;
 
   const showBranchList =
-    evaluation.state === 'replaced' && !singleCleanSuccessor && evaluation.successors.length > 0;
-  const hasVerifiedSuccessor = evaluation.successors.some((s) =>
-    evaluation.verifiedReadableKeys.has(lineLocKey(s.loc)),
-  );
+    evaluation !== undefined &&
+    evaluation.state === 'replaced' &&
+    !singleCleanSuccessor &&
+    evaluation.successors.length > 0;
+  const hasVerifiedSuccessor =
+    evaluation !== undefined &&
+    evaluation.successors.some((s) => evaluation.verifiedReadableKeys.has(lineLocKey(s.loc)));
   const historicalCitation =
-    evaluation.historical || evaluation.state === 'replaced' || evaluation.state === 'withdrawn';
-  const containerStyle = evaluation.accessDenied
-    ? CONTAINER_STYLE.unverifiable
-    : containerStyleFor(evaluation.state, line);
-  const badgeStyle = evaluation.accessDenied
-    ? BADGE_STYLE.unverifiable
-    : badgeStyleFor(evaluation.state, line);
-  const badgeLabel = evaluation.accessDenied
-    ? STATE_LABEL.unverifiable
-    : badgeLabelFor(evaluation.state, line);
+    evaluation !== undefined &&
+    (evaluation.historical || evaluation.state === 'replaced' || evaluation.state === 'withdrawn');
+  const containerStyle = loading
+    ? CONTAINER_STYLE.loading
+    : evaluation?.accessDenied
+      ? CONTAINER_STYLE.unverifiable
+      : evaluation
+        ? containerStyleFor(evaluation.state, line)
+        : CONTAINER_STYLE.loading;
+  const badgeStyle = loading
+    ? BADGE_STYLE.loading
+    : evaluation?.accessDenied
+      ? BADGE_STYLE.unverifiable
+      : evaluation
+        ? badgeStyleFor(evaluation.state, line)
+        : BADGE_STYLE.loading;
+  const badgeLabel =
+    evaluation === undefined
+      ? 'Checking status…'
+      : evaluation.accessDenied
+        ? STATE_LABEL.unverifiable
+        : badgeLabelFor(evaluation.state, line);
+  const showActions = loading
+    ? onShowInNote !== undefined
+    : evaluation !== undefined && !(evaluation.accessDenied && !evaluation.retryable);
 
   return (
     <section
       aria-label="Line status"
-      data-current-state={evaluation.state}
-      className={`mb-4 flex min-w-0 flex-col gap-3 rounded-lg border p-4 text-md text-fg ${containerStyle}`}
+      aria-busy={loading || undefined}
+      data-current-state={loading ? 'loading' : evaluation?.state}
+      className={`mb-4 flex min-w-0 flex-col rounded-lg border p-4 ${
+        loading ? 'gap-2' : 'gap-3 text-md text-fg'
+      } ${containerStyle}`}
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <span
-          data-status-badge={evaluation.state}
-          className={`inline-flex items-center rounded-sm border px-2 py-1 text-sm font-medium ${badgeStyle}`}
-        >
-          {badgeLabel}
-        </span>
-        {evaluation.accessDenied ? null : (
-          <>
-            <CategoryTag category={line.category} />
-            <ProvenanceChip provenance={line.provenance} />
-          </>
-        )}
-        {evaluation.historical ? (
-          <span className="text-sm text-fg-muted tabular-nums">As of {evaluation.day}</span>
-        ) : null}
-        {evaluation.ambiguous && evaluation.state === 'replaced' ? (
-          <span className="text-sm font-medium text-warning">Multiple or incomplete branches</span>
-        ) : null}
-      </div>
-
-      <h3 className="text-md font-medium break-words text-fg">{headlineFor(evaluation, line)}</h3>
-
-      {!evaluation.accessDenied && hiddenByDate && lineBody ? (
-        <div className="rounded-md border border-line bg-surface p-3">
-          <p className="mb-1 text-sm text-fg-muted">Bookmarked line (retained for context):</p>
-          <p className="min-w-0">
-            <LineText text={lineBody} struck={evaluation.state === 'replaced'} />
-          </p>
+      {loading ? (
+        <div key="body" className="flex min-w-0 flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center rounded-sm border px-2 py-1 text-sm font-medium ${badgeStyle}`}
+            >
+              {badgeLabel}
+            </span>
+            <span className="text-sm text-fg-muted">
+              Verifying replacements, effective dates, and contradictions before labeling this line.
+            </span>
+          </div>
+          {quoteLine && !hiddenByDate && lineBody ? (
+            <blockquote className="min-w-0 border-l-2 border-line-control pl-3">
+              <p className="min-w-0">
+                <LineText text={lineBody} />
+              </p>
+            </blockquote>
+          ) : null}
         </div>
-      ) : !evaluation.accessDenied && quoteLine && lineBody ? (
-        <blockquote className="min-w-0 border-l-2 border-line-control pl-3">
-          <p className="min-w-0">
-            <LineText text={lineBody} struck={evaluation.state === 'replaced'} />
-          </p>
-        </blockquote>
-      ) : null}
-
-      {singleCleanSuccessor ? (
-        <div className="flex flex-col gap-1 rounded-md border border-line bg-surface p-3">
-          <div className="flex flex-wrap items-center gap-2 text-sm text-fg-muted tabular-nums">
-            <span className="font-medium text-fg">Applicable successor</span>
-            {isUnconfirmedProvenance(singleCleanSuccessor.provenance) ? (
-              <ProvenanceChip provenance={singleCleanSuccessor.provenance} />
+      ) : evaluation ? (
+        <div key="body" className="flex min-w-0 flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              data-status-badge={evaluation.state}
+              className={`inline-flex items-center rounded-sm border px-2 py-1 text-sm font-medium ${badgeStyle}`}
+            >
+              {badgeLabel}
+            </span>
+            {evaluation.accessDenied ? null : (
+              <>
+                <CategoryTag category={line.category} />
+                <ProvenanceChip provenance={line.provenance} />
+              </>
+            )}
+            {evaluation.historical ? (
+              <span className="text-sm text-fg-muted tabular-nums">As of {evaluation.day}</span>
             ) : null}
-            {singleCleanSuccessor.validFrom ? (
-              <span>Effective {singleCleanSuccessor.validFrom}</span>
-            ) : null}
-            {singleCleanSuccessor.hops > 1 ? (
-              <span>After {String(singleCleanSuccessor.hops)} replacements</span>
-            ) : null}
-            {singleCleanSuccessor.loc.note !== line.loc.note ||
-            singleCleanSuccessor.loc.vault !== line.loc.vault ? (
-              <span>
-                {noteShortName(singleCleanSuccessor.loc)} · {singleCleanSuccessor.loc.vault}
+            {evaluation.ambiguous && evaluation.state === 'replaced' ? (
+              <span className="text-sm font-medium text-warning">
+                Multiple or incomplete branches
               </span>
             ) : null}
           </div>
-          {singleCleanSuccessor.body ? (
-            <p className="min-w-0">
-              <LineText text={singleCleanSuccessor.body} />
+
+          <h3 className="text-md font-medium break-words text-fg">
+            {headlineFor(evaluation, line)}
+          </h3>
+
+          {!evaluation.accessDenied && hiddenByDate && lineBody ? (
+            <div className="rounded-md border border-line bg-surface p-3">
+              <p className="mb-1 text-sm text-fg-muted">Bookmarked line (retained for context):</p>
+              <p className="min-w-0">
+                <LineText text={lineBody} struck={evaluation.state === 'replaced'} />
+              </p>
+            </div>
+          ) : !evaluation.accessDenied && quoteLine && lineBody ? (
+            <blockquote className="min-w-0 border-l-2 border-line-control pl-3">
+              <p className="min-w-0">
+                <LineText text={lineBody} struck={evaluation.state === 'replaced'} />
+              </p>
+            </blockquote>
+          ) : null}
+
+          {singleCleanSuccessor ? (
+            <div className="flex flex-col gap-1 rounded-md border border-line bg-surface p-3">
+              <div className="flex flex-wrap items-center gap-2 text-sm text-fg-muted tabular-nums">
+                <span className="font-medium text-fg">Applicable successor</span>
+                {isUnconfirmedProvenance(singleCleanSuccessor.provenance) ? (
+                  <ProvenanceChip provenance={singleCleanSuccessor.provenance} />
+                ) : null}
+                {singleCleanSuccessor.validFrom ? (
+                  <span>Effective {singleCleanSuccessor.validFrom}</span>
+                ) : null}
+                {singleCleanSuccessor.hops > 1 ? (
+                  <span>After {String(singleCleanSuccessor.hops)} replacements</span>
+                ) : null}
+                {singleCleanSuccessor.loc.note !== line.loc.note ||
+                singleCleanSuccessor.loc.vault !== line.loc.vault ? (
+                  <span>
+                    {noteShortName(singleCleanSuccessor.loc)} · {singleCleanSuccessor.loc.vault}
+                  </span>
+                ) : null}
+              </div>
+              {singleCleanSuccessor.body ? (
+                <p className="min-w-0">
+                  <LineText text={singleCleanSuccessor.body} />
+                </p>
+              ) : null}
+              {singleCleanSuccessor.upcoming.length > 0 ? (
+                <UpcomingList items={singleCleanSuccessor.upcoming} compact />
+              ) : null}
+            </div>
+          ) : null}
+
+          {showBranchList ? (
+            <div className="flex flex-col gap-2">
+              <p className="text-sm font-medium text-fg">
+                {evaluation.successors.length > 1
+                  ? hasVerifiedSuccessor
+                    ? 'Branched successors (no single winner selected):'
+                    : 'Unverified replacement branches (details withheld):'
+                  : !hasVerifiedSuccessor
+                    ? 'Unverified replacement (details withheld):'
+                    : evaluation.ambiguous
+                      ? 'Readable successor (verification incomplete or branches withheld):'
+                      : 'Successor requires review:'}
+              </p>
+              <ul aria-label="Successor branches" className="flex flex-col gap-2">
+                {evaluation.successors.map((successor, index) => (
+                  <SuccessorItem
+                    key={`${successor.loc.vault}/${successor.loc.note}#${successor.loc.line_id ?? String(index)}`}
+                    successor={successor}
+                    index={index}
+                    total={evaluation.successors.length}
+                    ambiguous={evaluation.ambiguous}
+                    verifiedReadable={evaluation.verifiedReadableKeys.has(
+                      lineLocKey(successor.loc),
+                    )}
+                    asOf={asOf}
+                    currentNote={line.loc.note}
+                    currentVault={line.loc.vault}
+                  />
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          <ConflictList
+            conflicts={evaluation.conflicts}
+            asOf={asOf}
+            currentNote={line.loc.note}
+            currentVault={line.loc.vault}
+          />
+
+          {evaluation.reasons.length > 0 ? (
+            <ul
+              aria-label="Verification notes"
+              className="flex flex-col gap-1 text-sm text-fg-muted"
+            >
+              {evaluation.reasons.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          ) : null}
+
+          <UpcomingList items={evaluation.upcoming} />
+
+          {evaluation.accessDenied ? null : (
+            <p className="text-sm text-fg-muted">
+              {citationHint(evaluation.citations, historicalCitation, line)}
             </p>
-          ) : null}
-          {singleCleanSuccessor.upcoming.length > 0 ? (
-            <UpcomingList items={singleCleanSuccessor.upcoming} compact />
-          ) : null}
+          )}
         </div>
       ) : null}
 
-      {showBranchList ? (
-        <div className="flex flex-col gap-2">
-          <p className="text-sm font-medium text-fg">
-            {evaluation.successors.length > 1
-              ? hasVerifiedSuccessor
-                ? 'Branched successors (no single winner selected):'
-                : 'Unverified replacement branches (details withheld):'
-              : !hasVerifiedSuccessor
-                ? 'Unverified replacement (details withheld):'
-                : evaluation.ambiguous
-                  ? 'Readable successor (verification incomplete or branches withheld):'
-                  : 'Successor requires review:'}
-          </p>
-          <ul aria-label="Successor branches" className="flex flex-col gap-2">
-            {evaluation.successors.map((successor, index) => (
-              <SuccessorItem
-                key={`${successor.loc.vault}/${successor.loc.note}#${successor.loc.line_id ?? String(index)}`}
-                successor={successor}
-                index={index}
-                total={evaluation.successors.length}
-                ambiguous={evaluation.ambiguous}
-                verifiedReadable={evaluation.verifiedReadableKeys.has(lineLocKey(successor.loc))}
-                asOf={asOf}
-                currentNote={line.loc.note}
-                currentVault={line.loc.vault}
-              />
-            ))}
-          </ul>
-        </div>
-      ) : null}
-
-      <ConflictList
-        conflicts={evaluation.conflicts}
-        asOf={asOf}
-        currentNote={line.loc.note}
-        currentVault={line.loc.vault}
-      />
-
-      {evaluation.reasons.length > 0 ? (
-        <ul aria-label="Verification notes" className="flex flex-col gap-1 text-sm text-fg-muted">
-          {evaluation.reasons.map((reason) => (
-            <li key={reason}>{reason}</li>
-          ))}
-        </ul>
-      ) : null}
-
-      <UpcomingList items={evaluation.upcoming} />
-
-      {evaluation.accessDenied ? null : (
-        <p className="text-sm text-fg-muted">
-          {citationHint(evaluation.citations, historicalCitation, line)}
-        </p>
-      )}
-
-      {evaluation.accessDenied && !evaluation.retryable ? null : (
-        <div className="flex flex-wrap items-center gap-2">
-          {!evaluation.accessDenied && singleCleanSuccessor ? (
+      {showActions ? (
+        <div key="actions" className="flex flex-wrap items-center gap-2">
+          {evaluation && !evaluation.accessDenied && singleCleanSuccessor ? (
             <RouterLink
+              key="follow"
               to={inspectLineHref(singleCleanSuccessor.loc, asOf)}
               className={PRIMARY_LINK}
             >
               Follow applicable successor
             </RouterLink>
           ) : null}
-          {!evaluation.accessDenied ? (
-            <Button variant="secondary" onClick={onInspectCitation}>
+          {evaluation && !evaluation.accessDenied ? (
+            <Button key="citation" variant="secondary" onClick={onInspectCitation}>
               {historicalCitation ? 'Inspect historical citation' : 'Inspect citation'}
             </Button>
           ) : null}
-          {!evaluation.accessDenied && onShowInNote ? (
-            <Button variant="secondary" onClick={onShowInNote}>
+          {!evaluation?.accessDenied && onShowInNote ? (
+            <Button key="show-in-note" variant="secondary" onClick={onShowInNote}>
               Show in note
             </Button>
           ) : null}
-          {evaluation.retryable ? (
-            <RetryVerificationButton error={evaluation.retryError} onRetry={retry} />
+          {evaluation?.retryable && retry ? (
+            <RetryVerificationButton key="retry" error={evaluation.retryError} onRetry={retry} />
           ) : null}
         </div>
-      )}
+      ) : null}
     </section>
   );
 }

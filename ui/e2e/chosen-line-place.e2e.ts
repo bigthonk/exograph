@@ -618,21 +618,24 @@ test.describe('choosing a line leaves it where it is', () => {
           await expectStatus(page, panel(page), 'current', what);
           await expectInSight(row, `${what}: selected line in sight`);
           await expect(panel(page).getByRole('blockquote')).toContainText(target, SHOWN);
-          // Clicking a nearby line still leaves it under the pointer, including a fully visible
-          // row positioned only 8px below the scroll container's top edge (issue 1518).
-          const next = line(page, rule(36));
-          await next.evaluate((el) => {
+          // Clicking a fully visible row positioned only 8px below the scroll container's top edge
+          // must still leave it under the pointer (issue 1518). Use a mid-note row so scrolling is
+          // not clamped by the bottom of the note, and assert the measured offset first.
+          const nearTop = line(page, rule(20));
+          const offset = await nearTop.evaluate((el) => {
             const main = document.getElementById('main');
-            if (!main) return;
-            const delta = el.getBoundingClientRect().top - main.getBoundingClientRect().top - 8;
-            main.scrollTop += delta;
+            if (!main) return Number.NaN;
+            main.scrollTop += el.getBoundingClientRect().top - main.getBoundingClientRect().top - 8;
+            return Math.round(el.getBoundingClientRect().top - main.getBoundingClientRect().top);
           });
-          const before = await topOf(next);
-          const stop = await watchTop(next);
-          await next.click();
-          await expect(next).toHaveAttribute('aria-selected', 'true');
-          await statusIs(page, 'current', `${what}: next line`);
-          expectUnmoved(await stop(), before, `${what}: next line near top edge`);
+          expect(offset, `${what}: row positioned 8px below top edge`).toBeGreaterThanOrEqual(6);
+          expect(offset, `${what}: row positioned 8px below top edge`).toBeLessThanOrEqual(10);
+          const before = await topOf(nearTop);
+          const stop = await watchTop(nearTop);
+          await nearTop.click();
+          await expect(nearTop).toHaveAttribute('aria-selected', 'true');
+          await statusIs(page, 'current', `${what}: row near top edge`);
+          expectUnmoved(await stop(), before, `${what}: row near top edge`);
         } else {
           await expectStatus(page, page.getByRole('main'), 'current', what);
           const banner = statuses(page);

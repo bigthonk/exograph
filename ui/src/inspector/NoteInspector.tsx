@@ -314,6 +314,7 @@ function WatchedNote({
   const listRef = useRef<HTMLUListElement>(null);
   const scrolledTo = useRef<string | undefined>(undefined);
   const drawerLineRef = useRef<string | undefined>(undefined);
+  const pendingDrawerLine = useRef<string | undefined>(undefined);
   // Only this mounted note can restore its list layout. Back from another note
   // has lost the drawer, so show the returning line's status as for a bookmark.
   const listState = `inspector-list-${useId()}`;
@@ -481,6 +482,7 @@ function WatchedNote({
 
   const clearSelection = useCallback(() => {
     scrolledTo.current = undefined;
+    pendingDrawerLine.current = undefined;
     setSelectedNumber(undefined);
     setActiveProvisional(undefined);
     setDrawer('closed');
@@ -663,6 +665,7 @@ function WatchedNote({
       if (!row) return;
       showStatus();
       scrolledTo.current = row.line.loc.line_id;
+      pendingDrawerLine.current = undefined;
       setSelectedNumber(number);
       setActiveProvisional(undefined);
       // A new line is a new entry in the history, so Back returns to the last one (spec 2).
@@ -681,6 +684,7 @@ function WatchedNote({
 
   const showLineInNote = () => {
     if (!current || lineAccessDenied || noteRefused) return;
+    pendingDrawerLine.current = undefined;
     if (scrollRowIntoView(current.number)) {
       scrolledTo.current = current.line.loc.line_id;
     }
@@ -954,28 +958,32 @@ function WatchedNote({
   useEffect(() => {
     if (!effectiveDrawerShown) {
       drawerLineRef.current = undefined;
+      if (pendingDrawerLine.current !== undefined && pendingDrawerLine.current !== lineParam) {
+        pendingDrawerLine.current = undefined;
+      }
     } else if (drawerLineRef.current === undefined) {
       drawerLineRef.current = lineParam;
+    } else if (lineParam !== undefined && drawerLineRef.current !== lineParam) {
+      pendingDrawerLine.current = lineParam;
+      drawerLineRef.current = lineParam;
     }
-    if (lineParam === undefined || hiddenByDateRow !== undefined) {
+    if (lineParam === undefined || addressedNumber === undefined) {
       scrolledTo.current = undefined;
       return;
     }
-    const navigatedInDrawer =
-      effectiveDrawerShown &&
-      drawerLineRef.current !== undefined &&
-      drawerLineRef.current !== lineParam;
-    if (!canAutoScroll && !navigatedInDrawer) return;
-    if (addressedNumber === undefined) return;
-    if (!navigatedInDrawer && scrolledTo.current === lineParam) return;
+    const fromDrawerNavigation = pendingDrawerLine.current === lineParam;
+    if (!canAutoScroll && !fromDrawerNavigation) return;
+    if (!fromDrawerNavigation && scrolledTo.current === lineParam) return;
     if (scrollRowIntoView(addressedNumber)) {
       scrolledTo.current = lineParam;
-      if (navigatedInDrawer) {
-        drawerLineRef.current = lineParam;
-        drawerOpener.current = listRef.current;
+      if (fromDrawerNavigation) {
+        pendingDrawerLine.current = undefined;
+        if (effectiveDrawerShown) {
+          drawerOpener.current = listRef.current;
+        }
       }
     }
-  }, [lineParam, hiddenByDateRow, canAutoScroll, effectiveDrawerShown, addressedNumber]);
+  }, [lineParam, canAutoScroll, effectiveDrawerShown, addressedNumber]);
 
   const setAsOf = (next: string | undefined) => {
     update((params) => {
