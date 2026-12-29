@@ -855,6 +855,14 @@ def is_automated_speaker(speaker):
     return False
 
 
+def heading_text(line):
+    """Return the text of a `#` heading line of any level, or None for any other line."""
+    stripped = line.strip()
+    if not stripped.startswith("#"):
+        return None
+    return stripped.lstrip("#").rstrip("#").strip()
+
+
 def frontmatter_automated_reasons(fm, body_lines):
     reasons = []
     fm_type = fm.get("type")
@@ -887,10 +895,11 @@ def frontmatter_automated_reasons(fm, body_lines):
     title = fm.get("title")
     if isinstance(title, str) and AUTOMATED_TITLE_RE.search(title):
         reasons.append("automated_source_metadata")
+    # Every heading is a title, not only the first: a neutral one may come before it.
     for line in body_lines:
-        if line.startswith("# "):
-            if AUTOMATED_TITLE_RE.search(line[2:]):
-                reasons.append("automated_source_metadata")
+        text = heading_text(line)
+        if text and AUTOMATED_TITLE_RE.search(text):
+            reasons.append("automated_source_metadata")
             break
     return sorted(set(reasons))
 
@@ -915,40 +924,52 @@ def strip_location_prefixes(line):
     return s
 
 
+def has_doc_marker(line):
+    """Whether a document-level CI marker starts the line in any form it can take.
+
+    The forms are the raw line and the line without location prefixes, and for a
+    heading also its text, since the marker patterns are anchored at the line start.
+    """
+    forms = [line, strip_location_prefixes(line)]
+    text = heading_text(line)
+    if text:
+        forms += [text, strip_location_prefixes(text)]
+    return any(form and DOC_AUTOMATED_MARKER_RE.search(form) for form in forms)
+
+
 def inspect_lines_block(lines_with_no):
     """Inspect a block of `(lineno, text)` lines uniformly across all citation forms.
 
     Checks both raw lines and prefix-stripped content for document-level CI markers,
     automated speakers, unattributed test output, and substantive non-empty content.
+    The text of a heading is inspected the same way, but is never substantive content.
     """
     automated_line = None
     has_substantive = False
     for lineno, raw_line in lines_with_no:
         stripped = raw_line.strip()
-        if not stripped or stripped.startswith("#") or stripped == "---":
+        if not stripped or stripped == "---":
             continue
-        if DOC_AUTOMATED_MARKER_RE.search(raw_line):
+        heading = heading_text(raw_line)
+        if has_doc_marker(raw_line):
             if automated_line is None:
                 automated_line = lineno
-        content = strip_location_prefixes(raw_line)
+        content = strip_location_prefixes(raw_line if heading is None else heading)
         if not content:
             continue
-        if DOC_AUTOMATED_MARKER_RE.search(content):
-            if automated_line is None:
-                automated_line = lineno
         speaker_match = MESSAGE_SPEAKER_RE.match(content)
         if speaker_match:
             speaker, spoken = speaker_match.groups()
             if is_automated_speaker(speaker):
                 if automated_line is None:
                     automated_line = lineno
-            if spoken.strip(" \t:.,;-()[]"):
+            if heading is None and spoken.strip(" \t:.,;-()[]"):
                 has_substantive = True
         else:
             if UNATTRIBUTED_TEST_OUTPUT_RE.search(content):
                 if automated_line is None:
                     automated_line = lineno
-            if content.strip(" \t:.,;-()[]"):
+            if heading is None and content.strip(" \t:.,;-()[]"):
                 has_substantive = True
     return automated_line, has_substantive
 
@@ -1015,12 +1036,10 @@ def analyze_source(doc, at):
     reasons = frontmatter_automated_reasons(fm, body_lines)
 
     # Document-level automated markers anywhere in the file (including beyond line 2000),
-    # checking both raw and prefix-stripped lines.
+    # checking raw and prefix-stripped lines and the text of every heading.
     marker_line = None
     for lineno, line in all_body_lines:
-        stripped_content = strip_location_prefixes(line)
-        if (DOC_AUTOMATED_MARKER_RE.search(line)
-                or (stripped_content and DOC_AUTOMATED_MARKER_RE.search(stripped_content))):
+        if has_doc_marker(line):
             marker_line = lineno
             reasons.append("automated_source_marker")
             break

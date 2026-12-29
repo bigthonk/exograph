@@ -107,14 +107,19 @@ owner-fiat approvals.
   - **Document-wide vs targeted speaker policy**: frontmatter metadata, titles,
     and document-level CI markers (`DOC_AUTOMATED_MARKER_RE`, both raw and after
     stripping leading location prefixes) are checked across the entire source
-    file (including beyond line 2,000). Automated speakers (`agent:`, `[bot]`,
-    `ci`, etc.) and unattributed test output are checked across the entire source
-    for whole-document citations (no `at`) and frontmatter-date citations, and
-    within the cited `m<N>` message block, `p.<N>` page section, or delimited
-    `YYYY-MM-DD` date section for targeted citations. Repeated leading location
-    prefixes (such as `m1 Date: 2026-06-15 agent:helper:`) are all stripped before
-    speaker and marker inspection, and every citation form requires substantive
-    non-empty content.
+    file (including beyond line 2,000). Every `#` heading of any level is a
+    title, not only the first, and its text is checked for CI markers too, so
+    `# GitHub Actions run` or `# GITHUB_ACTIONS=true` after a neutral first
+    heading marks the source as automated for every citation form. Automated
+    speakers (`agent:`, `[bot]`, `ci`, etc.) and unattributed test output are
+    checked across the entire source for whole-document citations (no `at`) and
+    frontmatter-date citations, and within the cited `m<N>` message block,
+    `p.<N>` page section, or delimited `YYYY-MM-DD` date section for targeted
+    citations. Heading text follows the same speaker policy, and a heading is
+    never the cited content. Repeated leading location prefixes (such as
+    `m1 Date: 2026-06-15 agent:helper:`) are all stripped before speaker and
+    marker inspection, and every citation form requires substantive non-empty
+    content.
   - **Direct owner-fiat (`unsourced`)**: allowed only for `--expected-actor`
     directly. Use exactly `review YYYY-MM-DD` or `direct owner sign-off YYYY-MM-DD`
     with the observation date. Free-form rationales could qualify or contradict
@@ -140,15 +145,29 @@ owner-fiat approvals.
 | `1` | `wrong_revision` | Negative | Decision checksum changed, decision note changed since the approval was written, decision was superseded/expired/withdrawn, approval checksum changed, or endorsement points to a different line/revision. |
 | `1` | `missing_pointer` | Negative | Approval has no pointer, an unresolved pointer (including one whose target note does not match), or points to itself. |
 | `1` | `rejected` | Negative | Approval is a contradiction, contains rejection/negation phrasing, or there is an active stated human contradiction against the approval or decision. |
-| `1` | `not_approved` | Negative | Wrong human actor, non-human actor, implicit author record, non-decision/wrong category, multiple pointers, statement or owner rationale outside the accepted grammar, non-canonical suffix, undated or not-yet-effective line, duplicate stamp/effective token, or missing evidence. |
-| `2` | `unknown_source_coverage` | Incomplete | Unfinished pagination or `cut` response, pagination cap reached, incomplete/malformed `status.vault.skipped` index counters, unverified or ambiguous served revisions, changed source, unsupported YAML frontmatter, unresolved source, missing or empty cited `@mN`/`p.N`/date, drifted decision or approval `code://` anchor, duplicate `line_id`, or mid-check snapshot/link change. |
+| `1` | `not_approved` | Negative | Wrong human actor, non-human actor, non-decision/wrong category, multiple pointers, statement or owner rationale outside the accepted grammar, non-canonical suffix, undated or not-yet-effective line, duplicate stamp/effective token, or missing evidence. |
+| `2` | `unknown_source_coverage` | Incomplete | Unfinished pagination or `cut` response, pagination cap reached, incomplete/malformed `status.vault.skipped` index counters, unverified or ambiguous served revisions (including a hand-written approval line whose author is only implied), changed source, unsupported YAML frontmatter, unresolved source, missing or empty cited `@mN`/`p.N`/date, drifted decision or approval `code://` anchor, duplicate `line_id`, or mid-check snapshot/link change. |
 | `2` | `missing_data` | Missing | Vault unavailable/out of reach, missing decision or approval note/line, or unavailable server session. |
 | `2` | `invalid_input` | Invalid CLI | Malformed vault, path, checksum, line id, date, or non-person `--expected-actor`. |
 
 Every JSON response includes `"grants_permission": false` and the full sorted
-list of detected `reasons`. Hard coverage failures (truncation, snapshot change,
-and incomplete vault index) take precedence and exit `2`. Each source entry
-reports `file_complete` (the whole file was read) and `complete` (whole file,
+list of detected `reasons`. When reasons of several kinds apply, one status is
+reported, in this order: hard coverage failures (truncation, snapshot change,
+incomplete vault index, a failed final invariant, or ambiguous served revisions:
+`unknown_source_coverage`), `automated_evidence`, `inferred_approval`, `rejected`,
+`missing_pointer`, `wrong_revision`, `delegated_actor`, `expired_endorsement`,
+any other incomplete coverage (`unknown_source_coverage`), `not_approved`. Incomplete
+coverage therefore comes before `not_approved`.
+
+An approval line written by hand, not through `note_append`, has an author who
+is only implied (`implicit_author`) and no write-log record, so no revision
+was served to its writer (`decision_revision_unverified`). The result is
+`unknown_source_coverage` (exit `2`) with both reasons, unless a status earlier
+in the order applies: the record cannot show who wrote the line or what they read.
+A wrong human who wrote through `note_append` after reading the decision has a
+complete record and stays `not_approved` (exit `1`).
+
+Each source entry reports `file_complete` (the whole file was read) and `complete` (whole file,
 write-log checksum binding, and substantive citation resolution, tracked
 independently of automation classification).
 
@@ -178,7 +197,9 @@ independently of automation classification).
 - **Closed approval grammar and automated heuristics**: free-form prose
   approvals outside the closed grammar are refused and require human review;
   unmarked machine-generated prose with no automated metadata, speaker, or CI
-  marker cannot be distinguished from human text by inspection alone.
+  marker cannot be distinguished from human text by inspection alone. Only
+  lines that start with `#` are read as headings. A heading underlined with
+  `===` or `---` is read as a body line and is not checked as a title.
 - **Vault-aggregate skipped counts**: `status.vault.skipped` sums skipped files
   across all vaults the caller can read, so an unreadable or oversize file in
   another readable vault also triggers `incomplete_vault_index` until resolved.
