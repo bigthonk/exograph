@@ -75,33 +75,63 @@ def make_kestrel_root(directory, name):
     return root, public
 
 
-def refs_for_case(public, view, name):
-    """Build exact evidence loc refs matching #1253 followup.Case(view, name).initial."""
+def read_canonical_loc(binary, root, vault, note, line, who=("--as", "person:reader")):
+    """Independently read a line from Exograph to verify full canonical loc metadata."""
+    proc = subprocess.run(
+        [
+            binary, "call", "--root", str(root), *who, "read",
+            json.dumps({"vault": vault, "note": note, "lines": [line, line], "verbosity": "detailed"}),
+        ],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=15,
+    )
+    body = json.loads(proc.stdout)
+    obs_loc = body["lines"][0]["loc"]
+    return {
+        "vault": obs_loc["vault"],
+        "note": obs_loc["note"],
+        "lines": list(obs_loc["lines"]),
+        "line_id": obs_loc["line_id"],
+        "checksum": obs_loc["checksum"],
+    }
+
+
+def refs_for_case(binary, root, public, view, name):
+    """Derive evidence refs and canonical locs directly from #1253 Case.initial handles."""
     case = followup.Case(view, name, public)
-    refs = []
-    cite_set = set()
-    for cite, line in sorted(public.items(), key=lambda pair: pair[0].split(":")[0]):
+    from hashlib import sha256
+    handle_to_cite = {}
+    for cite, line in public.items():
         note = cite.split(":")[0]
         if note == "org/rumour.md":
             continue
-        scope = next(
-            (s for s, (log, text) in followup.SCOPES.items() if note == log and text in line),
-            None,
-        )
-        if view == "inspection" and note == "org/safety.md":
-            continue
-        if view == "approval" and scope in ("Dispatch:Birch", "Safety:North"):
-            continue
+        handle = note + ":" + sha256(line[2:].encode()).hexdigest()[:12]
+        handle_to_cite[handle] = cite
+
+    refs = []
+    expected_locs = []
+    for handle in case.initial:
+        cite = handle_to_cite[handle]
         vault_note, line_no = cite.rsplit(":", 1)
         vault, rel_note = vault_note.split("/", 1)
         line_num = int(line_no)
         refs.append({"vault": vault, "note": rel_note, "lines": [line_num, line_num]})
-        cite_set.add(cite)
-    return case, refs, cite_set
+        expected_locs.append(read_canonical_loc(binary, root, vault, rel_note, line_num))
+    expected_locs.sort(key=lambda loc: (loc["vault"], loc["note"], loc["lines"][0]))
+    return case, refs, expected_locs
 
 
-def cite_keys(locs):
-    return {f"{loc['vault']}/{loc['note']}:{loc['lines'][0]}" for loc in locs}
+def canonical_locs_for_cites(binary, root, cites):
+    locs = []
+    for cite in cites:
+        vault_note, line_no = cite.rsplit(":", 1)
+        vault, rel_note = vault_note.split("/", 1)
+        locs.append(read_canonical_loc(binary, root, vault, rel_note, int(line_no)))
+    locs.sort(key=lambda loc: (loc["vault"], loc["note"], loc["lines"][0]))
+    return locs
 
 
 def write_proxy_script(directory, body):
@@ -327,9 +357,10 @@ class FollowupMcpTests(unittest.TestCase):
             with self.subTest(view=view, name=name), tempfile.TemporaryDirectory() as directory:
                 root, public = make_kestrel_root(directory, name)
                 sync_root(self.binary, root)
-                case, refs, expected_cites = refs_for_case(public, view, name)
+                case, refs, expected_locs = refs_for_case(self.binary, root, public, view, name)
                 expected_from_eval = followup_control.choose("discriminate", case.initial)
                 self.assertEqual(expected_from_eval, expected_request)
+                expected_plan_locs = [loc for loc in expected_locs if loc["note"] == "plans.md"]
 
                 before = snapshot_tree(root)
                 with StdioClient(self.binary, root) as client:
@@ -347,10 +378,7 @@ class FollowupMcpTests(unittest.TestCase):
                 })
                 self.assertEqual(answer["omitted_unavailable_count"], 0)
                 self.assertEqual([a["name"] for a in answer["alternatives"]], ["Alder", "Birch"])
-                self.assertEqual(
-                    cite_keys([a["ref"] for a in answer["alternatives"]]),
-                    {"org/plans.md:7", "org/plans.md:8"},
-                )
+                self.assertEqual([a["ref"] for a in answer["alternatives"]], expected_plan_locs)
                 self.assertNotIn("otter", json.dumps(answer))
                 self.assertNotIn("rumour", json.dumps(answer))
 
@@ -371,8 +399,8 @@ class FollowupMcpTests(unittest.TestCase):
                     suggestion = answer["suggestion"]
                     self.assertEqual(suggestion["request"], expected_request)
                     self.assertEqual(answer["unresolved_prerequisites"], [expected_request])
-                    # Verify exact cited evidence set matches the initial official records.
-                    self.assertEqual(cite_keys(suggestion["cited_evidence"]), expected_cites)
+                    # Verify complete canonical locations (vault, note, lines, line_id, checksum) and no duplicates.
+                    self.assertEqual(suggestion["cited_evidence"], expected_locs)
                     impact = suggestion["choice_impact"]
                     self.assertEqual(impact["choice"], engine.DEFAULT_CHOICE)
                     outcomes = {
@@ -395,6 +423,15 @@ class FollowupMcpTests(unittest.TestCase):
                         self.assertEqual(suggestion["affected_alternatives"], ["Birch"])
 
     def test_all_seven_snapshots_via_direct_search_and_index_rebuild(self):
+        expected_statuses = {
+            "first": {"Alder": "ruled_out", "Birch": "prerequisites_met"},
+            "switch": {"Alder": "prerequisites_met", "Birch": "ruled_out"},
+            "failed": {"Alder": "ruled_out", "Birch": "ruled_out"},
+            "rerouted": {"Alder": "ruled_out", "Birch": "prerequisites_met"},
+            "absent": {"Alder": "ruled_out", "Birch": "unresolved"},
+            "restricted": {"Alder": "ruled_out", "Birch": "unresolved"},
+            "unsigned": {"Alder": "ruled_out", "Birch": "unresolved"},
+        }
         query_answers = {}
         for name in fixtures.SNAPSHOTS:
             with self.subTest(snapshot=name), tempfile.TemporaryDirectory() as directory:
@@ -402,7 +439,8 @@ class FollowupMcpTests(unittest.TestCase):
                 sync_root(self.binary, root)
                 retrieved = gate_run.retrieve(Path(self.binary), name)
                 expected = followup_control.choose("discriminate", retrieved["hits"])
-                expected_evidence = gate_score.KEY[name][1]
+                expected_locs = canonical_locs_for_cites(self.binary, root, gate_score.KEY[name][1])
+                expected_plan_locs = [loc for loc in expected_locs if loc["note"] == "plans.md"]
                 expected_missing = gate_score.KEY[name][2]
 
                 before = snapshot_tree(root)
@@ -422,6 +460,11 @@ class FollowupMcpTests(unittest.TestCase):
 
                 query_answers[name] = answer
                 self.assertEqual(set(answer["unresolved_prerequisites"]), expected_missing)
+                self.assertEqual([a["ref"] for a in answer["alternatives"]], expected_plan_locs)
+                self.assertEqual(
+                    {a["name"]: a["status"] for a in answer["alternatives"]},
+                    expected_statuses[name],
+                )
                 if expected is None:
                     self.assertEqual(answer["status"], "no_useful_question")
                     self.assertTrue(answer["settled"])
@@ -430,10 +473,7 @@ class FollowupMcpTests(unittest.TestCase):
                     self.assertEqual(answer["status"], "suggest")
                     self.assertFalse(answer["settled"])
                     self.assertEqual(answer["suggestion"]["request"], expected)
-                    self.assertEqual(
-                        cite_keys(answer["suggestion"]["cited_evidence"]),
-                        expected_evidence,
-                    )
+                    self.assertEqual(answer["suggestion"]["cited_evidence"], expected_locs)
 
         self.assertEqual(
             json.dumps(query_answers["absent"], sort_keys=True),
@@ -715,10 +755,104 @@ class FollowupMcpTests(unittest.TestCase):
             self.assertEqual(answer["status"], "unavailable")
             self.assertEqual(answer["reason"], "ambiguous_alternatives")
 
+        # Trailing prose mentioning another berth failure must NOT fool evaluator.
+        with tempfile.TemporaryDirectory() as directory:
+            root, _ = make_kestrel_root(directory, "absent")
+            safety = root / "vaults" / "org" / "safety.md"
+            safety.write_text(
+                "---\ntitle: Safety\ntype: decision\nauthor: pilot\n---\n## Observations\n"
+                + fixtures.observation(
+                    "inspection",
+                    'Safety North: pass. The earlier "South: fail." entry was erroneous.',
+                    2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+            with StdioClient(self.binary, root) as client:
+                client.initialize()
+                answer = client.call({"query": "Kestrel"})
+            self.assertEqual(snapshot_tree(root), before)
+            self.assertEqual(answer["status"], "suggest")
+            self.assertFalse(answer["settled"])
+            self.assertEqual(answer["suggestion"]["request"], "Safety:South")
+
+        # Duplicate plan names across vaults fail closed as ambiguous_alternatives.
+        with tempfile.TemporaryDirectory() as directory:
+            root, _ = make_kestrel_root(directory, "first")
+            pilot_plans = root / "vaults" / "team" / "pilots" / "plans.md"
+            pilot_plans.parent.mkdir(parents=True, exist_ok=True)
+            pilot_plans.write_text(
+                "---\ntitle: Pilot Plans\ntype: decision\nauthor: pilot\n---\n## Observations\n"
+                + fixtures.observation("plan", "Birch proposes North berth.")
+                + "\n",
+                encoding="utf-8",
+            )
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+            with StdioClient(self.binary, root, ("--as", "person:pilot")) as pilot:
+                pilot.initialize()
+                answer = pilot.call({"query": "Kestrel"})
+            self.assertEqual(snapshot_tree(root), before)
+            self.assertEqual(answer["status"], "unavailable")
+            self.assertEqual(answer["reason"], "ambiguous_alternatives")
+
+        # Multiple already-cleared winners fail closed even when other plans have missing prerequisites.
+        with tempfile.TemporaryDirectory() as directory:
+            root, _ = make_kestrel_root(directory, "first")
+            dispatch_lines = (root / "vaults" / "org" / "dispatch.md").read_text(encoding="utf-8").splitlines()
+            (root / "vaults" / "org" / "dispatch.md").write_text(
+                "\n".join(dispatch_lines[:-1]) + "\n", encoding="utf-8"
+            )
+            plans = root / "vaults" / "org" / "plans.md"
+            plans.write_text(
+                plans.read_text(encoding="utf-8")
+                + fixtures.observation("plan", "Cedar proposes West berth.") + "\n"
+                + fixtures.observation("plan", "Dune proposes East berth.") + "\n",
+                encoding="utf-8",
+            )
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+            with StdioClient(self.binary, root) as client:
+                client.initialize()
+                answer = client.call({"query": "Kestrel"})
+            self.assertEqual(snapshot_tree(root), before)
+            self.assertEqual(answer["status"], "unavailable")
+            self.assertEqual(answer["reason"], "ambiguous_alternatives")
+
+        # Contradictory withdrawal naming Birch while pointing to Alder's endorsement fails closed.
+        with tempfile.TemporaryDirectory() as directory:
+            root, _ = make_kestrel_root(directory, "first")
+            dispatch_path = root / "vaults" / "org" / "dispatch.md"
+            text = dispatch_path.read_text(encoding="utf-8").replace(
+                "withdraws its endorsement of Alder.",
+                "withdraws its endorsement of Birch.",
+            )
+            dispatch_path.write_text(text, encoding="utf-8")
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+            with StdioClient(self.binary, root) as client:
+                client.initialize()
+                answer = client.call({"query": "Kestrel"})
+            self.assertEqual(snapshot_tree(root), before)
+            self.assertEqual(answer["status"], "unavailable")
+            self.assertEqual(answer["reason"], "superseded_evidence")
+
     def test_cut_crash_midcall_revocation_checksum_change_and_malformed_backend(self):
         with tempfile.TemporaryDirectory() as directory:
             root, _ = make_kestrel_root(directory, "absent")
+            pilot_plans = root / "vaults" / "team" / "pilots" / "plans.md"
+            pilot_plans.parent.mkdir(parents=True, exist_ok=True)
+            pilot_plans.write_text(
+                "---\ntitle: Pilot Plans\ntype: decision\nauthor: pilot\n---\n## Observations\n"
+                + fixtures.observation("plan", "Cedar proposes West berth.")
+                + "\n",
+                encoding="utf-8",
+            )
             sync_root(self.binary, root)
+            before = snapshot_tree(root)
             base_refs = [
                 {"vault": "org", "note": "rules.md", "lines": [7, 7]},
                 {"vault": "org", "note": "plans.md", "lines": [7, 7]},
@@ -730,7 +864,7 @@ class FollowupMcpTests(unittest.TestCase):
             ]
 
             with tempfile.TemporaryDirectory() as mock_dir:
-                # 1. Nested cut: true inside read lines[0] must fail closed (Finding #1).
+                # 1. Nested cut: true inside read lines[0] must fail closed.
                 nested_cut_bin = write_proxy_script(
                     mock_dir,
                     f"""
@@ -749,8 +883,9 @@ sys.stdout.write(json.dumps(data))
                     res = client.call({"evidence": base_refs})
                     self.assertEqual(res["status"], "unavailable")
                     self.assertEqual(res["reason"], "incomplete_retrieval")
+                self.assertEqual(snapshot_tree(root), before)
 
-                # 2. Top-level cut: true must also fail closed (Finding #1).
+                # 2. Top-level cut: true must fail closed.
                 top_cut_bin = write_proxy_script(
                     mock_dir,
                     f"""
@@ -769,8 +904,9 @@ sys.stdout.write(json.dumps(data))
                     res = client.call({"evidence": base_refs})
                     self.assertEqual(res["status"], "unavailable")
                     self.assertEqual(res["reason"], "incomplete_retrieval")
+                self.assertEqual(snapshot_tree(root), before)
 
-                # 3. Backend crash on plans.md:8 must fail closed, NOT return settled (Finding #2).
+                # 3. Backend crash on plans.md:8 must fail closed, NOT return settled.
                 crash_bin = write_proxy_script(
                     mock_dir,
                     f"""
@@ -787,8 +923,55 @@ sys.exit(p.returncode)
                     res = client.call({"evidence": base_refs})
                     self.assertEqual(res["status"], "unavailable")
                     self.assertEqual(res["reason"], "incomplete_retrieval")
+                self.assertEqual(snapshot_tree(root), before)
 
-                # 4. Different note checksum between reading plans.md:7 and plans.md:8 fails closed (Finding #3).
+                # 4. Missing observation category in successful read must fail closed, NOT settle.
+                missing_cat_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import json, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+data = json.loads(p.stdout.decode())
+if "read" in sys.argv and "plans.md" in sys.argv[-1] and "[8, 8]" in sys.argv[-1]:
+    del data["lines"][0]["category"]
+sys.stdout.write(json.dumps(data))
+""",
+                )
+                with StdioClient(missing_cat_bin, root) as client:
+                    client.initialize()
+                    res = client.call({"evidence": base_refs})
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "incomplete_retrieval")
+                self.assertEqual(snapshot_tree(root), before)
+
+                # 5. Transient access between two identical status calls excluding team/pilots fails closed.
+                transient_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import subprocess, sys
+args = list(sys.argv[1:])
+if "read" in args and "team/pilots" in args[-1]:
+    idx = args.index("--as")
+    args[idx + 1] = "person:pilot"
+p = subprocess.run([{self.binary!r}, *args], capture_output=True)
+sys.stdout.buffer.write(p.stdout)
+sys.exit(p.returncode)
+""",
+                )
+                with StdioClient(transient_bin, root, ("--as", "person:reader")) as client:
+                    client.initialize()
+                    res = client.call({
+                        "evidence": [*base_refs, {"vault": "team/pilots", "note": "plans.md", "lines": [7, 7]}]
+                    })
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "incomplete_retrieval")
+                    self.assertNotIn("Cedar", json.dumps(res))
+                    self.assertNotIn("West", json.dumps(res))
+                self.assertEqual(snapshot_tree(root), before)
+
+                # 6. Different note checksum between reading plans.md:7 and plans.md:8 fails closed.
                 drift_bin = write_proxy_script(
                     mock_dir,
                     f"""
@@ -809,8 +992,9 @@ sys.stdout.write(json.dumps(data))
                     res = client.call({"evidence": base_refs})
                     self.assertEqual(res["status"], "unavailable")
                     self.assertEqual(res["reason"], "incomplete_retrieval")
+                self.assertEqual(snapshot_tree(root), before)
 
-                # 5. Mid-call revocation between pass 1 and pass 2 fails closed with zero leak (Finding #3).
+                # 7. Mid-call revocation between pass 1 and pass 2 fails closed with zero leak.
                 state_file = Path(mock_dir) / "calls.count"
                 revoke_bin = write_proxy_script(
                     mock_dir,
@@ -835,8 +1019,62 @@ sys.exit(p.returncode)
                     self.assertEqual(res["status"], "unavailable")
                     self.assertEqual(res["reason"], "incomplete_retrieval")
                     self.assertEqual(res["alternatives"], [])
+                self.assertEqual(snapshot_tree(root), before)
 
-                # 6. Substituted replacement at superseded_by location fails closed (Finding #7).
+                # 8. Newly added alternative appearing in second search fails closed.
+                search_count = Path(mock_dir) / "search.count"
+                new_alt_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import json, pathlib, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+if "search" in sys.argv:
+    state = pathlib.Path({str(search_count)!r})
+    n = int(state.read_text()) if state.exists() else 0
+    n += 1
+    state.write_text(str(n))
+    data = json.loads(p.stdout.decode())
+    if n >= 2:
+        data["hits"].append({{"loc": {{"vault": "org", "note": "extra.md", "lines": [7, 7]}}}})
+    sys.stdout.write(json.dumps(data))
+    sys.exit(0)
+sys.stdout.buffer.write(p.stdout)
+""",
+                )
+                with StdioClient(new_alt_bin, root) as client:
+                    client.initialize()
+                    res = client.call({"query": "Kestrel"})
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "incomplete_retrieval")
+                self.assertEqual(snapshot_tree(root), before)
+
+                # 9. Search hit outside requested vault filter fails closed.
+                vault_leak_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import json, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+if "search" in sys.argv:
+    data = json.loads(p.stdout.decode())
+    data["hits"].append({{"loc": {{"vault": "team/pilots", "note": "plans.md", "lines": [7, 7]}}}})
+    sys.stdout.write(json.dumps(data))
+    sys.exit(0)
+sys.stdout.buffer.write(p.stdout)
+""",
+                )
+                with StdioClient(vault_leak_bin, root, ("--as", "person:pilot")) as client:
+                    client.initialize()
+                    res = client.call({"query": "Kestrel", "vault": "org"})
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "incomplete_retrieval")
+                    self.assertNotIn("Cedar", json.dumps(res))
+                self.assertEqual(snapshot_tree(root), before)
+
+                # 10. Substituted replacement at superseded_by location fails closed.
                 bad_sup_bin = write_proxy_script(
                     mock_dir,
                     f"""
@@ -855,8 +1093,9 @@ sys.stdout.write(json.dumps(data))
                     res = client.call({"evidence": base_refs})
                     self.assertEqual(res["status"], "unavailable")
                     self.assertEqual(res["reason"], "superseded_evidence")
+                self.assertEqual(snapshot_tree(root), before)
 
-                # 7. Malformed search vaults ([{}]) and >32 hits with more:false do not crash server (Finding #9).
+                # 11. Malformed search vaults ([{}]) and >32 hits with more:false do not crash server.
                 bad_vaults_bin = write_proxy_script(
                     mock_dir,
                     f"""
@@ -875,6 +1114,7 @@ sys.exit(p.returncode)
                     self.assertEqual(res["status"], "unavailable")
                     self.assertEqual(res["reason"], "incomplete_retrieval")
                     self.assertEqual(client.request("ping")["result"], {})
+                self.assertEqual(snapshot_tree(root), before)
 
                 oversize_hits_bin = write_proxy_script(
                     mock_dir,
@@ -895,6 +1135,7 @@ sys.exit(p.returncode)
                     self.assertEqual(res["status"], "unavailable")
                     self.assertEqual(res["reason"], "incomplete_retrieval")
                     self.assertEqual(client.request("ping")["result"], {})
+                self.assertEqual(snapshot_tree(root), before)
 
     def test_delegation_chain_and_fail_closed_conditions(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -128,8 +128,10 @@ Follow [the existing memory workflow](../memory-workflow/WORKFLOW.md) first:
     recorded under `negative_results`, which marks that alternative `ruled_out`.
   - Hearsay (`rumour.md`, `[claim]`, or non-`stated` observations) is ignored.
 - **Access boundaries and live rechecking**:
-  - Every `tools/call` runs pre-call `status`, two consistent passes of
-    read-only `exograph call` (`read`, plus `search` in query mode), and a
+  - Every `tools/call` runs pre-call `status` (checking caller chain, readable
+    vaults, vault note/line counts, defects, and skips), two consistent passes
+    of read-only `exograph call read` sharing per-note checksum checks (plus
+    repeated `search` before and after reads in query mode), and a matching
     post-call `status` check under the configured identity — zero cached
     permissions and zero mutations to the root tree.
   - Only `org/rules.md`, `org/dispatch.md`, and `org/safety.md` are treated as
@@ -178,10 +180,13 @@ execute tools or receive replies.
 - Suggests at most **one** next prerequisite per call (deterministic order from
   the `#1253` evaluator). When several prerequisites remain open, re-run after
   obtaining the first record.
-- Uses one-shot local `exograph call` commands with two-pass consistency and
-  pre/post `status` verification: edits or access changes that occur *during* a
-  call, or stale/superseded caller citations, fail closed as `unavailable`.
-  Changes that land *after* a call finishes are detected only on the next call.
+- Uses one-shot local `exograph call` commands rather than an atomic backend
+  snapshot: pre/post `status` checks, repeated `search` in query mode, and two
+  consistent `read` passes detect changed vaults, note/line counts, search hit
+  sets, or note checksums observed across those calls, and stale or superseded
+  caller citations fail closed as `unavailable`. Changes that occur and revert
+  between separate checks, or changes that land *after* a call finishes, are
+  not observable until the next call.
 - Does not modify or replace the eight default Exograph MCP tools or the
   separate opt-in `ask` companion.
 

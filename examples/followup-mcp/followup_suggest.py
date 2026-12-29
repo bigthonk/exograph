@@ -26,6 +26,7 @@ MAX_NOTE_PATH_BYTES = 256
 TIMEOUT_SECONDS = 15.0
 
 READ_ONLY_TOOLS = frozenset({"status", "search", "read"})
+PROVENANCES = frozenset({"stated", "inferred", "hunch"})
 ARG_KEYS = frozenset({"choice", "query", "evidence", "vault"})
 REF_KEYS = frozenset({"vault", "note", "lines", "line_id", "checksum"})
 
@@ -263,7 +264,11 @@ def _check_status(command, deadline):
             raise BackendError("skipped files")
     elif skipped:
         raise BackendError("skipped files")
-    return tuple(chain), frozenset(vaults)
+    notes_count = vault_info.get("notes")
+    lines_count = vault_info.get("lines")
+    if type(notes_count) is not int or type(lines_count) is not int or notes_count < 0 or lines_count < 0:
+        raise BackendError("malformed vault counts")
+    return tuple(chain), frozenset(vaults), notes_count, lines_count
 
 
 def _sources_accessible(command, vault, obs, note_checksums, deadline):
@@ -350,7 +355,7 @@ def _extract_supersedes_targets(obs):
     return frozenset(targets)
 
 
-def _read_verified_ref(command, ref, note_checksums, deadline):
+def _read_verified_ref(command, ref, readable_vaults, note_checksums, deadline):
     ok, body = _call_exograph(
         command,
         "read",
@@ -365,6 +370,11 @@ def _read_verified_ref(command, ref, note_checksums, deadline):
     )
     if not ok:
         return "unavailable", None
+
+    # A read that succeeds for a vault outside the verified status vault set
+    # indicates transient/inconsistent access and must fail closed.
+    if ref["vault"] not in readable_vaults:
+        raise BackendError("read succeeded outside verified readable vaults")
 
     loc = body.get("loc")
     lines = body.get("lines")
@@ -388,6 +398,8 @@ def _read_verified_ref(command, ref, note_checksums, deadline):
         raise BackendError("multi-line text in single-line read")
 
     if not lines:
+        if line_text.lstrip().startswith("- ["):
+            raise BackendError("observation line missing structured metadata")
         if "checksum" in ref and loc["checksum"] != ref["checksum"]:
             return "stale", None
         if "line_id" in ref:
@@ -398,13 +410,17 @@ def _read_verified_ref(command, ref, note_checksums, deadline):
 
     obs = lines[0]
     obs_loc = obs.get("loc") if isinstance(obs, dict) else None
+    category = obs.get("category") if isinstance(obs, dict) else None
+    provenance = obs.get("provenance") if isinstance(obs, dict) else None
     if (not isinstance(obs_loc, dict)
             or obs_loc.get("vault") != ref["vault"]
             or obs_loc.get("note") != ref["note"]
             or obs_loc.get("lines") != ref["lines"]
             or obs_loc.get("checksum") != loc["checksum"]
             or not isinstance(obs_loc.get("line_id"), str)
-            or not LINE_ID_RE.fullmatch(obs_loc["line_id"])):
+            or not LINE_ID_RE.fullmatch(obs_loc["line_id"])
+            or not isinstance(category, str) or not category
+            or not isinstance(provenance, str) or provenance not in PROVENANCES):
         raise BackendError("malformed observation metadata")
 
     # Check source accessibility BEFORE staleness so an observation unavailable
@@ -417,7 +433,7 @@ def _read_verified_ref(command, ref, note_checksums, deadline):
     if "line_id" in ref and obs_loc["line_id"] != ref["line_id"]:
         return "stale", None
 
-    if obs.get("provenance") != "stated":
+    if provenance != "stated":
         return "ignored", None
 
     superseded_by = _extract_superseded_by(obs)
@@ -433,7 +449,7 @@ def _read_verified_ref(command, ref, note_checksums, deadline):
     return "ok", VerifiedLine(
         loc=canonical_loc,
         text=line_text,
-        category=obs.get("category", ""),
+        category=category,
         vault=ref["vault"],
         note=ref["note"],
         line=ref["lines"][0],
@@ -442,10 +458,10 @@ def _read_verified_ref(command, ref, note_checksums, deadline):
     )
 
 
-def _read_pass(command, refs, note_checksums, deadline):
+def _read_pass(command, refs, readable_vaults, note_checksums, deadline):
     results = []
     for ref in refs:
-        results.append(_read_verified_ref(command, ref, note_checksums, deadline))
+        results.append(_read_verified_ref(command, ref, readable_vaults, note_checksums, deadline))
     return results
 
 
@@ -466,9 +482,13 @@ def _search_refs(command, query, vault, readable_vaults, deadline):
         raise BackendError("incomplete search")
     page_vaults = page.get("vaults")
     if (not isinstance(page_vaults, list)
-            or not all(isinstance(v, str) and VAULT_RE.fullmatch(v) for v in page_vaults)
-            or not set(page_vaults) <= readable_vaults):
+            or not all(isinstance(v, str) and VAULT_RE.fullmatch(v) for v in page_vaults)):
+        raise BackendError("malformed vaults in search")
+    page_vault_set = set(page_vaults)
+    if not page_vault_set <= readable_vaults:
         raise BackendError("unexpected vaults in search")
+    if vault is not None and not page_vault_set <= {vault}:
+        raise BackendError("search vaults exceeded requested filter")
     hits = page.get("hits")
     if not isinstance(hits, list) or len(hits) > MAX_SEARCH_HITS:
         raise BackendError("malformed or oversize search hits")
@@ -483,7 +503,8 @@ def _search_refs(command, query, vault, readable_vaults, deadline):
         h_vault = loc.get("vault")
         h_note = loc.get("note")
         h_lines = loc.get("lines")
-        if (not isinstance(h_vault, str) or h_vault not in readable_vaults
+        if (not isinstance(h_vault, str) or h_vault not in page_vault_set
+                or (vault is not None and h_vault != vault)
                 or not _valid_note_path(h_note)
                 or not isinstance(h_lines, list) or len(h_lines) != 2
                 or type(h_lines[0]) is not int or type(h_lines[1]) is not int
@@ -506,12 +527,42 @@ def _search_refs(command, query, vault, readable_vaults, deadline):
     return refs
 
 
+def _ref_sort_key(ref):
+    return (ref["vault"], ref["note"], ref["lines"][0], ref.get("line_id", ""), ref.get("checksum", ""))
+
+
 def _is_shared_vault(vault):
     return vault == "org" or vault.startswith("team/")
 
 
 def _evaluator_key(item):
     return f"{item.vault}/{item.note}:{item.line}"
+
+
+def _canonical_sentence(item):
+    """Return the canonical fixed-sentence form so trailing prose cannot trip substring checks."""
+    if item.category == "rule" and RULE_RE.match(item.text):
+        return (
+            "- [rule] Kestrel requires a standing Dispatch endorsement for the plan "
+            "AND a Safety pass for its berth."
+        )
+    if item.category == "plan":
+        match = PLAN_RE.match(item.text)
+        if match:
+            return f"- [plan] Kestrel {match.group(1)} proposes {match.group(2)} berth."
+    if item.category == "endorsed":
+        match = ENDORSE_RE.match(item.text)
+        if match:
+            return f"- [endorsed] Kestrel Dispatch endorses {match.group(1)}."
+    if item.category == "supersedes":
+        match = WITHDRAW_RE.match(item.text)
+        if match:
+            return f"- [supersedes] Kestrel Dispatch withdraws its endorsement of {match.group(1)}."
+    if item.category == "inspection":
+        match = INSPECT_RE.match(item.text)
+        if match:
+            return f"- [inspection] Kestrel Safety {match.group(1)}: {match.group(2)}."
+    raise BackendError("cannot canonicalize verified item")
 
 
 def _has_berth_suffix_collision(plans):
@@ -618,7 +669,7 @@ def _exact_cleared_plans(plans, sim_hits):
     for _, plan, berth in plans:
         if plan in withdrawn or berth in failed:
             continue
-        if plan in endorsed and berth in passed and plan not in cleared:
+        if plan in endorsed and berth in passed:
             cleared.append(plan)
     return cleared
 
@@ -627,13 +678,13 @@ def _outcome_choices(plans, evaluator_hits, extra_key=None, extra_line=None):
     sim_hits = dict(evaluator_hits)
     if extra_key is not None and extra_line is not None:
         sim_hits[extra_key] = extra_line
+    cleared = _exact_cleared_plans(plans, sim_hits)
+    if len(cleared) > 1:
+        raise AmbiguousAlternativesError("multiple alternatives satisfy all prerequisites")
     decision = control.decide(sim_hits)
     remaining = list(dict.fromkeys(decision["missing"]))
     if remaining:
         return ["unsettled"], remaining
-    cleared = _exact_cleared_plans(plans, sim_hits)
-    if len(cleared) > 1:
-        raise AmbiguousAlternativesError("multiple alternatives satisfy all prerequisites")
     expected = cleared[0] if cleared else "neither"
     if decision["answer"] != expected:
         raise AmbiguousAlternativesError("reference decision mismatch")
@@ -654,13 +705,13 @@ def _build_impact(choice, request, plans, evaluator_hits):
             plans,
             evaluator_hits,
             "org/safety.md:sim",
-            f"- [inspection] Kestrel Safety {subject}: pass. #stated (2026-04-02)",
+            f"- [inspection] Kestrel Safety {subject}: pass.",
         )
         fail_choices, fail_rem = _outcome_choices(
             plans,
             evaluator_hits,
             "org/safety.md:sim",
-            f"- [inspection] Kestrel Safety {subject}: fail. #stated (2026-04-02)",
+            f"- [inspection] Kestrel Safety {subject}: fail.",
         )
         miss_choices, miss_rem = _outcome_choices(plans, evaluator_hits)
         outcomes = [
@@ -697,13 +748,13 @@ def _build_impact(choice, request, plans, evaluator_hits):
             plans,
             evaluator_hits,
             "org/dispatch.md:sim",
-            f"- [endorsed] Kestrel Dispatch endorses {subject}. #stated (2026-04-02)",
+            f"- [endorsed] Kestrel Dispatch endorses {subject}.",
         )
         withdraw_choices, withdraw_rem = _outcome_choices(
             plans,
             evaluator_hits,
             "org/dispatch.md:sim",
-            f"- [supersedes] Kestrel Dispatch withdraws its endorsement of {subject}. #stated (2026-04-03)",
+            f"- [supersedes] Kestrel Dispatch withdraws its endorsement of {subject}.",
         )
         miss_choices, miss_rem = _outcome_choices(plans, evaluator_hits)
         outcomes = [
@@ -766,6 +817,7 @@ def unavailable(reason, choice=DEFAULT_CHOICE, omitted=0):
 def _validate_supersessions(official_items):
     by_loc = {(item.vault, item.note, item.line): item for item in official_items}
     for item in official_items:
+        item_endorse = ENDORSE_RE.match(item.text) if item.category == "endorsed" else None
         for s_vault, s_note, s_line, s_line_id, s_checksum in item.superseded_by:
             rep = by_loc.get((s_vault, s_note, s_line))
             if (rep is None
@@ -774,6 +826,10 @@ def _validate_supersessions(official_items):
                     or rep.category != "supersedes"
                     or item.loc["line_id"] not in rep.supersedes_targets):
                 return False
+            if item_endorse:
+                rep_withdraw = WITHDRAW_RE.match(rep.text)
+                if not rep_withdraw or rep_withdraw.group(1) != item_endorse.group(1):
+                    return False
     return True
 
 
@@ -783,7 +839,7 @@ def _suggest_impl(launch, args, choice):
     deadline = time.monotonic() + TIMEOUT_SECONDS
 
     status_before = _check_status(command, deadline)
-    _, readable_vaults = status_before
+    _, readable_vaults, _, _ = status_before
 
     if "query" in args:
         refs = _search_refs(command, args["query"], args.get("vault"), readable_vaults, deadline)
@@ -796,12 +852,17 @@ def _suggest_impl(launch, args, choice):
                 seen.add(key)
                 refs.append(item)
 
-    # Two-pass verification with shared note-checksum tracking and pre/post status check.
+    # Two-pass verification with shared note-checksum tracking, repeated query
+    # search, and pre/post status check.
     note_checksums = {}
-    pass1 = _read_pass(command, refs, note_checksums, deadline)
-    pass2 = _read_pass(command, refs, note_checksums, deadline)
+    pass1 = _read_pass(command, refs, readable_vaults, note_checksums, deadline)
+    pass2 = _read_pass(command, refs, readable_vaults, note_checksums, deadline)
     if pass1 != pass2:
         raise BackendError("inconsistent reads across passes")
+    if "query" in args:
+        refs_after = _search_refs(command, args["query"], args.get("vault"), readable_vaults, deadline)
+        if sorted(refs, key=_ref_sort_key) != sorted(refs_after, key=_ref_sort_key):
+            raise BackendError("search results changed during call")
     status_after = _check_status(command, deadline)
     if status_after != status_before:
         raise BackendError("caller status changed during call")
@@ -851,6 +912,10 @@ def _suggest_impl(launch, args, choice):
     if not rules or not plans:
         return unavailable("no_supported_alternatives", choice, omitted)
 
+    # Reject duplicate plan names across proposals so distinct alternatives cannot collapse.
+    if len({plan for _, plan, _ in plans}) != len(plans):
+        return unavailable("ambiguous_alternatives", choice, omitted)
+
     if _has_berth_suffix_collision(plans):
         return unavailable("unsupported_vocabulary", choice, omitted)
 
@@ -873,16 +938,18 @@ def _suggest_impl(launch, args, choice):
         key=lambda item: (item.vault, item.note, item.line),
     )
 
-    evaluator_hits = {_evaluator_key(item): item.text for item in relevant_items}
+    evaluator_hits = {_evaluator_key(item): _canonical_sentence(item) for item in relevant_items}
+    if len(_exact_cleared_plans(plans, evaluator_hits)) > 1:
+        return unavailable("ambiguous_alternatives", choice, omitted)
+
     decision = control.decide(evaluator_hits)
     request = followup_control.choose("discriminate", evaluator_hits)
     alternatives = _build_alternatives(plans, relevant_dispatch, relevant_safety)
     unresolved = list(dict.fromkeys(decision["missing"]))
 
     if request is None:
-        cleared = _exact_cleared_plans(plans, evaluator_hits)
-        if len(cleared) > 1:
-            return unavailable("ambiguous_alternatives", choice, omitted)
+        if any(alt["status"] == "unresolved" for alt in alternatives):
+            raise BackendError("evaluator settled while alternatives remained unresolved")
         return {
             "kind": "followup_suggestion",
             "status": "no_useful_question",
@@ -897,12 +964,15 @@ def _suggest_impl(launch, args, choice):
             "guidance": GUIDANCE,
         }
 
-    authority, subject = request.split(":", 1)
-    question, impact = _build_impact(choice, request, plans, evaluator_hits)
     affected = [
         alt["name"] for alt in alternatives
         if request in alt["unresolved_prerequisites"]
     ]
+    if not affected:
+        raise BackendError("evaluator suggested prerequisite affecting no unresolved alternative")
+
+    authority, subject = request.split(":", 1)
+    question, impact = _build_impact(choice, request, plans, evaluator_hits)
     return {
         "kind": "followup_suggestion",
         "status": "suggest",
