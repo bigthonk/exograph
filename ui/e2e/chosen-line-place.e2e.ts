@@ -134,6 +134,8 @@ test.describe('choosing a line leaves it where it is', () => {
   let alice: UiServer | null = null;
   let monday = '';
   let original = '';
+  let rule35 = '';
+  let rule38 = '';
   const server = () => {
     if (!alice) throw new Error('no server');
     return alice;
@@ -157,16 +159,23 @@ test.describe('choosing a line leaves it where it is', () => {
     append('plain.md', PLAIN, { title: 'Plain' });
     const policy = append('retention.md', [ORIGINAL], { title: 'Retention' }, '2026-11-01');
     original = policy.written[0]?.line_id ?? '';
-    append(
+    const longNote = append(
       'long.md',
       Array.from({ length: 41 }, (_, i) => rule(i + 1)),
       { title: 'Long' },
     );
+    rule35 = longNote.written[34]?.line_id ?? '';
+    rule38 = longNote.written[37]?.line_id ?? '';
+    expect(rule35).toMatch(/^[0-9a-f]{12}$/);
+    expect(rule38).toMatch(/^[0-9a-f]{12}$/);
     const fork = append('fork.md', [MONDAY], { title: 'Fork' });
     monday = fork.written[0]?.line_id ?? '';
     expect(monday).toMatch(/^[0-9a-f]{12}$/);
     // The two replacement branches in the reproduction for issue 1518.
     said.category = 'supersedes';
+    append('long-update.md', [`Rule 38 now holds on Fridays. Replaces [[Long#^${rule38}]]`], {
+      title: 'Long update',
+    });
     append(
       'fork.md',
       [TUESDAY, FRIDAY].map((text) => `${text} Replaces [[Fork#^${monday}]]`),
@@ -564,5 +573,90 @@ test.describe('choosing a line leaves it where it is', () => {
       'unverifiable',
       'refused far below a bookmark',
     );
+  });
+
+  test('opening a search hit or link far down a long note brings it into view from 1100px, and below that quotes it next to its status with Show in note', async ({
+    page,
+  }) => {
+    test.slow();
+    const target = rule(35);
+    for (const viewport of [
+      { width: 390, height: 844 },
+      { width: 768, height: 1024 },
+      { width: 1024, height: 768 },
+      { width: 1440, height: 900 },
+    ] as const) {
+      const what = `search hit at ${String(viewport.width)}x${String(viewport.height)}`;
+      await test.step(what, async () => {
+        await page.setViewportSize(viewport);
+        await open(page, server(), '/search');
+        await page.getByLabel('Search notes, code and history').fill('Rule 35');
+        const hit = page
+          .getByRole('main')
+          .getByRole('link', { name: new RegExp(target) })
+          .first();
+        await expect(hit).toBeVisible(SHOWN);
+        await hit.click();
+        await expect(page).toHaveURL(new RegExp(`note=long\\.md.*line=${rule35}`), SHOWN);
+        const row = line(page, target);
+        await expect(row).toHaveAttribute('aria-selected', 'true', SHOWN);
+
+        if (viewport.width >= 1100) {
+          await expectStatus(page, panel(page), 'current', what);
+          await expectInSight(row, `${what}: selected line in sight`);
+          await expect(panel(page).getByRole('blockquote')).toContainText(target, SHOWN);
+          // Clicking a nearby line still leaves it under the pointer.
+          const next = line(page, rule(36));
+          const before = await topOf(next);
+          const stop = await watchTop(next);
+          await next.click();
+          await expect(next).toHaveAttribute('aria-selected', 'true');
+          await statusIs(page, 'current', `${what}: next line`);
+          expectUnmoved(await stop(), before, `${what}: next line`);
+        } else {
+          await expectStatus(page, page.getByRole('main'), 'current', what);
+          const banner = statuses(page);
+          const quote = banner.getByRole('blockquote');
+          await expect(quote).toContainText(target, SHOWN);
+          await expectInSight(quote, `${what}: quoted line in status banner`);
+          const show = banner.getByRole('button', { name: 'Show in note' });
+          await expectInSight(show, `${what}: Show in note button`);
+          if (viewport.width === 390) {
+            await expectAccessible(page, 'narrow search hit with quoted line in status banner');
+          }
+          await show.click();
+          await expectInSight(row, `${what}: selected line after Show in note`);
+          await expect(lines(page)).toBeFocused();
+        }
+      });
+    }
+
+    // A replaced decision far down the note keeps its warning in sight on a phone while
+    // quoting the replaced line and offering Show in note, and scrolls directly at 1440px.
+    await test.step('replaced line far down a long note at 390x844', async () => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await open(page, server(), href('long.md', rule38));
+      const row = line(page, rule(38));
+      await expect(row).toHaveAttribute('aria-selected', 'true', SHOWN);
+      await expectStatus(page, page.getByRole('main'), 'replaced', 'replaced far line on phone');
+      const banner = statuses(page);
+      const quote = banner.getByRole('blockquote');
+      await expect(quote).toContainText(rule(38), SHOWN);
+      await expectInSight(quote, 'quoted replaced line on phone');
+      await expect(
+        banner.getByRole('link', { name: 'Follow applicable successor' }),
+      ).toBeAttached();
+      await banner.getByRole('button', { name: 'Show in note' }).click();
+      await expectInSight(row, 'replaced line after Show in note');
+    });
+
+    await test.step('replaced line far down a long note at 1440x900', async () => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, server(), href('long.md', rule38));
+      const row = line(page, rule(38));
+      await expect(row).toHaveAttribute('aria-selected', 'true', SHOWN);
+      await expectStatus(page, panel(page), 'replaced', 'replaced far line on desktop');
+      await expectInSight(row, 'replaced line in sight on desktop');
+    });
   });
 });

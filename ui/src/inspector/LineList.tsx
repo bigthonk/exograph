@@ -122,7 +122,7 @@ export function LineList({
               listRef.current?.focus({ preventScroll: true });
               onOpen?.(row.number);
             }}
-            className={`relative cursor-pointer rounded-md border px-4 py-3 transition-colors duration-(--duration-fast) ${
+            className={`relative cursor-pointer scroll-mt-4 rounded-md border px-4 py-3 transition-colors duration-(--duration-fast) ${
               row.number === selected && activeProvisional === undefined
                 ? 'border-accent bg-accent-soft before:absolute before:inset-y-2 before:left-0 before:w-1 before:rounded-full before:bg-accent'
                 : 'border-transparent hover:bg-surface-2'

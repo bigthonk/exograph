@@ -484,6 +484,8 @@ export function CurrentStateBanner({
   accessDenied = false,
   query,
   onInspectCitation,
+  quoteLine = false,
+  onShowInNote,
 }: {
   line: ObsLine;
   raw: string | undefined;
@@ -495,6 +497,10 @@ export function CurrentStateBanner({
   query: CurrentStateQuery;
   /** Opens/focuses the historical citation (Evidence section / drawer) while retaining `as_of`. */
   onInspectCitation: () => void;
+  /** Quote the selected line inside the banner (above the note below 1100px, where WhyPanel is closed). */
+  quoteLine?: boolean | undefined;
+  /** Scroll the selected line into view in the note list. */
+  onShowInNote?: (() => void) | undefined;
 }) {
   if (accessDenied) {
     return (
@@ -526,7 +532,7 @@ export function CurrentStateBanner({
 
   if (query.status === 'idle') return null;
 
-  const archivedBody = raw === undefined ? undefined : parseLine(raw).body;
+  const lineBody = raw === undefined ? undefined : parseLine(raw).body;
 
   if (query.status === 'loading') {
     return (
@@ -546,6 +552,20 @@ export function CurrentStateBanner({
             Verifying replacements, effective dates, and contradictions before labeling this line.
           </span>
         </div>
+        {quoteLine && !hiddenByDate && lineBody ? (
+          <blockquote className="min-w-0 border-l-2 border-line-control pl-3">
+            <p className="min-w-0">
+              <LineText text={lineBody} />
+            </p>
+          </blockquote>
+        ) : null}
+        {onShowInNote ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" onClick={onShowInNote}>
+              Show in note
+            </Button>
+          </div>
+        ) : null}
       </section>
     );
   }
@@ -605,13 +625,19 @@ export function CurrentStateBanner({
 
       <h3 className="text-md font-medium break-words text-fg">{headlineFor(evaluation, line)}</h3>
 
-      {!evaluation.accessDenied && hiddenByDate && archivedBody ? (
+      {!evaluation.accessDenied && hiddenByDate && lineBody ? (
         <div className="rounded-md border border-line bg-surface p-3">
           <p className="mb-1 text-sm text-fg-muted">Bookmarked line (retained for context):</p>
           <p className="min-w-0">
-            <LineText text={archivedBody} struck={evaluation.state === 'replaced'} />
+            <LineText text={lineBody} struck={evaluation.state === 'replaced'} />
           </p>
         </div>
+      ) : !evaluation.accessDenied && quoteLine && lineBody ? (
+        <blockquote className="min-w-0 border-l-2 border-line-control pl-3">
+          <p className="min-w-0">
+            <LineText text={lineBody} struck={evaluation.state === 'replaced'} />
+          </p>
+        </blockquote>
       ) : null}
 
       {singleCleanSuccessor ? (
@@ -712,6 +738,11 @@ export function CurrentStateBanner({
           {!evaluation.accessDenied ? (
             <Button variant="secondary" onClick={onInspectCitation}>
               {historicalCitation ? 'Inspect historical citation' : 'Inspect citation'}
+            </Button>
+          ) : null}
+          {!evaluation.accessDenied && onShowInNote ? (
+            <Button variant="secondary" onClick={onShowInNote}>
+              Show in note
             </Button>
           ) : null}
           {evaluation.retryable ? (

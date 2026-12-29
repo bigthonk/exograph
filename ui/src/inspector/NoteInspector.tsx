@@ -94,6 +94,15 @@ function isNoteLoc(loc: Loc): loc is NoteLoc {
   return 'note' in loc;
 }
 
+function scrollRowIntoView(number: number): boolean {
+  const row = document.getElementById(optionId(number));
+  if (!row) return false;
+  const mainHeight = document.getElementById('main')?.clientHeight || window.innerHeight;
+  const tall = row.offsetHeight > mainHeight / 2;
+  row.scrollIntoView({ block: tall ? 'start' : 'center' });
+  return true;
+}
+
 // ---- the action bar ----
 
 function ActionButton({
@@ -294,6 +303,7 @@ function WatchedNote({
   const focusedProvisional = asOf ? undefined : activeProvisional;
   const current: Observation | undefined = focusedProvisional === undefined ? selected : undefined;
   const listRef = useRef<HTMLUListElement>(null);
+  const scrolledTo = useRef<string | undefined>(undefined);
   // Only this mounted note can restore its list layout. Back from another note
   // has lost the drawer, so show the returning line's status as for a bookmark.
   const listState = `inspector-list-${useId()}`;
@@ -460,6 +470,7 @@ function WatchedNote({
   }, [noticeDue, askedAgain]);
 
   const clearSelection = useCallback(() => {
+    scrolledTo.current = undefined;
     setSelectedNumber(undefined);
     setActiveProvisional(undefined);
     setDrawer('closed');
@@ -641,6 +652,7 @@ function WatchedNote({
       const row = observations.find((o) => o.number === number);
       if (!row) return;
       showStatus();
+      scrolledTo.current = row.line.loc.line_id;
       setSelectedNumber(number);
       setActiveProvisional(undefined);
       // A new line is a new entry in the history, so Back returns to the last one (spec 2).
@@ -656,6 +668,14 @@ function WatchedNote({
     },
     [observations, update, reserveStatus, showStatus],
   );
+
+  const showLineInNote = () => {
+    if (!current || lineAccessDenied || noteRefused) return;
+    if (scrollRowIntoView(current.number)) {
+      scrolledTo.current = current.line.loc.line_id;
+    }
+    listRef.current?.focus({ preventScroll: true });
+  };
 
   const effectiveRequest: ComposeRequest | undefined = request && !composeOff ? request : undefined;
   // Clear rejected compose URL params so navigating away from a denied line does not
@@ -909,6 +929,30 @@ function WatchedNote({
     };
   }, []);
 
+  // Bring an addressed line into view when no banner above the note needs to stay in sight
+  // (from 1100px, where the status is in the sticky panel, or below 1100px after following
+  // a link inside the drawer). A line chosen in the list records itself in `scrolledTo`, so
+  // clicking or stepping never jumps the list.
+  const addressedNumber =
+    lineParam !== undefined &&
+    !lineAccessDenied &&
+    !noteRefused &&
+    current?.line.loc.line_id === lineParam
+      ? current.number
+      : undefined;
+  const canAutoScroll = wide || !reserveStatus;
+  useEffect(() => {
+    if (lineParam === undefined) {
+      scrolledTo.current = undefined;
+      return;
+    }
+    if (!canAutoScroll || addressedNumber === undefined) return;
+    if (scrolledTo.current === lineParam) return;
+    if (scrollRowIntoView(addressedNumber)) {
+      scrolledTo.current = lineParam;
+    }
+  }, [lineParam, canAutoScroll, addressedNumber]);
+
   const setAsOf = (next: string | undefined) => {
     update((params) => {
       if (next) params.set('as_of', next);
@@ -1071,6 +1115,22 @@ function WatchedNote({
         onInspectCitation={inspectCitation}
       />
     ) : null;
+  const bookmarkStatus =
+    !wide && missing && lineParam ? (
+      <MissingLineBanner lineId={lineParam} asOf={asOf} complete={whole} />
+    ) : inspectedRow ? (
+      <CurrentStateBanner
+        line={inspectedRow.line}
+        raw={lineAccessDenied || noteRefused ? undefined : inspectedRow.raw}
+        asOf={asOf}
+        hiddenByDate={hiddenByDateRow !== undefined}
+        accessDenied={lineAccessDenied || noteRefused}
+        query={currentState}
+        onInspectCitation={inspectCitation}
+        quoteLine
+        onShowInNote={current && !lineAccessDenied && !noteRefused ? showLineInNote : undefined}
+      />
+    ) : null;
 
   return (
     <div className="flex flex-col">
@@ -1102,7 +1162,7 @@ function WatchedNote({
           aria-hidden={effectiveDrawerShown || undefined}
           className={`h-[min(16rem,40dvh)] overflow-y-auto ${lineAccessDenied || noteRefused ? 'sticky top-1 z-10' : ''}`}
         >
-          {status}
+          {bookmarkStatus}
         </div>
       ) : null}
 
