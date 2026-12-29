@@ -99,8 +99,10 @@ note is left alone.
   search gave five, `more_possible` is true.
 - An incomplete scan gives an error and no candidates, as in decision-recall. Narrow it
   with `--project`.
-- decision-recall needs every word of a question on one line, and that holds after a term
-  is put in. Two or three words work better than a sentence.
+- The lookup skips decision-recall's optional same-note context for both the question and
+  its rewrites. For example, a search for "wide slot" can match "Wide slot opens".
+  "Wide pane opens" in the same note shares only "wide", so it gets no credit for "slot".
+  Matches through aliases, initials and replacement chains still count.
 
 ## Measurements
 
@@ -112,7 +114,8 @@ python3 "$example/evaluate.py" --binary "$EXOGRAPH" --set paraphrase
 ```
 
 Three methods get the same question and directory. **words** is `search` in mode `words`
-without its partial matches. **finder** is decision-recall. Both run on a copy without the
+without its partial matches. **finder** is decision-recall with the same context setting
+as the lookup (`include_context=False`). Both run on a copy without the
 vocabulary notes, which is the project before anyone recorded a term. **assisted** is this
 lookup, scored on `candidates` followed by `assisted`.
 

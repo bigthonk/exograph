@@ -91,7 +91,9 @@ Its reason names the matching words and direct hit. It cannot lead, supply
 an alias or establish a rename. For example, `Swift badges` in Slate
 finds Swift first, followed by an unrelated Larkspur line sharing the
 word badges. `ambiguous` means more than one candidate, including context.
-Check the evidence even for a single result.
+Python callers such as [project vocabulary](../project-vocabulary/) can use
+`find(search, question, include_context=False)` to omit those extra lines
+before counting candidates. Check the evidence even for a single result.
 
 Deduplicate by final location. For equal evidence prefer the shorter path.
 Break ties between locations by vault, path and line. Return the first five

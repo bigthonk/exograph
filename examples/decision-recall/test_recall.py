@@ -73,6 +73,10 @@ class Portable(unittest.TestCase):
         self.assertEqual(context["reason"], {"kind": "same note", "source": match["loc"],
                                              "terms": ["badges"]})
         self.assertNotIn("replaces", context)
+        search = recall.Search(self.server, "slate")
+        matches = recall.find(search, "Swift badges", include_context=False)
+        self.assertEqual(matches["candidates"], [match])
+        self.assertFalse(matches["ambiguous"])
 
     def test_future_replacement_and_paged_chain(self):
         old, = self.ask("Oriole", "slate")["candidates"]
