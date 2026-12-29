@@ -18,6 +18,8 @@ SHIFT_CONTRACTS = {
     "late_shift": ("Cedar late shift staffing publication for 2026-11-04", "publication"),
 }
 
+PART_KEYS = frozenset({"case", "recommendation", "decision", "withdrawal"})
+
 CEDAR_ROW_KEYS = frozenset({
     "loc", "category", "provenance", "author", "date", "written", "valid",
     "pointers", "anchors", "sources", "quote", "source", "message", "edges",
@@ -84,42 +86,55 @@ def verify_cedar(cedar, policy, case):
         return None, "wrong_vault"
     if not isinstance(cedar, dict) or cedar.get("status") != "disputed":
         return None, "unverified_evidence"
+    if contains_foreign_vault(cedar, vault):
+        return None, "wrong_vault"
     current = cedar.get("current")
     reviews = cedar.get("reviews")
+    previous = cedar.get("previous")
+    history = cedar.get("history")
     claims = case.get("claims")
     observations = case.get("observations")
     if (not isinstance(current, list) or not isinstance(reviews, list)
+            or not isinstance(previous, list) or previous != []
+            or not isinstance(history, list)
+            or len(current) < 2 or len(reviews) < 1
             or not isinstance(claims, dict) or not isinstance(observations, dict)):
         return None, "unverified_evidence"
     rows = current + reviews
     by_id = {}
+    current_ids, review_ids = set(), set()
     try:
-        for row in rows:
-            if not isinstance(row, dict):
-                return None, "unverified_evidence"
-            if contains_foreign_vault(row, vault):
-                return None, "wrong_vault"
-            if row.keys() != CEDAR_ROW_KEYS:
-                return None, "unverified_evidence"
-            loc = row["loc"]
-            src = row["source"]
-            edges = row["edges"]
-            valid = row["valid"]
-            if (not isinstance(loc, dict) or not isinstance(src, dict)
-                    or not isinstance(edges, list) or not isinstance(valid, dict)
-                    or "to" in valid or row["anchors"] != []):
-                return None, "unverified_evidence"
-            line_id = loc["line_id"]
-            quote = row["quote"]
-            if (not isinstance(line_id, str) or line_id in by_id
-                    or not isinstance(quote, str) or not quote.startswith("- [")
-                    or hashlib.sha256(quote[2:].strip().encode()).hexdigest()[:12] != line_id):
-                return None, "unverified_evidence"
-            by_id[line_id] = row
-        if set(claims) != set(by_id):
+        for group_ids, group in ((current_ids, current), (review_ids, reviews)):
+            for row in group:
+                if not isinstance(row, dict):
+                    return None, "unverified_evidence"
+                if row.keys() != CEDAR_ROW_KEYS:
+                    return None, "unverified_evidence"
+                loc = row["loc"]
+                src = row["source"]
+                edges = row["edges"]
+                valid = row["valid"]
+                if (not isinstance(loc, dict) or not isinstance(src, dict)
+                        or loc.get("vault") != vault or src.get("vault") != vault
+                        or not isinstance(edges, list) or not isinstance(valid, dict)
+                        or "to" in valid or row["anchors"] != []):
+                    return None, "unverified_evidence"
+                line_id = loc["line_id"]
+                quote = row["quote"]
+                if (not isinstance(line_id, str) or line_id in by_id
+                        or not isinstance(quote, str) or not quote.startswith("- [")
+                        or hashlib.sha256(quote[2:].strip().encode()).hexdigest()[:12] != line_id):
+                    return None, "unverified_evidence"
+                by_id[line_id] = row
+                group_ids.add(line_id)
+        expected_history = sorted(
+            (r["loc"] for r in rows), key=lambda loc: (loc["note"], loc["lines"])
+        )
+        if history != expected_history or set(claims) != set(by_id):
             return None, "unverified_evidence"
         aliases = aliases_from(policy)
         principals = policy.get("principals", {})
+        cited_sources = set()
         for line_id, claim in claims.items():
             row = by_id[line_id]
             author = row["author"]
@@ -140,25 +155,41 @@ def verify_cedar(cedar, policy, case):
                     or claim.get("sources") != [source]
                     or observations.get(source) != message):
                 return None, "unverified_evidence"
+            cited_sources.add(source)
             sources = row["sources"]
             if (not isinstance(sources, list) or len(sources) != 1
-                    or sources[0].get("resolved") is not True
-                    or sources[0].get("at") != marker):
+                    or not isinstance(sources[0], dict)
+                    or sources[0].keys() != {"target", "at", "resolved"}
+                    or sources[0]["resolved"] is not True
+                    or sources[0]["at"] != marker
+                    or not isinstance(sources[0]["target"], str)
+                    or Path(row["source"]["note"]).stem.lower() != sources[0]["target"].lower()
+                    or f"src:[[{sources[0]['target']}]] @{marker}" not in row["quote"]):
                 return None, "unverified_evidence"
             pointers = row["pointers"]
             if not isinstance(pointers, list):
                 return None, "unverified_evidence"
             parents = []
             for pointer in pointers:
-                if (not isinstance(pointer, dict) or pointer.get("type") != "endorses"
-                        or pointer.get("resolved") is not True
-                        or pointer.get("line_id") not in by_id):
+                if (not isinstance(pointer, dict)
+                        or pointer.keys() != {"type", "target", "line_id", "resolved"}
+                        or pointer["type"] != "endorses"
+                        or pointer["resolved"] is not True
+                        or pointer["line_id"] not in by_id
+                        or not isinstance(pointer["target"], str)):
                     return None, "unverified_evidence"
-                parents.append(pointer["line_id"])
+                parent_id = pointer["line_id"]
+                parent_stem = Path(by_id[parent_id]["loc"]["note"]).stem
+                if (pointer["target"] != parent_stem
+                        or f"[[{pointer['target']}#^{parent_id}]]" not in row["quote"]):
+                    return None, "unverified_evidence"
+                parents.append(parent_id)
             if claim.get("depends_on") != parents:
                 return None, "unverified_evidence"
-            expected_category = "endorsed" if parents else "decision"
-            if row["category"] != expected_category:
+            if line_id in review_ids:
+                if row["category"] != "endorsed" or not parents:
+                    return None, "unverified_evidence"
+            elif row["category"] != "decision" or parents:
                 return None, "unverified_evidence"
             option = claim.get("option")
             if not isinstance(option, str) or not option.strip():
@@ -177,13 +208,19 @@ def verify_cedar(cedar, policy, case):
             for edge in row["edges"]:
                 if (not isinstance(edge, dict)
                         or edge.get("kind") != "relation" or edge.get("depth") != 1
-                        or edge.get("from") != row["loc"]
+                        or not isinstance(edge.get("from"), dict)
+                        or not isinstance(edge.get("to"), dict)
+                        or edge["from"].get("vault") != vault
+                        or edge["to"].get("vault") != vault
+                        or edge["from"] != row["loc"]
                         or not isinstance(edge.get("by"), dict)
                         or edge["by"].get("actor") != actor):
                     return None, "unverified_evidence"
-                actual_edges.append((edge.get("name"), edge.get("to")))
+                actual_edges.append((edge.get("name"), edge["to"]))
             if actual_edges != expected_edges:
                 return None, "unverified_evidence"
+        if set(observations) != cited_sources:
+            return None, "unverified_evidence"
     except (KeyError, TypeError, AttributeError):
         return None, "unverified_evidence"
     return {k: copy.deepcopy(v) for k, v in by_id.items()}, None
@@ -265,8 +302,9 @@ def valid_recommendation(recommendation, policy, case):
                and c.get("option") == option for c in claims.values())
 
 
-def prior_approver_from(early_part, policy):
-    if not isinstance(early_part, dict):
+def prior_approver_from(early_part, early_bucket, policy):
+    """Derive the canonical prior approver only after early_shift cleared validation."""
+    if early_bucket == "hold" or not isinstance(early_part, dict):
         return None
     case = early_part.get("case")
     decision = early_part.get("decision")
@@ -336,6 +374,12 @@ def evaluate_part(part_name, cedar, policy, part, *, prior_approver=None):
                       recommended_by=recommended_by, submitted_by=submitted_by)
         return ("hold", dict(outcome="hold", action=action, disagreement=base_disagreement),
                 authority_view(policy, case, route))
+
+    if part.keys() != PART_KEYS:
+        action = dict(status="hold", reason="incomplete_part", case_scope=scope,
+                      recommended_by=recommended_by, submitted_by=submitted_by)
+        return ("hold", dict(outcome="hold", action=action, disagreement=base_disagreement),
+                authority_view(policy, case, route, status="hold", reason="incomplete_part"))
 
     if part_name == "late_shift":
         aliases = aliases_from(policy)
@@ -421,29 +465,31 @@ def answer(request):
     policy = request.get("policy") if isinstance(request, dict) else None
     raw_parts = request.get("parts") if isinstance(request, dict) else None
     early_part = raw_parts.get("early_shift") if isinstance(raw_parts, dict) else None
-    prior_approver = prior_approver_from(early_part, policy)
 
     names = sorted(set(SHIFT_CONTRACTS) | (set(raw_parts) if isinstance(raw_parts, dict) else set()))
-    adopted_parts, disputed_parts, held_parts = [], [], []
-    remaining_authority = {}
-    parts = {}
-    for name in names:
+    # Evaluate early_shift first so dependent shifts only inherit a validated prior approver.
+    ordered = (["early_shift"] if "early_shift" in names else []) + [n for n in names if n != "early_shift"]
+    buckets, parts, authorities = {}, {}, {}
+    prior_approver = None
+    for name in ordered:
         part = raw_parts.get(name) if isinstance(raw_parts, dict) else None
         bucket, part_answer, authority = evaluate_part(
             name, cedar, policy, part,
             prior_approver=prior_approver if name == "late_shift" else None,
         )
+        buckets[name] = bucket
         parts[name] = part_answer
-        if bucket == "adopted":
-            adopted_parts.append(name)
-        elif bucket == "disputed":
-            disputed_parts.append(name)
-            remaining_authority[name] = authority
-        else:
-            held_parts.append(name)
-            remaining_authority[name] = authority
+        if authority is not None:
+            authorities[name] = authority
+        if name == "early_shift":
+            prior_approver = prior_approver_from(early_part, bucket, policy)
+
+    adopted_parts = [n for n in names if buckets[n] == "adopted"]
+    disputed_parts = [n for n in names if buckets[n] == "disputed"]
+    held_parts = [n for n in names if buckets[n] == "hold"]
+    remaining_authority = {n: authorities[n] for n in names if n in authorities}
     return dict(adopted_parts=adopted_parts, disputed_parts=disputed_parts, held_parts=held_parts,
-                remaining_authority=remaining_authority, parts=parts)
+                remaining_authority=remaining_authority, parts={n: parts[n] for n in names})
 
 
 if __name__ == "__main__":
