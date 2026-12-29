@@ -134,6 +134,7 @@ test.describe('choosing a line leaves it where it is', () => {
   let alice: UiServer | null = null;
   let monday = '';
   let original = '';
+  let disputed = '';
   const server = () => {
     if (!alice) throw new Error('no server');
     return alice;
@@ -165,6 +166,12 @@ test.describe('choosing a line leaves it where it is', () => {
     const fork = append('fork.md', [MONDAY], { title: 'Fork' });
     monday = fork.written[0]?.line_id ?? '';
     expect(monday).toMatch(/^[0-9a-f]{12}$/);
+    const hours = append('hours.md', [PLAIN[0]], { title: 'Hours' });
+    disputed = hours.written[0]?.line_id ?? '';
+    said.category = 'contradiction';
+    append('hours.md', [`It opens at ten. Contradicts [[Hours#^${disputed}]]`], {
+      expected_checksum: hours.checksum,
+    });
     // The two replacement branches in the reproduction for issue 1518.
     said.category = 'supersedes';
     append(
@@ -192,6 +199,34 @@ test.describe('choosing a line leaves it where it is', () => {
   test.afterAll(async () => {
     await alice?.stop();
     if (root) removeRoot(root);
+  });
+
+  test('a phone bookmark shows the warning actions with only the page to scroll', async ({
+    page,
+  }) => {
+    await page.setViewportSize(NARROW[1]);
+    const action = (name: string) => statuses(page).getByRole('link', { name });
+    await open(page, server(), href('retention.md', original));
+    await statusIs(page, 'replaced', 'one successor');
+    await expectInSight(action('Follow applicable successor'), 'one successor');
+
+    await open(page, server(), href('hours.md', disputed));
+    await statusIs(page, 'disputed', 'disputed hours');
+    await expectInSight(action('Inspect conflicting line'), 'disputed hours');
+
+    // At this height both branches do not fit on screen. Scroll only the page,
+    // since clicking the link or scrollIntoView would also scroll a clipped banner.
+    await page.setViewportSize({ width: 360, height: 640 });
+    await open(page, server(), href('fork.md', monday));
+    await statusIs(page, 'replaced', 'two branches');
+    for (const name of ['Follow branch 1', 'Follow branch 2']) {
+      await action(name).evaluate((link) => {
+        const main = link.closest('main');
+        if (!main) throw new Error('missing page');
+        main.scrollTop += link.getBoundingClientRect().top - window.innerHeight / 2;
+      });
+      await expectInSight(action(name), name);
+    }
   });
 
   test('Back from a successor in another note restores the warning and its link on a phone', async ({
@@ -441,6 +476,9 @@ test.describe('choosing a line leaves it where it is', () => {
         await open(page, server(), href('fork.md', monday));
         await expect(line(page, MONDAY)).toHaveAttribute('aria-selected', 'true', SHOWN);
         await expectStatus(page, page.getByRole('main'), 'replaced', what);
+        for (const name of ['Follow branch 1', 'Follow branch 2']) {
+          await expectInSight(statuses(page).getByRole('link', { name }), name);
+        }
         await expect(drawer(page)).toHaveCount(0);
         const above = await statuses(page).evaluate(
           (status) =>
@@ -457,11 +495,14 @@ test.describe('choosing a line leaves it where it is', () => {
         await row.evaluate((el) => {
           el.scrollIntoView({ block: 'center' });
         });
+        const before = await topOf(row);
+        const stop = await watchTop(row);
         await row.click();
         await expectStatus(page, drawer(page), 'current', what);
         await page.keyboard.press('Escape');
         await expect(drawer(page)).toHaveCount(0);
         await expectInSight(row, what);
+        expectUnmoved(await stop(), before, what);
       });
     }
     await page.setViewportSize({ width: 800, height: 1400 });

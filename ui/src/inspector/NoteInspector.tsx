@@ -336,14 +336,18 @@ function WatchedNote({
   }, []);
 
   const update = useCallback(
-    (change: (next: URLSearchParams) => void, replace = false, listLayout = fromList) => {
+    (
+      change: (next: URLSearchParams) => void,
+      replace = false,
+      state: string | { list: string; height: number } | null = fromList ? listState : null,
+    ) => {
       setParams(
         (current) => {
           const next = new URLSearchParams(current);
           change(next);
           return next;
         },
-        { replace, state: listLayout ? listState : null },
+        { replace, state },
       );
     },
     [setParams, fromList, listState],
@@ -608,8 +612,12 @@ function WatchedNote({
   // enabled and navigating to another line does not unexpectedly reopen a stale drawer.
   if (drawer === 'open' && lineAccessDenied) setDrawer('closed');
   const effectiveDrawerShown = drawerShown && !lineAccessDenied;
-  // A narrow bookmark reserves a scrollable area above the note. Keep its height
-  // stable when stepping away from the bookmark, including while the next check runs.
+  // Let a narrow bookmark grow with its warning. Only a step through this list
+  // keeps the previous height while the next line is checked and shown. A link
+  // or Back opens the warning at its natural height again.
+  const step = location.state as { list?: string; height?: number } | null;
+  const bookmarkHeight =
+    navigation === NavigationType.Push && step?.list === listState ? step.height : undefined;
   // With no bookmark, selecting a row never adds anything before the list. A refused
   // or date-hidden row has no opener, so its explanation must be on the page.
   const missing =
@@ -643,6 +651,7 @@ function WatchedNote({
       showStatus();
       setSelectedNumber(number);
       setActiveProvisional(undefined);
+      const height = bookmarkRef.current?.getBoundingClientRect().height;
       // A new line is a new entry in the history, so Back returns to the last one (spec 2).
       update(
         (next) => {
@@ -650,11 +659,11 @@ function WatchedNote({
           else next.delete('line');
         },
         false,
-        !reserveStatus,
+        height ? { list: listState, height } : reserveStatus ? null : listState,
       );
       document.getElementById(optionId(number))?.scrollIntoView({ block: 'nearest' });
     },
-    [observations, update, reserveStatus, showStatus],
+    [observations, update, reserveStatus, showStatus, listState],
   );
 
   const effectiveRequest: ComposeRequest | undefined = request && !composeOff ? request : undefined;
@@ -792,9 +801,9 @@ function WatchedNote({
       },
       true,
       // A write handed over by the standalone composer opens a fresh address.
-      handedOnce?.written[0]?.line_id !== lineToName,
+      handedOnce?.written[0]?.line_id === lineToName ? null : listState,
     );
-  }, [lineToName, handedOnce, update]);
+  }, [lineToName, handedOnce, update, listState]);
 
   // While waiting, re-read a second after each read settles, never over one in flight,
   // for at most 15 seconds (spec 8.4, 12); and never before a 429 or 503's Retry-After.
@@ -1100,7 +1109,8 @@ function WatchedNote({
         <div
           ref={bookmarkRef}
           aria-hidden={effectiveDrawerShown || undefined}
-          className={`h-[min(16rem,40dvh)] overflow-y-auto ${lineAccessDenied || noteRefused ? 'sticky top-1 z-10' : ''}`}
+          style={{ height: bookmarkHeight }}
+          className={`overflow-y-auto ${lineAccessDenied || noteRefused ? 'sticky top-1 z-10 max-h-[40dvh]' : ''}`}
         >
           {status}
         </div>
