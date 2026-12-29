@@ -14,7 +14,7 @@ import tempfile
 from time import perf_counter
 import tomllib
 
-from recall import HERE, Incomplete, Search, decide, find, session
+from recall import HERE, Incomplete, Search, decide, find, mcp, session
 
 READER = ["--as", "agent:quill", "--for", "person:ira"]
 # `finder` is `find`, one scan, as before. `decide` is the same scan and the first answer.
@@ -83,6 +83,14 @@ def corpus(binary, holdout=False, where=None, reader=None):
         yield root, flags, cases
 
 
+def public(answer):
+    """Stop the run if any place in an answer lies outside `org`, the one vault that the
+    reader of a set shares with everyone. This looks at all of it, scored or not."""
+    if any(loc["vault"] != "org" for loc in mcp.note_locs(answer)):
+        raise RuntimeError("unexpected private result")
+    return answer
+
+
 def measure(server, question, project, method):
     """Locations in order, bytes, calls, milliseconds, and what the method puts first.
 
@@ -101,7 +109,7 @@ def measure(server, question, project, method):
     state = {"incomplete": False, "doubtful": False}
     try:
         if method == "decide":
-            answer = decide(search, question)
+            answer = public(decide(search, question))
             first = answer["first"]
             state["incomplete"] = answer["outcome"] == "incomplete"
             state["doubtful"] = bool(first) and answer["first_choice"]["doubtful"]
@@ -109,14 +117,14 @@ def measure(server, question, project, method):
             hits = [] if state["incomplete"] else answer["candidates"]
         else:
             if method == "finder":
-                answer = find(search, question)
+                answer = public(find(search, question))
                 if answer.get("incomplete"):
                     raise Incomplete
                 hits = answer["candidates"]
             elif method == "#874":
-                hits = finder874.find(search, question)["candidates"]
+                hits = public(finder874.find(search, question))["candidates"]
             else:
-                hits = search.hits(question, method)
+                hits = public(search.hits(question, method))
             first = hits[0] if hits else None
     except Incomplete as unfinished:
         unfinished.cost = search.size, search.calls, 1000 * (perf_counter() - start)
@@ -154,8 +162,6 @@ def compare(binary, holdout=False, with_874=False, where=None, reader=None):
                     size, calls, ms = unfinished.cost
                     locs, first = [], None
                     state = {"incomplete": True, "doubtful": False}
-                if any(loc["vault"] != "org" for loc in [*locs, *([first] if first else [])]):
-                    raise RuntimeError("unexpected private result")
                 places = [place(loc) for loc in locs]
                 first = place(first) if first else None
                 right = pin is not None and first == pin
@@ -185,10 +191,12 @@ def report(groups):
         results.append(("Rename gate", rename_passes(groups)))
     if any(method == "decide" for _, method in groups):
         results.append(("Nothing lost gate", nothing_lost(groups)))
-        plain = [row for kind in ("exact", "acronym") for row in groups.get((kind, "decide"), ())]
-        got = sum(row[0] for row in plain)
-        results.append((f"Exact and acronym gate ({got}/{len(plain)} right first)",
-                        got == len(plain)))
+        # Both classes must be there: a set without one of them shows nothing of it.
+        plain = [groups.get((kind, "decide"), ()) for kind in ("exact", "acronym")]
+        got = ", ".join(f"{kind} {sum(row[0] for row in rows)}/{len(rows)}"
+                        for kind, rows in zip(("exact", "acronym"), plain))
+        results.append((f"Exact and acronym gate ({got} right first)",
+                        all(rows and all(row[0] for row in rows) for rows in plain)))
         before, after = still_wrong(groups)
         results.append((f"Fewer wrong gate ({after} wrong first or false positive, "
                         f"finder {before})", after < before))

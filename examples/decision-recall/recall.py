@@ -59,6 +59,10 @@ class Incomplete(Exception):
     """Never rank a prefix of a project, a broken replacement chain or a note half read."""
 
 
+class Unsettled(Incomplete):
+    """Every answer was sound, and the standing of this one note still cannot be told."""
+
+
 @contextmanager
 def session(binary, root, flags):
     server = mcp.Server(binary, root, flags)
@@ -233,6 +237,9 @@ class Search:
                         or self.checksums.setdefault(key, loc["checksum"]) != loc["checksum"]):
                     raise Incomplete("a hit from outside the scan, or a note that changed")
                 self.extent[key] = max(self.extent.get(key, 0), loc.get("lines", [1])[-1])
+                if any("lines" not in later for later in (
+                        *hit.get("superseded_by", ()), *hit.get("line", {}).get("superseded_by", ()))):
+                    raise Incomplete("a replacement that does not name its line")
                 hits.append(hit)
             if not body["more"]:
                 return hits
@@ -297,11 +304,14 @@ class Search:
                 raise Incomplete("read ended before a line that the scan returned")
             text += piece if piece.endswith("\n") or not piece else piece + "\n"
             more = bool(body.get("truncated")) or end == last
-            meta = parse_frontmatter(text, more)
+            try:
+                meta = parse_frontmatter(text, more)
+            except Incomplete as unreadable:
+                raise Unsettled(str(unreadable)) from None
             if meta is not None:
                 return meta
             first = end + 1
-        raise Incomplete("frontmatter longer than the lines one question may read")
+        raise Unsettled("frontmatter longer than the lines one question may read")
 
 
 def tokens(text):
@@ -558,8 +568,9 @@ class Standing:
         self.scanned = {note_of(hit["loc"]) for hit in hits}
         self.unstarted = {location(hit["loc"]) for hit in hits
                           if "lines" in hit["loc"] and start(hit) > today}
+        # A line without a date is in neither set: nothing shows that it has started.
         self.started = {location(hit["loc"]) for hit in hits
-                        if "lines" in hit["loc"]} - self.unstarted
+                        if "lines" in hit["loc"] and "" < start(hit) <= today}
         self.ids = defaultdict(list)
         for key in lines:
             if key[3]:
@@ -592,7 +603,8 @@ class Standing:
             # A relation between two notes runs from a line under Relations, which has no
             # id, to a note as a whole. One that names a line or a span replaces no note.
             if (edge["kind"] != "relation" or "lines" not in source or "line_id" in source
-                    or "lines" in target or note_of(source) == note_of(target)):
+                    or "lines" in target or "line_id" in target
+                    or note_of(source) == note_of(target)):
                 continue
             name = edge.get("name", "").casefold()
             if name in REPLACES and note_of(target) == note:
@@ -609,8 +621,8 @@ class Standing:
             unclear = []
             for other in () if verdict else self.replacers(note):
                 if other not in self.scanned:
-                    raise Incomplete(f"{other[1]} is named as replacing {note[1]} and lies "
-                                     "outside this scan")
+                    raise Unsettled(f"{other[1]} is named as replacing {note[1]} and lies "
+                                    "outside this scan")
                 said = self.says(other)
                 if said:
                     unclear.append({"note": other[1], "says": said})
@@ -629,12 +641,18 @@ class Standing:
             return []
         found, unsure = {}, {}
         aimed_elsewhere = Counter()  # Pointers that `links` shows at a twin in another note.
-        for edge in self.links(note_of(loc)):
+        self.links(note_of(loc))
+        placed = set()
+        # Every relation read for this question counts, also one read for another candidate.
+        for edge in (edge for edges in self.edges.values() for edge in edges):
             source, target = edge["from"], edge["to"]
             if (edge["kind"] != "relation" or edge.get("name") != "contradicts"
                     or target.get("line_id") != mark):
                 continue
             key = note_of(source), tuple(source.get("lines", ()))
+            if (key, note_of(target)) in placed:
+                continue  # The same relation, read from its other end.
+            placed.add((key, note_of(target)))
             if note_of(target) == note_of(loc):
                 found[key] = source
             else:
@@ -673,7 +691,9 @@ class Standing:
             try:
                 if self.verdict(note_of(source)):
                     continue
-            except Incomplete as unread:
+            except Unsettled as unread:
+                # The note of the dispute cannot be judged. A reading that broke, ran out
+                # of calls or saw a note change is not caught here and ends the question.
                 unsure[key] = str(unread)
             if key in unsure:
                 entry["unchecked"] = unsure[key]
@@ -728,6 +748,29 @@ def doubts(first, others, named, standing, raw, today):
     return found
 
 
+def inside(loc, named):
+    """Whether a line lies in the project directory that the question names."""
+    here = folder(loc)
+    return bool(named and here and named in (here, *here.parents))
+
+
+def open_aliases(hits, today, started):
+    """Alias declarations with a replacement that the scan does not show as started.
+
+    `find` takes such a declaration as replaced. Whether it is, is not known."""
+    found = defaultdict(list)
+    for hit in started_hits(hits, today):
+        declaration = ALIAS.fullmatch(claim(hit))
+        later = hit.get("superseded_by")
+        if (declaration and later and not expired(hit, today)
+                and not any(location(x) in started for x in later)):
+            left, right = map(tokens, declaration.groups())
+            if left and right:
+                loc = hit["loc"]
+                found[project(loc)] += [(left, right, loc), (right, left, loc)]
+    return found
+
+
 def unread(plain, missing):
     """No first answer, because a reading did not finish. This is not a negative result."""
     listed = [candidate for _, candidate, _ in plain[:5]]
@@ -763,34 +806,54 @@ def decide(search, question, *, include_context=True):
             raise Incomplete(missing)
         return unread(plain, missing)
     standing = Standing(search, hits, lines, today)
+    unsettled = open_aliases(hits, today, standing.started)
+    if unsettled:
+        # Would the question be answered differently if these declarations still held?
+        wider = {name: aliases.get(name, []) + unsettled.get(name, [])
+                 for name in {*aliases, *unsettled}}
+        with_them, _ = rank(query, capitals, lines, wider, today, include_context)
+        if ([(location(c["loc"]), c["reason"]["kind"]) for _, c, _ in with_them]
+                != [(location(c["loc"]), c["reason"]["kind"]) for _, c, _ in plain]):
+            return unread(with_them, "an alias that this question may match through has a "
+                                     "replacement that this scan does not show as started")
     retired = {}  # Notes whose vocabulary no longer counts, and why.
+
+    def walk(ordered, named):
+        """The first five that stand and those ruled out, or the alias note to retire."""
+        kept, ruled_out = [], []
+        # A line outside the named project goes behind the others and stays a candidate.
+        # Context stays last, as in `find`.
+        for item in sorted(ordered, key=lambda item: (
+                item[0] == 7, elsewhere(item[1]["loc"], named))):
+            rank_, candidate, _ = item
+            reason = candidate["reason"]
+            if reason["kind"] == "recorded alias":
+                source = note_of(reason["source"])
+                verdict = standing.verdict(source)
+                if verdict:
+                    return kept, ruled_out, {source: verdict}
+            verdict = standing.verdict(note_of(candidate["loc"]))
+            if not verdict:
+                kept.append(item)
+                if len(kept) == 5:
+                    break
+            elif rank_ < 7:  # Context of a line that is ruled out is not listed.
+                ruled_out.append(dict(candidate, ruled_out=verdict))
+        return kept, ruled_out, None
+
     try:
         ordered = plain
         while True:
             named = named_project(query, ordered)
-            kept, ruled_out, again = [], [], False
-            # A line outside the named project goes behind the others and stays a candidate.
-            # Context stays last, as in `find`.
-            for item in sorted(ordered, key=lambda item: (
-                    item[0] == 7, elsewhere(item[1]["loc"], named))):
-                rank_, candidate, _ = item
-                reason = candidate["reason"]
-                if reason["kind"] == "recorded alias":
-                    source = note_of(reason["source"])
-                    verdict = standing.verdict(source)
-                    if verdict:
-                        retired[source] = verdict
-                        again = True
-                        break
-                verdict = standing.verdict(note_of(candidate["loc"]))
-                if not verdict:
-                    kept.append(item)
-                    if len(kept) == 5:
-                        break
-                elif rank_ < 7:  # Context of a line that is ruled out is not listed.
-                    ruled_out.append(dict(candidate, ruled_out=verdict))
-            if not again:
+            # The named project moves lines only if a line of its own stands. If none
+            # does, nothing is better placed than the first of the scan, and it stays.
+            for named in (named, None) if named else (None,):
+                kept, ruled_out, retire = walk(ordered, named)
+                if retire or not named or any(inside(c["loc"], named) for _, c, _ in kept):
+                    break
+            if not retire:
                 break
+            retired.update(retire)
             usable = {name: [pair for pair in pairs if note_of(pair[2]) not in retired]
                       for name, pairs in aliases.items()}
             ordered, broken = rank(query, capitals, lines, usable, today, include_context)

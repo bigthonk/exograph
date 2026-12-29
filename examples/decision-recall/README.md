@@ -158,11 +158,13 @@ see rules it out.** Three things do:
   and the frontmatter of that other note does not put it out of force. A line
   that another line replaced is followed by the scan already, as before.
 - **A project that the question names.** Exactly one directory among the
-  candidates has a name that the question holds, and the candidate lies in
-  another directory. `Sorrel badge colour` finds a line in `medlar/` that
-  mentions Sorrel and a line in `sorrel/`. The second goes first. The first
-  stays a candidate behind it, because it is still a line in force. Sources
-  and notes outside any directory belong to no project and keep their place.
+  candidates has a name that the question holds, a line of that directory
+  stands, and the candidate lies in another directory. `Sorrel badge colour`
+  finds a line in `medlar/` that mentions Sorrel and a line in `sorrel/`. The
+  second goes first. The first stays a candidate behind it, because it is
+  still a line in force. Sources and notes outside any directory belong to no
+  project and are not moved behind. If every line of the named directory is
+  ruled out, the name moves nothing.
 
 A line found only through an alias that a note out of force declares is ruled
 out with that alias. If a note in force declares the same alias, or the line
@@ -175,7 +177,7 @@ with a `kind` and a sentence in `why`:
 | `kind` | What the reader can see |
 |---|---|
 | `tied` | Other candidates match in the same way, and only vault, path and line put this one first. `with` lists them. |
-| `disputed` | A `[contradiction]` line in force points at it. `disputed_by` gives the places and `dispute_evidence` the text. `decide` adds no such line to the candidates. It is one only where `find` lists it: it matches the question, or it stands in the same note and holds half of the question's words. |
+| `disputed` | A `[contradiction]` line in force points at it. `disputed_by` gives the places and `dispute_evidence` the text. Pointing at the first answer makes no line a candidate. A contradiction is one only by the rule of `find`: it matches the question, or it stands in the same note and holds half of the question's words. |
 | `tentative` | The line is marked `#hunch` or has a category such as `[proposal]`, `[idea]` or `[question]`. |
 | `path` | A word of the path reads as not current (`archive`, `drafts`, `legacy`, `old`), and the frontmatter does not say so. |
 | `replacement_unclear` | A note is named as replacing this one and is itself a draft or out of force. |
@@ -184,8 +186,11 @@ with a `kind` and a sentence in `why`:
 A dispute is dropped only when its line has ended, when a line of the scan
 that has started replaced it, when its note is out of force by the two rules
 above, or when `links` shows its pointer at an identical line of another note.
-If one of these cannot be checked, the dispute is kept and its entry says why
-under `unchecked`.
+If the scan does not show that a replacing line has started, or the note of
+the dispute cannot be judged (its frontmatter is not plain keys, or the note
+that replaces it lies outside the scan), the dispute is kept and its entry
+says why under `unchecked`. A reading that fails there, by a limit or a note
+that changed, is an unfinished reading as anywhere else.
 
 **No first answer is given in two cases, and `outcome` says which.**
 
@@ -197,7 +202,9 @@ under `unchecked`.
   a read ended before a line that the scan returned, the note that replaces a
   candidate or its alias lies outside a scan narrowed with `--project`, a
   replacement chain broke, a line of the scan gives two different lists of
-  what replaces it, or an answer changed, was cut or went over a limit.
+  what replaces it, an alias that the question may match through has a
+  replacement that the scan does not show as started, or an answer changed,
+  was cut or went over a limit.
   `candidates` then holds what the scan found, unchecked, and `incomplete` is
   true. This is missing data and not a negative result.
 
@@ -212,10 +219,12 @@ under `unchecked`.
    cost it the place: `status`, `replacement`, `project`, or `alias status` and
    `alias replacement` when the vocabulary that matched it no longer counts. A
    line passed over for its project, or one that still matches without that
-   vocabulary, stays among `competing`.
+   vocabulary, stays a candidate behind.
 3. Read `first_choice.doubts` before acting on `first`, and `competing` when
-   `ambiguous` is true. `candidates` is `first` followed by `competing`, five
-   at most, and holds no line that is ruled out.
+   `ambiguous` is true. `candidates` is `first` followed by `competing`: the
+   first five matching lines that stand. So a line that `find` cuts off after
+   its five can be listed here when lines ahead of it are ruled out, and a
+   line behind five of the named project is not listed.
 4. Verify `first` with `read` or the [current-answer example](../current-answer/)
    before relying on it. `current_answer` stays null.
 
@@ -245,10 +254,12 @@ count over its life.
   another. So a line in someone else's private vault cannot rule anything out,
   dispute anything or be named, and the answer is the same with it and without
   it. A test pins this.
-- The frontmatter is read as plain and quoted `key: value` lines. A flow
-  mapping, a tag, an anchor, a merge key, a value over several lines for
-  `status` or `type`, or either key twice gives `incomplete`, because any of
-  them can hide a status.
+- The frontmatter is read as top-level `key: value` lines with plain or
+  quoted keys. A top-level line that is none (a flow mapping, a tag, an
+  anchor or a sequence entry in place of a key, a merge key), a value of
+  `status` or `type` that is not a plain or quoted scalar on one line, or
+  either key twice gives `incomplete`, because any of them can hide a status.
+  The values of other keys are not read, nested or not.
 - **A word that is also the name of a directory is read as that project.** In
   a vault with `medlar/` and `tansy/`, `tansy bundles top shelf` puts a line in
   `tansy/` ahead of a line in `medlar/` that is about tansy bundles. A test
@@ -286,8 +297,9 @@ scores, bytes and call counts at `a0d77afa9` with context on by default.
 To run the comparison with the
 unmodified [#874 finder](https://github.com/bigthonk/exograph/pull/874)
 from a clone with that history, use the portable binary above and a fresh
-test home. `--holdout` runs literal, words, the finder and #874. It does not
-run `decide`, which was not developed on that set and is not scored on it.
+test home. `--holdout` runs literal, words and the finder, and #874 with
+`--with-874`. It does not run `decide`, which was not developed on that set
+and is not scored on it.
 
 ```sh
 mkdir -p target/review
@@ -454,7 +466,8 @@ ones apart. One Linux run on the debug portable binary. Timing varies.
 Three gates are about `decide`. **Nothing lost** compares it with `finder`
 question by question and passes: no right first answer is lost in any class,
 no pinned line leaves the first five, and no wrong first answer or false
-positive is new. **Exact and acronym** passes: all 8 are right first.
+positive is new. **Exact and acronym** passes: the set has both classes and
+all 5 and 3 are right first.
 **Fewer wrong** passes: 5 wrong first answers and false positives against 13.
 An unfinished reading scores no line and no first answer, so it loses what
 `finder` found, and in the last gate it keeps the count of `finder`: it can
@@ -499,5 +512,7 @@ python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --set DIRECTORY
 [`development/`](development/) does, or `cases.tsv` and `fixture/` as this
 directory does. `cases.tsv` has the columns `class`, `project`, `query` and
 `line`, and may have `note` for a pin outside `rules.md`. Every pin is a line
-of the vault `org`. The reader is the one agent of `exograph.toml` acting for
-its owner, or the one named with `--as` and `--for`.
+of the vault `org`, and a place in any other vault anywhere in an answer
+stops the run. The set needs exact and acronym questions for their gate. The
+reader is the one agent of `exograph.toml` acting for its owner, or the one
+named with `--as` and `--for`.
