@@ -339,7 +339,9 @@ class Rules(unittest.TestCase):
         for right, verdict, shown in (((None,), "divergent", 2), ((None, None), "unresolved", 0)):
             report = run(side("a", one, two), side("b", *right))
             row, = [r for r in report["vaults"][0]["lines"] if r["left"][0]["note"] == "p.md"]
-            self.assertEqual((row["class"], row["why"]), (verdict, ["one_write", "alike_later"]))
+            # One of the two can be the one on the right: that is "some" of the later lines.
+            self.assertEqual((row["class"], row["why"]), (
+                verdict, ["one_write", "some_alike_later" if shown else "alike_later"]))
             self.assertEqual(sum(len(d["left"]) for d in row["differs"]), shown)
             self.assertEqual("more than the other, the left" in compare.render(report), shown > 0)
 
@@ -357,6 +359,14 @@ class Rules(unittest.TestCase):
             ("unresolved", ["no_write_left", "no_write_right"], 9, 9),
             ("unresolved", ["no_write_right"], 8, 9)])
         self.assertEqual([len(r["left"] + r["right"]) for r in rows], [2] * 4)
+
+    def explained(self, report, place):
+        """All that the text says under the row of the line at `place` on the left."""
+        text = compare.render(report).split("\n")
+        at, = [i for i, x in enumerate(text)
+               if x.startswith("    ") and x.split()[1:2] == [place]]
+        rest = list(itertools.takewhile(lambda x: x.startswith(" " * 15), text[at + 1:]))
+        return [x.strip() for x in rest]
 
     def met(self, left, right):
         """Every row as (class, why, notes on the left, notes on the right)."""
@@ -454,27 +464,85 @@ class Rules(unittest.TestCase):
             return ((row["class"], row["why"]),
                     [(d["alike"], [p["note"] for p in d["left"]], [p["note"] for p in d["right"]])
                      for d in row["differs"]],
-                    [x.strip() for x in compare.render(report).split("\n") if "replaced by" in x])
+                    self.explained(report, "p.md:8"))
 
         def says(how, side, *notes):
             return "%s the %s snapshot shows it replaced by %s" % (how, side, ", ".join(
                 "%s:8 ^%s" % (n, sha(words + "|")[7:19]) for n, words in notes))
 
+        one_write, evidence = "one write, held by both roots; ", "neither cites a document or code"
+        all_alike = one_write + ("later lines are the same on both sides, and may not be the same "
+                                 "records")
+        some_alike = one_write + ("some later lines are the same on both sides, and may not be the "
+                                  "same records")
+        # X is the same on both sides. Y and Z are not, so that is said of some later lines.
         report = run(side("a", ("X",), ("Y", one)), side("b", ("X",), ("Z", two)))
         self.assertEqual(held(report), (
-            ("divergent", ["one_write", "alike_later"]), [(False, ["r1.md"], ["r1.md"])],
-            [says("only", "left", ("r1.md", "Y")), says("only", "right", ("r1.md", "Z"))]))
+            ("divergent", ["one_write", "some_alike_later"]), [(False, ["r1.md"], ["r1.md"])],
+            [some_alike, says("only", "left", ("r1.md", "Y")),
+             says("only", "right", ("r1.md", "Z")), evidence]))
         # Counted where the doubt is: two of X here and one there. Y and Z are no part of that.
         report = run(side("a", ("X",), ("Y", one), ("X", two)), side("b", ("X",), ("Z", two)))
         self.assertEqual(held(report), (
-            ("divergent", ["one_write", "alike_later"]),
+            ("divergent", ["one_write", "some_alike_later"]),
             [(False, ["r1.md"], ["r1.md"]), (True, ["r0.md", "r2.md"], [])],
-            [says("only", "left", ("r1.md", "Y")), says("only", "right", ("r1.md", "Z")),
-             says("more than the other,", "left", ("r0.md", "X"), ("r2.md", "X"))]))
-        # Without Y and Z nothing is said to differ, whichever side has no write id for X.
+            [some_alike, says("only", "left", ("r1.md", "Y")),
+             says("only", "right", ("r1.md", "Z")),
+             says("more than the other,", "left", ("r0.md", "X"), ("r2.md", "X")), evidence]))
+        # One correction that only one side has is enough for "some", on either side.
+        for ours, theirs, name in (((("X",), ("Y", one)), (("X",),), "left"),
+                                   ((("X",),), (("X",), ("Y", one)), "right")):
+            report = run(side("a", *ours), side("b", *theirs))
+            self.assertEqual(held(report), (
+                ("divergent", ["one_write", "some_alike_later"]),
+                [(False, *(["r1.md"] if name == s else [] for s in compare.SIDES))],
+                [some_alike, says("only", name, ("r1.md", "Y")), evidence]))
+        # Without Y and Z nothing is said to differ, whichever side has no write id for X. Only
+        # then are the later lines said to be the same on both sides.
         for ours, theirs in ((("X",), ("X",)), (("X",), ("X", one)), (("X", one), ("X",))):
             report = run(side("a", ours), side("b", theirs))
-            self.assertEqual(held(report), (("unresolved", ["one_write", "alike_later"]), [], []))
+            self.assertEqual(held(report), (
+                ("unresolved", ["one_write", "alike_later"]), [], [all_alike, evidence]))
+        # So it is with Y on both sides as one record: every later line has its like.
+        report = run(side("a", ("X",), ("Y", one)), side("b", ("X",), ("Y", one)))
+        self.assertEqual(held(report), (
+            ("unresolved", ["one_write", "alike_later"]), [], [all_alike, evidence]))
+
+    def test_later_lines_are_the_same_only_when_those_of_every_kind_are(self):
+        """Both roots replaced a line by X, and neither has a write id for that. One root also
+        has a line that disputes or endorses it, or another that replaces it."""
+        first, one = "a" * 12 + ".1", "b" * 12 + ".1"
+        said = {"replaced_by": "replaced by", "disputed_by": "disputed by",
+                "endorsed_by": "endorsed by"}
+        self.assertEqual(tuple(said), compare.LINEAGE)
+
+        def side(name, kind=None):
+            held = line(8, "x", first, replaced_by=[{"note": "r.md", "line": 8}])
+            more = []
+            if kind:
+                held[kind] = held[kind] + [{"note": "s.md", "line": 8}]
+                more = [note("s.md", line(8, "Y", one))]
+            return snap(name, note("p.md", held), note("r.md", line(8, "X")), *more)
+
+        start = "one write, held by both roots; "
+        end = "later lines are the same on both sides, and may not be the same records"
+        evidence = "neither cites a document or code"
+        report = run(side("a"), side("b"))
+        self.assertEqual(self.explained(report, "p.md:8"), [start + end, evidence])
+        for kind, ours in itertools.product(compare.LINEAGE, (True, False)):
+            with self.subTest(kind=kind, ours=ours):
+                report = run(side("a", kind if ours else None), side("b", None if ours else kind))
+                row, = [r for r in report["vaults"][0]["lines"] if r["left"][0]["note"] == "p.md"]
+                self.assertEqual((row["class"], row["why"]),
+                                 ("divergent", ["one_write", "some_alike_later"]))
+                self.assertEqual(self.explained(report, "p.md:8"), [
+                    start + "some " + end,
+                    "only the %s snapshot shows it %s s.md:8 ^%s" % (
+                        "left" if ours else "right", said[kind], sha("Y|")[7:19]),
+                    evidence])
+                # With the same line on both sides, as one record, nothing differs again.
+                report = run(side("a", kind), side("b", kind))
+                self.assertEqual(self.explained(report, "p.md:8"), [start + end, evidence])
 
     def test_both_sides_can_have_a_correction_that_the_other_cannot_match(self):
         """Equal corrections, three on each side: two writes of its own and one without a write
@@ -489,7 +557,8 @@ class Rules(unittest.TestCase):
                 *(note("r%d.md" % i, line(8, "new", w)) for i, w in enumerate(later)))
         report = run(side("a"), side("b"))
         row, = [r for r in report["vaults"][0]["lines"] if r["left"][0]["note"] == "p.md"]
-        self.assertEqual((row["class"], row["why"]), ("divergent", ["one_write", "alike_later"]))
+        self.assertEqual((row["class"], row["why"]),
+                         ("divergent", ["one_write", "some_alike_later"]))
         self.assertEqual([(d["alike"], len(d["left"]), len(d["right"])) for d in row["differs"]],
                          [(True, 3, 3)])
         text = compare.render(report)
@@ -498,6 +567,13 @@ class Rules(unittest.TestCase):
         for name in compare.SIDES:
             self.assertIn("more than the other can match, the %s snapshot shows it replaced by "
                           "r0.md:8" % name, text)
+        cited = ", ".join("r%d.md:8 ^%s" % (i, sha("new|")[7:19]) for i in range(3))
+        self.assertEqual(self.explained(report, "p.md:8"), [
+            "one write, held by both roots; some later lines are the same on both sides, and may "
+            "not be the same records",
+            *("more than the other can match, the %s snapshot shows it replaced by %s"
+              % (name, cited) for name in compare.SIDES),
+            "neither cites a document or code"])
 
     def test_a_write_id_goes_before_a_map(self):
         one = "a" * 12 + ".1"
@@ -771,6 +847,10 @@ class Histories(unittest.TestCase):
         # Pairs that are no record of both, by class, equal bytes, and a record on one side.
         met = {key: 0 for key in itertools.product(("lookalike", "unresolved"), (True, False),
                                                    (True, False))}
+        # How often a row says that all or some later lines are the same, and whether each side
+        # has the same later lines to the byte.
+        said = {key: 0 for key in itertools.product(("alike_later", "some_alike_later"),
+                                                    (True, False))}
         for seed in seeds:
             rng = random.Random(seed)
             base = {"n%d.md" % i: [
@@ -810,6 +890,21 @@ class Histories(unittest.TestCase):
                     listed[i] |= places[i]
                 for pair in itertools.product(*places):
                     rows.setdefault(pair, []).append(row["class"])
+                # What a row says of the later lines, held to the lines themselves. "The same on
+                # both sides" needs each later line to have its like on the other side.
+                later = [sorted(by_place[i][at]["digest"] for at in {
+                    (by["note"], by["line"]) for place in places[i]
+                    for by in by_place[i][place]["replaced_by"]}) for i in (0, 1)]
+                listed_later = any(d["what"] in compare.LINEAGE for d in row["differs"])
+                doubt = [w for w in row["why"] if w in ("alike_later", "some_alike_later")]
+                if doubt == ["alike_later"]:
+                    self.assertEqual((later[0], listed_later), (later[1], False), (seed, row))
+                elif doubt:
+                    self.assertEqual(doubt, ["some_alike_later"], (seed, row))
+                    self.assertTrue(set(later[0]) & set(later[1]) and listed_later, (seed, row))
+                    self.assertEqual(row["class"], "divergent", (seed, row))
+                for w in doubt:
+                    said[w, later[0] == later[1]] += 1
             # Which pairs must have a row is worked out here, before any row is looked at: every
             # pair of lines with the same words, unless both lines are part of a record that
             # both roots hold and the two are not that record together.
@@ -841,6 +936,10 @@ class Histories(unittest.TestCase):
                 self.assertEqual(len(alone), report["vaults"][0]["only_in"][
                     compare.SIDES[i]]["lines"], seed)
         self.assertGreater(min(seen.values()), 100, seen)
+        # Seldom: both sides must correct a line alike to the byte, and a rename must then cost
+        # one of the two corrections its write id. Rules has each case by hand.
+        self.assertEqual(said["alike_later", False], 0, said)
+        self.assertGreater(min(said["alike_later", True], said["some_alike_later", False]), 5, said)
         # Equal bytes without a write id beside a record need a copy in another note, which
         # these histories hardly make. Rules has that case.
         self.assertGreater(min(n for key, n in met.items() if key != ("unresolved", True, True)),

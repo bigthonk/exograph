@@ -30,6 +30,8 @@ WHY = {
     "maybe_missing_left": "the left snapshot may not show every later line about it",
     "maybe_missing_right": "the right snapshot may not show every later line about it",
     "alike_later": "later lines are the same on both sides, and may not be the same records",
+    "some_alike_later": "some later lines are the same on both sides, and may not be the same "
+                        "records",
     "lost_left": "in the left root it points at no line, or its pointer does not resolve",
     "lost_right": "in the right root it points at no line, or its pointer does not resolve",
     "not_open_left": "a citation does not open to the left reader",
@@ -233,14 +235,18 @@ class Pair:
 
     def record_row(self, left, right, why):
         """One record in both roots: is the same known of it on both sides?"""
-        differs, certain, doubts = [], False, []
+        differs, certain, doubts, found = [], False, [], []
         for name in LINEAGE:
             later = [list({(by["note"], by["line"]): self.at[side][by["note"], by["line"]]
                            for line in lines for by in line[name]}.values())
                      for side, lines in enumerate((left, right))]
-            groups, alike = self.unmatched(*later)
+            found.append((name, *self.unmatched(*later)))
+        # Equal later lines that may be other records are a doubt. They are "the later lines"
+        # only when no later line of any kind is listed as one that the other side cannot match.
+        alike_how = "some_alike_later" if any(groups for _, groups, _ in found) else "alike_later"
+        for name, groups, alike in found:
             if alike:
-                doubts.append("alike_later")
+                doubts.append(alike_how)
             for counted, *sides in groups:
                 differs.append({"what": name, "alike": counted, "left": [loc(x) for x in sides[0]],
                                 "right": [loc(x) for x in sides[1]]})

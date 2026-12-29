@@ -150,7 +150,9 @@ The rest follows from that:
   write of its own, the line is divergent, even when both wrote the same words. When a write
   id is missing, equal corrections are counted: two here and one there is a difference, though
   not which of the two is the extra one. That doubt is about those equal corrections only. A
-  correction that only one root has is still named as only there.
+  correction that only one root has is still named as only there. The row then says that
+  some later lines are the same on both sides. It says that of the later lines as a whole only
+  when it lists none of them as differing.
 - **A row speaks of one line and the lines that point at it.** When both roots replaced a line
   with the same correction and only one root has corrected that since, the first line is
   `shared` and the correction is `divergent`. Follow the replacements to the last one.
