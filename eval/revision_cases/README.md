@@ -167,8 +167,10 @@ and review order by recording time. Reject unknown references, extra fields
 and broken chains before normalization. Never fill gaps from the example,
 discard unexpected pages or use the current files to identify an old revision.
 
-Capture, reading and review integration belong to
+Capture, reading, review and replay export belong to
 [#1076](https://github.com/bigthonk/exograph/issues/1076),
-[#1077](https://github.com/bigthonk/exograph/issues/1077) and
-[#1078](https://github.com/bigthonk/exograph/issues/1078).
+[#1077](https://github.com/bigthonk/exograph/issues/1077),
+[#1078](https://github.com/bigthonk/exograph/issues/1078) and
+[#1080](https://github.com/bigthonk/exograph/issues/1080)
+([replay export and offline benchmark](replay/README.md)).
 The [impact example](../impact/README.md) tests reachability alone.

@@ -160,6 +160,11 @@
     },
     {
       "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › a phone bookmark shows the warning actions with only the page to scroll",
+      "areas": ["attribution", "accessibility"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
       "title": "choosing a line leaves it where it is › Back from a successor in another note restores the warning and its link on a phone",
       "areas": ["attribution", "accessibility"]
     },
