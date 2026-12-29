@@ -15,6 +15,7 @@ from urllib.request import Request, urlopen
 
 LABEL = "rattle-builder"
 SCOPE = "CI scope"
+PLACE = "CI placement"
 HOSTED_SLOTS = 20
 MAX_RUNS = 16
 DEADLINE = 20
@@ -109,18 +110,24 @@ def observe(runs, slots, now):
     queued = {False: [], True: []}
     undecided = 0
     for jobs in runs:
+        # A run is still choosing while CI scope or CI placement has not finished.
+        # Placement moved out of CI scope, so an in-progress scope job alone misses
+        # a run whose placement job is queued or running.
+        choosing = False
         for job in jobs:
             if job["status"] == "completed":
                 continue
+            if job["name"] in (SCOPE, PLACE):
+                choosing = True
             local = LABEL in (job.get("labels") or [])
-            if job["name"] == SCOPE and job["status"] == "in_progress":
-                undecided += 1
             key = NAMES.get(job["name"])
             cost = COST[key][local] if key else OTHER.get(job["name"], 0.5)
             if job["status"] == "in_progress":
                 running[local].append(max(0.5, cost - minutes_since(job.get("started_at"), now)))
             else:
                 queued[local].append(cost)
+        if choosing:
+            undecided += 1
     return Pool(HOSTED_SLOTS, running[False], queued[False]), Pool(slots, running[True], queued[True]), undecided
 
 

@@ -243,7 +243,10 @@ class Placement(unittest.TestCase):
         self.assertIn(ci_scope, ci)
         self.assertIn("shellcheck scripts/ci-scope/runner-gate.sh\n", ci)
         self.assertIn("  web:\n    needs: [scope, place]\n    if: needs.scope.outputs.route != 'editorial'\n"
-                      "    uses: ./.github/workflows/web.yml\n", ci)
+                      "    uses: ./.github/workflows/web.yml\n"
+                      "    with:\n      self_hosted: ${{ needs.place.outputs.self_hosted }}\n", ci)
+        self.assertIn("  place:\n", ci)
+        self.assertIn(f"    name: {placement.PLACE}\n", ci)
         self.assertIn("    name: web (${{ matrix.part }})\n", web)
         self.assertIn("contains(inputs.self_hosted, format(',web{0},', strategy.job-index))", web)
         self.assertEqual(web.split("      matrix:\n", 1)[1].split("\n    env:", 1)[0].count(":\n"), 1)
@@ -331,6 +334,16 @@ class Placement(unittest.TestCase):
         self.assertLessEqual(set(self.choose([busy], ROUTE="ui")), set(placement.ROUTES["ui"]))
         together = self.choose([busy + [self.job("CI scope", "in_progress")] * 3])
         self.assertLess(len(together), len(placement.ROUTES["full"]))
+        # After CI scope finishes, a run that is choosing is in CI placement.
+        placing = self.choose([busy + [self.job("CI scope", "completed"),
+                                      self.job("CI placement", "in_progress")]] * 3)
+        self.assertLess(len(placing), len(placement.ROUTES["full"]))
+        waiting = self.choose([busy + [self.job("CI scope", "completed"),
+                                      self.job("CI placement", "queued")]] * 3)
+        self.assertLess(len(waiting), len(placement.ROUTES["full"]))
+        decided = self.choose([busy + [self.job("CI scope", "completed"),
+                                      self.job("CI placement", "completed")]] * 3)
+        self.assertEqual(set(decided), set(placement.ROUTES["full"]))
 
 class RunnerGate(unittest.TestCase):
     gate = Path(__file__).resolve().parent / "runner-gate.sh"
