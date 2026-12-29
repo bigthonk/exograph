@@ -263,26 +263,115 @@ class ExceptionTest(unittest.TestCase):
         self.assertEqual(exception.evaluate_policy(CorrelatedOmissionSession(), exception.INSIDE_DATE),
                          exception.unknown_policy())
 
-        # 3. Vault-scoped search returning structured not_found degrades cleanly to unknown without raising.
+        # 2b. Undated search omits exception & proposal while dated search and detailed read remain intact -> unknown.
+        class UndatedOmissionSession:
+            def call(self, tool, **args):
+                if tool == "search":
+                    hits = [{"loc": {"vault": exception.VAULT, "note": exception.NOTE, "line_id": "aaaaaaaaaaaa"}}]
+                    if "as_of" in args:
+                        hits.append({"loc": {"vault": exception.VAULT, "note": exception.NOTE,
+                                             "line_id": "bbbbbbbbbbbb"}})
+                    return True, {"hits": hits, "more": False, "vaults": [exception.VAULT]}
+                return True, {
+                    "loc": {"vault": args["vault"], "note": args["note"], "checksum": "sha256:" + "0" * 64},
+                    "text": (
+                        "- [decision] " + exception.DEFAULT_RULE + " #stated\n"
+                        "- [decision] " + exception.EXCEPTION_TEXT["eu-west"] + " #stated\n"
+                    ),
+                    "truncated": False,
+                    "lines": [
+                        {
+                            "loc": {"vault": args["vault"], "note": args["note"], "lines": [1, 1],
+                                    "line_id": "aaaaaaaaaaaa"},
+                            "category": "decision",
+                            "provenance": "stated",
+                            "valid": {"from": exception.RULE_FROM},
+                            "sources": [],
+                        },
+                        {
+                            "loc": {"vault": args["vault"], "note": args["note"], "lines": [2, 2],
+                                    "line_id": "bbbbbbbbbbbb"},
+                            "category": "decision",
+                            "provenance": "stated",
+                            "valid": {"from": exception.EXCEPTION_FROM, "to": exception.EXCEPTION_TO},
+                            "sources": [],
+                        },
+                    ],
+                }
+
+        self.assertEqual(exception.evaluate_policy(UndatedOmissionSession(), exception.INSIDE_DATE),
+                         exception.unknown_policy())
+
+        # 3. Vault-scoped search returning structured not_found OR page-2 not_indexed degrades cleanly to unknown.
         class InaccessibleVaultSearchSession:
             def call(self, tool, **args):
                 return False, {"error": {"code": "not_found", "message": "vault not found"}}
 
+        class PageTwoNotIndexedSearchSession:
+            def call(self, tool, **args):
+                if "cursor" not in args:
+                    return True, {
+                        "hits": [{"loc": {"vault": exception.VAULT, "note": exception.NOTE,
+                                          "line_id": "aaaaaaaaaaaa"}}],
+                        "more": True,
+                        "cursor": "page-2",
+                        "vaults": [exception.VAULT],
+                    }
+                return False, {"error": {"code": "not_indexed", "message": "vault not indexed"}}
+
         self.assertEqual(exception.evaluate_policy(InaccessibleVaultSearchSession(), exception.INSIDE_DATE),
                          exception.unknown_policy())
+        self.assertEqual(exception.evaluate_policy(PageTwoNotIndexedSearchSession(), exception.INSIDE_DATE),
+                         exception.unknown_policy())
 
-        # 4. Shortened/cut read AND structured not_indexed error on eu-west source leave eu-west unknown
-        # without crashing or losing the independently verified us-east decision.
+        # 3b. Non-progressing truncated detailed read returns None instead of looping forever.
+        class StuckReadSession:
+            def __init__(self):
+                self.calls = 0
+
+            def call(self, tool, **args):
+                self.calls += 1
+                return True, {
+                    "loc": {"vault": args["vault"], "note": args["note"], "checksum": "sha256:" + "0" * 64},
+                    "text": "# stuck\n",
+                    "truncated": True,
+                    "next": [1, 10],
+                    "lines": [],
+                }
+
+        stuck = StuckReadSession()
+        self.assertIsNone(exception.read_note_complete(stuck, exception.VAULT, exception.NOTE))
+        self.assertLessEqual(stuck.calls, 2)
+
+        # 3c. Source read returning a mismatched vault identity fails closed to None.
+        class MismatchedVaultReadSession:
+            def call(self, tool, **args):
+                return True, {
+                    "loc": {"vault": exception.OUTSIDER_VAULT, "note": "sources/adopt.md",
+                            "checksum": "sha256:" + "0" * 64},
+                    "text": "# adopt\n\nm1 Mara: " + exception.DEFAULT_RULE + "\n",
+                    "truncated": False,
+                    "lines": [],
+                }
+
+        self.assertIsNone(exception.read_note_complete(MismatchedVaultReadSession(), exception.VAULT, "adopt"))
+
+        # 4. Shortened/cut read, structured not_indexed error, AND partial links evidence on eu-west
+        # leave eu-west unknown without crashing or losing the independently verified us-east decision.
         binary = str(Path(exception.BINARY).resolve())
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp).resolve()
             with patch.dict(os.environ, exception.isolated_env(home), clear=True):
                 env = exception.setup_root(home, binary)
                 orig_call = exception.Session.call
+                eu_line_id = exception.disk_citations(env["vault"], env["reverted"])["eu-west"]["line_id"]
 
-                for mode in ("cut", "not_indexed"):
+                for mode in ("cut", "not_indexed", "partial_links"):
                     with self.subTest(source_failure=mode):
                         def inject_failure(self_sess, tool, _mode=mode, **args):
+                            if (_mode == "partial_links" and tool == "links"
+                                    and args.get("line_id") == eu_line_id):
+                                return True, {"edges": [], "more": False, "partial": True}
                             if (tool == "read" and args.get("vault") == exception.VAULT
                                     and args.get("note") in ("eu-west-exception", "sources/eu-west-exception.md")):
                                 if _mode == "cut":
@@ -294,8 +383,9 @@ class ExceptionTest(unittest.TestCase):
                                         "cut": True,
                                         "lines": [],
                                     }
-                                return False, {"error": {"code": "not_indexed",
-                                                         "message": "This vault has not been indexed."}}
+                                if _mode == "not_indexed":
+                                    return False, {"error": {"code": "not_indexed",
+                                                             "message": "This vault has not been indexed."}}
                             return orig_call(self_sess, tool, **args)
 
                         with patch.object(exception.Session, "call", inject_failure):
@@ -309,7 +399,19 @@ class ExceptionTest(unittest.TestCase):
                         self.assertEqual(ans["governing_rule"]["us-east"]["state"], "default_rule")
                         self.assertEqual(ans["proposed_change"]["targets"]["us-east"]["action"], "repair")
 
-        # 5. Vault metadata exposure in unfiltered search fails vault_hidden() even with zero hits.
+                # 4b. Corrupted persisted default date fails make_expected() instead of matching unknown==unknown.
+                note_path = env["vault"] / exception.NOTE
+                note_path.write_text(
+                    note_path.read_text(encoding="utf-8").replace(exception.RULE_FROM, "2026-11-30", 1),
+                    encoding="utf-8",
+                )
+                with self.assertRaises(AssertionError):
+                    exception.make_expected(
+                        env["vault"], env["reverted"], 5, ["-ATTEMPTS = 2", "+ATTEMPTS = 5"], True,
+                        {"eu-west": ("approved", "eu-west"), "us-east": ("unapproved_proposal", "us-east")},
+                    )
+
+        # 5. Vault metadata exposure OR distinguishable not_indexed error fails vault_hidden().
         class MetadataLeakSession:
             def call(self, tool, **args):
                 if tool == "search":
@@ -318,11 +420,22 @@ class ExceptionTest(unittest.TestCase):
                     return False, {"error": {"code": "not_found", "message": "not found"}}
                 return False, {"error": {"code": "not_found", "message": "not found"}}
 
+        class DistinguishableNotIndexedSession:
+            def call(self, tool, **args):
+                if tool == "search":
+                    if "vault" not in args:
+                        return True, {"hits": [], "more": False, "vaults": []}
+                    return False, {"error": {"code": "not_indexed", "message": "vault not indexed"}}
+                return False, {"error": {"code": "not_found", "message": "not found"}}
+
         self.assertFalse(exception.vault_hidden(
             MetadataLeakSession(), exception.PRIVATE_VAULT, ("decisions/private-us-east.md",), exception.INSIDE_DATE
         ))
+        self.assertFalse(exception.vault_hidden(
+            DistinguishableNotIndexedSession(), exception.VAULT, (exception.NOTE,), exception.INSIDE_DATE
+        ))
 
-        # 6. Substituting eu-west's commit diff for us-east OR shifting hunk coordinates fails closed to unknown.
+        # 6. Substituting eu-west's commit diff for us-east OR shifting hunk coordinates alone fails closed.
         rev = "a" * 40
         eu_diff = (
             "diff --git a/targets/eu-west/dispatch.py b/targets/eu-west/dispatch.py\n"
@@ -339,7 +452,8 @@ class ExceptionTest(unittest.TestCase):
             "index 1111111..2222222 100644\n"
             "--- a/targets/us-east/dispatch.py\n"
             "+++ b/targets/us-east/dispatch.py\n"
-            "@@ -99 +99 @@\n"
+            "@@ -99,2 +99,2 @@\n"
+            " # Delivery worker\n"
             "-ATTEMPTS = 2\n"
             "+ATTEMPTS = 5\n"
         )
@@ -351,10 +465,9 @@ class ExceptionTest(unittest.TestCase):
             def anchor(self, target, commit):
                 return "code://%s/%s@%s" % (exception.PROJECT, target, commit)
 
-            def pages(self, tool, key, **args):
-                return [{"loc": {"commit": rev}}], {"more": False}
-
             def call(self, tool, **args):
+                if tool == "history":
+                    return True, {"commits": [{"loc": {"commit": rev}}], "more": False}
                 if "anchor" in args:
                     path = args["anchor"].split("/dispatch/", 1)[1].split("#", 1)[0]
                     return True, {

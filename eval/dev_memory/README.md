@@ -271,8 +271,10 @@ values. Both naive controls fail under the same scorer:
 - [`check.py`](../../examples/dev-memory/check.py) does not currently accept
   `effective_from` or `effective_to` fields on a proposal, so time-limited exceptions
   are written directly through `note_append`. [`recall.py`](../../examples/dev-memory/recall.py)
-  partitions lines by their validity window and prints `until` (or `from` before start),
-  while detailed `read` exposes both `valid.from` and `valid.to` directly.
+  partitions lines by their validity window, printing `until` whenever `valid.to` is
+  set and `from` only while `valid.from` is still in the future (so both appear before
+  a bounded exception starts, while only `until` appears once it is active); detailed
+  `read` exposes both `valid.from` and `valid.to` directly.
 - Index rebuilds are verified in both the inside-interval and after-interval roots,
   but free-form LLM reasoning, competing approved exceptions, supersession chains over
   exceptions and runtime enforcement of dispatch limits remain unverified.

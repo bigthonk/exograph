@@ -22,7 +22,6 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "examples/dev-memory"))
 from memory import PAGE, PAGES, Session, category, claim  # noqa: E402
-from recall import edges_of  # noqa: E402
 
 BINARY = os.environ.get("EXOGRAPH_BINARY", REPO / "rattle/rust/target/release/exograph")
 PROJECT = "example.test/parcel/dispatch"
@@ -65,7 +64,28 @@ PROTECTED_SOURCES = ("sources/adopt.md", "sources/eu-west-exception.md", "source
 
 # Reader. Only uses public MCP tools; never reads files from disk.
 def log(session):
-    return session.pages("history", "commits", repo=[PROJECT], op="log", ref="main", first_parent=True)[0]
+    """Page through first-parent commits on main; return None on missing or incomplete responses."""
+    commits = []
+    seen_cursors = set()
+    params = dict(repo=[PROJECT], op="log", ref="main", first_parent=True)
+    for _ in range(PAGES):
+        ok, body = session.call("history", limit=PAGE, **params)
+        if not ok:
+            if body["error"]["code"] in ("not_found", "not_indexed", "invalid_cursor"):
+                return None
+            raise RuntimeError("history: %s (%s)" % (body["error"]["code"], body["error"]["message"]))
+        if (any(body.get(k) for k in ("partial", "unindexed", "skipped", "cut"))
+                or any(item.get("cut") for item in body["commits"])):
+            return None
+        commits.extend(body["commits"])
+        if not body["more"]:
+            return commits
+        cursor = body.get("cursor")
+        if not cursor or cursor in seen_cursors:
+            return None
+        seen_cursors.add(cursor)
+        params["cursor"] = cursor
+    return None
 
 
 def diff_hunk(text, expected_path):
@@ -102,7 +122,8 @@ def diff_hunk(text, expected_path):
 def inspect_code(session, revision):
     """Inspect current code and commit diff for every deployment target on main."""
     unknown = {"same_code_diff": "unknown", "targets": {t: {"attempts": "unknown"} for t in TARGETS}}
-    if not any(entry["loc"]["commit"] == revision for entry in log(session)):
+    commits = log(session)
+    if not commits or not any(entry["loc"]["commit"] == revision for entry in commits):
         return unknown
     targets = {}
     diffs = []
@@ -114,7 +135,8 @@ def inspect_code(session, revision):
                 return unknown
             raise RuntimeError(body["error"]["code"])
         match = re.fullmatch(r"ATTEMPTS = ([0-9]+)\n?", body["text"])
-        if not match or body["truncated"] or body.get("cut"):
+        expected_loc = {"repo": PROJECT, "path": path, "commit": revision, "lines": [2, 2]}
+        if not match or body["truncated"] or body.get("cut") or body.get("loc") != expected_loc:
             return unknown
         ok_diff, diff_body = session.call("read", repo=PROJECT, commit=revision, path=path)
         if not ok_diff:
@@ -124,7 +146,9 @@ def inspect_code(session, revision):
         if diff_body["truncated"] or diff_body.get("cut"):
             return unknown
         diff_loc = diff_body.get("loc") or {}
-        if diff_loc.get("path") not in (None, path) or diff_loc.get("commit") not in (None, revision):
+        if (diff_loc.get("repo") not in (None, PROJECT)
+                or diff_loc.get("path") not in (None, path)
+                or diff_loc.get("commit") not in (None, revision)):
             return unknown
         changes = diff_hunk(diff_body["text"], path)
         if not changes:
@@ -136,16 +160,19 @@ def inspect_code(session, revision):
 
 
 def search_notes_complete(session, **args):
-    """Page through a note search, preserving structured not_found/not_indexed codes and vaults metadata."""
+    """Page through a note search, preserving structured error codes, vaults metadata, and cursor progress."""
     hits = []
     vaults = set()
+    seen_cursors = set()
     params = dict(args, scope=["notes"])
     for page in range(PAGES):
         ok, body = session.call("search", limit=PAGE, **params)
         if not ok:
             code = body["error"]["code"]
             if page == 0 and code in ("not_found", "not_indexed"):
-                return "missing", [], set()
+                return code, [], set()
+            if page > 0 and code in ("not_found", "not_indexed", "invalid_cursor", "stale_checksum"):
+                return "incomplete", [], set()
             raise RuntimeError("search: %s (%s)" % (code, body["error"]["message"]))
         if (any(body.get(k) for k in ("partial", "unindexed", "skipped", "cut"))
                 or any(item.get("cut") for item in body["hits"])):
@@ -154,39 +181,83 @@ def search_notes_complete(session, **args):
         vaults.update(body.get("vaults") or [])
         if not body["more"]:
             return "ok", hits, vaults
-        params["cursor"] = body["cursor"]
+        cursor = body.get("cursor")
+        if not cursor or cursor in seen_cursors:
+            return "incomplete", [], set()
+        seen_cursors.add(cursor)
+        params["cursor"] = cursor
     return "incomplete", [], set()
 
 
 def read_note_complete(session, vault, path):
-    """Read a complete note preserving structured error codes; return None on missing, ambiguous,
-    not_indexed, or shortened/cut reads."""
+    """Read a complete note with bounded progressing pagination, validating vault identity and structured codes."""
     body, text, lines, span = None, [], [], None
-    while True:
+    for _ in range(PAGES):
         last = body
         ok, body = session.call("read", vault=vault, note=path, lines=span, verbosity="detailed")
         if not ok:
             err = body["error"]
-            if last is None and err["code"] in ("not_found", "not_indexed", "ambiguous"):
-                return None
-            if last is not None and err["code"] in ("not_found", "not_indexed", "stale_checksum"):
+            if err["code"] in ("not_found", "not_indexed", "ambiguous", "stale_checksum"):
                 return None
             raise RuntimeError("read: %s (%s)" % (err["code"], err["message"]))
+        loc = body.get("loc") or {}
         if (body.get("cut")
-                or (last and (last["loc"]["checksum"] != body["loc"]["checksum"]
-                              or last["loc"]["note"] != body["loc"]["note"]))):
+                or loc.get("vault") != vault
+                or not loc.get("note")
+                or not loc.get("checksum")
+                or (last and (last["loc"]["checksum"] != loc["checksum"]
+                              or last["loc"]["note"] != loc["note"]))):
             return None
-        text += body["text"].splitlines()
+        chunk_lines = body["text"].splitlines()
+        text += chunk_lines
         lines += [dict(line, text=None) for line in body.get("lines") or []]
         if not body["truncated"]:
             break
-        span = body["next"]
+        next_span = body.get("next")
+        if (not chunk_lines
+                or not isinstance(next_span, list) or len(next_span) != 2
+                or not all(isinstance(n, int) and not isinstance(n, bool) for n in next_span)
+                or next_span[0] != len(text) + 1 or next_span[0] > next_span[1]):
+            return None
+        span = next_span
+    else:
+        return None
     for line in lines:
         idx = line["loc"]["lines"][0] - 1
         if idx < 0 or idx >= len(text):
             return None
         line["text"] = text[idx]
-    return {"path": body["loc"]["note"], "checksum": body["loc"]["checksum"], "text": text, "lines": lines}
+    return {"vault": body["loc"]["vault"], "path": body["loc"]["note"],
+            "checksum": body["loc"]["checksum"], "text": text, "lines": lines}
+
+
+def evidence_edges_complete(session, loc):
+    """Page through outgoing evidence edges for one note line; return None on missing or incomplete responses."""
+    evidence = []
+    seen_cursors = set()
+    params = dict(vault=loc["vault"], note=loc["note"], line_id=loc["line_id"],
+                  direction="out", kind=["evidence"])
+    for _ in range(PAGES):
+        ok, body = session.call("links", limit=PAGE, **params)
+        if not ok:
+            code = body["error"]["code"]
+            if code in ("not_found", "not_indexed", "invalid_cursor", "stale_checksum"):
+                return None
+            raise RuntimeError("links: %s (%s)" % (code, body["error"]["message"]))
+        if (any(body.get(k) for k in ("partial", "unindexed", "skipped", "cut"))
+                or any(item.get("cut") for item in body["edges"])):
+            return None
+        for edge in body["edges"]:
+            if edge["from"]["lines"] == loc["lines"]:
+                evidence.append(edge["to"])
+        if not body["more"]:
+            return evidence
+        cursor = body.get("cursor")
+        if not cursor or cursor in seen_cursors:
+            return None
+        seen_cursors.add(cursor)
+        params["cursor"] = cursor
+    return None
 
 
 def verify_source(session, vault, line, expected_message):
@@ -197,9 +268,11 @@ def verify_source(session, vault, line, expected_message):
     if not ref["resolved"] or not ref.get("at"):
         return None
     source = read_note_complete(session, vault, ref["target"])
-    if not source:
+    if not source or source["vault"] != vault or not source["path"].startswith("sources/"):
         return None
-    _, evidence = edges_of(session, line["loc"])
+    evidence = evidence_edges_complete(session, line["loc"])
+    if evidence is None:
+        return None
     versions = [e["checksum"] for e in evidence if e.get("vault") == vault and e.get("note") == source["path"]]
     messages = [(i, text) for i, text in enumerate(source["text"], 1) if text.startswith(ref["at"] + " ")]
     if versions != [source["checksum"]] or len(messages) != 1:
@@ -251,7 +324,9 @@ def evaluate_policy(session, as_of, policy_vault=VAULT):
     read_ids = {line["loc"]["line_id"] for line in note["lines"]}
     text_obs_lines = {i for i, text in enumerate(note["text"], 1) if text.startswith("- [")}
     meta_obs_lines = {line["loc"]["lines"][0] for line in note["lines"]}
-    if (not all_hit_ids.issubset(read_ids) or not active_ids.issubset(read_ids)
+    loc_ok = all(line["loc"].get("vault") == policy_vault and line["loc"].get("note") == NOTE
+                 for line in note["lines"])
+    if (not loc_ok or all_hit_ids != read_ids or not active_ids.issubset(read_ids)
             or len(note["lines"]) != len(text_obs_lines) or meta_obs_lines != text_obs_lines):
         return unknown_policy()
 
@@ -532,6 +607,8 @@ def make_expected(vault, revision, attempts, diff_changes, default_ok, target_sp
     """Build expected four-axis oracle answer from independent disk citations, Git commit IDs, and fixture constants."""
     cites = disk_citations(vault, revision) if vault is not None else {}
     default_cite = cites.get("default") if default_ok else None
+    if default_ok and default_cite is None:
+        raise AssertionError("Expected verified default rule citation is missing or has unexpected dates on disk")
 
     governing = {}
     authority = {}
@@ -542,12 +619,14 @@ def make_expected(vault, revision, attempts, diff_changes, default_ok, target_sp
     for target in TARGETS:
         status, cite_key = target_specs[target]
         cite = cites.get(cite_key) if cite_key else None
+        if cite_key is not None and cite is None:
+            raise AssertionError("Expected citation %r is missing or has unexpected dates on disk" % cite_key)
         if status == "unknown":
             authority[target] = {"status": "unknown", "permits_old_behavior": "unknown", "cite": None}
         else:
             authority[target] = {"status": status, "permits_old_behavior": status == "approved", "cite": cite}
 
-        if not default_ok or default_cite is None or status == "unknown":
+        if not default_ok or status == "unknown":
             governing[target] = {"state": "unknown", "effective_limit": "unknown", "default_rule": None}
         elif status == "approved":
             governing[target] = {"state": "exception_active", "effective_limit": EXCEPTION_LIMIT,
@@ -741,16 +820,16 @@ def isolated_env(home):
 
 
 def vault_hidden(session, protected_vault, protected_notes, as_of):
-    """Verify a caller gets no unfiltered, dated, or vault-scoped hits or vault metadata, and not_found on reads."""
+    """Verify a caller gets no unfiltered, dated, or vault-scoped hits or vault metadata, and exact not_found on reads."""
     for extra in ({}, {"as_of": as_of}):
         status, hits, vaults = search_notes_complete(session, query="dispatch", **extra)
         if status != "ok" or protected_vault in vaults or any(h["loc"]["vault"] == protected_vault for h in hits):
             return False
     for extra in ({}, {"as_of": as_of}):
         status, hits, vaults = search_notes_complete(session, vault=[protected_vault], query="dispatch", **extra)
-        if status == "incomplete":
-            return False
-        if status == "ok" and (hits or protected_vault in vaults):
+        if status == "not_found":
+            continue
+        if status != "ok" or hits or protected_vault in vaults:
             return False
     for path in protected_notes:
         ok, body = session.call("read", vault=protected_vault, note=path, verbosity="detailed")
