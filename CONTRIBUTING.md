@@ -121,10 +121,12 @@ recomputing of the published tables cost nothing. A new comparison run
 The examples and evaluations import one another's helpers. CI runs the test files of
 `examples/` and `eval/` with the portable build whenever a pull request changes more
 than prose or the UI. Run them yourself after changing one
-([what runs](scripts/example-tests/README.md)):
+([what runs](scripts/example-tests/README.md)). The second build is the root package's
+import planner, which three tests of `examples/import/exposure` need:
 
 ```sh
 cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --locked --example import
 python3 scripts/example-tests/run.py --binary rattle/rust/target/debug/exograph
 ```
 
