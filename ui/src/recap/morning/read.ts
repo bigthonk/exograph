@@ -56,6 +56,13 @@ export const isCut = ({ cut, caller, vaults }: Session) =>
 export const accessOf = (session: Session) =>
   JSON.stringify([viewerOf(session), [...session.vaults.read].sort(), isCut(session)]);
 
+/**
+ * The author a write may be shown with, on its card and in the replay alike. None when
+ * Activity shortened the write or its author: what is left of a name is not shown as one.
+ */
+export const namedAuthor = (row: ActivityWrite | undefined) =>
+  row === undefined || row.cut || row.author.cut ? undefined : row.author;
+
 const PAGES = { activityPages: 20, graphPages: 30 };
 
 const writeKey = (vault: string, id: string) => JSON.stringify([vault, id]);
@@ -201,10 +208,15 @@ function mapOf(loaded: readonly LoadedVault[], graphs: ReadonlyMap<string, Graph
 /**
  * The window's changes as the player takes them. Only a write has a time and an author.
  * A new note or link has neither, and is given none: it follows the first write to its
- * note, so that it plays with it, or comes last when no agent wrote to that note. The
- * player says in words how many changes have no time and no contributor.
+ * note, so that it plays with it, or comes last when no agent wrote to that note. A write
+ * whose card names no author has no contributor here either. The player says in words how
+ * many changes have no time and no contributor.
  */
-function playOf({ changes }: RecapWindow, { places, notes, edges }: RecapMap): Reading['play'] {
+function playOf(
+  { changes }: RecapWindow,
+  { places, notes, edges }: RecapMap,
+  rowOf: Reading['rowOf'],
+): Reading['play'] {
   if (changes.length === 0 || places.size === 0) return null;
   const at = '';
   const placeAt = (key: string) => places.get(key) ?? null;
@@ -227,12 +239,13 @@ function playOf({ changes }: RecapWindow, { places, notes, edges }: RecapMap): R
   for (const change of changes) {
     if (change.kind !== 'write') continue;
     const key = noteKey(change.vault, change.note);
+    const contributor = namedAuthor(rowOf(change))?.actor;
     for (const line of change.lineIds) {
       played.push({
         kind: 'observation',
         id: `${change.id} ${line}`,
         at: new Date(change.at).toISOString(),
-        contributor: change.contributor,
+        ...(contributor === undefined ? {} : { contributor }),
         place: placeAt(key),
       });
     }
@@ -331,6 +344,6 @@ export async function readMorning(
     reports,
     titleOf: (end) => map.places.get(endKey(end))?.title,
     replaced,
-    play: playOf(window, map),
+    play: playOf(window, map, rowOf),
   };
 }

@@ -452,11 +452,14 @@ describe('reports by receipt', () => {
       const memory = await factory();
       const last = memory.writes.at(-1);
       if (!last?.lines[0]) throw new Error('Missing rerun');
-      if (part === 'author') {
-        last.author.cut = true;
+      // A burst of its own in the replay: among the other six its name goes under "4 more".
+      last.t = '2026-12-25T02:00:00Z';
+      if (part === 'line') last.lines[0].cut = true;
+      else {
         last.author.actor = 'agent:withheld';
-      } else if (part === 'line') last.lines[0].cut = true;
-      else last.cut = true;
+        if (part === 'author') last.author.cut = true;
+        else last.cut = true;
+      }
       visit(memory);
       await userEvent.click(await find('Group by receipt'));
       expect(
@@ -465,6 +468,27 @@ describe('reports by receipt', () => {
         ),
       ).toBeVisible();
       expect(screen.getByText('Unknown origin · rerun reported fail')).toBeVisible();
+      expect(document.body.innerHTML).not.toContain('withheld');
+      await userEvent.click(button('Watch your brain grow'));
+      const replay = document.querySelector('[data-recap-replay]');
+      if (!(replay instanceof HTMLElement)) throw new Error('Missing replay');
+      // In words: the observation stays, with a name only where its card shows one.
+      const named = part === 'line';
+      expect(
+        within(replay)
+          .getAllByRole('listitem')
+          .map((burst) => burst.querySelector('p')?.textContent),
+      ).toEqual([
+        'Dec 25, 01:00: 6 observations, by agent:m1, agent:m2, agent:m3 and 3 more',
+        `Dec 25, 02:00: 1 observation${named ? ', by agent:m7' : ''}`,
+      ]);
+      expect(replay).toHaveTextContent(
+        `7 observations by ${named ? '7' : '6'} contributors, Dec 25, 01:00 to 02:00.`,
+      );
+      expect(within(replay).queryAllByText('1 change without a named contributor.')).toHaveLength(
+        named ? 0 : 1,
+      );
+      expect(replay.innerHTML).not.toContain('withheld');
       expect(document.body.innerHTML).not.toContain('withheld');
     },
   );

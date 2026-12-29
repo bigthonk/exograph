@@ -40,7 +40,7 @@ import {
 } from './deferred';
 import { queueOf } from './queue';
 import { keyOf, type Ref } from './questions';
-import { isCut, type Reading } from './read';
+import { isCut, namedAuthor, type Reading } from './read';
 import type { Fate, Successor } from './replaced';
 import { forgetSeen, markSeen, useSeen, viewerOf } from './seen';
 import type { Morning } from './useMorning';
@@ -270,7 +270,7 @@ function Write({
   only?: ActivityLine;
 }) {
   const row = reading.rowOf(write);
-  const author = row?.cut || row?.author.cut ? undefined : row?.author;
+  const author = namedAuthor(row);
   const title = reading.titleOf(write) ?? noteName(write.note);
   return (
     <article

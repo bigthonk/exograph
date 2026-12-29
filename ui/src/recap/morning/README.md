@@ -149,6 +149,9 @@ all changes. It neither marks anything seen nor changes the shared memory.
   notes. Citations and code anchors are drawn only where they are new.
 - **Order.** A line plays at its write. A new note or connection has no recorded time or
   author, and is given none: it plays with the first agent write to its note, or last.
+  A write that Activity shortened, or whose author it shortened, has no name on its
+  card and none in the replay. The replay counts it among the changes without a named
+  contributor.
 - **Replaced lines.** Activity does not say that a line was replaced, and lists no line a
   person wrote. So the notes of the writes are read (`read`, at `detailed`) for their
   `superseded_by`, skipping notes whose listings count no replaced line unless a question
