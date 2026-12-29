@@ -33,7 +33,8 @@ with `-v`. The import path starts with the file's folder and the repository
 root, as it does under `python3 -m unittest discover -s <folder>`. No other
 file is searched for tests, also not one of the same name in a package
 below. It writes the counts of each unittest run of the file to `<record>`,
-which is outside the checkout and the test's home.
+which the runner keeps in a temporary folder of its own, apart from the
+test's home.
 
 - Each file gets an empty temporary `HOME`, which is removed afterwards.
 - `EXOGRAPH`, `EXOGRAPH_BIN` and `EXOGRAPH_BINARY` hold the full path of the
@@ -52,12 +53,14 @@ which is outside the checkout and the test's home.
   process that moved to a session of its own is not found.
 
 A file passes when it exits 0, every unittest run it recorded passed, at
-least one test ran, and the number of skipped tests is the number
-[listed](exceptions.json) for it, which is 0 for most. A test that skips
-for want of the build would otherwise pass unseen. What a file prints is
+least one test ran that was not skipped, and the number of skips is the
+number [listed](exceptions.json) for it, which is 0 for most. A test that
+skips for want of the build would otherwise pass unseen, and so would a
+file whose only tests left are its listed skips. What a file prints is
 shown when it fails and never read for the verdict: a report that a test
 prints for a child of its own counts for nothing. A unittest run that a
-test starts inside the file's process is not counted either.
+test starts on its own thread is not counted either. Runs on two threads
+are each counted.
 
 A file that fails is run once more after all the others, with nothing
 beside it. Some tests depend on timing and fail when the processors are
@@ -82,7 +85,9 @@ first failure, and each file that failed twice.
 | 1 | At least one file failed twice. The last lines name each with the reason |
 | 2 | Nothing was judged: no build at `--binary`, a mistake in the list, or no test file where you pointed |
 
-Interrupting the run ends the files that are running.
+Interrupting the run (Ctrl-C, `SIGINT`) ends the files that are running and
+starts no other. A runner that is killed in another way leaves its files
+running until they end.
 
 ## Files that are run another way
 
@@ -93,7 +98,7 @@ the runner does not know, stops the run with exit 2.
 | Field | Effect |
 | --- | --- |
 | `"args": [...]` | Run the file as the script `python3 -B <file> <args>` is, for a file that takes the build as an argument. `{binary}` stands for its path. Its unittest runs are recorded in the same way |
-| `"skipped": n` | Exactly `n` tests of the file skip, for the reason given. Any other number fails |
+| `"skipped": n` | Exactly `n` skips are recorded for the file, for the reason given: a skipped test, a skipped subtest, or a class that its `setUpClass` skips, each as one. Any other number fails |
 | `"run": false` | The file is not run. The reason is printed on every run |
 
 Add a file here only when it cannot run as the others do. To drop an entry,

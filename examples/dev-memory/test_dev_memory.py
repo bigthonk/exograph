@@ -1014,6 +1014,7 @@ class DevMemory(unittest.TestCase):
         self.addCleanup(shutil.rmtree, code)
         toml = self.root / "exograph.toml"
         toml.write_text(toml.read_text().replace('file://%s"' % (self.base / "code"), 'file://%s"' % code))
+        self.assertIn('file://%s"' % code, toml.read_text(), "this memory indexes the copy")
         shutil.rmtree(self.root / "mirrors")
         commit(code, {"src/new_%s.py" % self.root.name: "X = 1\n"})
         sync(self.root)

@@ -100,9 +100,9 @@ note is left alone.
   search gave five, `more_possible` is true.
 - An incomplete scan gives an error and no candidates, as in decision-recall. Narrow it
   with `--project`.
-- decision-recall needs every word of a question on one line, or the missing ones on the
-  line that replaced it, and that holds after a term is put in. Two or three words work
-  better than a sentence.
+- Apart from its own aliases and initials, decision-recall needs every word of a question
+  on one line, or the missing ones on the line that replaced it. That holds after a term
+  is put in. Two or three words work better than a sentence.
 
 ## Measurements
 

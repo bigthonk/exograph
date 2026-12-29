@@ -9,31 +9,44 @@ has them. No other file's tests are looked for. With arguments the file runs as 
 script that gets them.
 
 The record gets one JSON line for each unittest run the file's process makes that is
-not inside another. run.py judges by these lines, never by what the file printed.
+not inside another run of the same thread. run.py judges by these lines, never by what
+the file printed.
 """
 
 import importlib.util
 import json
 import os
 import sys
+import threading
 import types
 import unittest
 
+# What unittest lists a subtest under. It is a TestCase too.
+SUBTEST = unittest.case._SubTest
+
 
 def recording(record):
-    """Make every text runner of this process write its result, unless a test started it."""
+    """Make every text runner of this process write its result, unless a test started it.
+
+    A run that a test starts is inside that test's run on the same thread. Runs on two
+    threads are apart, and each writes its own line.
+    """
     inner = unittest.TextTestRunner.run
-    depth = 0
+    within = threading.local()
 
     def run(self, test):
-        nonlocal depth
-        depth += 1
+        within.depth = getattr(within, "depth", 0) + 1
         try:
             result = inner(self, test)
         finally:
-            depth -= 1
-        if depth == 0:
-            found = dict(ran=result.testsRun, skipped=len(result.skipped),
+            within.depth -= 1
+        if within.depth == 0:
+            # The tests that were skipped whole. A skip inside a subtest, or of a class by
+            # its setUpClass, is in the same list under something that is no test itself.
+            whole = sum(isinstance(test, unittest.TestCase) and not isinstance(test, SUBTEST)
+                        for test, _ in result.skipped)
+            found = dict(ran=result.testsRun, done=result.testsRun - whole,
+                         skipped=len(result.skipped),
                          failures=len(result.failures), errors=len(result.errors),
                          unexpected=len(result.unexpectedSuccesses), ok=result.wasSuccessful())
             with open(record, "a", encoding="utf-8") as lines:

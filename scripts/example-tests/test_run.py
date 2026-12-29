@@ -190,7 +190,7 @@ class Judging(Tree):
         self.assertEqual(sorted(self.runs(out)), [(inner, True), (outer, False), (outer, False)])
         self.assertEqual((self.repo / (inner + ".runs")).read_text(), "x")
         (self.repo / outer).write_text(textwrap.dedent(SKIP))
-        out = self.fails(outer, "1 of 2 tests skipped, 0 listed in exceptions.json")
+        out = self.fails(outer, "skips: 1 in 2 tests, 0 listed in exceptions.json")
         self.assertEqual((self.repo / (inner + ".runs")).read_text(), "xx")
 
     def test_a_file_is_loaded_as_discovery_loads_it(self):
@@ -219,15 +219,15 @@ class Judging(Tree):
 
     def test_every_skip_is_listed_with_its_exact_count(self):
         name = self.write("examples/a/test_skip.py", SKIP)
-        out = self.fails(name, "1 of 2 tests skipped, 0 listed in exceptions.json")
+        out = self.fails(name, "skips: 1 in 2 tests, 0 listed in exceptions.json")
         self.assertIn("skipped 'optional part'", out)
         self.listed = {name: dict(skipped=1, why="the optional part needs a second build")}
         self.passes(name)
         self.listed[name]["skipped"] = 2
-        self.fails(name, "1 of 2 tests skipped, 2 listed in exceptions.json")
+        self.fails(name, "skips: 1 in 2 tests, 2 listed in exceptions.json")
         # A listed count never excuses a file whose skips all went away.
         (self.repo / name).write_text(textwrap.dedent(PASS))
-        self.fails(name, "0 of 1 tests skipped, 2 listed in exceptions.json")
+        self.fails(name, "skips: 0 in 1 tests, 2 listed in exceptions.json")
 
     def test_arguments_run_the_file_itself_with_the_build(self):
         body = PASS + """
@@ -287,7 +287,7 @@ if __name__ == "__main__":
         print("{child}", end="")
         atexit.register(sys.stderr.write, "{child}")
 """)
-        out = self.fails(name, "1 of 3 tests skipped, 0 listed in exceptions.json")
+        out = self.fails(name, "skips: 1 in 3 tests, 0 listed in exceptions.json")
         self.assertTrue(out.split("=== end of")[0].rstrip().endswith("Ran 1 test in 0.001s\n\nOK"), out)
         self.assertNotIn("result", "".join(path.name for path in self.repo.rglob("*")))
 
@@ -313,7 +313,7 @@ if __name__ == "__main__":
     unittest.main(exit=False)
 """)
         self.listed = {twice: dict(args=["-v"], skipped=1, why="run as a script")}
-        self.fails(twice, "2 of 6 tests skipped, 1 listed in exceptions.json")
+        self.fails(twice, "skips: 2 in 6 tests, 1 listed in exceptions.json")
         self.listed[twice]["skipped"] = 2
         self.passes(name, twice)
         # A failure in the first of two runs is not forgotten at the second.
@@ -328,16 +328,94 @@ if __name__ == "__main__":
         self.listed[first] = dict(args=["-v"], why="run as a script")
         self.fails(first, "exit 0: ran=2 failures=1")
 
+    def test_a_file_whose_tests_all_skip_does_not_pass(self):
+        # The count of skips is as listed, and no test of the file did anything.
+        name = self.write("examples/a/test_skips.py", """
+            import unittest
+            class T(unittest.TestCase):
+                @unittest.skip("optional part")
+                def test_one(self):
+                    pass
+                def test_two(self):
+                    self.skipTest("another")
+        """)
+        self.listed = {name: dict(skipped=2, why="two optional parts")}
+        self.fails(name, "no test ran: all 2 were skipped")
+        whole = self.write("examples/b/test_class.py", """
+            import unittest
+            @unittest.skip("the whole class")
+            class T(unittest.TestCase):
+                def test_one(self):
+                    pass
+        """)
+        self.listed[whole] = dict(skipped=1, why="an optional class")
+        out = self.fails(whole, "no test ran: all 1 were skipped")
+        self.assertIn(f"\nFAIL {name}: no test ran: all 2 were skipped\n", out)
+
+    def test_a_skip_inside_a_test_that_ran_is_not_a_skipped_test(self):
+        # One test with two skipping subtests, and one class that its setUpClass skips:
+        # three skips are listed, and the first test still ran.
+        name = self.write("examples/a/test_parts.py", """
+            import unittest
+            class T(unittest.TestCase):
+                def test_case(self):
+                    for part in range(3):
+                        with self.subTest(part=part):
+                            if part:
+                                self.skipTest("optional part")
+            class Later(unittest.TestCase):
+                @classmethod
+                def setUpClass(cls):
+                    raise unittest.SkipTest("optional class")
+                def test_one(self):
+                    pass
+        """)
+        self.fails(name, "skips: 3 in 1 tests, 0 listed in exceptions.json")
+        self.listed = {name: dict(skipped=3, why="optional parts")}
+        self.passes(name)
+
+    def test_two_runs_at_a_time_are_both_counted(self):
+        # The failing run ends while the other is still under way, and the file exits 0.
+        name = self.write("eval/a/threads_test.py", """
+            import io, threading, unittest
+            started, ended = threading.Event(), threading.Event()
+            class Bad(unittest.TestCase):
+                def test_one(self):
+                    self.fail("planted")
+            class Slow(unittest.TestCase):
+                def test_one(self):
+                    started.set()
+                    self.assertTrue(ended.wait(30))
+            def go(case):
+                tests = unittest.defaultTestLoader.loadTestsFromTestCase(case)
+                unittest.TextTestRunner(stream=io.StringIO()).run(tests)
+            if __name__ == "__main__":
+                slow = threading.Thread(target=go, args=(Slow,))
+                slow.start()
+                assert started.wait(30)
+                go(Bad)
+                ended.set()
+                slow.join()
+        """)
+        self.listed = {name: dict(args=["-v"], why="run as a script")}
+        self.fails(name, "exit 0: ran=2 failures=1")
+
     def test_results(self):
-        ok = dict(ran=4, skipped=0, failures=0, errors=0, unexpected=0, ok=True)
+        ok = dict(ran=4, done=4, skipped=0, failures=0, errors=0, unexpected=0, ok=True)
         self.assertIsNone(run.judge(0, [ok], 0))
         self.assertIsNone(run.judge(0, [dict(ok, skipped=2)], 2))
         self.assertIsNone(run.judge(0, [dict(ok, skipped=2), dict(ok, skipped=1)], 3))
-        self.assertEqual(run.judge(0, [dict(ok, ran=0)], 0), "no test ran")
+        self.assertEqual(run.judge(0, [dict(ok, ran=0, done=0)], 0), "no test ran")
+        # A listed skip does not stand for the tests that should have run beside it.
+        skipped = dict(ok, done=0, skipped=4)
+        self.assertEqual(run.judge(0, [skipped], 4), "no test ran: all 4 were skipped")
+        self.assertEqual(run.judge(0, [skipped, skipped], 8), "no test ran: all 8 were skipped")
+        self.assertIsNone(run.judge(0, [skipped, dict(ok, ran=1, done=1)], 4))
+        self.assertIsNone(run.judge(0, [dict(ok, ran=1, done=1, skipped=3)], 3))
         self.assertEqual(run.judge(0, [dict(ok, skipped=2)], 3),
-                         "2 of 4 tests skipped, 3 listed in exceptions.json")
+                         "skips: 2 in 4 tests, 3 listed in exceptions.json")
         self.assertEqual(run.judge(0, [dict(ok, skipped=2), ok], 1),
-                         "2 of 8 tests skipped, 1 listed in exceptions.json")
+                         "skips: 2 in 8 tests, 1 listed in exceptions.json")
         bad = dict(ok, errors=1, skipped=1, ok=False)
         for runs in ([ok, bad], [bad, ok]):
             self.assertEqual(run.judge(1, runs, 1), "exit 1: ran=8 errors=1")
@@ -352,11 +430,12 @@ if __name__ == "__main__":
     def test_a_record_is_read_whole_or_not_at_all(self):
         record = self.repo / "record"
         self.assertEqual(run.results(record), [])
-        line = dict(ran=4, skipped=1, failures=0, errors=0, unexpected=0, ok=True)
+        line = dict(ran=4, done=3, skipped=1, failures=0, errors=0, unexpected=0, ok=True)
         record.write_text(json.dumps(line) + "\n" + json.dumps(dict(line, ok=False)) + "\n")
         self.assertEqual(run.results(record), [line, dict(line, ok=False)])
         for text in ("{", "[]\n", "4\n", json.dumps(dict(line, ran="many")), "\xff",
                      json.dumps({key: value for key, value in line.items() if key != "skipped"}),
+                     json.dumps({key: value for key, value in line.items() if key != "done"}),
                      json.dumps({key: value for key, value in line.items() if key != "ok"})):
             record.write_text(json.dumps(line) + "\n" + text, encoding="latin-1")
             self.assertIsNone(run.results(record), text)
@@ -536,6 +615,39 @@ class Interrupted(Tree):
               self.assertRaises(run.Refused)):
             run.run(self.repo, later, {}, str(self.binary), 200)
         self.assertFalse((self.repo / "later.txt").exists())
+
+    def test_an_interrupt_while_files_are_handed_out_starts_none_of_the_rest(self):
+        names = [self.write(f"examples/a/test_{n}.py", """
+            import os, time, unittest
+            class T(unittest.TestCase):
+                def test_one(self):
+                    with open("started.txt", "a") as log:
+                        print(os.getpid(), file=log)
+                    time.sleep(300)
+        """) for n in "abc"]
+        started = self.repo / "started.txt"
+        test = self
+
+        class Stopped(ThreadPoolExecutor):
+            """The first file is running and the second waits when the third is handed out."""
+
+            def submit(self, work, name):
+                if name == names[2]:
+                    until = time.monotonic() + 30
+                    while not started.exists():
+                        test.assertLess(time.monotonic(), until, "the first file never started")
+                        time.sleep(0.05)
+                    raise KeyboardInterrupt
+                return super().submit(work, name)
+
+        self.addCleanup(run.HALTED.clear)
+        begun = time.monotonic()
+        with patch.object(run, "ThreadPoolExecutor", Stopped), self.assertRaises(KeyboardInterrupt):
+            self.go("--jobs", "1", "--timeout", "40")
+        # Not the 40 seconds after which the first file would have made way for the second.
+        self.assertLess(time.monotonic() - begun, 35)
+        first, = [int(pid) for pid in started.read_text().split()]
+        self.assertFalse(Path(f"/proc/{first}").exists())
 
     def test_only_a_real_process_number_above_one_is_signalled(self):
         # To killpg, 0 is the runner's own group and 1 is every process of the user. A

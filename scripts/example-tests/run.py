@@ -27,8 +27,9 @@ NAME = re.compile(r"test_.*\.py|.*_test\.py")
 BINARY = ("EXOGRAPH", "EXOGRAPH_BIN", "EXOGRAPH_BINARY")
 # Starts one test file and records the result of its unittest runs.
 ONE = Path(__file__).with_name("one.py")
-# What the record counts in each run. The last three fail the file.
-COUNTS = ("ran", "skipped", "failures", "errors", "unexpected")
+# What the record counts in each run. "done" are the tests that were not skipped whole.
+# The last three fail the file.
+COUNTS = ("ran", "done", "skipped", "failures", "errors", "unexpected")
 SHOWN = 60000
 # Set when the run is interrupted. Each running file is then ended and none starts.
 HALTED = threading.Event()
@@ -109,14 +110,14 @@ def judge(code, runs, listed):
     """Why this file did not pass, or None. What it printed is never asked."""
     if not runs:
         return f"exit {code} without a unittest result" if runs == [] else "an unreadable result"
-    ran, skipped, *faults = (sum(run[key] for run in runs) for key in COUNTS)
+    ran, done, skipped, *faults = (sum(run[key] for run in runs) for key in COUNTS)
     if code != 0 or not all(run["ok"] for run in runs):
-        detail = "".join(f" {key}={count}" for key, count in zip(COUNTS[2:], faults) if count)
+        detail = "".join(f" {key}={count}" for key, count in zip(COUNTS[3:], faults) if count)
         return f"exit {code}: ran={ran}{detail}"
-    if ran == 0:
-        return "no test ran"
+    if done <= 0:
+        return "no test ran" if ran == 0 else f"no test ran: all {ran} were skipped"
     if skipped != listed:
-        return f"{skipped} of {ran} tests skipped, {listed} listed in {EXCEPTIONS.name}"
+        return f"skips: {skipped} in {ran} tests, {listed} listed in {EXCEPTIONS.name}"
     return None
 
 
@@ -219,8 +220,8 @@ def main(argv=None, repo=REPO, listed=EXCEPTIONS):
 
     first = []
     with ThreadPoolExecutor(args.jobs) as pool:
-        pending = [pool.submit(one, name) for name in tests]
         try:
+            pending = [pool.submit(one, name) for name in tests]
             for done in as_completed(pending):
                 if done.result()[1]:
                     first.append(done.result())
