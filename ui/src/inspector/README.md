@@ -1,8 +1,9 @@
 # Inspector current-state check
 
 Opening a bookmarked `/inspect` permalink to an observation line retains the archived
-line's historical context while showing a prominent **Decision status** banner above the
-note so a reader sees whether the choice still holds before copying it.
+line's historical context while showing a prominent **Line status** banner above the
+note so a reader sees what kind of line it is, its provenance, and whether it still holds
+before relying on it.
 
 ## Workflow
 
@@ -15,16 +16,17 @@ note so a reader sees whether the choice still holds before copying it.
 3. Once verified for the selected effective date (`as_of`, or today when viewing **Now**),
    the banner classifies the line into one of five states:
 
-| State            | Meaning on the selected effective date                                                                                                                                                                                                                                                                                   |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Current**      | Verified in effect on the date: valid start on or before the date, no active replacement, withdrawal, or contradiction, and all checks completed cleanly. Scheduled future changes (effective after the selected date) are noted separately with a preview link.                                                         |
-| **Replaced**     | At least one active replacement has taken effect on or before the selected date. The check walks forward through multi-hop replacement chains to find the applicable terminal successor(s) on that date, without picking a winner on branches, cycles, or incomplete intermediate checks.                                |
-| **Withdrawn**    | The line's explicit `@effective[from, to)` validity ended on or before the selected date (or it carries a `withdrawn`/`retracted` category) with no active replacement found on that date. When replacement checks fail or are incomplete, the banner states that explicitly rather than claiming no replacement exists. |
-| **Disputed**     | An active, unresolved `[contradiction]` line challenges this line (or this contradiction challenges a still-active line) on the selected date. Only lines already in effect on the selected date are classified as actively disputed.                                                                                    |
-| **Unverifiable** | Required verification data is missing, malformed (for example a replacement without a `line_id`), truncated, cut by the server byte cap, failed to load, undated, not yet in effect, or blocked by access boundaries. Missing data is never treated as confirmation that a decision is current.                          |
+| State            | Meaning on the selected effective date                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Current**      | Verified in effect on the date: valid start on or before the date, no active replacement, withdrawal, or contradiction, and all checks completed cleanly. Scheduled future changes (effective after the selected date) are noted separately with a preview link. Non-decision categories are referred to as lines (or open questions for `[question]`), and `#inferred`, `#hunch`, untagged, and `[question]` lines use a neutral banner rather than a green confirmation. |
+| **Replaced**     | At least one active replacement has taken effect on or before the selected date. The check walks forward through multi-hop replacement chains to find the applicable terminal successor(s) on that date, without picking a winner on branches, cycles, or incomplete intermediate checks.                                                                                                                                                                                  |
+| **Withdrawn**    | The line's explicit `@effective[from, to)` validity ended on or before the selected date (or it carries a `withdrawn`/`retracted` category) with no active replacement found on that date. When replacement checks fail or are incomplete, the banner states that explicitly rather than claiming no replacement exists.                                                                                                                                                   |
+| **Disputed**     | An active, unresolved `[contradiction]` line challenges this line (or this contradiction challenges a still-active line) on the selected date. Only lines already in effect on the selected date are classified as actively disputed.                                                                                                                                                                                                                                      |
+| **Unverifiable** | Required verification data is missing, malformed (for example a replacement without a `line_id`), truncated, cut by the server byte cap, failed to load, undated, not yet in effect, or blocked by access boundaries. Missing data is never treated as confirmation that a decision is current.                                                                                                                                                                            |
 
 4. Actions available from the banner:
-   - **Inspect historical citation**: keeps the selected line and selected effective date
+   - **Inspect citation** / **Inspect historical citation** (for replaced, withdrawn, or
+     `as_of` historical views): keeps the selected line and selected effective date
      (`as_of`) intact and moves focus to its **Evidence** section (in the side panel on
      wide layouts, or by opening the **Why this line** drawer on narrow layouts below
      `1100px`, including when `as_of` hides the archived line from the filtered list).
