@@ -3,14 +3,14 @@
 
 Consumes only authorized HTTP service operations (/api/session, /api/cases,
 /api/cases/reviews). Requires an explicit administrator export authorization
-file, live credentialed scope verification, and explicit export confirmation
-before writing any file.
+file, live credentialed scope verification, full schema/domain validation, and
+explicit export confirmation before committing any file.
 """
 
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import hmac
 import http.client
@@ -31,11 +31,13 @@ SALT_MAX_BYTES = 256
 MAX_PAGE_LIMIT = 200
 MAX_PAGES = 1000
 RFC3339_UTC = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
+ISO_DATE = re.compile(r"^[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 CHECKSUM_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 ALLOWED_EDGE_KINDS = frozenset({"mentions", "src", "served"})
 ALLOWED_VERDICTS = frozenset({"revise", "retain", "uncertain"})
 ALLOWED_PROVENANCE = frozenset({"human", "agent_reported", "independently_verified"})
+ALLOWED_ORIGINAL_PROVENANCE = frozenset({"human", "agent_reported"})
 ALLOWED_TRUST = frozenset({"credential", "local"})
 ALLOWED_NODE_KINDS = frozenset({"line", "note"})
 ALLOWED_STORE_INCOMPLETE_REASONS = frozenset({"store_gap", "missing_or_damaged_boundary"})
@@ -121,6 +123,37 @@ def parse_utc(text: str) -> datetime:
 
 def format_utc(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_optional_iso_date(value: object, label: str) -> date | None:
+    """Validate an optional YYYY[-MM[-DD]] date string before exporting."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not ISO_DATE.fullmatch(value):
+        raise ExportProtocolError(f"{label}: expected YYYY[-MM[-DD]] or null")
+    parts = value.split("-")
+    normalized = (
+        value
+        if len(parts) == 3
+        else f"{parts[0]}-{parts[1]}-01"
+        if len(parts) == 2
+        else f"{parts[0]}-01-01"
+    )
+    try:
+        return date.fromisoformat(normalized)
+    except ValueError as exc:
+        raise ExportProtocolError(f"{label}: invalid date ({exc})") from None
+
+
+def validate_valid_interval(value: object, label: str) -> list[str | None]:
+    """Validate a 2-element [from, to) date interval before exporting."""
+    if not isinstance(value, list) or len(value) != 2:
+        raise ExportProtocolError(f"{label}: expected 2-element valid interval")
+    start = parse_optional_iso_date(value[0], f"{label}[0]")
+    end = parse_optional_iso_date(value[1], f"{label}[1]")
+    if start is not None and end is not None and end < start:
+        raise ExportProtocolError(f"{label}: interval end precedes start")
+    return [value[0], value[1]]
 
 
 def read_regular_file(path: Path, max_bytes: int, label: str) -> bytes:
@@ -310,8 +343,12 @@ class Pseudonymizer:
         return self._tag("src", self._project, self._scope, note_path)
 
     def content_lineage_id(self, note_checksum: str) -> str:
-        """Project-independent content lineage under the shared study salt."""
+        """Project-independent source content lineage under the shared study salt."""
         return self._tag("csrc", note_checksum)
+
+    def content_rev_id(self, note_checksum: str) -> str:
+        """Project-independent graph revision identity under the shared study salt."""
+        return self._tag("crev", note_checksum)
 
     def case_id(self, event_id: str) -> str:
         return self._tag("case", self._project, self._scope, event_id)
@@ -411,6 +448,79 @@ def verify_live_session(
     return caller_chain
 
 
+def _validate_list_page(page: dict, project: str, scope: str, caller_chain: str) -> list[str]:
+    """Validate one CaseListPage against cases-v1.json invariants."""
+    if type(page.get("version")) is not int or page["version"] != 1:
+        raise ExportProtocolError("unsupported cases API version")
+    if (
+        page.get("project") != project
+        or page.get("scope") != scope
+        or page.get("reader") != caller_chain
+    ):
+        raise ExportAuthorizationError("service case list scope or reader mismatch")
+    complete = page.get("complete")
+    more = page.get("more")
+    status = page.get("status")
+    if not isinstance(complete, bool) or not isinstance(more, bool):
+        raise ExportProtocolError("malformed complete/more flags in case list")
+    if status not in ("partial", "complete", "incomplete"):
+        raise ExportProtocolError(f"invalid case list status: {status!r}")
+    if more and not (isinstance(page.get("cursor"), str) and page["cursor"]):
+        raise ExportProtocolError("non-terminal list page missing cursor")
+    if not more and "cursor" in page:
+        raise ExportProtocolError("terminal list page unexpectedly included a cursor")
+
+    raw_reasons = page.get("incomplete_reasons")
+    page_reasons: list[str] = []
+    if raw_reasons is not None:
+        if not isinstance(raw_reasons, list) or not raw_reasons:
+            raise ExportProtocolError("malformed store incomplete_reasons")
+        for reason in raw_reasons:
+            if reason not in ALLOWED_STORE_INCOMPLETE_REASONS:
+                raise ExportProtocolError(f"unsupported store incomplete reason: {reason!r}")
+            page_reasons.append(reason)
+
+    if complete:
+        if page_reasons or "gap" in page:
+            raise ExportProtocolError("complete case list cannot carry incomplete_reasons or gap")
+        expected_status = "partial" if more else "complete"
+        if status != expected_status:
+            raise ExportProtocolError(f"complete case list had contradictory status {status!r}")
+    else:
+        if status != "incomplete" or not page_reasons:
+            raise ExportProtocolError("incomplete case list must have status='incomplete' and reasons")
+    return page_reasons
+
+
+def _validate_list_item(item: object, scope: str) -> dict:
+    if not isinstance(item, dict):
+        raise ExportProtocolError("malformed case list item")
+    ev = item.get("event")
+    commit = item.get("commit")
+    through = item.get("through")
+    if (
+        not isinstance(ev, str)
+        or not HEX64.fullmatch(ev)
+        or type(commit) is not int
+        or commit < 1
+        or type(through) is not int
+        or through < 0
+        or through >= commit
+        or not isinstance(item.get("complete"), bool)
+    ):
+        raise ExportProtocolError("malformed case list item boundary metadata")
+    parse_utc(item.get("recorded_at"))
+    parse_utc(item.get("expires_at"))
+    _validate_in_scope_revision(item.get("prior"), scope, "list_item.prior", require_kind="line")
+    corr = item.get("correction")
+    if not isinstance(corr, dict):
+        raise ExportProtocolError("malformed list_item.correction")
+    _validate_in_scope_revision(corr.get("revision"), scope, "list_item.correction.revision", require_kind="line")
+    parse_optional_iso_date(corr.get("observed"), "list_item.correction.observed")
+    validate_valid_interval(corr.get("valid"), "list_item.correction.valid")
+    return item
+
+
 def _fetch_all_case_list(
     client: ServiceClient,
     project: str,
@@ -431,50 +541,94 @@ def _fetch_all_case_list(
             params["cursor"] = cursor
         status, body = client.get_json("/api/cases", params)
         page = _check_status_or_raise(status, body, "GET /api/cases")
-        if page.get("version") != 1:
-            raise ExportProtocolError("unsupported cases API version")
-        if (
-            page.get("project") != project
-            or page.get("scope") != scope
-            or page.get("reader") != caller_chain
-        ):
-            raise ExportAuthorizationError("service case list scope or reader mismatch")
-        if page.get("complete") is not True:
+        page_reasons = _validate_list_page(page, project, scope, caller_chain)
+        if not page["complete"]:
             store_complete = False
-        raw_reasons = page.get("incomplete_reasons")
-        if raw_reasons is not None:
-            if not isinstance(raw_reasons, list):
-                raise ExportProtocolError("malformed store incomplete_reasons")
-            for reason in raw_reasons:
-                if reason not in ALLOWED_STORE_INCOMPLETE_REASONS:
-                    raise ExportProtocolError(f"unsupported store incomplete reason: {reason!r}")
-                reasons.add(reason)
+        reasons.update(page_reasons)
         page_cases = page.get("cases")
         if not isinstance(page_cases, list):
             raise ExportProtocolError("malformed cases array")
-        for item in page_cases:
-            ev = item.get("event") if isinstance(item, dict) else None
-            if not isinstance(ev, str) or not HEX64.fullmatch(ev) or ev in seen_events:
-                raise ExportProtocolError("invalid or duplicate event ID in case list")
+        for raw_item in page_cases:
+            item = _validate_list_item(raw_item, scope)
+            ev = item["event"]
+            if ev in seen_events:
+                raise ExportProtocolError("duplicate event ID in case list")
             seen_events.add(ev)
             cases.append(item)
-        more = page.get("more")
-        if more is False:
-            if "cursor" in page:
-                raise ExportProtocolError("terminal list page unexpectedly included a cursor")
-            if store_complete and reasons:
-                raise ExportProtocolError("complete case list carried incomplete_reasons")
-            if not store_complete and not reasons:
-                raise ExportProtocolError("incomplete case list missing incomplete_reasons")
+        if not page["more"]:
             return cases, store_complete, sorted(reasons)
-        if more is not True:
-            raise ExportProtocolError("invalid 'more' flag in case list")
-        nxt = page.get("cursor")
-        if not isinstance(nxt, str) or not nxt or nxt in seen_cursors:
-            raise ExportProtocolError("invalid or repeated pagination cursor in case list")
+        nxt = page["cursor"]
+        if nxt in seen_cursors:
+            raise ExportProtocolError("repeated pagination cursor in case list")
         seen_cursors.add(nxt)
         cursor = nxt
     raise ExportProtocolError("case list exceeded maximum page count")
+
+
+def _validate_detail_page(
+    page: dict, project: str, scope: str, caller_chain: str, event_id: str, saw_incomplete: bool
+) -> tuple[dict, list[dict], list[str], str]:
+    """Validate one CaseDetailPage against all cases-v1.json invariants."""
+    if type(page.get("version")) is not int or page["version"] != 1:
+        raise ExportProtocolError("unsupported case detail version")
+    case_meta = page.get("case")
+    before = page.get("before")
+    correction = page.get("correction")
+    if not (isinstance(case_meta, dict) and isinstance(before, dict) and isinstance(correction, dict)):
+        raise ExportProtocolError("malformed case detail envelope")
+    if (
+        case_meta.get("project") != project
+        or case_meta.get("scope") != scope
+        or case_meta.get("event") != event_id
+        or case_meta.get("reader") != caller_chain
+    ):
+        raise ExportAuthorizationError("case detail scope, event, or reader mismatch")
+    if not isinstance(before.get("complete"), bool) or not isinstance(page.get("more"), bool):
+        raise ExportProtocolError("malformed before.complete or more flag in case detail")
+    status = page.get("status")
+    if status not in ("partial", "complete", "incomplete"):
+        raise ExportProtocolError(f"invalid detail page status: {status!r}")
+    more = page["more"]
+    if more and not (isinstance(page.get("cursor"), str) and page["cursor"]):
+        raise ExportProtocolError("non-terminal detail page missing cursor")
+    if not more and "cursor" in page:
+        raise ExportProtocolError("terminal detail page unexpectedly included a cursor")
+
+    raw_reasons = page.get("incomplete_reasons")
+    page_reasons: list[str] = []
+    if raw_reasons is not None:
+        if not isinstance(raw_reasons, list) or not raw_reasons:
+            raise ExportProtocolError("malformed detail incomplete_reasons")
+        for reason in raw_reasons:
+            if reason not in ALLOWED_DETAIL_INCOMPLETE_REASONS:
+                raise ExportProtocolError(f"unsupported detail incomplete reason: {reason!r}")
+            page_reasons.append(reason)
+
+    cut_present = "cut" in page
+    if cut_present and page["cut"] is not True:
+        raise ExportProtocolError("detail page 'cut' field must be true when present")
+
+    page_items = page.get("items")
+    if not isinstance(page_items, list):
+        raise ExportProtocolError("malformed case detail items")
+    any_trunc_on_page = any(
+        isinstance(it, dict) and it.get("paths_truncated") is True for it in page_items
+    )
+
+    if cut_present:
+        if status != "incomplete" or "response_cut" not in page_reasons:
+            raise ExportProtocolError("cut detail page must have status='incomplete' and 'response_cut'")
+    if status == "complete":
+        if more or not before["complete"] or any_trunc_on_page or cut_present or page_reasons or saw_incomplete:
+            raise ExportProtocolError("contradictory status='complete' on detail page")
+    elif status == "partial":
+        if not more or not before["complete"] or any_trunc_on_page or cut_present or page_reasons or saw_incomplete:
+            raise ExportProtocolError("contradictory status='partial' on detail page")
+    else:
+        if not page_reasons:
+            raise ExportProtocolError("incomplete detail page missing incomplete_reasons")
+
+    return {"case": case_meta, "before": before, "correction": correction}, page_items, page_reasons, status
 
 
 def _fetch_case_detail(
@@ -490,6 +644,7 @@ def _fetch_case_detail(
     seen_cursors: set[str] = set()
     cursor: str | None = None
     reasons: set[str] = set()
+    saw_incomplete = False
 
     for _ in range(MAX_PAGES):
         params = {"event": event_id, "limit": str(limit)}
@@ -497,57 +652,47 @@ def _fetch_case_detail(
             params["cursor"] = cursor
         status, body = client.get_json("/api/cases", params)
         page = _check_status_or_raise(status, body, "GET /api/cases?event=...")
-        if page.get("version") != 1:
-            raise ExportProtocolError("unsupported case detail version")
-        case_meta = page.get("case")
-        before = page.get("before")
-        correction = page.get("correction")
-        if not (isinstance(case_meta, dict) and isinstance(before, dict) and isinstance(correction, dict)):
-            raise ExportProtocolError("malformed case detail envelope")
-        if (
-            case_meta.get("project") != project
-            or case_meta.get("scope") != scope
-            or case_meta.get("event") != event_id
-            or case_meta.get("reader") != caller_chain
-        ):
-            raise ExportAuthorizationError("case detail scope, event, or reader mismatch")
-        page_meta = {"case": case_meta, "before": before, "correction": correction}
+        page_meta, page_items, page_reasons, page_status = _validate_detail_page(
+            page, project, scope, caller_chain, event_id, saw_incomplete
+        )
+        if page_status == "incomplete":
+            saw_incomplete = True
+        reasons.update(page_reasons)
         if first_meta is None:
             first_meta = page_meta
         elif page_meta != first_meta:
             raise ExportProtocolError("inconsistent case boundary metadata across pages")
-        raw_reasons = page.get("incomplete_reasons")
-        if raw_reasons is not None:
-            if not isinstance(raw_reasons, list):
-                raise ExportProtocolError("malformed detail incomplete_reasons")
-            for reason in raw_reasons:
-                if reason not in ALLOWED_DETAIL_INCOMPLETE_REASONS:
-                    raise ExportProtocolError(f"unsupported detail incomplete reason: {reason!r}")
-                reasons.add(reason)
-        page_items = page.get("items")
-        if not isinstance(page_items, list):
-            raise ExportProtocolError("malformed case detail items")
         items.extend(page_items)
-        more = page.get("more")
-        if more is False:
-            if "cursor" in page:
-                raise ExportProtocolError("terminal detail page unexpectedly included a cursor")
-            page_status = page.get("status")
-            if page_status not in ("complete", "incomplete"):
-                raise ExportProtocolError(f"invalid terminal detail page status: {page_status!r}")
-            if page_status == "complete" and (reasons or before.get("complete") is not True):
-                raise ExportProtocolError("complete detail page carried incomplete_reasons or incomplete capture")
-            if page_status == "incomplete" and not reasons:
-                raise ExportProtocolError("incomplete detail page missing incomplete_reasons")
+        if not page["more"]:
             return first_meta, items, page_status, sorted(reasons)
-        if more is not True:
-            raise ExportProtocolError("invalid 'more' flag in case detail")
-        nxt = page.get("cursor")
-        if not isinstance(nxt, str) or not nxt or nxt in seen_cursors:
-            raise ExportProtocolError("invalid or repeated pagination cursor in case detail")
+        nxt = page["cursor"]
+        if nxt in seen_cursors:
+            raise ExportProtocolError("repeated pagination cursor in case detail")
         seen_cursors.add(nxt)
         cursor = nxt
     raise ExportProtocolError("case detail exceeded maximum page count")
+
+
+def _reconcile_list_and_detail(summary: dict, meta: dict) -> datetime:
+    """Verify exact agreement of shared immutable fields between list summary and detail."""
+    before = meta["before"]
+    corr = meta["correction"]
+    case_meta = meta["case"]
+    if (
+        summary["event"] != case_meta["event"]
+        or summary["commit"] != corr["commit"]
+        or summary["through"] != before["through"]
+        or summary["recorded_at"] != corr["recorded_at"]
+        or summary["complete"] != before["complete"]
+        or summary["prior"] != before["prior"]
+        or summary["correction"]["revision"] != corr["revision"]
+        or summary["correction"]["observed"] != corr["observed"]
+        or summary["correction"]["valid"] != corr["valid"]
+    ):
+        raise ExportProtocolError(
+            f"case list summary disagreed with case detail boundary for event {summary['event']}"
+        )
+    return min(parse_utc(summary["expires_at"]), parse_utc(case_meta["expires_at"]))
 
 
 def _fetch_reviews(client: ServiceClient, event_id: str) -> list[dict]:
@@ -562,6 +707,7 @@ def _sanitize_outcomes(
     pseudo: Pseudonymizer,
     scope: str,
     event_id: str,
+    case_recorded_dt: datetime,
     candidates: list[dict],
     raw_reviews: list[dict],
     correction_handle: str,
@@ -570,15 +716,16 @@ def _sanitize_outcomes(
 ) -> dict:
     """Summarize review history into privacy-scoped per-candidate outcomes and coverage.
 
-    Enforces exact scope, event, and same-candidate independent verification checks.
-    Missing, uncertain, disputed, and single-reviewer unverified cases are all
-    preserved explicitly. Missing reviews are NEVER turned into negatives.
+    Enforces exact scope, event, unique review IDs, strict linear amendment
+    continuity per actor, and acyclic same-candidate independent verification
+    rooted in an eligible original judgment.
     """
     handle_to_cand = {
         item["candidate"]["revision"]["handle"]: pseudo.candidate_id(item["candidate"]["revision"]["handle"])
         for item in candidates
     }
     by_cand_all: dict[str, list[dict]] = {cid: [] for cid in handle_to_cand.values()}
+    seen_review_ids: set[str] = set()
     latest_review_ts: str | None = None
 
     for rec in raw_reviews:
@@ -595,7 +742,7 @@ def _sanitize_outcomes(
         reviewer = rec.get("reviewer")
         rec_id = rec.get("id")
         recorded_at = rec.get("recorded_at")
-        evidence = _validate_in_scope_revision(rec.get("evidence"), scope, "review.evidence")
+        _validate_in_scope_revision(rec.get("evidence"), scope, "review.evidence")
         if (
             verdict not in ALLOWED_VERDICTS
             or prov not in ALLOWED_PROVENANCE
@@ -606,8 +753,13 @@ def _sanitize_outcomes(
             or not HEX64.fullmatch(rec_id)
         ):
             raise ExportProtocolError("malformed review record from service")
-        parse_utc(recorded_at)
-        if latest_review_ts is None or parse_utc(recorded_at) > parse_utc(latest_review_ts):
+        if rec_id in seen_review_ids:
+            raise ExportProtocolError("duplicate review ID in review history")
+        seen_review_ids.add(rec_id)
+        rev_dt = parse_utc(recorded_at)
+        if rev_dt < case_recorded_dt:
+            raise ExportProtocolError("review timestamp precedes correction recorded_at")
+        if latest_review_ts is None or rev_dt > parse_utc(latest_review_ts):
             latest_review_ts = recorded_at
         by_cand_all[handle_to_cand[cand_handle]].append(rec)
 
@@ -620,21 +772,54 @@ def _sanitize_outcomes(
         "disputed_candidates": 0,
         "verified_revise_candidates": 0,
         "verified_retain_candidates": 0,
-        "unverified_single_reviewer_candidates": 0,
+        "unverified_candidates": 0,
     }
 
     for cid in sorted(by_cand_all):
         recs = by_cand_all[cid]
-        # For each (reviewer, identity_trust), the last record in commit order is current.
+        # Validate strict linear amendment continuity per (reviewer, identity_trust) in commit order.
         latest_by_actor: dict[tuple[str, str], list[dict]] = {}
-        for rec in recs:
-            actor_key = (rec["reviewer"], rec["identity_trust"])
-            latest_by_actor.setdefault(actor_key, []).append(rec)
+        index_by_id: dict[str, int] = {}
+        rec_by_id: dict[str, dict] = {}
 
-        # Build same-candidate current-review lookup to validate `verifies` strictly.
+        for pos, rec in enumerate(recs):
+            actor_key = (rec["reviewer"], rec["identity_trust"])
+            chain_recs = latest_by_actor.setdefault(actor_key, [])
+            amends_id = rec.get("amends")
+            if not chain_recs:
+                if amends_id is not None:
+                    raise ExportProtocolError("initial review for actor cannot specify 'amends'")
+            else:
+                prev = chain_recs[-1]
+                if amends_id != prev["id"]:
+                    raise ExportProtocolError("broken amendment chain: 'amends' must match actor's prior review ID")
+                if parse_utc(rec["recorded_at"]) < parse_utc(prev["recorded_at"]):
+                    raise ExportProtocolError("amendment timestamp precedes prior review timestamp")
+            chain_recs.append(rec)
+            index_by_id[rec["id"]] = pos
+            rec_by_id[rec["id"]] = rec
+
+        # Current (unamended) review IDs for this candidate.
         current_by_id: dict[str, dict] = {
             chain_recs[-1]["id"]: chain_recs[-1] for chain_recs in latest_by_actor.values()
         }
+
+        def verify_root_original(start_id: str) -> None:
+            visited: set[str] = set()
+            cur_id = start_id
+            while True:
+                if cur_id in visited:
+                    raise ExportProtocolError("circular independent verification cycle detected")
+                visited.add(cur_id)
+                cur = current_by_id[cur_id]
+                if cur["provenance"] in ALLOWED_ORIGINAL_PROVENANCE:
+                    return
+                nxt = cur.get("verifies")
+                if not isinstance(nxt, str) or nxt not in current_by_id:
+                    raise ExportProtocolError("verification chain does not terminate at a current original judgment")
+                if index_by_id[nxt] >= index_by_id[cur_id]:
+                    raise ExportProtocolError("verification must reference an earlier commit-order judgment")
+                cur_id = nxt
 
         current_entries = []
         for actor_key in sorted(latest_by_actor):
@@ -659,6 +844,10 @@ def _sanitize_outcomes(
                     raise ExportProtocolError(
                         "independently_verified review must reference a current same-candidate review"
                     )
+                if index_by_id[verifies_id] >= index_by_id[latest["id"]]:
+                    raise ExportProtocolError(
+                        "independently_verified review must reference an earlier commit-order judgment"
+                    )
                 target = current_by_id[verifies_id]
                 if (
                     latest["identity_trust"] != "credential"
@@ -669,6 +858,7 @@ def _sanitize_outcomes(
                     or parse_utc(target["recorded_at"]) > parse_utc(latest["recorded_at"])
                 ):
                     raise ExportProtocolError("invalid same-candidate independent verification proof")
+                verify_root_original(latest["id"])
                 entry["verifies_reviewer_id"] = pseudo.reviewer_id(
                     target["reviewer"], target["identity_trust"]
                 )
@@ -701,7 +891,7 @@ def _sanitize_outcomes(
                 counts[f"verified_{only_verdict}_candidates"] += 1
             else:
                 status = f"unverified_{only_verdict}"
-                counts["unverified_single_reviewer_candidates"] += 1
+                counts["unverified_candidates"] += 1
 
         cand_outcomes[cid] = {
             "status": status,
@@ -721,7 +911,7 @@ def _sanitize_outcomes(
         and counts["missing_candidates"] == 0
         and counts["uncertain_candidates"] == 0
         and counts["disputed_candidates"] == 0
-        and counts["unverified_single_reviewer_candidates"] == 0
+        and counts["unverified_candidates"] == 0
     )
     counts["exhaustive_independent_review"] = exhaustive
     return {
@@ -745,14 +935,37 @@ def _sanitize_case(
     before = meta["before"]
     correction = meta["correction"]
     event_id = case_meta["event"]
+    if not isinstance(event_id, str) or not HEX64.fullmatch(event_id):
+        raise ExportProtocolError("invalid event ID")
     prior = _validate_in_scope_revision(before.get("prior"), scope, "before.prior", require_kind="line")
     corr_rev = _validate_in_scope_revision(
         correction.get("revision"), scope, "correction.revision", require_kind="line"
     )
+    if corr_rev["handle"] == prior["handle"]:
+        raise ExportProtocolError("correction revision handle cannot equal prior revision handle")
+
+    commit_order = correction.get("commit")
+    before_through = before.get("through")
+    if (
+        type(commit_order) is not int
+        or commit_order < 1
+        or type(before_through) is not int
+        or before_through < 0
+        or before_through >= commit_order
+    ):
+        raise ExportProtocolError("invalid commit_order or before_through boundary")
 
     expires_dt = parse_utc(case_meta["expires_at"])
-    parse_utc(correction["recorded_at"])
+    recorded_dt = parse_utc(correction["recorded_at"])
+    recorded_day = recorded_dt.date()
 
+    corr_obs_raw = correction.get("observed")
+    corr_obs = parse_optional_iso_date(corr_obs_raw, "correction.observed")
+    if corr_obs is not None and corr_obs > recorded_day:
+        raise ExportProtocolError("correction.observed follows correction recorded_at")
+    corr_valid = validate_valid_interval(correction.get("valid"), "correction.valid")
+
+    corr_handle = corr_rev["handle"]
     raw_secrets: set[str] = {
         event_id,
         prior["note"],
@@ -760,7 +973,7 @@ def _sanitize_case(
         prior["handle"],
         corr_rev["note"],
         corr_rev["checksum"],
-        corr_rev["handle"],
+        corr_handle,
     }
     if prior.get("line_id"):
         raw_secrets.add(prior["line_id"])
@@ -772,9 +985,23 @@ def _sanitize_case(
     any_paths_truncated = False
 
     for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("candidate"), dict):
+            raise ExportProtocolError("malformed candidate item")
+        if not isinstance(item.get("paths_truncated"), bool) or not isinstance(item.get("paths"), list):
+            raise ExportProtocolError("malformed candidate paths metadata")
         cand = item["candidate"]
+        if cand.get("reason") != "decision":
+            raise ExportProtocolError(f"unsupported candidate reason: {cand.get('reason')!r}")
         rev = _validate_in_scope_revision(cand.get("revision"), scope, "candidate.revision", require_kind="line")
         handle = rev["handle"]
+        if handle == prior["handle"] or handle == corr_handle:
+            raise ExportProtocolError("candidate revision cannot equal prior or correction revision")
+        cand_obs_raw = cand.get("observed")
+        cand_obs = parse_optional_iso_date(cand_obs_raw, "candidate.observed")
+        if cand_obs is not None and cand_obs > recorded_day:
+            raise ExportProtocolError("candidate.observed follows correction recorded_at")
+        cand_valid = validate_valid_interval(cand.get("valid"), "candidate.valid")
+
         raw_secrets.update((rev["note"], rev["checksum"], handle))
         if rev.get("line_id"):
             raw_secrets.add(rev["line_id"])
@@ -782,18 +1009,24 @@ def _sanitize_case(
         if cid in seen_cands:
             raise ExportProtocolError("duplicate candidate handle in case detail")
         seen_cands.add(cid)
-        if bool(item["paths_truncated"]):
+        if item["paths_truncated"]:
             any_paths_truncated = True
 
         sanitized_paths = []
         for path in item["paths"]:
+            if not isinstance(path, list) or not path:
+                raise ExportProtocolError("malformed candidate path")
             sanitized_hops = []
             for hop in path:
-                edge_kind = hop["kind"]
+                if not isinstance(hop, dict):
+                    raise ExportProtocolError("malformed path hop")
+                edge_kind = hop.get("kind")
                 if edge_kind not in ALLOWED_EDGE_KINDS:
                     raise ExportProtocolError(f"unsupported pre-correction edge kind: {edge_kind!r}")
                 src_rev = _validate_in_scope_revision(hop.get("from"), scope, "hop.from", require_kind="line")
                 dst_rev = _validate_in_scope_revision(hop.get("to"), scope, "hop.to")
+                if src_rev["handle"] == corr_handle or dst_rev["handle"] == corr_handle:
+                    raise ExportProtocolError("correction revision leaked into pre-correction path hop")
                 raw_secrets.update(
                     (
                         src_rev["note"],
@@ -809,11 +1042,13 @@ def _sanitize_case(
                         "from_id": pseudo.node_id(src_rev["handle"]),
                         "from_doc_id": pseudo.doc_id(src_rev["note"]),
                         "from_doc_rev_id": pseudo.doc_rev_id(src_rev["note"], src_rev["checksum"]),
+                        "from_content_rev_id": pseudo.content_rev_id(src_rev["checksum"]),
                         "from_kind": src_rev["kind"],
                         "edge_kind": edge_kind,
                         "to_id": pseudo.node_id(dst_rev["handle"]),
                         "to_doc_id": pseudo.doc_id(dst_rev["note"]),
                         "to_doc_rev_id": pseudo.doc_rev_id(dst_rev["note"], dst_rev["checksum"]),
+                        "to_content_rev_id": pseudo.content_rev_id(dst_rev["checksum"]),
                         "to_kind": dst_rev["kind"],
                     }
                 )
@@ -825,9 +1060,10 @@ def _sanitize_case(
                 "node_id": pseudo.node_id(handle),
                 "doc_id": pseudo.doc_id(rev["note"]),
                 "doc_rev_id": pseudo.doc_rev_id(rev["note"], rev["checksum"]),
-                "reason": cand["reason"],
-                "observed": cand["observed"],
-                "valid": list(cand["valid"]),
+                "content_rev_id": pseudo.content_rev_id(rev["checksum"]),
+                "reason": "decision",
+                "observed": cand_obs_raw,
+                "valid": cand_valid,
                 "paths": sanitized_paths,
             }
         )
@@ -850,9 +1086,10 @@ def _sanitize_case(
         pseudo,
         scope,
         event_id,
+        recorded_dt,
         items,
         raw_reviews,
-        corr_rev["handle"],
+        corr_handle,
         bool(before["complete"]),
         page_status,
     )
@@ -865,10 +1102,11 @@ def _sanitize_case(
         "content_lineage_id": pseudo.content_lineage_id(prior["checksum"]),
         "timeline": {
             "recorded_at": correction["recorded_at"],
-            "commit_order": correction["commit"],
-            "before_through": before["through"],
-            "correction_observed": correction["observed"],
-            "correction_valid": list(correction["valid"]),
+            "commit_order": commit_order,
+            "before_through": before_through,
+            "correction_node_id": pseudo.node_id(corr_handle),
+            "correction_observed": corr_obs_raw,
+            "correction_valid": corr_valid,
         },
         "delivery": {
             "before_complete": bool(before["complete"]),
@@ -881,6 +1119,7 @@ def _sanitize_case(
                 "node_id": pseudo.node_id(prior["handle"]),
                 "doc_id": pseudo.doc_id(prior["note"]),
                 "doc_rev_id": pseudo.doc_rev_id(prior["note"], prior["checksum"]),
+                "content_rev_id": pseudo.content_rev_id(prior["checksum"]),
                 "kind": prior["kind"],
             },
             "candidates": sanitized_candidates,
@@ -949,6 +1188,7 @@ def export_cases(
 
     pseudo = Pseudonymizer(salt, project, scope)
     exported_cases = []
+    fetched_summaries: dict[str, dict] = {}
     raw_secrets: set[str] = {token, caller_chain}
     expiry_candidates = [
         parse_utc(auth_doc["expires_at"]),
@@ -960,19 +1200,21 @@ def export_cases(
         meta, items, page_status, detail_reasons = _fetch_case_detail(
             client, project, scope, caller_chain, event_id, page_limit
         )
+        reconciled_exp = _reconcile_list_and_detail(summary, meta)
         raw_reviews = _fetch_reviews(client, event_id)
         exported_case, case_exp, case_secrets = _sanitize_case(
             pseudo, scope, meta, items, page_status, detail_reasons, raw_reviews
         )
         exported_cases.append(exported_case)
+        fetched_summaries[event_id] = summary
         raw_secrets.update(case_secrets)
-        expiry_candidates.append(case_exp)
+        expiry_candidates.append(min(reconciled_exp, case_exp))
 
     if recheck_hook is not None:
         recheck_hook()
 
-    # Recheck export authorization, live session scope, and service case access
-    # AFTER fetching all pages and reviews, before returning or writing anything.
+    # Recheck export authorization, live session scope, AND continued availability of
+    # EVERY exported case on the service before returning or committing output.
     recheck_now = current_utc()
     rechecked_doc, rechecked_digest = load_export_authorization(auth_file, recheck_now)
     if (
@@ -984,14 +1226,25 @@ def export_cases(
     rechecked_chain = verify_live_session(client, rechecked_doc, allow_local=allow_local)
     if rechecked_chain != caller_chain:
         raise ExportAuthorizationError("caller identity changed during export; aborting")
-    status, body = client.get_json("/api/cases", {"limit": "1"})
-    probe_page = _check_status_or_raise(status, body, "final scope recheck GET /api/cases")
-    if (
-        probe_page.get("project") != project
-        or probe_page.get("scope") != scope
-        or probe_page.get("reader") != caller_chain
-    ):
-        raise ExportAuthorizationError("service scope changed during export; aborting")
+
+    rechecked_list, recheck_store_complete, recheck_store_reasons = _fetch_all_case_list(
+        client, project, scope, caller_chain, page_limit
+    )
+    if not recheck_store_complete:
+        store_complete = False
+    store_reasons = sorted(set(store_reasons) | set(recheck_store_reasons))
+
+    rechecked_by_event = {item["event"]: item for item in rechecked_list}
+    for event_id, orig_summary in fetched_summaries.items():
+        if event_id not in rechecked_by_event:
+            raise ExportAuthorizationError(
+                f"exported case {event_id[:12]}... was purged or invalidated before export commit; aborting"
+            )
+        cur_summary = rechecked_by_event[event_id]
+        for field in ("commit", "through", "recorded_at", "complete", "prior", "correction"):
+            if cur_summary[field] != orig_summary[field]:
+                raise ExportProtocolError("exported case boundary changed during export; aborting")
+        expiry_candidates.append(parse_utc(cur_summary["expires_at"]))
 
     effective_expiry = min(expiry_candidates)
     exported_cases.sort(
@@ -1002,11 +1255,29 @@ def export_cases(
         )
     )
 
+    commit_now = current_utc()
+    if effective_expiry <= commit_now or parse_utc(rechecked_doc["expires_at"]) <= commit_now:
+        raise ExportProtocolError("effective export expiry elapsed before commit")
+
+    # Exported snapshot timestamp must not predate any fetched correction/review record.
+    latest_record_dt = commit_now
+    for case in exported_cases:
+        rec_dt = parse_utc(case["timeline"]["recorded_at"])
+        if rec_dt > latest_record_dt:
+            latest_record_dt = rec_dt
+        rev_ts = case["outcomes"]["latest_review_recorded_at"]
+        if rev_ts is not None:
+            rev_dt = parse_utc(rev_ts)
+            if rev_dt > latest_record_dt:
+                latest_record_dt = rev_dt
+    if latest_record_dt > commit_now:
+        raise ExportProtocolError("service record timestamp lies ahead of local export clock")
+
     bundle = {
         "format": FORMAT_NAME,
         "version": FORMAT_VERSION,
         "export_metadata": {
-            "exported_at": format_utc(start_now),
+            "exported_at": format_utc(commit_now),
             "expires_at": format_utc(effective_expiry),
             "export_policy_digest": auth_digest,
             "identity_namespace": pseudo.namespace_id(),
@@ -1022,18 +1293,17 @@ def export_cases(
         bundle,
         forbidden_substrings=tuple(sorted(raw_secrets)),
     )
-
-    # Check current time again immediately before committing output so network or
-    # validation latency cannot emit an already-expired bundle.
-    commit_now = current_utc()
-    if effective_expiry <= commit_now or parse_utc(rechecked_doc["expires_at"]) <= commit_now:
-        raise ExportProtocolError("effective export expiry elapsed before commit")
-
     return bundle
 
 
-def write_private_json(path: Path, payload: dict) -> None:
-    """Atomically write an owner-only (0600) JSON file, refusing symlinks."""
+def write_private_json(
+    path: Path,
+    payload: dict,
+    *,
+    commit_deadline: datetime | None = None,
+    now_fn=None,
+) -> None:
+    """Atomically write an owner-only (0600) JSON file, checking expiry immediately before os.replace."""
     if path.exists() and path.is_symlink():
         raise ExportError("refusing to overwrite symlink output path")
     parent = path.parent
@@ -1047,6 +1317,10 @@ def write_private_json(path: Path, payload: dict) -> None:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+        if commit_deadline is not None:
+            now_dt = (now_fn() if now_fn is not None else datetime.now(timezone.utc)).astimezone(timezone.utc)
+            if commit_deadline <= now_dt:
+                raise ExportProtocolError("effective export expiry elapsed before atomic file commit")
         os.replace(tmp_path, path)
     except Exception:
         try:
@@ -1054,6 +1328,36 @@ def write_private_json(path: Path, payload: dict) -> None:
         except OSError:
             pass
         raise
+
+
+def export_to_file(
+    *,
+    out_path: Path,
+    base_url: str,
+    auth_file: Path,
+    token: str,
+    salt: bytes,
+    page_limit: int = 50,
+    allow_local: bool = False,
+    synthetic: bool = False,
+    now_fn=None,
+    recheck_hook=None,
+) -> dict:
+    """Export cases and commit them atomically only if effective expiry still holds at os.replace."""
+    bundle = export_cases(
+        base_url=base_url,
+        auth_file=auth_file,
+        token=token,
+        salt=salt,
+        page_limit=page_limit,
+        allow_local=allow_local,
+        synthetic=synthetic,
+        now_fn=now_fn,
+        recheck_hook=recheck_hook,
+    )
+    deadline = parse_utc(bundle["export_metadata"]["expires_at"])
+    write_private_json(out_path, bundle, commit_deadline=deadline, now_fn=now_fn)
+    return bundle
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1096,23 +1400,32 @@ def main(argv: list[str] | None = None) -> int:
     try:
         token = load_token(args.token_file, args.token_env)
         salt = load_salt(args.salt_file)
-        bundle = export_cases(
-            base_url=args.url,
-            auth_file=args.auth_file,
-            token=token,
-            salt=salt,
-            page_limit=args.page_limit,
-            allow_local=args.allow_local,
-            synthetic=args.synthetic,
-        )
         if args.out is not None:
-            write_private_json(args.out, bundle)
+            bundle = export_to_file(
+                out_path=args.out,
+                base_url=args.url,
+                auth_file=args.auth_file,
+                token=token,
+                salt=salt,
+                page_limit=args.page_limit,
+                allow_local=args.allow_local,
+                synthetic=args.synthetic,
+            )
             meta = bundle["export_metadata"]
             print(
                 f"EXPORTED {meta['case_count']} cases (expires_at={meta['expires_at']}, "
                 f"namespace={meta['identity_namespace']}, store_complete={meta['store_complete']})"
             )
         else:
+            bundle = export_cases(
+                base_url=args.url,
+                auth_file=args.auth_file,
+                token=token,
+                salt=salt,
+                page_limit=args.page_limit,
+                allow_local=args.allow_local,
+                synthetic=args.synthetic,
+            )
             meta = bundle["export_metadata"]
             print(
                 f"PREVIEW ONLY (nothing written; pass --out FILE --confirm-export to write): "

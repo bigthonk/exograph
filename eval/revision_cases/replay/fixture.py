@@ -330,7 +330,6 @@ def _run_project_service(
     work: Path,
     spec: dict,
     *,
-    export_now: datetime,
     exercise_revocation: bool = False,
 ) -> tuple[dict, dict]:
     """Run one synthetic project root through capture, two-client reviews, and export."""
@@ -492,6 +491,7 @@ def _run_project_service(
     has_later_edit = any("later_edit" in ev for ev in event_specs_in_order)
     pre_edit_bundle: dict | None = None
     if has_later_edit:
+        pre_export_now = datetime.now(timezone.utc).replace(microsecond=0)
         with live_read.api_server(binary, root) as addr:
             pre_edit_bundle = export.export_cases(
                 base_url=f"http://{addr}",
@@ -500,7 +500,7 @@ def _run_project_service(
                 salt=FIXED_SALT,
                 page_limit=2,
                 synthetic=True,
-                now_fn=lambda: export_now,
+                now_fn=lambda: pre_export_now,
             )
 
     # Apply any post-review backdated edit + index deletion + rebuild before export.
@@ -515,6 +515,8 @@ def _run_project_service(
 
     revocation_checks: dict[str, bool] = {}
     pre_edit_matches_post_rebuild = False
+    # Sample export snapshot clock AFTER all events, reviews, and any later_edit have been recorded.
+    export_now = datetime.now(timezone.utc).replace(microsecond=0)
 
     with live_read.api_server(binary, root) as addr:
         base_url = f"http://{addr}"
@@ -743,10 +745,9 @@ def run_end_to_end(binary: Path, *, budget: int = 3, out_dir: Path | None = None
             bundles: list[dict] = []
             project_notes: list[dict] = []
 
-            export_now = datetime.now(timezone.utc).replace(microsecond=0)
             for idx, spec in enumerate(train_specs):
                 bundle, note = _run_project_service(
-                    binary, work, spec, export_now=export_now, exercise_revocation=(idx == 0)
+                    binary, work, spec, exercise_revocation=(idx == 0)
                 )
                 bundles.append(bundle)
                 project_notes.append(note)
@@ -761,9 +762,8 @@ def run_end_to_end(binary: Path, *, budget: int = 3, out_dir: Path | None = None
             while datetime.now(timezone.utc) <= train_max_dt + timedelta(seconds=1):
                 time.sleep(0.1)
 
-            eval_export_now = datetime.now(timezone.utc).replace(microsecond=0)
             for spec in eval_specs:
-                bundle, note = _run_project_service(binary, work, spec, export_now=eval_export_now)
+                bundle, note = _run_project_service(binary, work, spec)
                 bundles.append(bundle)
                 project_notes.append(note)
         finally:

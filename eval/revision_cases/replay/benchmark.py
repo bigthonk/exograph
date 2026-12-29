@@ -28,6 +28,7 @@ from export import (  # noqa: E402
     ALLOWED_DETAIL_INCOMPLETE_REASONS,
     ALLOWED_EDGE_KINDS,
     ALLOWED_NODE_KINDS,
+    ALLOWED_ORIGINAL_PROVENANCE,
     ALLOWED_PROVENANCE,
     ALLOWED_STORE_INCOMPLETE_REASONS,
     ALLOWED_TRUST,
@@ -53,6 +54,7 @@ ID_PATTERNS = {
     "scope_id": re.compile(r"^scope_[0-9a-f]{16}$"),
     "source_lineage_id": re.compile(r"^src_[0-9a-f]{16}$"),
     "content_lineage_id": re.compile(r"^csrc_[0-9a-f]{16}$"),
+    "content_rev_id": re.compile(r"^crev_[0-9a-f]{16}$"),
     "candidate_id": re.compile(r"^cand_[0-9a-f]{16}$"),
     "node_id": re.compile(r"^node_[0-9a-f]{16}$"),
     "doc_id": re.compile(r"^doc_[0-9a-f]{16}$"),
@@ -99,19 +101,27 @@ CASE_KEYS = frozenset(
     }
 )
 TIMELINE_KEYS = frozenset(
-    {"recorded_at", "commit_order", "before_through", "correction_observed", "correction_valid"}
+    {
+        "recorded_at",
+        "commit_order",
+        "before_through",
+        "correction_node_id",
+        "correction_observed",
+        "correction_valid",
+    }
 )
 DELIVERY_KEYS = frozenset(
     {"before_complete", "page_status", "incomplete_reasons", "any_paths_truncated"}
 )
 PRE_CORRECTION_KEYS = frozenset({"prior_node", "candidates"})
-PRIOR_NODE_KEYS = frozenset({"node_id", "doc_id", "doc_rev_id", "kind"})
+PRIOR_NODE_KEYS = frozenset({"node_id", "doc_id", "doc_rev_id", "content_rev_id", "kind"})
 CANDIDATE_KEYS = frozenset(
     {
         "candidate_id",
         "node_id",
         "doc_id",
         "doc_rev_id",
+        "content_rev_id",
         "reason",
         "observed",
         "valid",
@@ -123,11 +133,13 @@ HOP_KEYS = frozenset(
         "from_id",
         "from_doc_id",
         "from_doc_rev_id",
+        "from_content_rev_id",
         "from_kind",
         "edge_kind",
         "to_id",
         "to_doc_id",
         "to_doc_rev_id",
+        "to_content_rev_id",
         "to_kind",
     }
 )
@@ -151,7 +163,7 @@ COVERAGE_KEYS = frozenset(
         "disputed_candidates",
         "verified_revise_candidates",
         "verified_retain_candidates",
-        "unverified_single_reviewer_candidates",
+        "unverified_candidates",
         "exhaustive_independent_review",
     }
 )
@@ -254,8 +266,20 @@ def intervals_overlap(
     return True
 
 
+def _require_exact_types_and_equal(actual: dict, expected: dict, where: str) -> None:
+    if set(actual.keys()) != set(expected.keys()):
+        raise LeakageError(f"{where} fields mismatch")
+    for key, exp_val in expected.items():
+        val = actual[key]
+        if type(val) is not type(exp_val) or val != exp_val:
+            raise LeakageError(
+                f"{where}.{key} mismatch (expected {exp_val!r} of {type(exp_val).__name__}, "
+                f"got {val!r} of {type(val).__name__})"
+            )
+
+
 def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> dict:
-    """Strictly validate bundle schema, expiry, privacy invariants, and absence of future leakage."""
+    """Strictly validate bundle schema, expiry, privacy invariants, graph integrity, and leakage."""
     eval_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     doc = _require_keys(bundle, BUNDLE_KEYS, "bundle")
     if doc["format"] != FORMAT_NAME or type(doc["version"]) is not int or doc["version"] != FORMAT_VERSION:
@@ -271,6 +295,10 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
         expires_dt = parse_utc(meta["expires_at"])
     except ValueError as exc:
         raise LeakageError(f"export_metadata timestamp error: {exc}") from None
+    if exported_dt > eval_now:
+        raise LeakageError(
+            f"export_metadata.exported_at ({meta['exported_at']}) lies in the future relative to replay clock"
+        )
     if expires_dt <= exported_dt:
         raise LeakageError("export_metadata.expires_at must be strictly after exported_at")
     if expires_dt <= eval_now:
@@ -280,7 +308,7 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
     if not isinstance(meta["export_policy_digest"], str) or not meta["export_policy_digest"].startswith("sha256:"):
         raise LeakageError("export_metadata.export_policy_digest must be sha256:...")
     _require_id(meta["identity_namespace"], "identity_namespace", "export_metadata.identity_namespace")
-    if not isinstance(meta["synthetic"], bool):
+    if type(meta["synthetic"]) is not bool:
         raise LeakageError("export_metadata.synthetic must be bool")
     if type(meta["case_count"]) is not int or meta["case_count"] < 0:
         raise LeakageError("export_metadata.case_count must be a non-negative integer")
@@ -288,7 +316,7 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
         raise LeakageError("export_metadata.projects must be a list")
     for idx, pid in enumerate(meta["projects"]):
         _require_id(pid, "project_id", f"export_metadata.projects[{idx}]")
-    if not isinstance(meta["store_complete"], bool) or not isinstance(meta["store_incomplete_reasons"], list):
+    if type(meta["store_complete"]) is not bool or not isinstance(meta["store_incomplete_reasons"], list):
         raise LeakageError("invalid store completeness metadata")
     for ridx, reason in enumerate(meta["store_incomplete_reasons"]):
         if reason not in ALLOWED_STORE_INCOMPLETE_REASONS:
@@ -323,6 +351,10 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
             recorded_dt = parse_utc(timeline["recorded_at"])
         except ValueError as exc:
             raise LeakageError(f"{prefix}.timeline.recorded_at: {exc}") from None
+        if recorded_dt > exported_dt:
+            raise LeakageError(
+                f"{prefix}.timeline.recorded_at ({timeline['recorded_at']}) exceeds export snapshot ({meta['exported_at']})"
+            )
         commit_order = timeline["commit_order"]
         before_through = timeline["before_through"]
         if type(commit_order) is not int or type(before_through) is not int or commit_order < 1 or before_through < 0:
@@ -331,6 +363,9 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
             raise LeakageError(
                 f"{prefix}.timeline leakage: before_through ({before_through}) >= commit_order ({commit_order})"
             )
+        corr_node_id = _require_id(
+            timeline["correction_node_id"], "node_id", f"{prefix}.timeline.correction_node_id"
+        )
         recorded_day = recorded_dt.date()
         corr_obs = _parse_optional_date(timeline["correction_observed"], f"{prefix}.timeline.correction_observed")
         if corr_obs is not None and corr_obs > recorded_day:
@@ -341,9 +376,9 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
 
         delivery = _require_keys(case["delivery"], DELIVERY_KEYS, f"{prefix}.delivery")
         if (
-            not isinstance(delivery["before_complete"], bool)
+            type(delivery["before_complete"]) is not bool
             or delivery["page_status"] not in ("complete", "incomplete")
-            or not isinstance(delivery["any_paths_truncated"], bool)
+            or type(delivery["any_paths_truncated"]) is not bool
             or not isinstance(delivery["incomplete_reasons"], list)
         ):
             raise LeakageError(f"{prefix}.delivery invalid fields")
@@ -363,14 +398,34 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
         prior_node_id = _require_id(prior["node_id"], "node_id", f"{prefix}.prior_node.node_id")
         prior_doc_id = _require_id(prior["doc_id"], "doc_id", f"{prefix}.prior_node.doc_id")
         prior_doc_rev_id = _require_id(prior["doc_rev_id"], "doc_rev_id", f"{prefix}.prior_node.doc_rev_id")
+        prior_crev_id = _require_id(prior["content_rev_id"], "content_rev_id", f"{prefix}.prior_node.content_rev_id")
         if prior["kind"] != "line":
             raise LeakageError(f"{prefix}.prior_node.kind must be 'line'")
+        if prior_node_id == corr_node_id:
+            raise LeakageError(f"{prefix}.prior_node cannot equal correction_node_id")
+
+        # Track consistent mappings across the entire graph of this case.
+        node_bindings: dict[str, tuple[str, str, str]] = {}
+        drev_bindings: dict[str, tuple[str, str]] = {}
+
+        def bind_entity(nid: str, did: str, drev: str, crev: str, where: str) -> None:
+            if nid == corr_node_id:
+                raise LeakageError(f"{where} exposes correction_node_id inside pre_correction")
+            if nid in node_bindings and node_bindings[nid] != (did, drev, crev):
+                raise LeakageError(f"{where} inconsistent node-to-document/revision binding for {nid}")
+            node_bindings[nid] = (did, drev, crev)
+            if drev in drev_bindings and drev_bindings[drev] != (did, crev):
+                raise LeakageError(f"{where} inconsistent doc_rev_id-to-doc binding for {drev}")
+            drev_bindings[drev] = (did, crev)
+
+        bind_entity(prior_node_id, prior_doc_id, prior_doc_rev_id, prior_crev_id, f"{prefix}.prior_node")
 
         candidates = pre["candidates"]
         if not isinstance(candidates, list):
             raise LeakageError(f"{prefix}.pre_correction.candidates must be a list")
 
         seen_cands: set[str] = set()
+        seen_cand_nodes: set[str] = set()
         for cidx, raw_cand in enumerate(candidates):
             cprefix = f"{prefix}.pre_correction.candidates[{cidx}]"
             cand = _require_keys(raw_cand, CANDIDATE_KEYS, cprefix)
@@ -379,10 +434,16 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
                 raise LeakageError(f"{cprefix} duplicate candidate_id")
             seen_cands.add(cand_id)
             cand_node_id = _require_id(cand["node_id"], "node_id", f"{cprefix}.node_id")
+            if cand_node_id in seen_cand_nodes:
+                raise LeakageError(f"{cprefix} duplicate candidate revision node_id under distinct alias")
+            seen_cand_nodes.add(cand_node_id)
             if cand_node_id == prior_node_id:
                 raise LeakageError(f"{cprefix} candidate cannot equal corrected prior_node")
             cand_doc_id = _require_id(cand["doc_id"], "doc_id", f"{cprefix}.doc_id")
             cand_doc_rev_id = _require_id(cand["doc_rev_id"], "doc_rev_id", f"{cprefix}.doc_rev_id")
+            cand_crev_id = _require_id(cand["content_rev_id"], "content_rev_id", f"{cprefix}.content_rev_id")
+            bind_entity(cand_node_id, cand_doc_id, cand_doc_rev_id, cand_crev_id, cprefix)
+
             if cand["reason"] != "decision":
                 raise LeakageError(f"{cprefix}.reason must be 'decision'")
             obs_day = _parse_optional_date(cand["observed"], f"{cprefix}.observed")
@@ -401,12 +462,17 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
                 for hidx, raw_hop in enumerate(path):
                     hprefix = f"{cprefix}.paths[{pidx}][{hidx}]"
                     hop = _require_keys(raw_hop, HOP_KEYS, hprefix)
-                    _require_id(hop["from_id"], "node_id", f"{hprefix}.from_id")
-                    _require_id(hop["from_doc_id"], "doc_id", f"{hprefix}.from_doc_id")
-                    _require_id(hop["from_doc_rev_id"], "doc_rev_id", f"{hprefix}.from_doc_rev_id")
-                    _require_id(hop["to_id"], "node_id", f"{hprefix}.to_id")
-                    _require_id(hop["to_doc_id"], "doc_id", f"{hprefix}.to_doc_id")
-                    _require_id(hop["to_doc_rev_id"], "doc_rev_id", f"{hprefix}.to_doc_rev_id")
+                    fid = _require_id(hop["from_id"], "node_id", f"{hprefix}.from_id")
+                    fdid = _require_id(hop["from_doc_id"], "doc_id", f"{hprefix}.from_doc_id")
+                    fdrev = _require_id(hop["from_doc_rev_id"], "doc_rev_id", f"{hprefix}.from_doc_rev_id")
+                    fcrev = _require_id(hop["from_content_rev_id"], "content_rev_id", f"{hprefix}.from_content_rev_id")
+                    tid = _require_id(hop["to_id"], "node_id", f"{hprefix}.to_id")
+                    tdid = _require_id(hop["to_doc_id"], "doc_id", f"{hprefix}.to_doc_id")
+                    tdrev = _require_id(hop["to_doc_rev_id"], "doc_rev_id", f"{hprefix}.to_doc_rev_id")
+                    tcrev = _require_id(hop["to_content_rev_id"], "content_rev_id", f"{hprefix}.to_content_rev_id")
+                    bind_entity(fid, fdid, fdrev, fcrev, f"{hprefix}.from")
+                    bind_entity(tid, tdid, tdrev, tcrev, f"{hprefix}.to")
+
                     if hop["from_kind"] != "line":
                         raise LeakageError(f"{hprefix}.from_kind must be 'line' per cases-v1 contract")
                     if hop["to_kind"] not in ALLOWED_NODE_KINDS:
@@ -416,24 +482,18 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
                             f"{hprefix}.edge_kind {hop['edge_kind']!r} is forbidden in pre_correction features"
                         )
                     if prev_hop is None:
-                        if (
-                            hop["from_id"] != cand_node_id
-                            or hop["from_doc_id"] != cand_doc_id
-                            or hop["from_doc_rev_id"] != cand_doc_rev_id
-                        ):
+                        if fid != cand_node_id or fdid != cand_doc_id or fdrev != cand_doc_rev_id:
                             raise LeakageError(f"{hprefix} must originate at exact candidate revision")
                     else:
                         if prev_hop["to_kind"] == "line":
                             if (
-                                hop["from_id"] != prev_hop["to_id"]
-                                or hop["from_doc_rev_id"] != prev_hop["to_doc_rev_id"]
+                                fid != prev_hop["to_id"]
+                                or fdid != prev_hop["to_doc_id"]
+                                or fdrev != prev_hop["to_doc_rev_id"]
                             ):
                                 raise LeakageError(f"{hprefix} disconnected from previous line hop")
                         else:
-                            if (
-                                hop["from_doc_id"] != prev_hop["to_doc_id"]
-                                or hop["from_doc_rev_id"] != prev_hop["to_doc_rev_id"]
-                            ):
+                            if fdid != prev_hop["to_doc_id"] or fdrev != prev_hop["to_doc_rev_id"]:
                                 raise LeakageError(
                                     f"{hprefix} must continue from exact target note revision of previous hop"
                                 )
@@ -443,6 +503,7 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
                 if last_hop["to_kind"] == "line":
                     if (
                         last_hop["to_id"] != prior_node_id
+                        or last_hop["to_doc_id"] != prior_doc_id
                         or last_hop["to_doc_rev_id"] != prior_doc_rev_id
                     ):
                         raise LeakageError(f"{cprefix}.paths[{pidx}] final line hop must target exact prior_node")
@@ -469,6 +530,10 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
                 raise LeakageError(
                     f"{prefix}.outcomes.latest_review_recorded_at precedes correction recorded_at"
                 )
+            if latest_rev_dt > exported_dt:
+                raise LeakageError(
+                    f"{prefix}.outcomes.latest_review_recorded_at exceeds export snapshot ({meta['exported_at']})"
+                )
         elif outcomes["review_count"] > 0:
             raise LeakageError(f"{prefix}.outcomes missing latest_review_recorded_at with non-zero reviews")
 
@@ -484,7 +549,7 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
             "disputed_candidates": 0,
             "verified_revise_candidates": 0,
             "verified_retain_candidates": 0,
-            "unverified_single_reviewer_candidates": 0,
+            "unverified_candidates": 0,
         }
         max_seen_review_dt: datetime | None = None
         total_history_len = 0
@@ -503,6 +568,7 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
             total_history_len += cout["history_length"]
 
             by_reviewer: dict[str, dict] = {}
+            accounted_history = 0
             for vidx, entry in enumerate(current):
                 vprefix = f"{oprefix}.current_verdicts[{vidx}]"
                 if not isinstance(entry, dict):
@@ -532,11 +598,12 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
                     or entry["provenance"] not in ALLOWED_PROVENANCE
                     or entry["verdict"] not in ALLOWED_VERDICTS
                     or entry["evidence_kind"] not in ALLOWED_NODE_KINDS
-                    or not isinstance(entry["evidence_is_correction"], bool)
+                    or type(entry["evidence_is_correction"]) is not bool
                     or type(entry["amendment_count"]) is not int
                     or entry["amendment_count"] < 0
                 ):
                     raise LeakageError(f"{vprefix} invalid field value")
+                accounted_history += 1 + entry["amendment_count"]
                 try:
                     rev_dt = parse_utc(entry["recorded_at"])
                 except ValueError as exc:
@@ -545,10 +612,19 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
                     raise LeakageError(
                         f"{vprefix}.recorded_at ({entry['recorded_at']}) precedes correction recorded_at ({timeline['recorded_at']})"
                     )
+                if rev_dt > exported_dt:
+                    raise LeakageError(
+                        f"{vprefix}.recorded_at ({entry['recorded_at']}) exceeds export snapshot ({meta['exported_at']})"
+                    )
                 if max_seen_review_dt is None or rev_dt > max_seen_review_dt:
                     max_seen_review_dt = rev_dt
 
-            # Validate same-candidate independent verification references against actual current judgments.
+            if accounted_history != cout["history_length"]:
+                raise LeakageError(
+                    f"{oprefix}.history_length ({cout['history_length']}) != sum(1 + amendment_count) ({accounted_history})"
+                )
+
+            # Validate acyclic same-candidate independent verification rooted in an eligible original judgment.
             for vidx, entry in enumerate(current):
                 vprefix = f"{oprefix}.current_verdicts[{vidx}]"
                 if entry["provenance"] == "independently_verified":
@@ -556,32 +632,49 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
                         raise LeakageError(
                             f"{vprefix} independently_verified requires credential trust and verifies_reviewer_id"
                         )
-                    vrev = _require_id(
-                        entry["verifies_reviewer_id"], "reviewer_id", f"{vprefix}.verifies_reviewer_id"
-                    )
-                    if vrev == entry["reviewer_id"]:
-                        raise LeakageError(f"{vprefix} reviewer cannot independently verify themselves")
-                    orig = by_reviewer.get(vrev)
-                    if orig is None:
-                        raise LeakageError(
-                            f"{vprefix} verifies_reviewer_id {vrev} has no current judgment on this candidate"
+                    visited: set[str] = set()
+                    cur_entry = entry
+                    while True:
+                        cur_rev = cur_entry["reviewer_id"]
+                        if cur_rev in visited:
+                            raise LeakageError(f"{vprefix} circular independent verification cycle detected")
+                        visited.add(cur_rev)
+                        if cur_entry["provenance"] in ALLOWED_ORIGINAL_PROVENANCE:
+                            break
+                        vrev = _require_id(
+                            cur_entry.get("verifies_reviewer_id"),
+                            "reviewer_id",
+                            f"{vprefix}.verifies_reviewer_id",
                         )
-                    if (
-                        orig["identity_trust"] != "credential"
-                        or orig["verdict"] != entry["verdict"]
-                        or orig["evidence_id"] != entry["evidence_id"]
-                        or parse_utc(orig["recorded_at"]) > parse_utc(entry["recorded_at"])
-                    ):
-                        raise LeakageError(
-                            f"{vprefix} independent verification does not match referenced same-candidate judgment"
-                        )
+                        if vrev == cur_rev:
+                            raise LeakageError(f"{vprefix} reviewer cannot independently verify themselves")
+                        orig = by_reviewer.get(vrev)
+                        if orig is None:
+                            raise LeakageError(
+                                f"{vprefix} verifies_reviewer_id {vrev} has no current judgment on this candidate"
+                            )
+                        if (
+                            orig["identity_trust"] != "credential"
+                            or orig["verdict"] != cur_entry["verdict"]
+                            or orig["evidence_id"] != cur_entry["evidence_id"]
+                            or parse_utc(orig["recorded_at"]) > parse_utc(cur_entry["recorded_at"])
+                        ):
+                            raise LeakageError(
+                                f"{vprefix} independent verification does not match referenced same-candidate judgment"
+                            )
+                        cur_entry = orig
                 elif "verifies_reviewer_id" in entry:
                     raise LeakageError(f"{vprefix} verifies_reviewer_id only allowed on independently_verified")
 
             distinct_verdicts = {e["verdict"] for e in current}
             has_verified = any(e["provenance"] == "independently_verified" for e in current)
             has_dispute = len(distinct_verdicts) > 1
-            if cout["has_dispute"] is not has_dispute or cout["has_independent_verification"] is not has_verified:
+            if (
+                type(cout["has_dispute"]) is not bool
+                or type(cout["has_independent_verification"]) is not bool
+                or cout["has_dispute"] is not has_dispute
+                or cout["has_independent_verification"] is not has_verified
+            ):
                 raise LeakageError(f"{oprefix} flags disagree with current_verdicts")
             if not current:
                 expected_status, expected_vv = "missing", None
@@ -601,7 +694,7 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
                     recomputed[f"verified_{only}_candidates"] += 1
                 else:
                     expected_status, expected_vv = f"unverified_{only}", None
-                    recomputed["unverified_single_reviewer_candidates"] += 1
+                    recomputed["unverified_candidates"] += 1
             if status != expected_status or cout["verified_verdict"] != expected_vv:
                 raise LeakageError(
                     f"{oprefix} status/verified_verdict ({status}, {cout['verified_verdict']}) "
@@ -623,11 +716,10 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
             and recomputed["missing_candidates"] == 0
             and recomputed["uncertain_candidates"] == 0
             and recomputed["disputed_candidates"] == 0
-            and recomputed["unverified_single_reviewer_candidates"] == 0
+            and recomputed["unverified_candidates"] == 0
         )
         cov = _require_keys(outcomes["coverage"], COVERAGE_KEYS, f"{prefix}.outcomes.coverage")
-        if cov != recomputed:
-            raise LeakageError(f"{prefix}.outcomes.coverage does not match recomputed candidate outcomes")
+        _require_exact_types_and_equal(cov, recomputed, f"{prefix}.outcomes.coverage")
 
     return doc
 
@@ -649,22 +741,24 @@ def case_exclusion_reasons(case: dict) -> list[str]:
         reasons.append("uncertain_reviews")
     if cov["disputed_candidates"] > 0:
         reasons.append("disputed_reviews")
-    if cov["unverified_single_reviewer_candidates"] > 0:
+    if cov["unverified_candidates"] > 0:
         reasons.append("unverified_reviews")
     return reasons
 
 
-def _case_graph_identities(case: dict) -> tuple[set[str], set[str], set[str]]:
-    """Collect ALL node_ids, doc_ids, and doc_rev_ids including every intermediate hop."""
+def _case_graph_identities(case: dict) -> tuple[set[str], set[str], set[str], set[str]]:
+    """Collect ALL node_ids, doc_ids, doc_rev_ids, and project-independent content_rev_ids."""
     pre = case["pre_correction"]
     prior = pre["prior_node"]
     nodes = {prior["node_id"]}
     docs = {prior["doc_id"]}
     drevs = {prior["doc_rev_id"]}
+    crevs = {prior["content_rev_id"]}
     for cand in pre["candidates"]:
         nodes.add(cand["node_id"])
         docs.add(cand["doc_id"])
         drevs.add(cand["doc_rev_id"])
+        crevs.add(cand["content_rev_id"])
         for path in cand["paths"]:
             for hop in path:
                 nodes.add(hop["from_id"])
@@ -673,7 +767,9 @@ def _case_graph_identities(case: dict) -> tuple[set[str], set[str], set[str]]:
                 docs.add(hop["to_doc_id"])
                 drevs.add(hop["from_doc_rev_id"])
                 drevs.add(hop["to_doc_rev_id"])
-    return nodes, docs, drevs
+                crevs.add(hop["from_content_rev_id"])
+                crevs.add(hop["to_content_rev_id"])
+    return nodes, docs, drevs, crevs
 
 
 def _case_label_available_at(case: dict) -> str:
@@ -719,20 +815,24 @@ def validate_split(
     train_nodes: set[str] = set()
     train_docs: set[str] = set()
     train_drevs: set[str] = set()
+    train_crevs: set[str] = set()
     for c in train_cases:
-        n, d, r = _case_graph_identities(c)
+        n, d, r, cr = _case_graph_identities(c)
         train_nodes |= n
         train_docs |= d
         train_drevs |= r
+        train_crevs |= cr
 
     eval_nodes: set[str] = set()
     eval_docs: set[str] = set()
     eval_drevs: set[str] = set()
+    eval_crevs: set[str] = set()
     for c in eval_cases:
-        n, d, r = _case_graph_identities(c)
+        n, d, r, cr = _case_graph_identities(c)
         eval_nodes |= n
         eval_docs |= d
         eval_drevs |= r
+        eval_crevs |= cr
 
     if train_nodes & eval_nodes:
         raise LeakageError("shared node_id (including intermediate hops) crosses train/eval boundary")
@@ -740,6 +840,11 @@ def validate_split(
         raise LeakageError("shared doc_id (including intermediate hops) crosses train/eval boundary")
     if train_drevs & eval_drevs:
         raise LeakageError("shared doc_rev_id crosses train/eval boundary")
+    if train_crevs & eval_crevs:
+        raise LeakageError(
+            "shared project-independent content_rev_id (identical note revision across projects) "
+            "crosses train/eval boundary"
+        )
 
     train_max_event = max(c["timeline"]["recorded_at"] for c in train_cases)
     train_max_label = max(_case_label_available_at(c) for c in train_cases)
@@ -783,7 +888,7 @@ def split_forward_disjoint(scorable_cases: list[dict]) -> tuple[list[dict], list
     if len(distinct_projects) < 2:
         return [], list(scorable_cases), None, "single_project"
 
-    # Union-find groups cases sharing project, source lineage, content lineage, or any graph node/doc.
+    # Union-find groups cases sharing project, source/content lineage, or any graph revision identity.
     parent = list(range(len(scorable_cases)))
 
     def find(i: int) -> int:
@@ -810,13 +915,15 @@ def split_forward_disjoint(scorable_cases: list[dict]) -> tuple[list[dict], list
         link("proj", case["project_id"], idx)
         link("src", case["source_lineage_id"], idx)
         link("csrc", case["content_lineage_id"], idx)
-        nodes, docs, drevs = _case_graph_identities(case)
+        nodes, docs, drevs, crevs = _case_graph_identities(case)
         for val in nodes:
             link("node", val, idx)
         for val in docs:
             link("doc", val, idx)
         for val in drevs:
             link("drev", val, idx)
+        for val in crevs:
+            link("crev", val, idx)
 
     comp_map: dict[int, list[dict]] = {}
     for idx, case in enumerate(scorable_cases):
@@ -915,14 +1022,15 @@ def extract_candidate_features(pre_correction: dict, candidate: dict) -> dict[st
 
     cand_valid = _parse_valid_interval(candidate["valid"], "candidate.valid")
     boundary_day = _pre_change_boundary_day(pre_correction)
+    c_start, c_end = cand_valid
     if _is_empty_interval(cand_valid):
         active_at_boundary = 0.0
-    elif cand_valid[1] is None:
-        active_at_boundary = 1.0
-    elif boundary_day is not None:
-        active_at_boundary = 1.0 if cand_valid[1] > boundary_day else 0.0
+    elif boundary_day is None:
+        active_at_boundary = 1.0 if (c_start is None and c_end is None) else 0.0
     else:
-        active_at_boundary = 0.0
+        started = c_start is None or c_start <= boundary_day
+        not_ended = c_end is None or c_end > boundary_day
+        active_at_boundary = 1.0 if (started and not_ended) else 0.0
 
     shared_doc = 1.0 if candidate["doc_id"] == pre_correction["prior_node"]["doc_id"] else 0.0
 
@@ -1223,7 +1331,7 @@ def summarize_coverage(all_cases: list[dict]) -> dict:
         "total_candidates": 0,
         "verified_revise": 0,
         "verified_retain": 0,
-        "unverified_single_reviewer": 0,
+        "unverified": 0,
         "uncertain": 0,
         "disputed": 0,
         "missing": 0,
@@ -1233,7 +1341,7 @@ def summarize_coverage(all_cases: list[dict]) -> dict:
         totals["total_candidates"] += cov["total_candidates"]
         totals["verified_revise"] += cov["verified_revise_candidates"]
         totals["verified_retain"] += cov["verified_retain_candidates"]
-        totals["unverified_single_reviewer"] += cov["unverified_single_reviewer_candidates"]
+        totals["unverified"] += cov["unverified_candidates"]
         totals["uncertain"] += cov["uncertain_candidates"]
         totals["disputed"] += cov["disputed_candidates"]
         totals["missing"] += cov["missing_candidates"]

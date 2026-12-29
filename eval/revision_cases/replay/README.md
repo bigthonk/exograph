@@ -70,18 +70,24 @@ before committing output**:
   (unless `--allow-local` is explicitly passed for local testing), confirms the
   exact canonical caller chain is in `authorized_exporters`, and confirms
   `scope` is still in `vaults.read`.
-- Every page of `GET /api/cases` and `GET /api/cases?event=<id>` is consumed
-  from `cursor=null` through `more=false` with matching `project`, `scope`, and
-  `reader`, validating every individual revision (`prior`, `correction`,
-  candidates, path hops, and review evidence) against `vault == scope` before
+- Every page of `GET /api/cases` and `GET /api/cases?event=<id>` is validated
+  against `cases-v1.json` pagination/completeness invariants from `cursor=null`
+  through `more=false`, reconciled between list summary and detail boundaries,
+  checked for closed field domains (`reason == "decision"`, valid ISO dates,
+  non-inverted intervals, no correction revision in pre-change graphs), and
+  verified so every individual revision (`prior`, `correction`, candidates,
+  path hops, and review evidence) belongs strictly to `vault == scope` before
   pseudonymization.
 - Review histories (`GET /api/cases/reviews?event=<id>`) validate matching
-  `event` IDs, in-scope evidence, and same-candidate independent verification
-  proofs.
+  `event` IDs, unique review IDs, strict linear per-actor amendment chains,
+  in-scope evidence, and acyclic same-candidate independent verification rooted
+  in an eligible original judgment.
 - After fetching, the exporter re-reads the authorization file, re-verifies
-  `GET /api/session`, probes `GET /api/cases?limit=1`, runs privacy checks, and
-  checks the current UTC clock again before committing output. Any change,
-  revocation, or elapsed expiry aborts the export and writes nothing.
+  `GET /api/session`, re-lists `GET /api/cases` to confirm every exported event
+  remains present with matching boundary metadata and updated expiry, runs
+  privacy checks, and checks the current UTC clock again immediately before
+  atomic `os.replace` commit. Any change, purge, revocation, or elapsed expiry
+  aborts the export and removes any temporary file.
 
 ### 2. Run preview and confirmed export
 
@@ -117,7 +123,7 @@ with differing `identity_namespace` values.
 
 | Included (`exograph-replay-v1`) | Excluded and rejected |
 | --- | --- |
-| Keyed HMAC-SHA256 opaque IDs (`proj_*`, `scope_*`, `src_*`, `csrc_*`, `case_*`, `cand_*`, `node_*`, `doc_*`, `drev_*`, `rev_*`) and non-secret `identity_namespace` (`ns_*`) | Raw note text, observation prose, prompts, transcripts |
+| Keyed HMAC-SHA256 opaque IDs (`proj_*`, `scope_*`, `src_*`, `csrc_*`, `crev_*`, `case_*`, `cand_*`, `node_*`, `doc_*`, `drev_*`, `rev_*`) and non-secret `identity_namespace` (`ns_*`) | Raw note text, observation prose, prompts, transcripts |
 | Strictly separated `pre_correction` typed graph metadata (`mentions`, `src`, `served`, `line` vs `note` targets, exact note-version continuity via `drev_*`, pre-change `observed`/`valid`) | Personal identifiers (`person:*`, `agent:*`, `team:*`), caller chains, usernames |
 | Separate `timeline`, `delivery`, and `outcomes` sections (per-candidate status, provenance, same-candidate verification links, amendment counts, coverage totals, and `synthetic` provenance flag) | Filesystem paths, vault names, note paths (`*.md`), line IDs, note checksums, bearer tokens, hidden-vault records |
 
@@ -177,7 +183,8 @@ and exits non-zero on any `LeakageError`:
 - **Forward-in-time disjoint splitting (including label availability):**
   Requires a shared `identity_namespace` across combined bundles, groups cases
   by `project_id`, `source_lineage_id`, `content_lineage_id`, and all graph
-  `node_id`/`doc_id`/`doc_rev_id` values (including intermediate hops), rejects
+  `node_id`/`doc_id`/`doc_rev_id`/`content_rev_id` values (including
+  intermediate hops and cross-project identical note revisions), rejects
   duplicate split IDs, and enforces BOTH `max(train.recorded_at) < min(eval.recorded_at)`
   AND `max(train.latest_review_recorded_at) < min(eval.recorded_at)`.
 - **Sample sufficiency:** Single-project datasets, datasets without a valid

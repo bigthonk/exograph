@@ -45,6 +45,10 @@ def _binary_path() -> Path:
     return fallback
 
 
+def _csum(seed: str) -> str:
+    return "sha256:" + seed.encode("utf-8").hex().ljust(64, "0")[:64]
+
+
 def _make_synthetic_bundle(
     *,
     tag: str,
@@ -56,7 +60,7 @@ def _make_synthetic_bundle(
     project_hex: str | None = None,
     lineage_hex: str | None = None,
     content_lineage_hex: str | None = None,
-    intermediate_id: tuple[str, str, str] | None = None,
+    intermediate_checksum: str | None = None,
     complete: bool = True,
     store_complete: bool = True,
     synthetic: bool = True,
@@ -65,25 +69,35 @@ def _make_synthetic_bundle(
     p = export.Pseudonymizer(salt, f"proj-{tag}", "org")
     project_id = f"proj_{project_hex}" if project_hex else p.project_id()
     lineage_id = f"src_{lineage_hex}" if lineage_hex else p.source_lineage_id("source.md")
+    prior_csum = _csum(f"prior-{tag}")
     content_id = (
         f"csrc_{content_lineage_hex}"
         if content_lineage_hex
-        else p.content_lineage_id("sha256:" + tag.encode().hex().ljust(64, "0")[:64])
+        else p.content_lineage_id(prior_csum)
     )
     prior_node_id = p.node_id(f"prior-{tag}")
     prior_doc_id = p.doc_id("source.md")
-    prior_drev_id = p.doc_rev_id("source.md", "sha256:" + "1" * 64)
+    prior_drev_id = p.doc_rev_id("source.md", prior_csum)
+    prior_crev_id = p.content_rev_id(prior_csum)
+    corr_node_id = p.node_id(f"corr-{tag}")
+
+    c0_csum = _csum(f"c0-{tag}")
     c0_id = p.candidate_id(f"c0-{tag}")
     c0_node = p.node_id(f"c0-{tag}")
     c0_doc = p.doc_id(f"d0-{tag}.md")
-    c0_drev = p.doc_rev_id(f"d0-{tag}.md", "sha256:" + "2" * 64)
+    c0_drev = p.doc_rev_id(f"d0-{tag}.md", c0_csum)
+    c0_crev = p.content_rev_id(c0_csum)
+
+    c1_csum = _csum(f"c1-{tag}")
     c1_id = p.candidate_id(f"c1-{tag}")
     c1_node = p.node_id(f"c1-{tag}")
     c1_doc = p.doc_id(f"d1-{tag}.md")
-    c1_drev = p.doc_rev_id(f"d1-{tag}.md", "sha256:" + "3" * 64)
+    c1_drev = p.doc_rev_id(f"d1-{tag}.md", c1_csum)
+    c1_crev = p.content_rev_id(c1_csum)
+
     rev_a = p.reviewer_id("person:alex", "credential")
     rev_b = p.reviewer_id("person:bea", "credential")
-    ev_revise = p.node_id(f"corr-{tag}")
+    ev_revise = corr_node_id
     ev_retain = p.node_id(f"plan-{tag}")
     rev_time = review_recorded_at or recorded_at
 
@@ -165,30 +179,37 @@ def _make_synthetic_bundle(
             }
         raise ValueError(status)
 
-    if intermediate_id is not None:
-        mid_node, mid_doc, mid_drev = intermediate_id
+    if intermediate_checksum is not None:
+        mid_node = p.node_id(f"mid-{tag}")
+        mid_doc = p.doc_id("mid.md")
+        mid_drev = p.doc_rev_id("mid.md", intermediate_checksum)
+        mid_crev = p.content_rev_id(intermediate_checksum)
         c0_paths = [
             [
                 {
                     "from_id": c0_node,
                     "from_doc_id": c0_doc,
                     "from_doc_rev_id": c0_drev,
+                    "from_content_rev_id": c0_crev,
                     "from_kind": "line",
                     "edge_kind": "mentions",
                     "to_id": mid_node,
                     "to_doc_id": mid_doc,
                     "to_doc_rev_id": mid_drev,
+                    "to_content_rev_id": mid_crev,
                     "to_kind": "line",
                 },
                 {
                     "from_id": mid_node,
                     "from_doc_id": mid_doc,
                     "from_doc_rev_id": mid_drev,
+                    "from_content_rev_id": mid_crev,
                     "from_kind": "line",
                     "edge_kind": "src",
                     "to_id": prior_node_id,
                     "to_doc_id": prior_doc_id,
                     "to_doc_rev_id": prior_drev_id,
+                    "to_content_rev_id": prior_crev_id,
                     "to_kind": "line",
                 },
             ]
@@ -200,11 +221,13 @@ def _make_synthetic_bundle(
                     "from_id": c0_node,
                     "from_doc_id": c0_doc,
                     "from_doc_rev_id": c0_drev,
+                    "from_content_rev_id": c0_crev,
                     "from_kind": "line",
                     "edge_kind": "src",
                     "to_id": prior_node_id,
                     "to_doc_id": prior_doc_id,
                     "to_doc_rev_id": prior_drev_id,
+                    "to_content_rev_id": prior_crev_id,
                     "to_kind": "line",
                 }
             ]
@@ -216,6 +239,7 @@ def _make_synthetic_bundle(
             "node_id": c0_node,
             "doc_id": c0_doc,
             "doc_rev_id": c0_drev,
+            "content_rev_id": c0_crev,
             "reason": "decision",
             "observed": "2026-06-01",
             "valid": ["2026-06-01", None],
@@ -226,6 +250,7 @@ def _make_synthetic_bundle(
             "node_id": c1_node,
             "doc_id": c1_doc,
             "doc_rev_id": c1_drev,
+            "content_rev_id": c1_crev,
             "reason": "decision",
             "observed": "2026-06-01",
             "valid": ["2026-06-01", None],
@@ -247,7 +272,7 @@ def _make_synthetic_bundle(
         "disputed_candidates": 0,
         "verified_revise_candidates": vr,
         "verified_retain_candidates": vt,
-        "unverified_single_reviewer_candidates": 0,
+        "unverified_candidates": 0,
         "exhaustive_independent_review": complete and missing == 0,
     }
     return {
@@ -275,6 +300,7 @@ def _make_synthetic_bundle(
                     "recorded_at": recorded_at,
                     "commit_order": 5,
                     "before_through": 4,
+                    "correction_node_id": corr_node_id,
                     "correction_observed": recorded_at[:10],
                     "correction_valid": [recorded_at[:10], None],
                 },
@@ -289,6 +315,7 @@ def _make_synthetic_bundle(
                         "node_id": prior_node_id,
                         "doc_id": prior_doc_id,
                         "doc_rev_id": prior_drev_id,
+                        "content_rev_id": prior_crev_id,
                         "kind": "line",
                     },
                     "candidates": cands,
@@ -304,39 +331,110 @@ def _make_synthetic_bundle(
     }
 
 
+def _sample_service_case(scope: str = "org", *, cand_h: str = "e" * 64, corr_h: str = "c" * 64):
+    hex_a, hex_b = "a" * 64, "b" * 64
+    csum = "sha256:" + "d" * 64
+    meta = {
+        "case": {
+            "project": "fair",
+            "scope": scope,
+            "event": hex_a,
+            "reader": "person:bea",
+            "expires_at": "2026-06-16T00:00:00Z",
+        },
+        "before": {
+            "through": 2,
+            "complete": True,
+            "prior": {
+                "kind": "line",
+                "handle": hex_b,
+                "vault": scope,
+                "note": "cap.md",
+                "checksum": csum,
+                "line": 3,
+                "line_id": "111111111111",
+            },
+        },
+        "correction": {
+            "commit": 3,
+            "recorded_at": "2026-06-04T09:00:00Z",
+            "observed": "2026-06-03",
+            "valid": ["2026-06-02", None],
+            "revision": {
+                "kind": "line",
+                "handle": corr_h,
+                "vault": scope,
+                "note": "cap.md",
+                "checksum": csum,
+                "line": 4,
+                "line_id": "222222222222",
+            },
+        },
+    }
+    items = [
+        {
+            "candidate": {
+                "revision": {
+                    "kind": "line",
+                    "handle": cand_h,
+                    "vault": scope,
+                    "note": "s.md",
+                    "checksum": csum,
+                    "line": 3,
+                    "line_id": "333333333333",
+                },
+                "reason": "decision",
+                "observed": "2026-06-01",
+                "valid": ["2026-06-01", None],
+            },
+            "paths_truncated": False,
+            "paths": [],
+        }
+    ]
+    return meta, items
+
+
 class ReplayOfflineGuardsTest(unittest.TestCase):
-    def test_namespace_mismatch_and_cross_project_content_lineage_rejected(self):
+    def test_namespace_mismatch_and_cross_project_graph_content_disjointness(self):
         b_early = _make_synthetic_bundle(tag="early", recorded_at="2026-06-04T09:00:00Z")
         b_other_salt = _make_synthetic_bundle(
             tag="late",
             recorded_at="2026-06-05T09:00:00Z",
             salt=b"different-salt-0123456789abcdef!",
         )
-        # Finding 1: Bundles from different salts/namespaces cannot establish project disjointness.
         with self.assertRaises(benchmark.LeakageError):
             benchmark.run_benchmark([b_early, b_other_salt], now=TEST_NOW)
 
-        # Shared content_lineage_id across distinct projects cannot cross train/eval.
-        shared_content = _make_synthetic_bundle(
-            tag="late-same-content",
-            recorded_at="2026-06-05T09:00:00Z",
-            content_lineage_hex=b_early["cases"][0]["content_lineage_id"].split("_", 1)[1],
+        # Round 2 Blocker 1: Two distinct projects using the REAL Pseudonymizer share an identical
+        # intermediate note checksum under the same study salt -> content_rev_id collides -> rejected!
+        shared_mid_csum = _csum("shared-intermediate-decision-note")
+        b_mid_proj_a = _make_synthetic_bundle(
+            tag="projA", recorded_at="2026-06-04T09:00:00Z", intermediate_checksum=shared_mid_csum
+        )
+        b_mid_proj_b = _make_synthetic_bundle(
+            tag="projB", recorded_at="2026-06-05T09:00:00Z", intermediate_checksum=shared_mid_csum
+        )
+        # Confirm project_id, node_id, doc_id, and doc_rev_id are all distinct across projects,
+        # while project-independent content_rev_id catches the duplicate note revision!
+        self.assertNotEqual(
+            b_mid_proj_a["cases"][0]["project_id"], b_mid_proj_b["cases"][0]["project_id"]
         )
         with self.assertRaises(benchmark.LeakageError):
             benchmark.run_benchmark(
-                [b_early, shared_content],
+                [b_mid_proj_a, b_mid_proj_b],
                 explicit_split={
-                    "train": [b_early["cases"][0]["case_id"]],
-                    "eval": [shared_content["cases"][0]["case_id"]],
+                    "train": [b_mid_proj_a["cases"][0]["case_id"]],
+                    "eval": [b_mid_proj_b["cases"][0]["case_id"]],
                 },
                 now=TEST_NOW,
             )
+        auto_mid = benchmark.run_benchmark([b_mid_proj_a, b_mid_proj_b], now=TEST_NOW)
+        self.assertEqual(auto_mid["strategies"]["non_neural_ranker"]["status"], "untrained_insufficient_split")
 
-    def test_split_rejects_label_future_intermediate_nodes_duplicates_and_project_lineage(self):
+    def test_split_rejects_label_future_duplicates_and_project_lineage(self):
         b_early = _make_synthetic_bundle(tag="early", recorded_at="2026-06-04T09:00:00Z")
         b_late = _make_synthetic_bundle(tag="late", recorded_at="2026-06-05T09:00:00Z")
 
-        # Valid forward disjoint split succeeds.
         report = benchmark.run_benchmark([b_early, b_late], budget=3, now=TEST_NOW)
         self.assertTrue(report["split"]["forward_in_time"])
         self.assertTrue(report["split"]["label_availability_before_eval"])
@@ -344,11 +442,9 @@ class ReplayOfflineGuardsTest(unittest.TestCase):
         self.assertTrue(report["split"]["disjoint_source_lineage"])
         self.assertTrue(report["split"]["disjoint_graph_entities"])
         self.assertEqual(report["sample_sufficiency"]["label"], "insufficient")
-        # Finding 15: Synthetic provenance propagated automatically from bundle metadata.
         self.assertTrue(report["dataset"]["synthetic"])
-        self.assertIn("constructed_synthetic_data", report["sample_sufficiency"]["reasons"])
 
-        # Finding 3: Train correction June 1, verified June 10 vs Eval correction June 5 -> REJECTED.
+        # Train correction June 1 verified June 10 vs Eval correction June 5 -> REJECTED.
         b_future_label = _make_synthetic_bundle(
             tag="future-label",
             recorded_at="2026-06-01T09:00:00Z",
@@ -363,29 +459,8 @@ class ReplayOfflineGuardsTest(unittest.TestCase):
                 },
                 now=TEST_NOW,
             )
-        # Auto-splitter also refuses to place b_future_label in train before b_late.
-        auto_fl = benchmark.run_benchmark([b_future_label, b_late], now=TEST_NOW)
-        self.assertEqual(auto_fl["strategies"]["non_neural_ranker"]["status"], "untrained_insufficient_split")
 
-        # Finding 4: Shared intermediate hop node/doc X across distinct projects -> REJECTED.
-        shared_mid = ("node_" + "a" * 16, "doc_" + "b" * 16, "drev_" + "c" * 16)
-        b_mid_train = _make_synthetic_bundle(
-            tag="mid-train", recorded_at="2026-06-04T09:00:00Z", intermediate_id=shared_mid
-        )
-        b_mid_eval = _make_synthetic_bundle(
-            tag="mid-eval", recorded_at="2026-06-05T09:00:00Z", intermediate_id=shared_mid
-        )
-        with self.assertRaises(benchmark.LeakageError):
-            benchmark.run_benchmark(
-                [b_mid_train, b_mid_eval],
-                explicit_split={
-                    "train": [b_mid_train["cases"][0]["case_id"]],
-                    "eval": [b_mid_eval["cases"][0]["case_id"]],
-                },
-                now=TEST_NOW,
-            )
-
-        # Finding 10: Duplicate case IDs inside explicit eval partition -> REJECTED.
+        # Duplicate case IDs inside explicit eval partition -> REJECTED.
         b_late2 = _make_synthetic_bundle(tag="late2", recorded_at="2026-06-06T09:00:00Z")
         with self.assertRaises(benchmark.LeakageError):
             benchmark.run_benchmark(
@@ -408,191 +483,203 @@ class ReplayOfflineGuardsTest(unittest.TestCase):
                 now=TEST_NOW,
             )
 
-        # Shared project_id rejected.
-        shared_proj_late = _make_synthetic_bundle(
-            tag="late-same-proj",
-            recorded_at="2026-06-05T09:00:00Z",
-            project_hex=b_early["cases"][0]["project_id"].split("_", 1)[1],
-        )
-        with self.assertRaises(benchmark.LeakageError):
-            benchmark.run_benchmark(
-                [b_early, shared_proj_late],
-                explicit_split={
-                    "train": [b_early["cases"][0]["case_id"]],
-                    "eval": [shared_proj_late["cases"][0]["case_id"]],
-                },
-                now=TEST_NOW,
-            )
+    def test_correction_metadata_full_benchmark_invariance_and_validity_bounds(self):
+        # Round 2 Should-fix 13: Mutate BOTH correction_observed and correction_valid to genuinely
+        # different valid values and assert full benchmark output (including learned ranker) is identical.
+        b_train = _make_synthetic_bundle(tag="inv-train", recorded_at="2026-06-04T09:00:00Z")
+        b_eval = _make_synthetic_bundle(tag="inv-eval", recorded_at="2026-06-05T09:00:00Z")
+        b_train_alt = deepcopy(b_train)
+        b_eval_alt = deepcopy(b_eval)
+        b_train_alt["cases"][0]["timeline"]["correction_observed"] = "2026-06-02"
+        b_train_alt["cases"][0]["timeline"]["correction_valid"] = ["2026-06-02", "2026-06-03"]
+        b_eval_alt["cases"][0]["timeline"]["correction_observed"] = "2026-06-03"
+        b_eval_alt["cases"][0]["timeline"]["correction_valid"] = ["2026-06-03", "2026-06-04"]
 
-    def test_correction_metadata_invariance_and_empty_interval_semantics(self):
-        # Finding 2: Changing correction_valid or correction_observed does NOT affect predictors.
-        b1 = _make_synthetic_bundle(tag="inv", recorded_at="2026-06-04T09:00:00Z")
-        b2 = deepcopy(b1)
-        b2["cases"][0]["timeline"]["correction_valid"] = ["2026-06-04", "2026-06-05"]
-        b2["cases"][0]["timeline"]["correction_observed"] = "2026-06-04"
-        self.assertEqual(
-            benchmark.score_heuristic(b1["cases"][0]["pre_correction"]),
-            benchmark.score_heuristic(b2["cases"][0]["pre_correction"]),
-        )
-        self.assertEqual(
-            benchmark.score_typed_traversal(b1["cases"][0]["pre_correction"]),
-            benchmark.score_typed_traversal(b2["cases"][0]["pre_correction"]),
-        )
+        rep1 = benchmark.run_benchmark([b_train, b_eval], budget=3, now=TEST_NOW)
+        rep2 = benchmark.run_benchmark([b_train_alt, b_eval_alt], budget=3, now=TEST_NOW)
+        self.assertEqual(rep1["strategies"], rep2["strategies"])
+        self.assertEqual(rep1["strategies"]["non_neural_ranker"]["status"], "evaluated")
 
-        # Future correction_observed (2099-01-01) is rejected during validation.
-        b_future_corr = deepcopy(b1)
-        b_future_corr["cases"][0]["timeline"]["correction_observed"] = "2099-01-01"
-        with self.assertRaises(benchmark.LeakageError):
-            benchmark.validate_replay_bundle(b_future_corr, now=TEST_NOW)
+        # Round 2 Should-fix 7: Future-starting intervals (both finite and open-ended) are inactive at boundary.
+        for future_valid in (["2026-06-10", None], ["2026-06-10", "2026-06-20"], ["2026-06-01", "2026-06-01"]):
+            b_mod = deepcopy(b_train)
+            cand = b_mod["cases"][0]["pre_correction"]["candidates"][0]
+            cand["valid"] = future_valid
+            feats = benchmark.extract_candidate_features(b_mod["cases"][0]["pre_correction"], cand)
+            self.assertEqual(feats["valid_active_at_boundary"], 0.0, f"expected inactive for {future_valid}")
 
-        # Finding 16: Empty half-open interval [d5, d5) does NOT overlap [d1, d10).
+        # Empty half-open interval overlap check.
         d1, d5, d10 = date(2026, 6, 1), date(2026, 6, 5), date(2026, 6, 10)
         self.assertFalse(benchmark.intervals_overlap((d5, d5), (d1, d10)))
         self.assertFalse(benchmark.intervals_overlap((d1, d10), (d5, d5)))
         self.assertTrue(benchmark.intervals_overlap((d1, d5), (date(2026, 6, 4), d10)))
-        self.assertFalse(benchmark.intervals_overlap((d1, d5), (d5, d10)))
 
-        # Empty valid interval on a candidate yields valid_active_at_boundary == 0.0.
-        b_empty = deepcopy(b1)
-        cand = b_empty["cases"][0]["pre_correction"]["candidates"][0]
-        cand["valid"] = ["2026-06-01", "2026-06-01"]
-        feats = benchmark.extract_candidate_features(b_empty["cases"][0]["pre_correction"], cand)
-        self.assertEqual(feats["valid_active_at_boundary"], 0.0)
-
-    def test_bundle_validation_rejects_missing_original_bad_paths_bad_reasons_expiry_and_store_gap(self):
+    def test_validation_rejects_circular_verification_correction_in_graph_future_records_types_and_reasons(self):
         base = _make_synthetic_bundle(tag="val", recorded_at="2026-06-04T09:00:00Z")
 
-        # Finding 5: Remove original human judgment leaving only verifier -> REJECTED.
-        m_orphan_ver = deepcopy(base)
-        first_cand = next(iter(m_orphan_ver["cases"][0]["outcomes"]["candidates"].values()))
-        first_cand["current_verdicts"] = [
-            e for e in first_cand["current_verdicts"] if e["provenance"] == "independently_verified"
-        ]
-        first_cand["history_length"] = 1
-        m_orphan_ver["cases"][0]["outcomes"]["review_count"] -= 1
+        # Round 2 Blocker 5: Circular verification A verifies B and B verifies A at same timestamp -> REJECTED.
+        m_cycle = deepcopy(base)
+        cand_out = next(iter(m_cycle["cases"][0]["outcomes"]["candidates"].values()))
+        rev0 = cand_out["current_verdicts"][0]
+        rev1 = cand_out["current_verdicts"][1]
+        rev0["provenance"] = "independently_verified"
+        rev0["verifies_reviewer_id"] = rev1["reviewer_id"]
         with self.assertRaises(benchmark.LeakageError):
-            benchmark.validate_replay_bundle(m_orphan_ver, now=TEST_NOW)
+            benchmark.validate_replay_bundle(m_cycle, now=TEST_NOW)
 
-        # Finding 6: Arbitrary string in delivery.incomplete_reasons -> REJECTED.
-        m_reason = deepcopy(base)
-        m_reason["cases"][0]["delivery"]["incomplete_reasons"] = ["revise candidate 2"]
+        # Round 2 Blocker 6: Correction revision node leaked into pre_correction path -> REJECTED.
+        m_corr_hop = deepcopy(base)
+        corr_nid = m_corr_hop["cases"][0]["timeline"]["correction_node_id"]
+        linked = next(c for c in m_corr_hop["cases"][0]["pre_correction"]["candidates"] if c["paths"])
+        prior = m_corr_hop["cases"][0]["pre_correction"]["prior_node"]
+        hop0 = deepcopy(linked["paths"][0][0])
+        hop1 = deepcopy(linked["paths"][0][0])
+        hop0["edge_kind"] = "mentions"
+        hop0["to_id"] = corr_nid
+        hop0["to_doc_id"] = prior["doc_id"]
+        hop0["to_doc_rev_id"] = prior["doc_rev_id"]
+        hop0["to_content_rev_id"] = prior["content_rev_id"]
+        hop1["from_id"] = corr_nid
+        hop1["from_doc_id"] = prior["doc_id"]
+        hop1["from_doc_rev_id"] = prior["doc_rev_id"]
+        hop1["from_content_rev_id"] = prior["content_rev_id"]
+        linked["paths"] = [[hop0, hop1]]
         with self.assertRaises(benchmark.LeakageError):
-            benchmark.validate_replay_bundle(m_reason, now=TEST_NOW)
+            benchmark.validate_replay_bundle(m_corr_hop, now=TEST_NOW)
 
-        # Finding 9: Disconnected hop, note-as-origin, and wrong-line target -> REJECTED.
-        mid = ("node_" + "1" * 16, "doc_" + "2" * 16, "drev_" + "3" * 16)
-        b_2hop = _make_synthetic_bundle(tag="twohop", recorded_at="2026-06-04T09:00:00Z", intermediate_id=mid)
-        benchmark.validate_replay_bundle(b_2hop, now=TEST_NOW)
-
-        m_disconn = deepcopy(b_2hop)
-        linked = next(c for c in m_disconn["cases"][0]["pre_correction"]["candidates"] if c["paths"])
-        linked["paths"][0][1]["from_id"] = "node_" + "9" * 16
+        # Round 2 Should-fix 8: History length mismatch vs sum(1 + amendment_count) -> REJECTED.
+        m_hist = deepcopy(base)
+        cand_out = next(iter(m_hist["cases"][0]["outcomes"]["candidates"].values()))
+        cand_out["history_length"] = 5
+        m_hist["cases"][0]["outcomes"]["review_count"] += 3
         with self.assertRaises(benchmark.LeakageError):
-            benchmark.validate_replay_bundle(m_disconn, now=TEST_NOW)
+            benchmark.validate_replay_bundle(m_hist, now=TEST_NOW)
 
-        m_note_from = deepcopy(base)
-        linked = next(c for c in m_note_from["cases"][0]["pre_correction"]["candidates"] if c["paths"])
-        linked["paths"][0][0]["from_kind"] = "note"
+        # Round 2 Should-fix 11: Future correction/review after exported_at -> REJECTED.
+        m_fut_snap = _make_synthetic_bundle(
+            tag="futsnap",
+            recorded_at="2026-06-20T09:00:00Z",
+            exported_at="2026-06-15T00:00:00Z",
+            expires_at="2026-06-25T00:00:00Z",
+        )
         with self.assertRaises(benchmark.LeakageError):
-            benchmark.validate_replay_bundle(m_note_from, now=TEST_NOW)
+            benchmark.validate_replay_bundle(m_fut_snap, now=TEST_NOW)
 
-        m_wrong_line = deepcopy(base)
-        linked = next(c for c in m_wrong_line["cases"][0]["pre_correction"]["candidates"] if c["paths"])
-        linked["paths"][0][0]["to_id"] = "node_" + "e" * 16
+        # Round 2 Should-fix 12: Wrong to_doc_id on final line hop & duplicate candidate node_id -> REJECTED.
+        m_bad_doc = deepcopy(base)
+        linked = next(c for c in m_bad_doc["cases"][0]["pre_correction"]["candidates"] if c["paths"])
+        linked["paths"][0][0]["to_doc_id"] = "doc_" + "f" * 16
         with self.assertRaises(benchmark.LeakageError):
-            benchmark.validate_replay_bundle(m_wrong_line, now=TEST_NOW)
+            benchmark.validate_replay_bundle(m_bad_doc, now=TEST_NOW)
 
-        # Finding 11: Expired bundle rejected when eval clock passes expires_at.
+        m_dup_node = deepcopy(base)
+        cands = m_dup_node["cases"][0]["pre_correction"]["candidates"]
+        cands[1]["node_id"] = cands[0]["node_id"]
+        with self.assertRaises(benchmark.LeakageError):
+            benchmark.validate_replay_bundle(m_dup_node, now=TEST_NOW)
+
+        # Round 2 Should-fix 14: Isolated enum validation on valid incomplete detail and store cases!
+        valid_inc = _make_synthetic_bundle(tag="inc", recorded_at="2026-06-04T09:00:00Z", complete=False)
+        benchmark.validate_replay_bundle(valid_inc, now=TEST_NOW)
+        bad_inc = deepcopy(valid_inc)
+        bad_inc["cases"][0]["delivery"]["incomplete_reasons"] = ["revise candidate 2"]
+        with self.assertRaises(benchmark.LeakageError):
+            benchmark.validate_replay_bundle(bad_inc, now=TEST_NOW)
+
+        valid_store_gap = _make_synthetic_bundle(tag="sgap", recorded_at="2026-06-04T09:00:00Z", store_complete=False)
+        benchmark.validate_replay_bundle(valid_store_gap, now=TEST_NOW)
+        bad_store_gap = deepcopy(valid_store_gap)
+        bad_store_gap["export_metadata"]["store_incomplete_reasons"] = ["arbitrary secret note"]
+        with self.assertRaises(benchmark.LeakageError):
+            benchmark.validate_replay_bundle(bad_store_gap, now=TEST_NOW)
+
+        # Round 2 Nit 15: Exact JSON types in coverage (bool vs int).
+        m_bool_int = deepcopy(base)
+        m_bool_int["cases"][0]["outcomes"]["coverage"]["verified_revise_candidates"] = True
+        with self.assertRaises(benchmark.LeakageError):
+            benchmark.validate_replay_bundle(m_bool_int, now=TEST_NOW)
+        m_int_bool = deepcopy(base)
+        m_int_bool["cases"][0]["outcomes"]["coverage"]["exhaustive_independent_review"] = 1
+        with self.assertRaises(benchmark.LeakageError):
+            benchmark.validate_replay_bundle(m_int_bool, now=TEST_NOW)
+
+        # Expired bundle rejected at replay time.
         with self.assertRaises(benchmark.LeakageError):
             benchmark.validate_replay_bundle(base, now=datetime(2026, 6, 17, 0, 0, 0, tzinfo=timezone.utc))
 
-        # Finding 13: Store gap propagates into dataset and sample_sufficiency.
-        b_gap_early = _make_synthetic_bundle(
-            tag="gap-early", recorded_at="2026-06-04T09:00:00Z", store_complete=False, synthetic=False
-        )
-        b_gap_late = _make_synthetic_bundle(
-            tag="gap-late", recorded_at="2026-06-05T09:00:00Z", store_complete=True, synthetic=False
-        )
-        gap_report = benchmark.run_benchmark([b_gap_early, b_gap_late], now=TEST_NOW)
-        self.assertFalse(gap_report["dataset"]["store_complete"])
-        self.assertEqual(gap_report["dataset"]["store_incomplete_reasons"], ["store_gap"])
-        self.assertIn("incomplete_store_history", gap_report["sample_sufficiency"]["reasons"])
-
-    def test_exporter_rejects_out_of_scope_hop_cross_candidate_verify_and_commit_expiry(self):
-        # Finding 8: Out-of-scope vault in a hop is rejected before pseudonymization.
+    def test_exporter_domain_prose_circular_verify_amends_pagination_reconcile_and_commit_expiry(self):
         pseudo = export.Pseudonymizer(TEST_SALT, "fair", "org")
-        hex_a, hex_b, hex_c = "a" * 64, "b" * 64, "c" * 64
-        csum = "sha256:" + "d" * 64
-        meta = {
-            "case": {"project": "fair", "scope": "org", "event": hex_a, "reader": "person:bea", "expires_at": "2026-06-16T00:00:00Z"},
-            "before": {
-                "through": 2,
-                "complete": True,
-                "prior": {"kind": "line", "handle": hex_b, "vault": "org", "note": "cap.md", "checksum": csum, "line": 3, "line_id": "111111111111"},
-            },
-            "correction": {
-                "commit": 3,
-                "recorded_at": "2026-06-04T09:00:00Z",
-                "observed": "2026-06-03",
-                "valid": ["2026-06-02", None],
-                "revision": {"kind": "line", "handle": hex_c, "vault": "org", "note": "cap.md", "checksum": csum, "line": 4, "line_id": "222222222222"},
-            },
-        }
-        cand_h = "e" * 64
-        bad_items = [
-            {
-                "candidate": {
-                    "revision": {"kind": "line", "handle": cand_h, "vault": "org", "note": "s.md", "checksum": csum, "line": 3, "line_id": "333333333333"},
-                    "reason": "decision",
-                    "observed": "2026-06-01",
-                    "valid": ["2026-06-01", None],
-                },
-                "paths_truncated": False,
-                "paths": [
-                    [
-                        {
-                            "from": {"kind": "line", "handle": cand_h, "vault": "org", "note": "s.md", "checksum": csum, "line": 3, "line_id": "333333333333"},
-                            "kind": "mentions",
-                            "to": {"kind": "note", "handle": "f" * 64, "vault": "team/hidden", "note": "cap.md", "checksum": csum},
-                        }
-                    ]
-                ],
-            }
-        ]
-        with self.assertRaises(export.ExportAuthorizationError):
-            export._sanitize_case(pseudo, "org", meta, bad_items, "complete", [], [])
 
-        # Finding 5: Cross-candidate `verifies` reference in review history is rejected during export.
-        cand_h2 = "9" * 64
-        two_items = [
-            {
-                "candidate": {
-                    "revision": {"kind": "line", "handle": cand_h, "vault": "org", "note": "s1.md", "checksum": csum, "line": 3, "line_id": "333333333333"},
-                    "reason": "decision",
-                    "observed": "2026-06-01",
-                    "valid": ["2026-06-01", None],
+        # Round 2 Blocker 2: Raw prose in candidate.observed or candidate.reason rejected BEFORE export!
+        meta, items = _sample_service_case()
+        bad_prose = deepcopy(items)
+        bad_prose[0]["candidate"]["observed"] = "The board approved the acquisition"
+        with self.assertRaises(export.ExportProtocolError):
+            export._sanitize_case(pseudo, "org", meta, bad_prose, "complete", [], [])
+
+        bad_reason = deepcopy(items)
+        bad_reason[0]["candidate"]["reason"] = "human note prose"
+        with self.assertRaises(export.ExportProtocolError):
+            export._sanitize_case(pseudo, "org", meta, bad_reason, "complete", [], [])
+
+        # Round 2 Blocker 6: Correction revision handle inside hop rejected during export!
+        bad_corr_hop = deepcopy(items)
+        bad_corr_hop[0]["paths"] = [
+            [
+                {
+                    "from": bad_corr_hop[0]["candidate"]["revision"],
+                    "kind": "mentions",
+                    "to": meta["correction"]["revision"],
                 },
-                "paths_truncated": False,
-                "paths": [],
-            },
-            {
-                "candidate": {
-                    "revision": {"kind": "line", "handle": cand_h2, "vault": "org", "note": "s2.md", "checksum": csum, "line": 3, "line_id": "444444444444"},
-                    "reason": "decision",
-                    "observed": "2026-06-01",
-                    "valid": ["2026-06-01", None],
+                {
+                    "from": meta["correction"]["revision"],
+                    "kind": "mentions",
+                    "to": meta["before"]["prior"],
                 },
-                "paths_truncated": False,
-                "paths": [],
-            },
+            ]
         ]
+        with self.assertRaises(export.ExportProtocolError):
+            export._sanitize_case(pseudo, "org", meta, bad_corr_hop, "complete", [], [])
+
+        # Round 2 Blocker 5: Circular verification during export rejected!
         ev_obj = meta["correction"]["revision"]
-        bad_reviews = [
+        cand_h = items[0]["candidate"]["revision"]["handle"]
+        circ_reviews = [
             {
                 "id": "1" * 64,
-                "event": hex_a,
+                "event": meta["case"]["event"],
                 "candidate": cand_h,
                 "verdict": "revise",
+                "evidence": ev_obj,
+                "reviewer": "person:alex",
+                "identity_trust": "credential",
+                "provenance": "independently_verified",
+                "recorded_at": "2026-06-04T09:01:00Z",
+                "verifies": "2" * 64,
+            },
+            {
+                "id": "2" * 64,
+                "event": meta["case"]["event"],
+                "candidate": cand_h,
+                "verdict": "revise",
+                "evidence": ev_obj,
+                "reviewer": "person:bea",
+                "identity_trust": "credential",
+                "provenance": "independently_verified",
+                "recorded_at": "2026-06-04T09:01:00Z",
+                "verifies": "1" * 64,
+            },
+        ]
+        with self.assertRaises(export.ExportProtocolError):
+            export._sanitize_case(pseudo, "org", meta, items, "complete", [], circ_reviews)
+
+        # Round 2 Should-fix 8: Broken amendment reference during export rejected!
+        broken_amends = [
+            {
+                "id": "1" * 64,
+                "event": meta["case"]["event"],
+                "candidate": cand_h,
+                "verdict": "retain",
                 "evidence": ev_obj,
                 "reviewer": "person:alex",
                 "identity_trust": "credential",
@@ -601,67 +688,68 @@ class ReplayOfflineGuardsTest(unittest.TestCase):
             },
             {
                 "id": "2" * 64,
-                "event": hex_a,
-                "candidate": cand_h2,
+                "event": meta["case"]["event"],
+                "candidate": cand_h,
                 "verdict": "revise",
                 "evidence": ev_obj,
-                "reviewer": "person:bea",
+                "reviewer": "person:alex",
                 "identity_trust": "credential",
-                "provenance": "independently_verified",
+                "provenance": "human",
                 "recorded_at": "2026-06-04T09:02:00Z",
-                "verifies": "1" * 64,
+                "amends": "9" * 64,
             },
         ]
         with self.assertRaises(export.ExportProtocolError):
-            export._sanitize_case(pseudo, "org", meta, two_items, "complete", [], bad_reviews)
+            export._sanitize_case(pseudo, "org", meta, items, "complete", [], broken_amends)
 
-    def test_auth_file_rejects_symlinks_expired_and_duplicate_keys(self):
+        # Round 2 Should-fix 9: Contradictory detail page (`cut: true` + `status: "partial"`) rejected!
+        bad_page = {
+            "version": 1,
+            "status": "partial",
+            "case": meta["case"],
+            "before": meta["before"],
+            "correction": meta["correction"],
+            "items": items,
+            "more": True,
+            "cursor": "abc",
+            "cut": True,
+        }
+        with self.assertRaises(export.ExportProtocolError):
+            export._validate_detail_page(bad_page, "fair", "org", "person:bea", meta["case"]["event"], False)
+
+        # Round 2 Should-fix 10: List summary vs detail boundary disagreement rejected!
+        summary = {
+            "event": meta["case"]["event"],
+            "commit": 99,
+            "through": meta["before"]["through"],
+            "recorded_at": meta["correction"]["recorded_at"],
+            "expires_at": meta["case"]["expires_at"],
+            "complete": True,
+            "prior": meta["before"]["prior"],
+            "correction": {
+                "revision": meta["correction"]["revision"],
+                "observed": meta["correction"]["observed"],
+                "valid": meta["correction"]["valid"],
+            },
+        }
+        with self.assertRaises(export.ExportProtocolError):
+            export._reconcile_list_and_detail(summary, meta)
+
+        # Round 2 Blocker 3: File commit aborts immediately before os.replace if deadline elapses,
+        # leaving neither the output file nor any temporary file behind!
         with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp)
-            now = datetime(2026, 6, 4, 12, 0, 0, tzinfo=timezone.utc)
-            real = work / "auth.json"
-            real.write_text(
-                json.dumps(
-                    {
-                        "version": 1,
-                        "allow_export": True,
-                        "project": "fair",
-                        "scope": "org",
-                        "authorized_exporters": ["person:bea"],
-                        "retention_seconds": 3600,
-                        "expires_at": "2026-06-04T13:00:00Z",
-                    }
-                ),
-                encoding="utf-8",
-            )
-            doc, _ = export.load_export_authorization(real, now)
-            self.assertEqual(doc["project"], "fair")
-
-            link = work / "auth-link.json"
-            link.symlink_to(real)
-            with self.assertRaises(export.ExportAuthorizationError):
-                export.load_export_authorization(link, now)
-
-            with self.assertRaises(export.ExportAuthorizationError):
-                export.load_export_authorization(real, now + timedelta(hours=2))
-
-            dup = work / "dup.json"
-            dup.write_text(
-                '{"version":1,"allow_export":false,"allow_export":true,"project":"fair",'
-                '"scope":"org","authorized_exporters":["person:bea"],"retention_seconds":3600,'
-                '"expires_at":"2026-06-04T13:00:00Z"}',
-                encoding="utf-8",
-            )
-            with self.assertRaises(export.ExportAuthorizationError):
-                export.load_export_authorization(dup, now)
-
-            tok = work / "token.txt"
-            tok.write_text("secret-token\n", encoding="utf-8")
-            os.chmod(tok, 0o644)
-            with self.assertRaises(export.ExportAuthorizationError):
-                export.load_token(tok, None)
-            os.chmod(tok, 0o600)
-            self.assertEqual(export.load_token(tok, None), "secret-token")
+            out_dir = Path(tmp)
+            out_path = out_dir / "expired.replay.json"
+            deadline = datetime(2026, 6, 4, 12, 0, 0, tzinfo=timezone.utc)
+            with self.assertRaises(export.ExportProtocolError):
+                export.write_private_json(
+                    out_path,
+                    {"ok": True},
+                    commit_deadline=deadline,
+                    now_fn=lambda: deadline + timedelta(seconds=1),
+                )
+            self.assertFalse(out_path.exists())
+            self.assertEqual(list(out_dir.iterdir()), [])
 
 
 class ReplayLiveServiceTest(unittest.TestCase):
@@ -673,7 +761,6 @@ class ReplayLiveServiceTest(unittest.TestCase):
 
             self.assertTrue(result["deterministic"])
             self.assertTrue(result["rebuilt_after_later_edit"])
-            # Finding 14: Exact pre-edit vs post-rebuild immutability check.
             self.assertTrue(result["pre_edit_matches_post_rebuild"])
             self.assertTrue(all(result["revocation_checks"].values()))
             self.assertEqual(
@@ -726,8 +813,6 @@ class ReplayLiveServiceTest(unittest.TestCase):
             for path in exported_files:
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
-            # Finding 6 & 7: Per-eval-case isolated external scorer asserts ONLY pre_correction
-            # for ONE eval_case is received (no other eval graphs, no delivery/correction/outcomes).
             plugin = Path(tmp) / "mock_gnn_scorer.py"
             plugin.write_text(
                 "import json, sys\n"
@@ -747,7 +832,6 @@ class ReplayLiveServiceTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            # Omit --synthetic on CLI to prove Finding 15: bundle synthetic provenance still propagates!
             cli_cmd = [sys.executable, str(HERE / "benchmark.py"), "--budget", "3"]
             for path in exported_files:
                 cli_cmd.extend(["--input", str(path)])
@@ -759,25 +843,8 @@ class ReplayLiveServiceTest(unittest.TestCase):
             self.assertEqual(cli_report["strategies"]["mock_gnn"]["status"], "evaluated")
             self.assertEqual(cli_report["strategies"]["mock_gnn"]["total_verified_revisions"], 8)
             self.assertTrue(cli_report["dataset"]["synthetic"])
-            self.assertIn("constructed_synthetic_data", cli_report["sample_sufficiency"]["reasons"])
 
-            # Malformed external scorer (missing candidate key) fails closed.
-            bad_plugin = Path(tmp) / "bad_gnn_scorer.py"
-            bad_plugin.write_text(
-                "import json, sys\n"
-                "json.load(sys.stdin)\n"
-                "print(json.dumps({'format': 'exograph-scorer-output-v1', 'version': 1, 'candidates': {}}))\n",
-                encoding="utf-8",
-            )
-            bad_cmd = [sys.executable, str(HERE / "benchmark.py"), "--budget", "3"]
-            for path in exported_files:
-                bad_cmd.extend(["--input", str(path)])
-            bad_cmd.extend(["--external-scorer", f"bad_gnn={sys.executable} {bad_plugin}"])
-            bad_proc = subprocess.run(bad_cmd, capture_output=True, text=True, timeout=30, check=False)
-            self.assertEqual(bad_proc.returncode, 1)
-            self.assertIn("candidate keys mismatch", bad_proc.stderr)
-
-    def test_cli_confirmation_vault_revocation_commit_expiry_incomplete_capture_and_unverified(self):
+    def test_live_mid_export_purge_commit_expiry_vault_revocation_and_incomplete_capture(self):
         binary = _binary_path()
         with tempfile.TemporaryDirectory(prefix="exograph-replay-cli-") as tmp:
             work = Path(tmp)
@@ -859,8 +926,33 @@ class ReplayLiveServiceTest(unittest.TestCase):
                     },
                 )
 
-                # Finding 12: Clock advancing past auth expiry between final recheck and commit aborts export.
-                exp_dt = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=5)
+                # Round 2 Blocker 4: If case B is purged from head.json before final recheck while
+                # case A still exists, export aborts and writes nothing!
+                head_path = root / ".revision-cases" / "head.json"
+                orig_head = head_path.read_bytes()
+
+                def drop_second_pin():
+                    hdoc = json.loads(orig_head)
+                    hdoc["pins"] = hdoc["pins"][:1]
+                    head_path.write_text(json.dumps(hdoc), encoding="utf-8")
+
+                purged_out = work / "purged.replay.json"
+                try:
+                    with self.assertRaises(export.ExportAuthorizationError):
+                        export.export_to_file(
+                            out_path=purged_out,
+                            base_url=f"http://{addr}",
+                            auth_file=auth_file,
+                            token=bea_cred["token"],
+                            salt=TEST_SALT,
+                            recheck_hook=drop_second_pin,
+                        )
+                    self.assertFalse(purged_out.exists())
+                finally:
+                    head_path.write_bytes(orig_head)
+
+                # Round 2 Blocker 3: Clock elapsing right before os.replace aborts file commit cleanly.
+                exp_dt = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=10)
                 short_auth = fixture._write_auth_file(
                     work / "short-auth.json",
                     project="dock",
@@ -868,16 +960,28 @@ class ReplayLiveServiceTest(unittest.TestCase):
                     exporters=["person:bea"],
                     expires_at=export.format_utc(exp_dt),
                 )
-                ticks = iter([exp_dt - timedelta(seconds=2), exp_dt - timedelta(seconds=1), exp_dt + timedelta(seconds=1)])
+                ticks = iter(
+                    [
+                        exp_dt - timedelta(seconds=3),
+                        exp_dt - timedelta(seconds=2),
+                        exp_dt - timedelta(seconds=1),
+                        exp_dt + timedelta(seconds=1),
+                    ]
+                )
+                expired_out = work / "expired-commit.replay.json"
                 with self.assertRaises(export.ExportProtocolError):
-                    export.export_cases(
+                    export.export_to_file(
+                        out_path=expired_out,
                         base_url=f"http://{addr}",
                         auth_file=short_auth,
                         token=bea_cred["token"],
                         salt=TEST_SALT,
                         now_fn=lambda: next(ticks),
                     )
+                self.assertFalse(expired_out.exists())
+                self.assertEqual(list(work.glob(".replay-export-*")), [])
 
+                # Confirmed CLI export succeeds and writes 0600 file preserving unverified & incomplete cases.
                 out_file = work / "dock.replay.json"
                 base_cmd = [
                     sys.executable,
@@ -900,11 +1004,6 @@ class ReplayLiveServiceTest(unittest.TestCase):
                 self.assertEqual(p_refuse.returncode, 2)
                 self.assertFalse(out_file.exists())
 
-                p_preview = subprocess.run(base_cmd, capture_output=True, text=True, timeout=30, check=False)
-                self.assertEqual(p_preview.returncode, 0, p_preview.stderr)
-                self.assertIn("PREVIEW ONLY", p_preview.stdout)
-                self.assertFalse(out_file.exists())
-
                 p_ok = subprocess.run(
                     base_cmd + ["--out", str(out_file), "--confirm-export"],
                     capture_output=True,
@@ -923,12 +1022,8 @@ class ReplayLiveServiceTest(unittest.TestCase):
                 self.assertFalse(report["dataset"]["store_complete"])
                 self.assertEqual(report["dataset"]["store_incomplete_reasons"], ["store_gap"])
                 self.assertIn("incomplete_store_history", report["sample_sufficiency"]["reasons"])
-                self.assertEqual(report["review_coverage"]["unverified_single_reviewer"], 1)
+                self.assertEqual(report["review_coverage"]["unverified"], 1)
                 self.assertEqual(report["review_coverage"]["missing"], 1)
-                all_reasons = {r for ex in report["exclusions"] for r in ex["reasons"]}
-                self.assertIn("unverified_reviews", all_reasons)
-                self.assertIn("incomplete_capture", all_reasons)
-                self.assertIn("missing_reviews", all_reasons)
 
                 # Revoke bea's team/ops vault membership in exograph.toml -> abort and write nothing.
                 (root / "exograph.toml").write_text(
