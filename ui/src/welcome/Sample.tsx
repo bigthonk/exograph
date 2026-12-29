@@ -49,13 +49,18 @@ export function Sample({
 
   const stepIndex = !corrected ? 0 : !followed ? 1 : 2;
   const { oldLine, correctionLine, dependentNote, missingRecordNote } = SAMPLE_PROJECT;
-  const actions = useRef<HTMLDivElement>(null);
+  const localPrimary = useRef<HTMLButtonElement>(null);
+  const change = primaryRef ?? localPrimary;
+  const action = useRef<HTMLButtonElement>(null);
 
-  // New evidence grows above the buttons. Keep the focused button and the next
-  // action together in view without changing where Tab goes.
+  // New evidence grows above the buttons. Reveal the next action without
+  // moving focus. At high zoom the whole button group may not fit.
   useLayoutEffect(() => {
-    if (stepIndex > 0 || keptThursday) actions.current?.scrollIntoView({ block: 'nearest' });
-  }, [stepIndex, keptThursday, inspected]);
+    if (stepIndex === 0 && !keptThursday) return;
+    action.current?.scrollIntoView({ block: 'nearest' });
+    // Keeping the guess leaves the next choice above the button just used.
+    if (keptThursday) change.current?.scrollIntoView({ block: 'nearest' });
+  }, [stepIndex, keptThursday, inspected, change]);
 
   const applyCorrection = () => {
     setCorrected(true);
@@ -84,8 +89,10 @@ export function Sample({
     ? buildTextAlternative({ corrected, keptThursday, followed, inspected })
     : [];
 
+  // Position the sr-only status inside the sample so it doesn't extend the
+  // outer dialog's scroll area past its already scrollable body.
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="relative min-w-0 space-y-4">
       <div className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-surface-2 px-3 py-2 text-sm text-fg">
         <span className="inline-flex items-center rounded-sm bg-accent-soft px-2 py-1 text-xs font-semibold text-accent-soft-fg">
           Local sample project · Disposable
@@ -287,9 +294,9 @@ export function Sample({
       </p>
 
       {/* Keyboard order: Change to Wednesday first, Reset sample immediately second (welcome-1). */}
-      <div ref={actions} className="flex scroll-my-2 flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 *:scroll-my-2">
         <Button
-          ref={primaryRef}
+          ref={change}
           variant={corrected ? 'secondary' : 'primary'}
           aria-disabled={corrected}
           onClick={applyCorrection}
@@ -299,6 +306,7 @@ export function Sample({
         <Button onClick={reset}>Reset sample</Button>
         {!corrected ? (
           <Button
+            ref={action}
             variant="secondary"
             aria-disabled={keptThursday}
             onClick={() => {
@@ -310,6 +318,7 @@ export function Sample({
         ) : (
           <>
             <Button
+              ref={followed ? undefined : action}
               variant={!followed ? 'primary' : 'secondary'}
               aria-disabled={followed}
               onClick={() => {
@@ -319,6 +328,7 @@ export function Sample({
               {followed ? 'Correction followed' : 'Follow the correction'}
             </Button>
             <Button
+              ref={followed ? action : undefined}
               variant={followed && !inspected ? 'primary' : 'secondary'}
               aria-disabled={!followed || inspected}
               onClick={() => {

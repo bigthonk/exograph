@@ -99,11 +99,15 @@ test('the welcome sample keeps the next action in sight after each step', async 
       [768, 1024],
       [390, 844],
       [375, 667],
+      [320, 256], // At 400% zoom the controls can be taller than the dialog.
     ] as const) {
       await page.setViewportSize({ width, height });
       await page.getByRole('button', { name: 'Try the sample' }).click();
       await button('Change to Wednesday').click();
       // Check before clicking or tabbing to the next action, which would scroll it into view.
+      await expect(dialog.getByRole('heading', { name: 'Sample memory' })).toBeInViewport({
+        ratio: 1,
+      });
       await expect(button('Changed to Wednesday')).toBeInViewport({ ratio: 1 });
       const follow = button('Follow the correction');
       await expect(follow).toBeInViewport({ ratio: 1 });
