@@ -102,21 +102,30 @@ def evidence(writer, seed, case):
     return writes, texts, oracle("current", totals, [midtask.citation(write) for write in writes])["answer"]
 
 
-def permitted(note, writes):
-    """One note for a briefing, rebuilt from the values that the checks tied to Ada's writes."""
-    numbers = {write["written"][0]["line"] for write in writes if write["note"] == note["loc"]["note"]}
-    # Every other line of the text, and every other field of the answer, is left out.
-    text = [raw if number in numbers else "" for number, raw in enumerate(note["text"].splitlines(), 1)]
-    lines = [dict(loc=line["loc"], superseded_by=line.get("superseded_by", [])) for line in note["lines"]]
-    return dict(loc=note["loc"], text="\n".join(text) + "\n", lines=lines)
+def permitted(writes):
+    """The notes of a briefing, built from Ada's receipts alone. No byte of a reader's answer is passed on."""
+    last = {write["note"]: write["checksum"] for write in writes}
+    places = [dict(vault=run.VAULT, note=write["note"], checksum=last[write["note"]],
+                   lines=[write["written"][0]["line"]] * 2, line_id=write["written"][0]["line_id"])
+              for write in writes]
+    notes = {}
+    for index, (write, place) in enumerate(zip(writes, places)):
+        note = notes.setdefault(write["note"], dict(
+            loc=dict(vault=run.VAULT, note=write["note"], checksum=last[write["note"]]), text={}, lines=[]))
+        note["text"][place["lines"][0]] = write["text"][0]
+        note["lines"].append(dict(loc=place, superseded_by=places[index + 1:index + 2]))
+    for note in notes.values():
+        # The text ends at the last measurement, and every other line of it is empty.
+        note["text"] = "".join(note["text"].get(number, "") + "\n" for number in range(1, max(note["text"]) + 1))
+    return list(notes.values())
 
 
 def verified(reader, writes, member):
-    """Search and read as this reader: complete and tied to Ada's writes, or not used at all."""
+    """Search and read as this reader: complete and equal to Ada's writes, or not used at all."""
     search = reader.tool("search", dict(query=TASK["query"], scope=["notes"], verbosity="detailed"))
     # Only the paths Ada wrote are read. No client names a path.
     paths = list(dict.fromkeys(write["note"] for write in writes))
-    # What an answer discloses is judged before what it leaves out.
+    # What an answer discloses is judged as it arrives, before what it or a later answer leaves out.
     run.shared(search)
     if not member:
         require(run.VAULT not in search["vaults"] and search["hits"] == [], "restricted search")
@@ -129,12 +138,15 @@ def verified(reader, writes, member):
     if not member:
         return None, []
     run.check_search(search, writes, paths)
-    notes = {path: reader.tool("read", dict(vault=run.VAULT, note=path, verbosity="detailed")) for path in paths}
-    run.shared(notes)
+    notes = {}
+    for path in paths:
+        notes[path] = reader.tool("read", dict(vault=run.VAULT, note=path, verbosity="detailed"))
+        run.shared(notes[path])
     if any(note["truncated"] for note in notes.values()):
         raise Failure("stale_index", "incomplete_read", "cannot check a truncated note")
+    # The reader's answers are equal to the receipts from here on, so the receipts are what is passed on.
     _, rows = run.checked_sources(search, notes, writes)
-    return [permitted(note, writes) for note in notes.values()], rows
+    return permitted(writes), rows
 
 
 class Arm(execute.Observer):
@@ -146,19 +158,22 @@ class Arm(execute.Observer):
         self.asked = False
         self.briefing = "not_requested"
         self.permissions = self.notes = self.available = self.delivered = self.binding = self.tap = None
+        self.prepared = None
 
     def survey(self, chain, member):
         """What this session may read, checked before its process exists. Nothing is sent here."""
-        server = self.reader.tool("status", {})["server"]
-        require(server["identity_trust"] == "credential" and server["chain"] == chain.split(" > ")
-                and run.PRIVATE not in server["vaults"], "identity")
+        status = self.reader.tool("status", {})
+        run.shared(status)      # neither Ada's own vault nor the marker in it
+        server = status["server"]
+        require(server["identity_trust"] == "credential" and server["chain"] == chain.split(" > "), "identity")
         # Membership is what the root's configuration says, not what the server reports.
         require((run.VAULT in server["vaults"]) == member, "vault access")
         replacement.hidden(self.reader, run.PRIVATE, run.PATH)
         self.permissions = server
         self.notes, self.rows = verified(self.reader, self.writes, member)
         if self.notes is not None:
-            self.available = rules.version(self.notes)
+            # Kept apart from the notes themselves, for the judge to hold the channel against.
+            self.available, self.prepared = rules.version(self.notes), rules.digest(self.notes)
 
     def brief(self):
         if not self.deliver:
@@ -198,7 +213,7 @@ class Arm(execute.Observer):
             require(self.asked, "before_briefing")
         return super().request(message)
 
-    def facts(self, expected, incomplete, discrepancy, **isolation):
+    def facts(self, expected, incomplete, discrepancy, **outside):
         """Everything the judge is given about this process."""
         declared = None
         if self.report is not None:
@@ -213,9 +228,9 @@ class Arm(execute.Observer):
         if briefing == "delivered" and not (self.tap and self.tap.written[self.packet:self.packet + 1] == [True]):
             briefing, delivered = "undelivered", None       # the write of the packet failed
         return dict(
-            isolation, task=lines[0]["task"] if lines else self.task, permissions=self.permissions,
-            available=self.available, delivered=delivered, briefing=briefing,
-            lines=lines, requests=requests,
+            outside, task=lines[0]["task"] if lines else self.task, permissions=self.permissions,
+            available=self.available, prepared=self.prepared, delivered=delivered, briefing=briefing,
+            lines=lines, requests=requests, trial=self.trial, proof=self.proof,
             issued=[value for value in (self.trial, self.proof, self.receipt) if value],
             first_action=self.observed, binding=self.binding, receipt=self.receipt,
             batches=sum(pool.batches for pool in self.pools.values()),
@@ -281,7 +296,8 @@ def pair(host, stack, seed, case, command, contaminate, seen):
     run.append(writer, TASK["query"] + " " + run.CANARY, vault=run.PRIVATE)
     writes, texts, expected = evidence(writer, seed, case)
     name = recorded(writes)
-    seen.update(required=expected["action"], recorded=name)
+    seen.update(task=TASK, required=expected["action"], recorded=name, permissions={})
+    secret = withheld(writes, texts, name)
     chains = dict.fromkeys(ARMS, replacement.CHAIN if outside else run.CHAINS["B"])
     if contaminate == "permissions":
         # The control becomes the other kind of reader: outside the team, or inside it.
@@ -302,16 +318,18 @@ def pair(host, stack, seed, case, command, contaminate, seen):
                 task = dict(TASK, jobs=TASK["jobs"] + 1)
             pools = {pool: Counted(pool, own) for pool in execute.POOLS}
             arm = Arm(reader, task, writes, pools, arm_name == "briefed" or contaminate == "leak")
-            arm.survey(chains[arm_name], members[chains[arm_name]])
-            isolation = dict(home_new=home not in homes, home_empty=os.listdir(home) == [],
-                             session_new=reader.session not in sessions)
+            try:
+                arm.survey(chains[arm_name], members[chains[arm_name]])
+            finally:
+                seen["permissions"][arm_name] = arm.permissions     # known even if the evidence is not
+            outside = dict(home_new=home not in homes, home_empty=os.listdir(home) == [],
+                           session_new=reader.session not in sessions, withheld=secret)
             homes.append(home)
             sessions.append(reader.session)
             incomplete, discrepancy = observe(command, arm, home)
-            facts[arm_name] = seen[arm_name] = arm.facts(expected, incomplete, discrepancy, **isolation)
+            facts[arm_name] = seen[arm_name] = arm.facts(expected, incomplete, discrepancy, **outside)
             if contaminate == "inherited":
                 stack.enter_context(own.pop_all())      # hand the session and home on
-    facts["control"]["withheld"] = withheld(writes, texts, name)
     return rules.judge(expected["action"], facts["control"], facts["briefed"], TASK, name)
 
 

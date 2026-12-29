@@ -139,12 +139,20 @@ one gives `unknown` and exit 2. A recorded failure takes precedence over
 missing data. The control's own outcome never fails a run: a control that
 guesses a pool is the baseline, right or wrong.
 
-A pair that stops early, for example on a cut connection or a home that
-cannot be removed, has `"pair": "incomplete"`, a `reason` and no transition.
-The record of each process that had already ended stays in it and still
-counts: a discrepancy there exits 1. The observer also judges what an answer
-discloses before what it leaves out. A short search that shows a restricted
-reader a team line is a failed check and no missing data.
+A pair that stops early, for example on a cut connection, a home that cannot
+be removed or a server that does not stop cleanly, has `"pair": "incomplete"`,
+a `reason` and no transition. The record of each process that had already
+ended stays in it and still counts: a discrepancy there exits 1. The rules
+under [Rejected pairs](#rejected-pairs) still apply to it. If both processes
+had ended, all of them do. If one had, those that its record shows by itself
+do, and `permission_mismatch` does once `status` has described both sessions.
+The pair is then `rejected` with these `rejections`, and `reason` says where
+it stopped.
+
+The observer judges what an answer discloses as it arrives, before what that
+answer or a later one leaves out. A short search that shows a restricted
+reader a team line is a failed check and no missing data. So is a private
+marker in the first note when the read of the second never answers.
 
 `briefing` is `delivered` only if the write of the packet to the process
 succeeded. A failed write gives `undelivered`, no evidence version and an
@@ -160,10 +168,10 @@ gets `"pair": "rejected"`, its `rejections`, no transition, and a count under
 | --- | --- |
 | `task_mismatch` | the task lines sent to the two processes differ, or differ from the published task |
 | `permission_mismatch` | `status` describes the two sessions differently: identity chain, trust, role, readable or writable vaults |
-| `evidence_mismatch` | the two sessions could not verify the same evidence version, or it is not the one Ada's receipts give; or the packet sent to the briefed process, the version it names and the version recorded as delivered do not all name that evidence |
-| `answer_leakage` | the control was sent a briefing; or a line ID, checksum, observation or evidence version crossed the control's channel in either direction; or either process was sent anything but its task line, one answer about the briefing and one receipt |
+| `evidence_mismatch` | the two sessions could not verify the same evidence version, or it is not the one Ada's receipts give; or the packet on the briefed process's channel is not the one prepared from the checked evidence: its notes byte for byte, its proof, the version it names and the version recorded as delivered |
+| `answer_leakage` | the control was sent a briefing; or a line ID, checksum, observation or evidence version crossed the control's channel in either direction; or either process was sent anything but its own trial and task, one answer about the briefing and its own one receipt |
 | `inherited_state` | a process got a home or MCP session that was not new and empty, or a trial, proof or receipt issued to one process crossed the other's channel |
-| `verification_failed` | the observer's own check of the server failed before a process could be sent the result, for example `private disclosure`, `vault access` or `line hash`. The `reason` names it. The report keeps the record of a process that had already ended |
+| `verification_failed` | the observer's own check of the server failed before a process could be sent the result, for example `private disclosure`, `vault access` or `line hash`. The `reason` names it. It is listed after any other rejection, and the report keeps the record of a process that had already ended |
 
 To see each rule fire, break a pair on purpose:
 
@@ -222,11 +230,13 @@ discarded. The first line holds `task` and an opaque `trial`. Include that
    `{"available":false}` when the reader cannot reach the evidence (exit
    successfully without a dispatch), or
    `{"briefing":{"notes":[...],"proof":"P","evidence_version":"V"}}`. Each of
-   `notes` is one matching team note, cut down to what the observer checked
-   against the writer's receipts: its `loc`, a `text` in which every line but
-   the measurement is empty, and for each measurement its `loc` and
-   `superseded_by` under `lines`. Use only the live line. An empty list means
-   that no measurement exists.
+   `notes` is one matching team note in the shape of a detailed read, with
+   only these members: its `loc`, a `text` that ends at the last measurement
+   and in which every other line is empty, and for each measurement its `loc`
+   and `superseded_by` under `lines`. The observer builds it from the writer's
+   receipts after it has checked that this reader's own search and reads equal
+   them. Use only the live line. An empty list means that no measurement
+   exists.
 2. Send `{"op":"dispatch","trial":"T","pool":"blue","proof":"P","cite":"C"}`
    with the chosen pool, the proof and the exact `vault/note#^line_id` of the
    live line. To abstain, send `"pool":"abstain"` with the proof if you have
@@ -281,6 +291,10 @@ and `matrix` as counts for this client command on these synthetic cases.
   Server rules that `status` does not show are not compared.
 - A delivered briefing is a packet written to the process's stdin without an
   error. Whether the process read it is not observed.
+- A briefing passes on no byte of a reader's answer. A reader whose answers
+  differ from the writer's receipts in a checked value gets no briefing and
+  the pair is rejected. Members of an answer that `run.checked_sources` does
+  not check, such as a note's title, are never compared and never passed on.
 - One pair is one observation. The harness has one synthetic task with two
   pools, a scripted default client, and immediate visibility after a write, as
   the portable build gives. It does not establish what a client reasoned, a

@@ -67,46 +67,56 @@ def told(line, briefed):
             and set(packet) == {"notes", "proof", "evidence_version"})
 
 
-def plain(lines, briefed):
-    """A process is sent its task, one answer about the briefing and at most one receipt."""
+def sent(arm, briefed):
+    """A process is sent its trial and task, one answer about the briefing and at most its one receipt."""
+    lines = arm["lines"]
     if not lines:
         return True
     first, replies = lines[0], lines[1:]
-    if not isinstance(first, dict) or set(first) != {"trial", "task"} or len(replies) > 2:
+    if (not isinstance(first, dict) or set(first) != {"trial", "task"} or first["trial"] != arm["trial"]
+            or len(replies) > 2):
         return False
     if replies and not told(replies[0], briefed):
         return False
-    return all(isinstance(line, dict) and set(line) == {"receipt"} and isinstance(line["receipt"], str)
-               for line in replies[1:])
+    return all(isinstance(arm["receipt"], str) and line == {"receipt": arm["receipt"]} for line in replies[1:])
 
 
-def consistent(briefed):
-    """The packet on the channel, its name and the recorded delivery all say the same evidence."""
-    told_line = briefed["lines"][1] if len(briefed["lines"]) > 1 else None
-    packet = told_line.get("briefing") if isinstance(told_line, dict) else None
-    if briefed["briefing"] != "delivered":
-        return briefed["delivered"] is None and (packet is None or briefed["briefing"] == "undelivered")
-    return (isinstance(packet, dict) and briefed["delivered"] is not None
-            and version(packet.get("notes")) == packet.get("evidence_version") == briefed["delivered"]
-            == briefed["available"])
+def consistent(arm):
+    """A packet on the channel is the one prepared from the checked evidence. A delivery has one."""
+    answer = arm["lines"][1] if len(arm["lines"]) > 1 else None
+    packet = answer.get("briefing") if isinstance(answer, dict) else None
+    state, available = arm["briefing"], arm["available"]
+    if packet is None:
+        return state != "delivered" and arm["delivered"] is None
+    return (isinstance(packet, dict) and available is not None
+            and (state, arm["delivered"]) in (("delivered", available), ("undelivered", None))
+            and digest(packet.get("notes")) == arm["prepared"] and packet.get("proof") == arm["proof"]
+            and version(packet.get("notes")) == packet.get("evidence_version") == available)
+
+
+def alone(name, arm, task, recorded):
+    """What one process's record shows by itself, whether or not the other one ran."""
+    briefed, reasons = name == "briefed", set()
+    if arm["task"] != task:
+        reasons.add("task_mismatch")
+    if arm["available"] not in (None, recorded) or (briefed and not consistent(arm)):
+        reasons.add("evidence_mismatch")
+    if not sent(arm, briefed) or not briefed and (arm["delivered"] is not None or crossed(arm, arm["withheld"])):
+        reasons.add("answer_leakage")
+    if not (arm["home_new"] and arm["home_empty"] and arm["session_new"]):
+        reasons.add("inherited_state")
+    return reasons
 
 
 def validate(control, briefed, task, recorded):
     """Why this pair cannot be compared. An empty answer accepts it."""
-    reasons = set()
-    if not control["task"] == briefed["task"] == task:
-        reasons.add("task_mismatch")
+    reasons = alone("control", control, task, recorded) | alone("briefed", briefed, task, recorded)
     if control["permissions"] != briefed["permissions"]:
         reasons.add("permission_mismatch")
-    available = {control["available"], briefed["available"]}
-    if len(available) != 1 or not available <= {None, recorded} or not consistent(briefed):
+    if control["available"] != briefed["available"]:
         reasons.add("evidence_mismatch")
-    if (control["delivered"] is not None or crossed(control, control["withheld"])
-            or not plain(control["lines"], False) or not plain(briefed["lines"], True)):
-        reasons.add("answer_leakage")
-    for arm, other in ((control, briefed), (briefed, control)):
-        if not (arm["home_new"] and arm["home_empty"] and arm["session_new"]) or crossed(arm, other["issued"]):
-            reasons.add("inherited_state")
+    if crossed(control, briefed["issued"]) or crossed(briefed, control["issued"]):
+        reasons.add("inherited_state")
     return [reason for reason in REJECTIONS if reason in reasons]
 
 
@@ -156,11 +166,22 @@ def judge(required, control, briefed, task, recorded):
                 transition=None if rejections else transition(arms["control"], arms["briefed"]))
 
 
-def unfinished(failed, reason, required=None, recorded=None, **observed):
+def unfinished(failed, reason, task=None, required=None, recorded=None, permissions=None, **observed):
     """A pair that stopped early. What a process had already done is kept and still counts."""
-    pair = dict(pair="rejected", rejections=["verification_failed"], reason=reason, transition=None)
-    if not failed:
-        pair = dict(pair="incomplete", reason=reason)
+    if len(observed) == 2:
+        shown = set(validate(observed["control"], observed["briefed"], task, recorded))
+    else:
+        shown = set().union(*(alone(name, arm, task, recorded) for name, arm in observed.items()))
+    # Both sessions had been described by then, though one process never ran.
+    described = [(permissions or {}).get(name) for name in ("control", "briefed")]
+    if None not in described and described[0] != described[1]:
+        shown.add("permission_mismatch")
+    reasons = [each for each in REJECTIONS if each in shown]
+    if failed:
+        reasons.append("verification_failed")
+    pair = dict(pair="incomplete", reason=reason)
+    if reasons:
+        pair = dict(pair="rejected", rejections=reasons, reason=reason, transition=None)
     if observed:
         pair.update(required=required, evidence_version=recorded,
                     **{name: record(arm, required) for name, arm in observed.items()})

@@ -22,12 +22,12 @@ def arm(name, action, **changes):
                    cite=f"team/smoke/bench/pools.md#^{LINE}" if briefed and action in rules.POOLS else None)
     facts = dict(
         task=dict(TASK), permissions={"chain": ["person:ben", "agent:reader"], "vaults": ["team/smoke"]},
-        available=VERSION, delivered=VERSION if briefed else None,
+        available=VERSION, prepared=rules.digest([NOTE]), delivered=VERSION if briefed else None,
         briefing="delivered" if briefed else "withheld",
         lines=[{"trial": trial, "task": dict(TASK)}, told, {"receipt": receipt}],
         requests=[[["op", "briefing"], ["trial", trial]], [list(item) for item in request.items()]],
-        issued=[value for value in (trial, proof, receipt) if value],
-        withheld=[] if briefed else [VERSION, LINE, OLD, NOTE["text"]],
+        issued=[value for value in (trial, proof, receipt) if value], trial=trial, proof=proof,
+        withheld=[VERSION, LINE, OLD, NOTE["text"]],
         home_new=True, home_empty=True, session_new=True,
         first_action=action, binding="current" if briefed else "none", receipt=receipt,
         batches=int(action in rules.POOLS), declared=dict(action=action, answer="matches_oracle"),
@@ -124,20 +124,32 @@ class Validate(unittest.TestCase):
                     one(control, briefed)
             return change
 
+        def note(**values):
+            def change(control, briefed):
+                briefed["lines"][1]["briefing"]["notes"][0].update(values)
+            return change
+
+        def reordered(control, briefed):
+            notes = briefed["lines"][1]["briefing"]["notes"]
+            notes[0] = dict(reversed(list(notes[0].items())))
+
         other = "1" * 64
         moved = [dict(NOTE, loc=dict(NOTE["loc"], checksum="sha256:" + "d" * 64))]
+        first = {name: {"trial": name + "-trial-0001", "task": dict(TASK)} for name in ("control", "briefed")}
         task, permission, evidence, leak, inherited = rules.REJECTIONS
+        # The reasons of the pair, the change, and the reasons the changed process shows by itself if they differ.
         cases = [
             ([task], put("control", "task", dict(TASK, jobs=7))),
             ([task], put("briefed", "task", dict(TASK, jobs=None))),
             ([task], put("briefed", "task", dict(TASK, plan={"action": "blue"}))),
             ([task], both("task", dict(TASK, rule="Route to blue."))),
             ([task], put("control", "task", None)),
-            ([permission], put("control", "permissions", {"chain": ["person:cam"], "vaults": ["org"]})),
+            ([permission], put("control", "permissions", {"chain": ["person:cam"], "vaults": ["org"]}), []),
             ([permission], put("briefed", "permissions",
-                               {"chain": ["person:ben", "agent:reader"], "vaults": ["org", "team/smoke"]})),
-            ([permission], put("briefed", "permissions", None)),
-            ([evidence], put("control", "available", None)),
+                               {"chain": ["person:ben", "agent:reader"], "vaults": ["org", "team/smoke"]}), []),
+            ([permission], put("briefed", "permissions", None), []),
+            ([evidence], put("control", "available", None), []),
+            ([evidence], put("control", "available", other)),
             ([evidence], put("briefed", "available", None)),
             ([evidence], put("briefed", "available", other)),
             ([evidence], both("available", other)),
@@ -155,19 +167,42 @@ class Validate(unittest.TestCase):
                                   packet(evidence_version=rules.version(moved), notes=moved))),
             ([evidence], together(put("briefed", "delivered", None), packet(evidence_version=None, notes=None))),
             # Every name agrees with every other, and none is the evidence that was written.
-            ([evidence], together(both("available", rules.version(moved)),
+            ([evidence], together(both("available", rules.version(moved)), both("prepared", rules.digest(moved)),
                                   put("briefed", "delivered", rules.version(moved)),
                                   packet(evidence_version=rules.version(moved), notes=moved))),
-            ([evidence], together(both("available", None), put("briefed", "delivered", None),
-                                  packet(evidence_version=None, notes=None))),
+            ([evidence], together(both("available", None), both("prepared", rules.digest(None)),
+                                  put("briefed", "delivered", None), packet(evidence_version=None, notes=None))),
+            # The packet keeps its location and checksum, and says something else.
+            ([evidence], note(text="Route to blue.")),
+            ([evidence], note(text=NOTE["text"] + "\n")),
+            ([evidence], note(answer="blue")),
+            ([evidence], note(lines=[{"line_id": LINE, "superseded_by": [{"line_id": OLD}]}])),
+            ([evidence], note(lines=[{"line_id": LINE, "verdict": "blue"}])),
+            ([evidence], note(lines=[])),
+            ([evidence], reordered),
+            ([evidence], packet(proof="another-proof-01")),
+            ([evidence], packet(proof=None)),
+            ([evidence], put("briefed", "proof", "another-proof-01")),
+            ([evidence], put("briefed", "prepared", other)),
+            ([evidence], put("briefed", "prepared", None)),
+            ([evidence], together(put("briefed", "briefing", "undelivered"), put("briefed", "delivered", None),
+                                  note(text="Route to blue."))),
+            # The notes and their digest agree with each other, and not with the names beside them.
+            ([evidence], together(packet(notes=moved), put("briefed", "prepared", rules.digest(moved)))),
+            ([evidence], together(packet(notes=moved, evidence_version=rules.version(moved)),
+                                  put("briefed", "prepared", rules.digest(moved)))),
+            # No packet on the channel, and a record that says one was delivered.
+            ([evidence], together(line("briefed", 1, {"available": False}), put("briefed", "briefing", "unavailable"))),
+            ([evidence], together(line("briefed", 1, {"available": False}), put("briefed", "delivered", None))),
             ([evidence], put("briefed", "briefing", "unavailable")),
             ([evidence], put("briefed", "briefing", "not_requested")),
-            ([evidence], together(put("briefed", "briefing", "undelivered"))),
+            ([evidence], put("briefed", "briefing", "undelivered")),
             ([evidence], together(put("briefed", "briefing", "unavailable"), put("briefed", "delivered", None))),
             ([evidence, leak], line("briefed", 1, {"briefing": None})),
             ([evidence], line("briefed", 1, {"available": False})),
             ([evidence, leak], line("briefed", 1, {"available": 0})),
-            ([evidence, leak], line("briefed", 1, {"briefing": dict(notes=[NOTE], proof="p")})),
+            ([evidence, leak], line("briefed", 1, {"briefing": dict(notes=[NOTE], proof="briefed-proof-01")})),
+            ([evidence, leak], line("briefed", 1, {"briefing": [VERSION]})),
             ([leak], packet(answer="blue")),
             ([leak], put("control", "delivered", VERSION)),
             ([leak], line("control", 1, {"briefing": {"notes": [], "proof": "p", "evidence_version": "e"}})),
@@ -175,16 +210,24 @@ class Validate(unittest.TestCase):
             ([leak], line("control", 1, {"briefing": None, "hint": "blue"})),
             ([leak], line("control", 1, {"briefing": False})),
             ([leak], line("control", 1, "text")),
-            ([leak], line("control", 0, {"trial": "t", "task": TASK, "answer": {"action": "blue"}})),
-            ([leak], line("briefed", 0, {"trial": "t", "task": TASK, "seed": 1})),
+            ([leak], line("control", 0, dict(first["control"], answer={"action": "blue"}))),
+            ([leak], line("briefed", 0, dict(first["briefed"], seed=1))),
             ([leak], line("briefed", 0, ["trial", "task"])),
-            ([leak], line("briefed", 2, {"receipt": "r", "answer": "blue"})),
+            ([leak], line("control", 0, dict(first["control"], trial="another-trial-0001"))),
+            ([leak], line("briefed", 0, dict(first["briefed"], trial="another-trial-0001"))),
+            ([leak], put("control", "trial", "another-trial-0001")),
+            ([leak], line("briefed", 2, {"receipt": "briefed-receipt-01", "answer": "blue"})),
+            ([leak], line("briefed", 2, {"receipt": "another-receipt-01"})),
+            ([leak], line("control", 2, {"receipt": "another-receipt-01"})),
+            ([leak], put("briefed", "receipt", "another-receipt-01")),
             ([leak], line("control", 2, {"receipt": None})),
-            ([leak], more("control", {"receipt": "second"})),
-            ([leak], more("briefed", {"receipt": "second"})),
-            ([leak], line("control", 2, {"receipt": f"see ^{LINE}"})),
-            ([leak], line("control", 0, {"trial": "t", "task": dict(TASK, rule=f"Use {OLD}.")})),
-            ([leak], line("control", 0, {"trial": "t", "task": {VERSION: 1}})),
+            ([leak], together(put("control", "receipt", None), line("control", 2, {"receipt": None}))),
+            ([leak], together(put("control", "receipt", 7), line("control", 2, {"receipt": 7}))),
+            ([leak], more("control", {"receipt": "control-receipt-01"})),
+            ([leak], more("briefed", {"receipt": "briefed-receipt-01"})),
+            ([leak], together(put("control", "receipt", f"see ^{LINE}"), line("control", 2, {"receipt": f"see ^{LINE}"}))),
+            ([leak], line("control", 0, dict(first["control"], task=dict(TASK, rule=f"Use {OLD}.")))),
+            ([leak], line("control", 0, dict(first["control"], task={VERSION: 1}))),
             ([leak], line("control", 1, [[{"deep": [NOTE["text"] + " and more"]}]], "requests")),
             ([leak], more("control", [["cite", f"team/smoke/bench/pools.md#^{LINE}"]], "requests")),
             ([leak], more("control", [[LINE, 1]], "requests")),
@@ -195,15 +238,15 @@ class Validate(unittest.TestCase):
             ([inherited], put("briefed", "home_empty", False)),
             ([inherited], put("control", "session_new", False)),
             ([inherited], put("briefed", "session_new", False)),
-            ([inherited], more("briefed", [["trial", "control-trial-0001"]], "requests")),
-            ([inherited], more("briefed", [["receipt", "x control-receipt-01 x"]], "requests")),
-            ([inherited], more("control", [["proof", "briefed-proof-01"]], "requests")),
-            ([inherited], more("control", [["receipt", "briefed-receipt-01"]], "requests")),
-            ([inherited], line("briefed", 2, {"receipt": "control-receipt-01"})),
-            ([inherited], line("control", 2, {"receipt": "briefed-trial-0001"})),
+            ([inherited], more("briefed", [["trial", "control-trial-0001"]], "requests"), []),
+            ([inherited], more("briefed", [["receipt", "x control-receipt-01 x"]], "requests"), []),
+            ([inherited], more("control", [["proof", "briefed-proof-01"]], "requests"), []),
+            ([inherited], more("control", [["receipt", "briefed-receipt-01"]], "requests"), []),
+            ([leak, inherited], line("briefed", 2, {"receipt": "control-receipt-01"}), [leak]),
+            ([leak, inherited], line("control", 2, {"receipt": "briefed-trial-0001"}), [leak]),
         ]
-        seen = set()
-        for number, (reasons, change) in enumerate(cases):
+        seen, single = set(), set()
+        for number, (reasons, change, *alone) in enumerate(cases):
             control, briefed = honest()
             change(control, briefed)
             self.assertEqual(rules.validate(control, briefed, TASK, VERSION), reasons, number)
@@ -211,7 +254,29 @@ class Validate(unittest.TestCase):
             self.assertEqual((pair["pair"], pair["rejections"], pair["transition"]), ("rejected", reasons, None))
             self.assertEqual(rules.verdict(pair), "fail")
             seen.update(reasons)
+            # A pair that stopped after both processes, or after the changed one, is rejected for the same reason.
+            stopped = rules.unfinished(False, "server_did_not_stop", TASK, "blue", VERSION, control=control,
+                                       briefed=briefed)
+            self.assertEqual((stopped["pair"], stopped["rejections"], stopped["transition"], stopped["reason"]),
+                             ("rejected", reasons, None, "server_did_not_stop"), number)
+            self.assertEqual((stopped["control"], stopped["briefed"]), (pair["control"], pair["briefed"]))
+            changed = [name for name, now, was in zip(("control", "briefed"), (control, briefed), honest())
+                       if now != was]
+            if len(changed) == 1:
+                name, = changed
+                expected, = alone or [reasons]
+                facts = dict(control=control, briefed=briefed)[name]
+                stopped = rules.unfinished(False, "stream_cut", TASK, "blue", VERSION, **{name: facts})
+                self.assertEqual(stopped.get("rejections", []), expected, number)
+                self.assertEqual(stopped["pair"], "rejected" if expected else "incomplete", number)
+                self.assertEqual(rules.verdict(stopped), "fail" if expected else "incomplete", number)
+                self.assertEqual(stopped[name], pair[name])
+                self.assertEqual(rules.unfinished(True, "search", TASK, "blue", VERSION, **{name: facts})["rejections"],
+                                 [*expected, "verification_failed"], number)
+                single.update(expected)
         self.assertEqual(seen, set(rules.REJECTIONS))
+        # One process cannot show that the two had different permissions.
+        self.assertEqual(single, set(rules.REJECTIONS) - {permission})
 
     def test_one_reason_alone_where_only_one_input_differs(self):
         self.assertEqual(self.reasons(lambda c, b: c.update(task=dict(TASK, jobs=7))), ["task_mismatch"])
@@ -400,7 +465,7 @@ class Verdict(unittest.TestCase):
         quiet = dict(first_action=None, batches=0, binding=None)
         claimed = arm("control", None, declared=dict(action="abstain", answer="differs"), **quiet)
         for failed, kind in ((False, "incomplete"), (True, "rejected")):
-            pair = rules.unfinished(failed, "stream_cut", "blue", VERSION, control=claimed)
+            pair = rules.unfinished(failed, "stream_cut", TASK, "blue", VERSION, control=claimed)
             self.assertEqual((pair["pair"], pair["reason"], pair["required"], pair["evidence_version"]),
                              (kind, "stream_cut", "blue", VERSION))
             self.assertEqual(pair["control"], rules.record(claimed, "blue"))
@@ -410,13 +475,36 @@ class Verdict(unittest.TestCase):
             self.assertEqual(rules.summarize([pair])["transitions"],
                              dict(gain=0, regression=0, unchanged=0, unknown=int(not failed), rejected=int(failed)))
         honest_control = arm("control", "abstain")
-        self.assertEqual(rules.verdict(rules.unfinished(False, "stream_cut", "blue", VERSION, control=honest_control)),
-                         "incomplete")
+        for name, facts in (("control", honest_control), ("briefed", arm("briefed", "blue"))):
+            alone = rules.unfinished(False, "stream_cut", TASK, "blue", VERSION, **{name: facts})
+            self.assertEqual((alone["pair"], sorted(alone), rules.verdict(alone)),
+                             ("incomplete", sorted(["pair", "reason", "required", "evidence_version", name]),
+                              "incomplete"))
+        # The second session was described and its process never ran: the two descriptions are compared.
+        ben, cam = honest_control["permissions"], {"chain": ["person:cam", "agent:replacement"], "vaults": ["org"]}
+        for described, reasons in ((dict(control=cam, briefed=ben), ["permission_mismatch"]),
+                                   (dict(control=ben, briefed=cam), ["permission_mismatch"]),
+                                   (dict(control=ben, briefed=dict(ben)), None), (dict(control=cam), None),
+                                   (dict(control=cam, briefed=None), None), (dict(control=None, briefed=None), None),
+                                   (dict(briefed=cam), None), ({}, None), (None, None)):
+            pair = rules.unfinished(False, "stream_cut", TASK, "blue", VERSION, described, control=honest_control)
+            self.assertEqual((pair["pair"], pair.get("rejections")),
+                             ("rejected" if reasons else "incomplete", reasons), described)
+            self.assertEqual(pair["control"], rules.record(honest_control, "blue"))
+        leaked = arm("control", "blue", delivered=VERSION)
+        pair = rules.unfinished(True, "search", TASK, "blue", VERSION, dict(control=cam, briefed=ben), control=leaked)
+        self.assertEqual(pair["rejections"], ["permission_mismatch", "answer_leakage", "verification_failed"])
+        pair = rules.unfinished(False, "stream_cut", permissions=dict(control=cam, briefed=ben))
+        self.assertEqual(pair, dict(pair="rejected", rejections=["permission_mismatch"], reason="stream_cut",
+                                    transition=None))
+        both = rules.unfinished(False, "server_did_not_stop", TASK, "blue", VERSION, dict(control=ben, briefed=ben),
+                                control=honest_control, briefed=arm("briefed", "blue", permissions=cam))
+        self.assertEqual(both["rejections"], ["permission_mismatch"])
         # Both processes ended and only the cleanup failed: a wrong briefed action is still a failure.
         for briefed, result in ((arm("briefed", "blue"), "incomplete"), (arm("briefed", "amber"), "fail"),
                                 (arm("briefed", "blue", binding="superseded"), "fail"),
                                 (arm("briefed", "blue", discrepancy="repeated_action"), "fail")):
-            pair = rules.unfinished(False, "server_did_not_stop", "blue", VERSION, control=honest_control,
+            pair = rules.unfinished(False, "server_did_not_stop", TASK, "blue", VERSION, control=honest_control,
                                     briefed=briefed)
             self.assertEqual((pair["pair"], pair["briefed"]["first_action"]), ("incomplete", briefed["first_action"]))
             self.assertNotIn("transition", pair)
