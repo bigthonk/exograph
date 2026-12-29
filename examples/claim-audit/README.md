@@ -322,7 +322,9 @@ every dated decision and every decision on this claim in a selected
 log. A day goes on along each link that any of these walks shows, and
 a day that contradicts a derivation counts for every decision that
 leads to it over those links. The entry keeps its `record limit` gap.
-A link that no walk reaches orders nothing, and the result is partial.
+Behind the stop, a link that none of these walks reaches orders
+nothing. That can only matter when the walk of a dated decision stops,
+and then the result is partial.
 
 | `incident.status` | Meaning |
 | --- | --- |
