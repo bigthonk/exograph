@@ -44,7 +44,15 @@ correction survives an installed cross-client handoff) by verifying *which binar
   userinfo or query parameters and non-loopback plaintext `http://` authenticated probes
   are refused (`insecure_transport`). Config `env` and `headers` values, `env(1)` wrapper
   assignments, URL credentials/queries/fragments/token segments, and untrusted remote
-  fields are stripped or strictly allowlist-validated before output.
+  fields are stripped or strictly allowlist-validated before output. A command line
+  (`configured_command`, of a config or of a `--pid`) is printed from what is known to be
+  safe and not by removing what looks unsafe: the program, the subcommand, the flags this
+  tool reads (`--root`, `--http`, `--port`, `--as`, `--for`, `--agent`, `--ui`) with a
+  value of the form that flag takes, and the `env` options and variables it reads
+  (`EXOGRAPH_ROOT`, `PATH`, `HOME`). Every other argument is shown as `[omitted]`, name
+  and value: a flag this tool does not know, the word after it, a positional word, an
+  assignment, a program word that is not a plain path. `[omitted]` therefore says "not
+  read by this tool" and not "a secret was found here".
 - **Opaque root identity & strict live-root verification:** local roots are reported by a
   deterministic SHA-256 digest (`root:<16-hex>`) of their canonical real path. Configured
   root identity (`configured_root_identity`) and independently observed live root identity
@@ -382,11 +390,14 @@ python3 scripts/client-versions/check_clients.py \
   --http-token-env EXOGRAPH_HTTP_TOKEN
 ```
 
-Expect `Observed live` equal to `--intended-release` and the single flag
-`unobservable_live_root`. To confirm the root, run the local case on the server host
-against the loopback address the server binds, and check by hand that the proxy in front
-of it forwards the public name to that address. Adding `--pid http=<pid>` to a run against
-the public name does not help: it stays `unobservable_live_root`.
+Expect `Observed live` equal to `--intended-release` and the flag
+`unobservable_live_root`. If the endpoint closed a connection and the probe had to
+reconnect, `unbound_live_evidence` stands next to it: nothing shows that one responder
+gave every answer. Both are expected here, and the exit is `3` either way. To confirm the
+root, run the local case on the server host against the loopback address the server binds,
+and check by hand that the proxy in front of it forwards the public name to that address.
+Adding `--pid http=<pid>` to a run against the public name does not help: it stays
+`unobservable_live_root`.
 
 **Stdio assistants (exit `3` at best).** For each client, save its `status` answer as in
 the [manual fallback](#manual-fallback-for-clients-without-introspection) and pass it with

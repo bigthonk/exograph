@@ -17,6 +17,7 @@ import pathlib
 import platform
 import queue
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -3397,10 +3398,11 @@ class BoundEvidenceTest(unittest.TestCase):
                     for what, secret in secrets.items():
                         self.assertFalse(secret in out, f"{what} leaked")
                     self.assertNotEqual(code, diagnose.EXIT_OK)
-                    # what is safe is still shown, so the report stays readable
-                    self.assertIn("PRIVATE_KEY=[redacted]", out)
-                    self.assertIn("OTHER_KEY=[redacted]", out)
-                    self.assertIn("--endpoint=/mcp?[redacted]", out)
+                    # an argument this tool does not read is left out whole, name and value
+                    for word in ("PRIVATE_KEY", "OTHER_KEY", "--endpoint", "--upstream", "/mcp?"):
+                        self.assertNotIn(word, out)
+                    self.assertIn("[omitted]", out)
+                    # and a URL keeps its safe parts, so the report stays readable
                     self.assertIn("[redacted].example.test/mcp", out)
                     if rep is not None:
                         self.assertEqual(rep["targets"]["cursor"]["configured_command"], "[invalid-url]")
@@ -3434,6 +3436,284 @@ class BoundEvidenceTest(unittest.TestCase):
         self.assertEqual(
             configs.sanitize_command_line("/opt/exograph", ["serve", "--as", "agent:claude-code", "--http", "127.0.0.1:8080"]),
             "/opt/exograph serve --as agent:claude-code --http 127.0.0.1:8080",
+        )
+
+    def test_b5_a_command_line_shows_only_what_is_known_to_be_safe(self) -> None:
+        # Made-up values. None has the shape of a token, so nothing but the rule under test
+        # (print what is known, leave out the rest) keeps them out of a report.
+        secrets = {
+            "nested --env=NAME=value": "nested-flag-pw-51",
+            "proxy password in --env=NAME=url": "proxy-pw-52",
+            "two-argument --env NAME=value": "two-arg-pw-53",
+            "short -e NAME=value": "short-flag-pw-54",
+            "value after an unknown flag": "after-unknown-pw-55",
+            "inline value of a flag never seen": "never-seen-pw-56",
+            "name of a flag never seen": "flag-name-pw-57",
+            "positional word": "positional-pw-58",
+            "unsafe value of a known flag": "known-flag-pw-59",
+            "assignment in an env wrapper": "env-assign-pw-60",
+            "variable name in an env wrapper": "ENV_NAME_PW_61",
+            "string of env -S": "split-string-pw-62",
+            "word after env -S": "after-split-pw-63",
+            "nested assignment of a live process": "live-nested-pw-64",
+            "value after an unknown flag of a live process": "live-unknown-pw-65",
+        }
+        omitted = "[omitted]"
+        root = str(self.root)
+        binary = str(self.binary)
+
+        def write_json(path: pathlib.Path, command: str, args: list[str]) -> None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps({"mcpServers": {"exograph": {"command": command, "args": args}}}),
+                encoding="utf-8",
+            )
+
+        # the two cases of the verdict, and the same assignment written three more ways
+        write_json(
+            self.home / ".claude.json",
+            "docker",
+            [
+                "run",
+                "--rm",
+                "-i",
+                f"--env=PRIVATE_KEY={secrets['nested --env=NAME=value']}",
+                "--env=HTTPS_PROXY=http://proxyuser:"
+                f"{secrets['proxy password in --env=NAME=url']}@proxy.example.test:3128",
+                "--env",
+                f"SECOND_KEY={secrets['two-argument --env NAME=value']}",
+                "-e",
+                f"THIRD_KEY={secrets['short -e NAME=value']}",
+                "registry.example.test/exograph:0.2.0",
+                "exograph",
+                "serve",
+                "--root",
+                root,
+            ],
+        )
+        # flags this tool has never seen, their values, and a known flag with an unsafe value
+        write_json(
+            self.home / ".cursor" / "mcp.json",
+            binary,
+            [
+                "serve",
+                "--root",
+                root,
+                "--as",
+                "agent:cursor",
+                "--api-key",
+                secrets["value after an unknown flag"],
+                f"--never-seen-flag={secrets['inline value of a flag never seen']}",
+                f"--{secrets['name of a flag never seen']}",
+                "--never-seen-switch",
+                secrets["positional word"],
+                "--for",
+                f"person:alex@{secrets['unsafe value of a known flag']}",
+            ],
+        )
+        # an env wrapper: only the assignment this tool reads keeps its name
+        codex_args = [
+            f"SESSION_KEY={secrets['assignment in an env wrapper']}",
+            f"{secrets['variable name in an env wrapper']}=1",
+            f"EXOGRAPH_ROOT={root}",
+            binary,
+            "serve",
+            "--as",
+            "agent:codex",
+        ]
+        codex_cfg = self.home / ".codex" / "config.toml"
+        codex_cfg.parent.mkdir(parents=True)
+        codex_cfg.write_text(
+            "[mcp_servers.exograph]\n"
+            'command = "/usr/bin/env"\n'
+            f"args = {json.dumps(codex_args)}\n",
+            encoding="utf-8",
+        )
+        # after `env -S` the program word cannot be told, so nothing more is printed
+        write_json(
+            self.home / ".config" / "Claude" / "claude_desktop_config.json",
+            "/usr/bin/env",
+            [
+                "-S",
+                f"{binary} serve --token {secrets['string of env -S']}",
+                secrets["word after env -S"],
+            ],
+        )
+        # the command line of a running process goes through the same rule
+        live = self.helper(
+            "serve",
+            [
+                "--root",
+                root,
+                f"--env=LIVE_KEY={secrets['nested assignment of a live process']}",
+                "--api-key",
+                secrets["value after an unknown flag of a live process"],
+            ],
+        )
+
+        for as_json in (True, False):
+            for redact_paths in (False, True):
+                for no_exec in (False, True):
+                    with self.subTest(json=as_json, redact_paths=redact_paths, no_exec=no_exec):
+                        code, out, rep = run_cli(
+                            self.base_args()
+                            + ["--pid", f"http={live.pid}"]
+                            + (["--json"] if as_json else [])
+                            + (["--redact-paths"] if redact_paths else [])
+                            + (["--no-exec"] if no_exec else [])
+                        )
+                        self.assertEqual([what for what, s in secrets.items() if s in out], [])
+                        self.assertNotEqual(code, diagnose.EXIT_OK)
+                        shown_root = f"<{self.root_id}>" if redact_paths else root
+                        shown_binary = "~/.local/bin/exograph" if redact_paths else binary
+                        shown_env = "<path>/env" if redact_paths else "/usr/bin/env"
+                        shown_python = configs.redact_path_text(
+                            sys.executable, self.home, redact_paths
+                        )
+                        expected = {
+                            "claude-code": ["docker", *[omitted] * 12, "--root", shown_root],
+                            "cursor": [
+                                shown_binary,
+                                "serve",
+                                "--root",
+                                shown_root,
+                                "--as",
+                                "agent:cursor",
+                                *[omitted] * 6,
+                                "--for",
+                                omitted,
+                            ],
+                            "codex": [
+                                shown_env,
+                                omitted,
+                                omitted,
+                                f"EXOGRAPH_ROOT={shown_root}",
+                                shown_binary,
+                                "serve",
+                                "--as",
+                                "agent:codex",
+                            ],
+                            "claude-desktop": [shown_env, "-S", omitted, omitted],
+                            "http": [shown_python, "serve", "--root", shown_root, *[omitted] * 3],
+                        }
+                        for target, words in expected.items():
+                            line = " ".join(w if w == omitted else shlex.quote(w) for w in words)
+                            if rep is not None:
+                                self.assertEqual(
+                                    rep["targets"][target]["configured_command"], line, msg=target
+                                )
+                            else:
+                                self.assertIn(f"Configured cmd:   {line}\n", out, msg=target)
+
+        # The rule itself, where a whole report would only add noise. `pw` is in every case.
+        pw = "direct-call-pw-66"
+        for command, args, shown in (
+            # the word after an unknown flag may be its value, even if it reads like `--root`
+            ("/opt/exograph", ["serve", "--secret-file", "--root", pw], "/opt/exograph serve [omitted] [omitted] [omitted]"),
+            # a known flag keeps its name and loses a value that has not the form it takes
+            (
+                "/opt/exograph",
+                [
+                    "serve",
+                    f"--http=http://alex:{pw}@127.0.0.1:8080",
+                    "--http",
+                    f"127.0.0.1:8080/?key={pw}",
+                    "--port",
+                    f"8080#{pw}",
+                    "--as",
+                    f"person:alex:{pw}",
+                    "--agent",
+                    f"ci {pw}",
+                    f"--for=person:alex>{pw}",
+                    "--root",
+                    f"https://alex:{pw}@example.test/root",
+                    f"--root=/srv/memory?token={pw}",
+                    f"--ui={pw}",
+                ],
+                "/opt/exograph serve --http=[omitted] --http [omitted] --port [omitted] --as [omitted]"
+                " --agent [omitted] --for=[omitted] --root [omitted] --root=[omitted] [omitted]",
+            ),
+            # a line break at the end is no part of an address or a port
+            ("/opt/exograph", ["ui", "--http", "127.0.0.1:8080\n", "--port=4747\n", pw], "/opt/exograph ui --http [omitted] --port=[omitted] [omitted]"),
+            # nothing after `--` is read by this tool
+            ("/opt/exograph", ["serve", "--", "--root", pw], "/opt/exograph serve -- [omitted] [omitted]"),
+            # a subcommand is the first word only
+            ("/opt/exograph", [pw, "serve", "ui"], "/opt/exograph [omitted] [omitted] [omitted]"),
+            # programs this tool does not know
+            ("npx", ["-y", f"@scope/exograph@{pw}", "serve"], "npx [omitted] [omitted] [omitted]"),
+            ("sh", ["-c", f"exograph serve --token {pw}"], "sh [omitted] [omitted]"),
+            ("nice", [f"KEY={pw}", "/opt/exograph", "serve"], "nice [omitted] [omitted] [omitted]"),
+            # a program word that is no plain path
+            (f"https://alex:{pw}@example.test/exograph", ["serve"], "[omitted] serve"),
+            (f"/opt/{pw}@example.test/exograph", ["ui", "--port", "4747"], "[omitted] ui --port 4747"),
+            (f"/opt/exograph serve --token {pw}", ["serve", "--root", f"/srv/memory {pw}"], "[omitted] serve --root [omitted]"),
+            # which is not read as `env` either, whatever its last part is
+            (f"https://alex:{pw}@example.test/env", [pw, "serve"], "[omitted] [omitted] [omitted]"),
+            ("/usr/bin/env", [f"//alex:{pw}@example.test/env", pw, "serve"], "/usr/bin/env [omitted] [omitted] [omitted]"),
+            # env: an option that is not known ends what can be followed
+            (
+                "/usr/bin/env",
+                ["--weird-option", pw, "/opt/exograph", "serve"],
+                "/usr/bin/env [omitted] [omitted] [omitted] [omitted]",
+            ),
+            (
+                "/usr/bin/env",
+                [f"--split-string=/opt/exograph serve --token {pw}", pw],
+                "/usr/bin/env --split-string=[omitted] [omitted]",
+            ),
+            ("/usr/bin/env", ["-iS", f"/opt/exograph {pw}", pw], "/usr/bin/env [omitted] [omitted] [omitted]"),
+            # env: the options it reads keep a checked value
+            (
+                "/usr/bin/env",
+                ["-i", "-u", pw.upper().replace("-", "_"), f"--unset={pw}", "-C", f"/srv/x?{pw}", f"--chdir=//{pw}@h", f"PATH=/{pw}", f"HOME=/{pw}", "--", f"A={pw}", "/opt/exograph", "serve"],
+                "/usr/bin/env -i -u [omitted] --unset=[omitted] -C [omitted] --chdir=[omitted]"
+                " PATH=[omitted] HOME=[omitted] -- [omitted] /opt/exograph serve",
+            ),
+            # a second env prefix, and a wrapped program that is no plain path
+            (
+                "/usr/bin/env",
+                ["env", f"A={pw}", f"sh:{pw}@h", "serve", "--root", "/srv/memory"],
+                "/usr/bin/env env [omitted] [omitted] serve --root /srv/memory",
+            ),
+        ):
+            for redact_paths in (False, True):
+                got = configs.sanitize_command_line(command, list(args), redact_paths=redact_paths)
+                self.assertNotIn(pw, got, msg=shown)
+                self.assertNotIn(pw.upper().replace("-", "_"), got, msg=shown)
+                if not redact_paths:
+                    self.assertEqual(got, shown)
+        # the same word where a binary is reported
+        for unsafe in (f"https://alex:{pw}@example.test/exograph", f"/opt/exograph serve --token {pw}"):
+            for redact_paths in (False, True):
+                shown_binary = configs.inspect_binary(
+                    unsafe, home=self.home, allow_exec=False, redact_paths=redact_paths
+                )
+                self.assertEqual(shown_binary["configured_path"], omitted)
+                self.assertNotIn(pw, json.dumps(shown_binary))
+        # and nothing is lost of what this tool reads
+        for command, args, shown in (
+            (
+                "/opt/exograph",
+                ["serve", "--root", "/srv/memory", "--http", "127.0.0.1:8080", "--as", "agent:ci", "--for", "person:alex>agent:build"],
+                "/opt/exograph serve --root /srv/memory --http 127.0.0.1:8080 --as agent:ci --for 'person:alex>agent:build'",
+            ),
+            (
+                "/opt/exograph",
+                ["ui", "--root=/srv/memory", "--port=4747", "--agent", "claude-code", "--ui", "--http=[::1]:8080"],
+                "/opt/exograph ui --root=/srv/memory --port=4747 --agent claude-code --ui '--http=[::1]:8080'",
+            ),
+            (
+                "/usr/bin/env",
+                ["-i", "-u", "PATH", "--unset=HOME", "-C", "/srv", "--", "EXOGRAPH_ROOT=/srv/memory", "/opt/exograph", "serve"],
+                "/usr/bin/env -i -u PATH --unset=HOME -C /srv -- EXOGRAPH_ROOT=/srv/memory /opt/exograph serve",
+            ),
+        ):
+            self.assertEqual(configs.sanitize_command_line(command, list(args)), shown)
+        self.assertEqual(
+            configs.sanitize_command_line(
+                "/opt/exograph", ["serve", "--root", "/srv/memory"], redact_paths=True, root_opaque_label="<root:0123456789abcdef>"
+            ),
+            "'<path>/exograph' serve --root '<root:0123456789abcdef>'",
         )
 
     # ----- S1 -----
@@ -3660,6 +3940,32 @@ class BoundEvidenceTest(unittest.TestCase):
         for service in ("ui", "http"):
             self.assertIn("exit 0 attainable", diagnose.MANUAL_FALLBACKS[service])
             self.assertIn("exit 3", diagnose.MANUAL_FALLBACKS[service])
+
+    def test_s11_readme_hosted_case_names_both_flags_a_url_alone_can_end_with(self) -> None:
+        token = "tok-s11-hosted"
+        seen: dict[bool, list[str]] = {}
+        for keep_alive in (True, False):
+            # a server that closes after each answer makes the probe connect again
+            with MockExographServer(version="0.2.0", token=token, keep_alive=keep_alive) as server:
+                code, out, rep = run_cli(
+                    self.base_args()
+                    + ["--http-url", f"http://127.0.0.1:{server.port}/mcp", "--http-token-env", "T", "--json"],
+                    extra_env={"T": token},
+                )
+            assert rep is not None
+            self.assertEqual(code, readme_attainable_exits()["hosted"], msg=out)
+            self.assertEqual(rep["targets"]["http"]["observed_live_version"], "0.2.0")
+            seen[keep_alive] = rep["targets"]["http"]["flags"]
+        self.assertEqual(seen[True], ["unobservable_live_root"])
+        self.assertEqual(sorted(seen[False]), ["unbound_live_evidence", "unobservable_live_root"])
+        readme = (HERE / "README.md").read_text(encoding="utf-8")
+        hosted = readme[readme.index("**Hosted HTTP") : readme.index("**Stdio assistants")]
+        expect = hosted[hosted.index("Expect `Observed live`") :].split("\n\n")[0]
+        # the paragraph that says what to expect names every flag seen, and no single one
+        for flags in seen.values():
+            for flag in flags:
+                self.assertIn(f"`{flag}`", expect)
+        self.assertNotIn("single flag", expect)
 
 
 def main() -> int:

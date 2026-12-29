@@ -34,22 +34,14 @@ CLIENT_LABELS = {
     "http": "HTTP",
 }
 
-SENSITIVE_FLAGS = {
-    "--token",
-    "--bearer",
-    "--password",
-    "--passwd",
-    "--secret",
-    "--api-key",
-    "--apikey",
-    "--auth",
-    "--authorization",
-}
-
 DEFAULT_EXEC_PATH = "/usr/bin:/bin"
 VALUE_FLAGS_REQUIRED = ("--root", "--as", "--for", "--agent")
+# The whole of what `parse_exograph_args` reads from an Exograph command line. A printed
+# command line shows these and nothing else of the arguments (see `sanitize_command_line`).
+EXOGRAPH_SUBCOMMANDS = ("serve", "ui", "sync", "call", "init", "demo", "repo", "credential")
+EXOGRAPH_VALUE_FLAGS = ("--root", "--http", "--port", "--as", "--for", "--agent")
+EXOGRAPH_BARE_FLAGS = ("--ui",)
 
-ENV_FLAGS_WITH_ARG = {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}
 ENV_FLAGS_NO_ARG = {"-i", "--ignore-environment", "-0", "--null", "-v", "--debug"}
 
 TOKEN_PATTERN = re.compile(
@@ -131,7 +123,12 @@ _URL_SCHEME_PATTERN = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):(?=[/\\])")
 _URL_HOSTPORT_PATTERN = re.compile(
     r"^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(?::([0-9]{1,5}))?$"
 )
-_ASSIGNMENT_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+OMITTED = "[omitted]"
+# the environment variables `_strip_env_wrapper` and `_extract_server_entry` read
+ENV_NAMES_READ = ("EXOGRAPH_ROOT", "PATH", "HOME")
+_ENV_BARE_CLUSTER_PATTERN = re.compile(r"^-[i0v]+$")
+_PORT_PATTERN = re.compile(r"[0-9]{1,5}")
+_PATH_PUNCTUATION = "._-+~/"
 
 
 def _split_at_first(text: str, chars: str) -> tuple[str, str]:
@@ -212,17 +209,21 @@ def sanitize_url(raw: str) -> tuple[str, bool]:
     return (out, redacted)
 
 
-def _sanitize_value(val: str) -> str:
-    """Sanitize one free-form argument value: anything that can carry a URL part goes through
-    `sanitize_url`, whether or not it is written as a well-formed absolute URL."""
-    if (
-        _URL_SCHEME_PATTERN.match(val)
-        or val.startswith("//")
-        or any(ch in val for ch in "?#@")
-    ):
-        cleaned, _ = sanitize_url(val)
-        return redact_secret_text(cleaned)
-    return redact_secret_text(val)
+def safe_path_text(text: str) -> str | None:
+    """Return `text` if it is safe to print as a path, else None.
+
+    A path is letters, digits and `._-+~/`. Whatever needs another character is not printed
+    at all: `:`, `@`, `?`, `#`, `=`, `%`, quotes, white space and control characters are how a
+    URL, an assignment or a whole command in one string carries a credential. Token-shaped
+    parts are replaced first.
+    """
+    if not text:
+        return None
+    shown = redact_secret_text(text)
+    plain = shown.replace("[redacted]", "")
+    if all(ch.isalnum() or ch in _PATH_PUNCTUATION for ch in plain):
+        return shown
+    return None
 
 
 def redact_path_text(
@@ -247,35 +248,6 @@ def redact_path_text(
     if os.path.isabs(safe_text):
         return f"<path>/{pathlib.Path(safe_text).name}"
     return safe_text
-
-
-def sanitize_arg(
-    arg: str,
-    *,
-    home: pathlib.Path | None = None,
-    redact_paths: bool = False,
-    root_opaque_label: str | None = None,
-) -> str:
-    """Sanitize a single command-line argument so credentials never leak."""
-    if "=" in arg and arg.startswith("-"):
-        flag, val = arg.split("=", 1)
-        lower_flag = flag.lower()
-        if lower_flag in SENSITIVE_FLAGS or lower_flag == "--header" or flag == "-H":
-            return f"{flag}=[redacted]"
-        if flag == "--root" and redact_paths:
-            return f"{flag}={redact_path_text(val, home, True, opaque_label=root_opaque_label)}"
-        return f"{flag}={_sanitize_value(val)}"
-    if _ASSIGNMENT_PATTERN.match(arg):
-        # `NAME=value` words are environment assignments wherever a wrapper puts them
-        # (`env env NAME=value ...`, `nice env NAME=value ...`): the value is never shown.
-        key, val = arg.split("=", 1)
-        if key == "EXOGRAPH_ROOT":
-            shown = redact_path_text(
-                _sanitize_value(val), home, redact_paths, opaque_label=root_opaque_label
-            )
-            return f"{key}={shown}"
-        return f"{key}=[redacted]"
-    return _sanitize_value(arg)
 
 
 def _strip_env_wrapper(
@@ -428,6 +400,30 @@ def _strip_env_wrapper(
     }
 
 
+def _checked_flag_value(flag: str, val: str) -> str | None:
+    """Return the value of one of `EXOGRAPH_VALUE_FLAGS` if it has the form that flag takes.
+
+    `--root` is left to the caller, which knows about path redaction.
+    """
+    if TOKEN_PATTERN.search(val):
+        return None
+    if flag == "--http":
+        match = _URL_HOSTPORT_PATTERN.fullmatch(val)
+        if match is None or (match.group(2) is not None and int(match.group(2)) > 65535):
+            return None
+        return val
+    if flag == "--port":
+        return val if _PORT_PATTERN.fullmatch(val) and int(val) <= 65535 else None
+    if flag == "--as":
+        return val if STRICT_IDENTITY_PATTERN.fullmatch(val) else None
+    if flag == "--agent":
+        return val if STRICT_IDENTITY_PATTERN.fullmatch(f"agent:{val}") else None
+    if flag == "--for":
+        pieces = [piece.strip(" ") for piece in val.split(">")]
+        return val if all(STRICT_IDENTITY_PATTERN.fullmatch(p) for p in pieces) else None
+    return None
+
+
 def sanitize_command_line(
     command: str,
     args: list[str],
@@ -436,99 +432,139 @@ def sanitize_command_line(
     redact_paths: bool = False,
     root_opaque_label: str | None = None,
 ) -> str:
-    """Render a command and args safely without leaking credentials or secrets."""
-    shown_cmd = redact_path_text(redact_secret_text(command), home, redact_paths)
-    parts = [shown_cmd]
-    hide_next = False
-    redact_next_root = False
-    skip_env_flag_arg: str | None = None
-    in_env_prefix = pathlib.Path(command).name == "env"
+    """Render a command line from what is known to be safe, and leave the rest out.
+
+    Printed are: the program (and the program an `env` wrapper starts), the options of `env`
+    and the variable names that `_strip_env_wrapper` reads, the subcommand and the flags that
+    `parse_exograph_args` reads, and a value of such an option or flag when it has the form
+    it takes. Every other argument is replaced by `[omitted]`, whatever it looks like: a flag
+    this tool does not know, its value, a positional word, an assignment. An unsafe form does
+    not have to be recognized to stay out of a report.
+
+    The word after an unknown flag may be that flag's value, so it is left out even when it
+    reads like a known flag. After an `env` option that cannot be followed (`-S`, or one that
+    is not known) nothing more is printed, since the program word can no longer be told.
+    """
+
+    def program(word: str) -> str:
+        safe = safe_path_text(word)
+        return OMITTED if safe is None else redact_path_text(safe, home, redact_paths)
+
+    def root_value(val: str) -> str:
+        if redact_paths and root_opaque_label:
+            return root_opaque_label
+        safe = safe_path_text(val)
+        return OMITTED if safe is None else redact_path_text(safe, home, redact_paths)
+
+    def flag_value(flag: str, val: str) -> str:
+        if flag == "--root":
+            return root_value(val)
+        checked = _checked_flag_value(flag, val)
+        return OMITTED if checked is None else checked
+
+    def starts_env_prefix(word: str, shown: str) -> bool:
+        # a word that was not printed is not read as `env` either
+        return shown != OMITTED and pathlib.Path(word).name == "env"
+
+    parts = [program(command)]
+    pos = 0
+
+    # `env [options] [NAME=value...] program`, possibly several times over
+    in_env_prefix = starts_env_prefix(command, parts[0])
     env_end_of_options = False
-    for arg in args:
-        if hide_next:
-            parts.append("[redacted]")
-            hide_next = False
-            continue
-        if skip_env_flag_arg is not None:
-            if skip_env_flag_arg in ("-S", "--split-string"):
-                parts.append("[redacted]")
-            else:
-                parts.append(redact_path_text(redact_secret_text(arg), home, redact_paths))
-            skip_env_flag_arg = None
-            continue
-        if redact_next_root:
-            parts.append(
-                redact_path_text(
-                    redact_secret_text(arg), home, redact_paths, opaque_label=root_opaque_label
-                )
-            )
-            redact_next_root = False
-            continue
-        if in_env_prefix:
-            if not env_end_of_options:
-                if arg == "-":
-                    parts.append(arg)
-                    continue
-                if arg == "--":
-                    parts.append(arg)
-                    env_end_of_options = True
-                    continue
-                if arg in ENV_FLAGS_WITH_ARG:
-                    parts.append(arg)
-                    skip_env_flag_arg = arg
-                    continue
-                if arg.startswith("--split-string="):
-                    parts.append("--split-string=[redacted]")
-                    continue
-                if arg.startswith("--unset=") or arg.startswith("--chdir="):
-                    parts.append(redact_secret_text(arg))
-                    continue
-                if arg in ENV_FLAGS_NO_ARG:
-                    parts.append(arg)
-                    continue
-                if arg.startswith("-") and len(arg) > 1 and "=" not in arg:
-                    if "S" in arg[1:]:
-                        parts.append("[redacted]")
+    while in_env_prefix and pos < len(args):
+        tok = args[pos]
+        pos += 1
+        if not env_end_of_options and tok.startswith("-"):
+            if tok == "--":
+                parts.append(tok)
+                env_end_of_options = True
+            elif tok == "-" or tok in ENV_FLAGS_NO_ARG or _ENV_BARE_CLUSTER_PATTERN.match(tok):
+                parts.append(tok)
+            elif tok in ("-u", "--unset", "-C", "--chdir"):
+                parts.append(tok)
+                if pos < len(args):
+                    val = args[pos]
+                    pos += 1
+                    if tok in ("-u", "--unset"):
+                        parts.append(val if val in ENV_NAMES_READ else OMITTED)
                     else:
-                        parts.append(arg)
-                    continue
-            # KEY=VAL assignments are still redacted even after `--`
-            if "=" in arg:
-                key, val = arg.split("=", 1)
-                if key == "EXOGRAPH_ROOT":
-                    parts.append(
-                        f"{key}={redact_path_text(redact_secret_text(val), home, redact_paths, opaque_label=root_opaque_label)}"
-                    )
+                        parts.append(program(val))
+            elif tok.startswith("--unset="):
+                val = tok.split("=", 1)[1]
+                parts.append("--unset=" + (val if val in ENV_NAMES_READ else OMITTED))
+            elif tok.startswith("--chdir="):
+                parts.append("--chdir=" + program(tok.split("=", 1)[1]))
+            else:
+                if tok in ("-S", "--split-string"):
+                    parts.append(tok)
+                elif tok.startswith("--split-string="):
+                    parts.append(f"--split-string={OMITTED}")
                 else:
-                    parts.append(f"{key}=[redacted]")
-                continue
-            # The program word ends this env prefix. If it is `env` again, a new prefix begins.
-            in_env_prefix = pathlib.Path(arg).name == "env"
-            env_end_of_options = False
-            parts.append(redact_path_text(redact_secret_text(arg), home, redact_paths))
+                    parts.append(OMITTED)
+                parts.extend(OMITTED for _ in args[pos:])
+                pos = len(args)
             continue
-        lower = arg.lower()
-        if lower in SENSITIVE_FLAGS:
+        if "=" in tok:
+            key, val = tok.split("=", 1)
+            if key == "EXOGRAPH_ROOT":
+                parts.append(f"{key}={root_value(val)}")
+            elif key in ("PATH", "HOME"):
+                parts.append(f"{key}={OMITTED}")
+            else:
+                parts.append(OMITTED)
+            continue
+        # The program word ends this env prefix. If it is `env` again, a new prefix begins.
+        parts.append(program(tok))
+        in_env_prefix = starts_env_prefix(tok, parts[-1])
+        env_end_of_options = False
+
+    rest = args[pos:]
+    pending_flag: str | None = None
+    skip_next = False
+    after_double_dash = False
+    for idx, arg in enumerate(rest):
+        if pending_flag is not None:
+            parts.append(flag_value(pending_flag, arg))
+            pending_flag = None
+            continue
+        if skip_next or after_double_dash:
+            parts.append(OMITTED)
+            skip_next = False
+            continue
+        if idx == 0 and arg in EXOGRAPH_SUBCOMMANDS:
             parts.append(arg)
-            hide_next = True
             continue
-        if arg == "-H" or lower == "--header":
+        if arg == "--":
             parts.append(arg)
-            hide_next = True
+            after_double_dash = True
             continue
-        if arg == "--root" and redact_paths:
+        flag, equals, inline = arg.partition("=")
+        if flag in EXOGRAPH_VALUE_FLAGS:
+            if equals:
+                parts.append(f"{flag}={flag_value(flag, inline)}")
+            else:
+                parts.append(flag)
+                pending_flag = flag
+            continue
+        if arg in EXOGRAPH_BARE_FLAGS:
             parts.append(arg)
-            redact_next_root = True
             continue
-        parts.append(
-            sanitize_arg(
-                arg,
-                home=home,
-                redact_paths=redact_paths,
-                root_opaque_label=root_opaque_label,
-            )
-        )
-    return " ".join(shlex.quote(p) for p in parts)
+        parts.append(OMITTED)
+        skip_next = arg.startswith("-") and not equals
+    return " ".join(_quote_shown(part) for part in parts)
+
+
+def _quote_shown(part: str) -> str:
+    """Quote one printed word for a shell, and leave the placeholder as it is.
+
+    No argument is ever printed as `[omitted]` on its own account: brackets pass none of the
+    checks above, so the bare placeholder cannot be mistaken for one.
+    """
+    if part.endswith(OMITTED):
+        head = part[: -len(OMITTED)]
+        return (shlex.quote(head) if head else "") + OMITTED
+    return shlex.quote(part)
 
 
 def find_on_path(path_env: str | None, name: str) -> pathlib.Path | None:
@@ -565,7 +601,7 @@ def parse_exograph_args(args: list[str]) -> dict[str, Any]:
         return info
 
     idx = 0
-    if args[0] in ("serve", "ui", "sync", "call", "init", "demo", "repo", "credential"):
+    if args[0] in EXOGRAPH_SUBCOMMANDS:
         info["subcommand"] = args[0]
         idx = 1
 
@@ -777,9 +813,11 @@ def inspect_binary(
     the config put first.
     """
     result: dict[str, Any] = {
-        "configured_path": redact_path_text(raw_command, home, redact_paths)
-        if raw_command
-        else None,
+        "configured_path": (
+            redact_path_text(safe_path_text(raw_command) or OMITTED, home, redact_paths)
+            if raw_command
+            else None
+        ),
         "resolved_path": None,
         "exists": False,
         "executable": False,
