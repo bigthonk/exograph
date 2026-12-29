@@ -256,6 +256,9 @@ function FilteredReplacementNote({
     currentState.status === 'ready'
       ? currentState.evaluation.successors.length - verifiedSuccessors.length
       : 0;
+  const hasUnverifiedReplacement =
+    currentState.status === 'ready' &&
+    (unverifiedSuccessorsCount > 0 || currentState.evaluation.hasUnverifiedReplacement);
   const upcomingReplacements =
     currentState.status === 'ready'
       ? currentState.evaluation.upcoming.filter((u) => u.kind === 'replacement')
@@ -313,20 +316,20 @@ function FilteredReplacementNote({
               ))}
             </ul>
           ) : null}
-          {unverifiedSuccessorsCount > 0 ? (
+          {hasUnverifiedReplacement ? (
             <p>
-              {unverifiedSuccessorsCount === 1
-                ? 'A replacement is recorded, but its details could not be verified.'
-                : 'Some replacements are recorded, but their details could not be verified.'}
+              {unverifiedSuccessorsCount > 1
+                ? 'Some replacements are recorded, but their details could not be verified.'
+                : 'A replacement is recorded, but its details could not be verified.'}
             </p>
           ) : null}
           {currentState.evaluation.withheldSuccessors > 0 ? (
             <p>
               A replacement cannot be viewed with your current access, so its details are withheld.
             </p>
-          ) : verifiedSuccessors.length === 0 &&
-            upcomingReplacements.length === 0 &&
-            unverifiedSuccessorsCount === 0 ? (
+          ) : !hasUnverifiedReplacement &&
+            verifiedSuccessors.length === 0 &&
+            upcomingReplacements.length === 0 ? (
             <p>
               {hasRawSupersededBy
                 ? 'A replacement is recorded, but its details could not be verified.'
@@ -536,13 +539,15 @@ function VerifiedLineage({
       ? undefined
       : ready.withheldSuccessors > 0
         ? 'A replacement cannot be viewed with your current access, so its details are withheld.'
-        : (chainLine.superseded_by?.length ?? 0) > 0
-          ? undefined
-          : hasRawSupersededBy
-            ? 'A replacement is recorded, but its details could not be verified.'
-            : ready.replacementChecksIncomplete
-              ? 'Incoming replacement checks could not be completed, so whether anything replaced this line is unverified.'
-              : undefined;
+        : ready.hasUnverifiedReplacement
+          ? 'A replacement is recorded, but its details could not be verified.'
+          : (chainLine.superseded_by?.length ?? 0) > 0
+            ? undefined
+            : hasRawSupersededBy
+              ? 'A replacement is recorded, but its details could not be verified.'
+              : ready.replacementChecksIncomplete
+                ? 'Incoming replacement checks could not be completed, so whether anything replaced this line is unverified.'
+                : undefined;
 
   return (
     <div className="flex flex-col gap-6">

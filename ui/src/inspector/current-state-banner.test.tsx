@@ -3052,8 +3052,8 @@ describe('Inspector current state after the adjudication of #970', () => {
     const locStated = noteLoc(10, STATED_SUCC_ID, VAULT, SUCC_NOTE);
     const locCut = noteLoc(11, CUT_SUCC_ID, VAULT, SUCC_NOTE);
     const locContra = noteLoc(12, CONTRA_SUCC_ID, VAULT, SUCC_NOTE);
-    const locTarget = noteLoc(8, TARGET_ID, VAULT, TARGET_NOTE);
-    const locCounter = noteLoc(8, COUNTER_ID, VAULT, COUNTER_NOTE);
+    const locTarget = noteLoc(3, TARGET_ID, VAULT, TARGET_NOTE);
+    const locCounter = noteLoc(3, COUNTER_ID, VAULT, COUNTER_NOTE);
 
     const makeNote = (
       supersededBy: NonNullable<ObsLine['superseded_by']>,
@@ -3379,6 +3379,134 @@ describe('Inspector current state after the adjudication of #970', () => {
     expect(replacementRegion.innerHTML).not.toContain(EXT_CUT_ID);
     cleanup();
 
+    // 2c. Mixed active branches (unverified earlier Nov 17 + verified later Nov 20, root without
+    //     valid.to) must NOT report the later verified Nov 20 as an exact replacement date.
+    const EXT_LATER_NOTE = 'decisions/ext-later.md';
+    const EXT_LATER_ID = 'eaeaeaeaeaea';
+    const locExtLater = noteLoc(3, EXT_LATER_ID, VAULT, EXT_LATER_NOTE);
+    const extLaterRead: ReadResult = {
+      loc: { vault: VAULT, note: EXT_LATER_NOTE, checksum: CHECKSUM },
+      text: '# Ext later\n\n- [supersedes] Later 200 days #stated (2026-11-20)\n',
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: locExtLater,
+          category: 'supersedes',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-20',
+          date: '2026-11-20',
+          valid: { from: '2026-11-20' },
+        }),
+      ],
+    };
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === EXT_CUT_NOTE) return makeExtCutRead(false);
+          if (args['note'] === EXT_LATER_NOTE) return extLaterRead;
+          return rootWithoutEnd();
+        },
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === ROOT_ID) {
+            return {
+              more: false,
+              edges: [
+                { kind: 'relation', name: 'supersedes', from: locExtCut, to: locRoot, depth: 1 },
+                { kind: 'relation', name: 'supersedes', from: locExtLater, to: locRoot, depth: 1 },
+              ],
+            };
+          }
+          if (args['direction'] === 'in' && args['line_id'] === EXT_CUT_ID) {
+            return { more: false, cut: true, edges: [] };
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      href,
+    );
+    banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(banner).toHaveTextContent('Obsolete decision: replaced.');
+    expect(banner).not.toHaveTextContent('replaced on 2026-11-20');
+    expect(banner).not.toHaveTextContent('2026-11-17');
+    cleanup();
+
+    // 2d. Link-only future cut replacement OR 503-errored replacement alongside a verified
+    //     scheduled replacement still shows the unverified-replacement notice in WhyPanel.
+    const EXT_FUTURE_CUT_NOTE = 'decisions/ext-future-cut.md';
+    const EXT_FUTURE_CUT_ID = 'ebebebebebeb';
+    const locExtFutureCut = noteLoc(3, EXT_FUTURE_CUT_ID, VAULT, EXT_FUTURE_CUT_NOTE);
+    const extFutureCutRead: ReadResult = {
+      loc: { vault: VAULT, note: EXT_FUTURE_CUT_NOTE, checksum: CHECKSUM },
+      text: '# Ext future cut\n\n- [supersedes] Secret future #hunch (2027-01-05)\n',
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: locExtFutureCut,
+          category: 'supersedes',
+          provenance: 'hunch',
+          author: ADA,
+          written: '2027-01-05',
+          date: '2027-01-05',
+          valid: { from: '2027-01-05' },
+          cut: true,
+        }),
+      ],
+    };
+    for (const mode of ['future-cut', 'read-503'] as const) {
+      renderApp(
+        makeClient({
+          read: (args) => {
+            if (args['note'] === EXT_FUTURE_CUT_NOTE) {
+              return mode === 'read-503'
+                ? new ApiError(503, 'internal', 'Temporary error')
+                : extFutureCutRead;
+            }
+            if (args['note'] === EXT_SCHED_NOTE) return extSchedRead;
+            return rootWithoutEnd();
+          },
+          links: (args) =>
+            args['direction'] === 'in' && args['line_id'] === ROOT_ID
+              ? {
+                  more: false,
+                  edges: [
+                    {
+                      kind: 'relation',
+                      name: 'supersedes',
+                      from: locExtFutureCut,
+                      to: locRoot,
+                      depth: 1,
+                    },
+                    {
+                      kind: 'relation',
+                      name: 'supersedes',
+                      from: locExtSched,
+                      to: locRoot,
+                      depth: 1,
+                    },
+                  ],
+                }
+              : { more: false, edges: [] },
+        }),
+        href,
+      );
+      banner = await screen.findByRole('region', { name: 'Line status' });
+      await waitFor(() => {
+        expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
+      });
+      const whyPanel = screen.getByRole('complementary', { name: 'Why this line' });
+      const repl = within(whyPanel).getByRole('region', { name: 'Replacement' });
+      expect(repl).toHaveTextContent('Scheduled replacement takes effect on 2027-01-10.');
+      expect(repl).toHaveTextContent(
+        'A replacement is recorded, but its details could not be verified.',
+      );
+      expect(repl).not.toHaveTextContent('Secret future');
+      cleanup();
+    }
+
     // 3. Disputed terminal successor with outgoing conflict shows "This successor challenges:".
     renderApp(
       makeClient({
@@ -3395,6 +3523,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
     expect(banner).toHaveTextContent('This successor challenges:');
+    expect(banner).toHaveTextContent('Target rule');
     expect(banner).not.toHaveTextContent('This successor is also disputed by:');
     cleanup();
 
@@ -3431,5 +3560,7 @@ describe('Inspector current state after the adjudication of #970', () => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
     expect(banner).toHaveTextContent('This successor is disputed with:');
+    expect(banner).toHaveTextContent('Target rule');
+    expect(banner).toHaveTextContent('Counter rule');
   });
 });
