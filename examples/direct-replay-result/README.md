@@ -1,0 +1,172 @@
+# Read a direct replay result without inheriting permission to act
+
+The [gap-priority exporter](../gap-priority/README.md#export-a-reviewed-inspection)
+emits a portable v1 request for the South depth survey (`gap_direct_replay`).
+The [retry-only importer](../investigations/README.md#import-the-exploration-sample)
+rejects that request. This read-only consumer lets a fresh reader verify a
+disposable v1 result (or a matching Factory artifact) after the executor's
+private state is discarded, without modifying vaults, granting clearance, or
+commissioning work.
+
+## Replay the comparison offline
+
+From the repository root on Linux with Python 3.9+, Git, and Cargo, build the
+portable binary and run the comparison demo and colocated tests:
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+export EXOGRAPH="${CARGO_TARGET_DIR:-$PWD/rattle/rust/target}/debug/exograph"
+python3 -IB examples/direct-replay-result/walkthrough.py --binary "$EXOGRAPH"
+python3 -B -m unittest discover -s examples/direct-replay-result -v
+```
+
+The [walkthrough](walkthrough.py) exports a real `#1308` request in a temporary home, emits
+disposable v1 results and raw reading files in a simulated executor home,
+deletes the executor home completely, and runs [consume.py](consume.py) in a
+fresh reader subprocess as `person:pilot`. No account, remote, model, or
+Factory checkout is required.
+
+| Case | East, West, Tank | Claimed | Exit / Status | Classification | Berth recommendation | Safety clearance |
+| --- | --- | --- | --- | --- | --- | --- |
+| Complete `yes` (`both_pass`) | pass, pass, pass | `supported` | `0` / `settled` | `decisive_support` (`is_negative_result: false`) | `South` (cited) | Still open (`Birch` or `neither`) |
+| Complete `no` (`both_fail`) | fail, fail, pass | `refuted` | `0` / `settled` | `decisive_refutation` (`is_negative_result: true`) | `divert` (cited) | Still open (`Birch` or `neither`) |
+| Failed tank control | pass, pass, fail | `inconclusive` | `0` / `open` | `open_observation` (`failed_control`, `is_negative_result: false`) | None (`South` or `divert`) | Still open |
+| Stale decision | pass, pass, pass | `supported` | `1` / `stale` | Withheld (`stale_pin`) | Withheld (`null`) | — |
+| Missing width + depth pass | pass, pass, pass | `supported` | `0` / `settled` | `decisive_support` (depth only; width still missing) | None (`South` or `divert`; blocked by width) | Still open |
+| Missing width + depth fail | fail, fail, pass | `refuted` | `0` / `settled` | `decisive_refutation` (`is_negative_result: true`) | `divert` (width still listed as missing) | Still open |
+| Mismatched claimed result | fail, fail, pass | `supported` | `1` / `mismatch` | Rejected (`claimed_result_mismatch`) | Withheld (`null`) | — |
+
+In every case `authorization` reports `measurement_only: true`,
+`decision_change_authorized: false`, `operational_clearance_granted: false`,
+`work_commissioned: false`, `approval_changed: false`, and
+`vault_modified: false`.
+
+## Use it from the existing workflow
+
+1. Follow the [memory workflow](../memory-workflow/WORKFLOW.md) to verify
+   identity, scope, current lines, sources, and authority.
+2. Export the reviewed direct-replay request with
+   [gap-priority](../gap-priority/README.md#export-a-reviewed-inspection) and
+   keep the exact exported `request.json` bytes within the same audience.
+3. Receive the v1 result (`result.json`) and its raw reading artifact inside a
+   local regular directory (`--evidence-dir`), without symlinks. The consumer
+   never reads an executor ledger and never accepts an untrusted artifact
+   without the caller's own `--request`.
+4. Run `consume.py` in a fresh reader process on the synced local root using
+   the caller's `--as` (and `--for` in chain order for acting parents) and the
+   selected `--choice` arguments (which must include every decision pinned in
+   `request.decision_refs`):
+
+```sh
+python3 -IB examples/direct-replay-result/consume.py \
+  --binary "$EXOGRAPH" \
+  --root "$ROOT" \
+  --as person:pilot \
+  --request "$HANDOFF/request.json" \
+  --result "$HANDOFF/result.json" \
+  --evidence-dir "$HANDOFF/evidence" \
+  --choice 10 'org:choices.md#^af50a56044bb' South divert \
+  --choice 9 'org:choices.md#^0181e616415c' Birch neither \
+  --choice 1 'org:choices.md#^92c182c562a1' print print
+```
+
+5. Optionally pass `--disagreement <packet.json> --policy <policy.json>` (the
+   [disagreement-gaps](../disagreement-gaps/) format, such as `south.json`) to
+   re-verify the live `[report]` quotes in the same two-pass reader and include
+   the competing participant positions under `retained_disagreement.positions`.
+6. Inspect the JSON output before proposing any human action:
+   - **`measurement`**: recomputed classification (`decisive_support`,
+     `decisive_refutation`, `open_observation`, or `missing_data`), exact
+     `readings` (`east`, `west`, `tank`), verified `inputs` (replaced failed
+     runs and `"unchanged"` controls), `is_negative_result`, and `limitations`.
+   - **`recommendations`**: cited before/after outcomes per pinned decision,
+     whether the measurement changes the proposed route, and any
+     `open_other_premises` / `blocked_by_other_premises`.
+   - **`retained_disagreement`**: both competing hypotheses from the request,
+     the pinned original failed and control receipts, any live vault
+     `[contradiction]` lines (`live_disputes`), and optional verified
+     participant positions.
+   - **`other_missing_premises`**: remaining unmeasured `measurable: ` checks
+     (such as missing width).
+   - **`outstanding_approvals`**: remaining human-review / Safety decisions
+     (such as `"Did Safety clear South berth?"`) with
+     `requires_human_approval: true` and `cleared_by_measurement: false`.
+   - **`authorization`**: confirms that a verified depth measurement is not
+     permission to change a decision or authorize sailing. Any note write or
+     operational clearance remains a separate human-approved step.
+
+## Consuming a matching Factory artifact (optional)
+
+This consumer does not require Factory (`bigthonk/factory`). When a matching
+Factory direct-replay export (`bigthonk/factory#463`,
+`integrations/exograph/direct_replay_export`) is available locally, its
+exported evidence file (`<32-hex>.json`) and separate receipt (`status:
+"exported"`, `result_ref`, `sha256`, `approval_sha256`) can be passed directly
+alongside your own `#1308` `request.json`:
+
+```sh
+python3 -IB examples/direct-replay-result/consume.py \
+  --binary "$EXOGRAPH" \
+  --root "$ROOT" \
+  --as person:pilot \
+  --request "$HANDOFF/request.json" \
+  --evidence-dir "$FACTORY_EVIDENCE_DIR" \
+  --factory-receipt "$FACTORY_RECEIPT" \
+  --choice 10 'org:choices.md#^af50a56044bb' South divert \
+  --choice 9 'org:choices.md#^0181e616415c' Birch neither
+```
+
+- When Factory also returned a v1 `result.json` (for a `supported` or `refuted`
+  complete match), pass `--result "$FACTORY_RESULT"` as well so the claimed
+  outcome and `result_refs` are cross-checked against the recomputed reading.
+- When Factory returned `status: "open"` (split readings or failed tank
+  control, where Factory omits the v1 result envelope), omit `--result` and
+  supply `--factory-receipt` plus `--evidence-dir`.
+- In Factory mode, `consume.py` additionally checks canonical artifact bytes,
+  receipt `sha256` equality, required `scope` bounds (`human_approved: true`,
+  `disposable: true`, `max_attempts`, `max_cost`), and complete `east`/`west`/`tank`
+  readings. Keep the receipt and artifact in trusted private storage under the
+  same audience; this consumer cannot reconstruct Factory's private `Approval`
+  object or authenticate the dispatcher.
+
+## Missing data vs. negative results and exit codes
+
+- **Negative result (`is_negative_result: true`)**: ONLY when all required runs
+  and unchanged controls are present, every control passed, the exact canonical
+  reading matches a `"refuted"` entry in `request.outcome_rules`, and the
+  claimed result (if provided) agrees.
+- **Missing data (`classification: "missing_data"`, `is_negative_result: false`)**:
+  any absent or `null` reading, or a `"failed"` execution. Leaves the question
+  open (`status: "open"`, exit `0`) and never refutes a hypothesis.
+- **Open observation (`classification: "open_observation"`, `is_negative_result: false`)**:
+  a failed control (`failed_control`), split/mixed failed runs
+  (`conflicting_observations`), or a live `[contradiction]` on the question in
+  the vault (`live_dispute`). Leaves the question open (`status: "open"`, exit `0`).
+- **Exit `0`**: complete two-pass vault verification (`status: "settled"` or
+  `status: "open"`).
+- **Exit `1`**: incomplete coverage or rejected input (`status: "stale"` for
+  drifted note checksums or superseded decisions, `status: "mismatch"` when
+  claimed outcome disagrees with recomputed readings, `status: "invalid_result"`
+  or `"invalid_request"` for malformed/tampered inputs, or opaque
+  `status: "incomplete"` / `reason: "unavailable"` when the vault is
+  inaccessible, cut, truncated, or changed between passes).
+- **Exit `2`**: CLI usage error.
+
+## Access boundaries and limitations
+
+- All vault reads use one-shot `exograph call` (`status`, `read`, `links` only)
+  under the caller's asserted identity in two identical passes. Nothing writes
+  to the vault, starts an indexer, or runs an executor.
+- Vault authorization is checked before disclosing result mismatches or pin
+  details. An absent note and an unauthorized private-vault note return the
+  same opaque `unavailable` refusal.
+- Local JSON files and `--evidence-dir` entries are opened descriptor-by-descriptor
+  with `O_NOFOLLOW | O_NONBLOCK`, regular-file checks, strict JSON parsing (no
+  duplicate keys or `NaN`/`Infinity`), and a 64 KiB cap.
+- Trust boundaries: this consumer trusts the local machine, asserted identity,
+  the caller's retained `#1308` request, and the channel delivering the raw
+  readings. Content digests verify integrity between the result and raw
+  readings, not who performed the physical measurement. Two separate read
+  passes do not form an atomic database transaction. Only `gap_direct_replay`
+  requests with `max_attempts: 1` are supported; indirect substitutions,
+  re-running experiments, and recording decisions stay outside this tool.
