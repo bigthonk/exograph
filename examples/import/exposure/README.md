@@ -78,15 +78,18 @@ The report separates:
   `identical_in_plan`, `changed_in_plan`). When a vault scan is incomplete,
   complete totals are reported as `null` and the readable subset is separated
   under `observed_existing_entries`.
-- **Proposed Additions**: `status == "copy"` files from the plan, showing
-  whether each filename and exact title is newly discoverable compared to
-  existing vault entries, plus exact title matches and separate case-insensitive
-  title matches (since Exograph resolves exact spellings uniquely before falling
-  back to case-insensitive title lookup).
-- **Already Present** (`identical`), **Refused** (`changed`, `case_collision`,
-  `blocked` — with reasons independently recomputed from the authorized live
-  vault), and **Excluded** (`ignored` files and directories that will not become
-  searchable).
+- **Proposed Additions**, **Already Present**, and **Refused**: files are
+  bucketed using their recomputed live classification against the authorized
+  destination vault (`copy` -> Proposed Additions, `identical` -> Already
+  Present, `changed`/`case_collision`/`blocked` -> Refused), never by untrusted
+  statuses or reason strings from a stale or foreign-vault plan. Any
+  disagreement with the plan's recorded status, existing comparison, refusal
+  reason, or title ambiguity groups marks `stale_destination_plan`. Proposed
+  Additions show whether each filename and exact title is newly discoverable
+  compared to existing vault entries, plus exact title matches and separate
+  case-insensitive title matches (since Exograph resolves exact spellings
+  uniquely before falling back to case-insensitive title lookup).
+- **Excluded**: `ignored` files and directories that will not become searchable.
 - **Unresolved Audience**: populated whenever `audience_status == "unresolved"`.
   An unknown, missing, invalid, or unrecognized reader policy is **never**
   treated as private.
@@ -135,11 +138,12 @@ inventory, source verification, and plan freshness):
   checksums for `changed` entries or unrelated notes, re-editing an already-
   `changed` file while preserving its title is not observable from the plan
   alone; always re-run `examples/import/plan` before copying.
-- **No symlink traversal or parent traversal**: `..` segments are rejected,
-  collection/root directories are opened step-by-step with
-  `O_DIRECTORY | O_NOFOLLOW`, authorized vaults are opened relative to the same
-  `root_fd` used to read `exograph.toml` with descriptor-based exact spelling
-  checks, and symlinks inside either tree are never followed.
+- **No symlink traversal or parent traversal**: `..` segments are rejected for
+  plan, collection, vault, and root paths; plan files, collection, and root
+  directories are opened step-by-step with `O_DIRECTORY | O_NOFOLLOW` /
+  `O_NOFOLLOW`, authorized vaults are opened relative to the same `root_fd`
+  used to read `exograph.toml` with descriptor-based exact spelling checks, and
+  symlinks inside either tree are never followed.
 
 ## Verify
 

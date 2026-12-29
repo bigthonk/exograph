@@ -658,34 +658,49 @@ class VaultNote:
 class VaultScan:
     notes: list[VaultNote]
     entries: dict[str, str]
+    incomplete_dirs: frozenset[str]
     complete: bool
     missing_data_reasons: list[str]
     unreadable_count: int
 
 
-def scan_vault_notes_fd(vault_fd: int) -> VaultScan:
+def scan_vault_notes_fd(vault_fd: int, scandir_fn=os.scandir) -> VaultScan:
     """Scan a vault relative to an open `vault_fd` matching `examples/import/main.rs::scan`.
 
     Uses `os.scandir(dir_fd)` directly (which does not take ownership of or close `dir_fd`),
-    and opens every subdirectory and file relative to its parent `dir_fd` with `O_NOFOLLOW`.
-    Records every observed entry kind in `entries` so callers can independently recompute
-    obstructions, case/Unicode collisions, and note statuses without trusting plan strings.
+    iterating entries incrementally so a mid-listing I/O error preserves already-yielded
+    readable siblings and marks the parent directory in `incomplete_dirs` (matching Rust's
+    `unreadable_entry`), distinct from an unreadable directory open (`entries[rel] = "unreadable"`).
     """
     notes: list[VaultNote] = []
     entries_map: dict[str, str] = {}
+    incomplete_dirs: set[str] = set()
     reasons: set[str] = set()
     unreadable_count = 0
 
     def walk(dir_fd: int, rel_dir: str) -> None:
         nonlocal unreadable_count
         try:
-            with os.scandir(dir_fd) as it:
-                items = list(it)
+            scanner = scandir_fn(dir_fd)
         except OSError:
             reasons.add("incomplete_vault_scan")
             entries_map[rel_dir or "."] = "unreadable"
             unreadable_count += 1
             return
+
+        items = []
+        with scanner as it:
+            while True:
+                try:
+                    entry = next(it)
+                except StopIteration:
+                    break
+                except OSError:
+                    reasons.add("incomplete_vault_scan")
+                    incomplete_dirs.add(rel_dir or ".")
+                    unreadable_count += 1
+                    break
+                items.append(entry)
 
         for entry in items:
             name = entry.name
@@ -776,6 +791,7 @@ def scan_vault_notes_fd(vault_fd: int) -> VaultScan:
     return VaultScan(
         notes=notes,
         entries=entries_map,
+        incomplete_dirs=frozenset(incomplete_dirs),
         complete=not reasons,
         missing_data_reasons=sorted(reasons),
         unreadable_count=unreadable_count,

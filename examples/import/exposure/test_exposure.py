@@ -29,6 +29,7 @@ if str(EXPOSURE_DIR) not in sys.path:
     sys.path.insert(0, str(EXPOSURE_DIR))
 
 import audience  # noqa: E402
+import exposure  # noqa: E402
 import titles  # noqa: E402
 
 
@@ -639,9 +640,12 @@ class AccessBoundaryAndMissingDataTests(unittest.TestCase):
         self.assertEqual(share_secret.stdout, share_absent.stdout)
 
     def test_foreign_vault_plan_does_not_leak_other_vault_metadata_into_authorized_vault(self):
-        # Generate a GENUINE plan against Alice's secret vault where note.md is identical,
-        # route.md has a case_collision with Route.md, and ambiguous_titles names
-        # confidential-acquisition.md; then preview it against Bob's empty authorized vault!
+        # Populate Bob's authorized vault with different bytes at sources/notes/note.md while
+        # the foreign plan (from Alice's vault) marks note.md identical, route.md case_collision,
+        # and confidential-acquisition.md in ambiguous_titles.
+        (self.bob_vault / "sources/notes").mkdir(parents=True)
+        (self.bob_vault / "sources/notes/note.md").write_bytes(b"# Bob Different\nOther bytes.\n")
+
         foreign_plan = make_plan_for_collection(self.source, self.secret_vault, "notes")
         if not any(f["status"] == "case_collision" for f in foreign_plan["files"]):
             foreign_plan["ambiguous_titles"] = [["confidential-acquisition.md", "sources/notes/note.md"]]
@@ -657,15 +661,106 @@ class AccessBoundaryAndMissingDataTests(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, res.stderr.decode())
         text = res.stdout.decode()
-        for foreign_secret in ("confidential-acquisition.md", "Route.md", "case_collision"):
+        for foreign_secret in ("confidential-acquisition.md", "Route.md", "case_collision", "identical_in_plan"):
             self.assertNotIn(foreign_secret, text)
         body = json.loads(text)
         self.assertFalse(body["completeness"]["complete"])
         self.assertIn("stale_destination_plan", body["completeness"]["missing_data_reasons"])
         self.assertEqual(body["already_present"], [])
-        self.assertEqual(body["refused"], [])
+        self.assertEqual(len(body["refused"]), 1)
+        self.assertEqual(body["refused"][0]["status"], "changed")
+        self.assertEqual(body["existing_personal_entries"][0]["plan_relation"], "changed_in_plan")
         self.assertEqual(body["ambiguous_titles"], [])
-        self.assertEqual(len(body["proposed_additions"]), 2)
+        self.assertEqual(len(body["proposed_additions"]), 1)
+
+    def test_collision_reason_change_and_partial_directory_listing_and_plan_path_hardening(self):
+        # 1. Collision reason change (Route.md -> ROUTE.md) is detected as stale_destination_plan.
+        (self.org_vault / "sources/notes").mkdir(parents=True)
+        (self.org_vault / "sources/notes/Route.md").write_bytes(b"# Existing Distinct Title\nNorth.\n")
+        plan = make_plan_for_collection(self.source, self.org_vault, "notes")
+        for f in plan["files"]:
+            if f["source"] == "route.md":
+                f["status"] = "case_collision"
+                f["reason"] = "sources/notes/route.md conflicts with sources/notes/Route.md"
+        (self.org_vault / "sources/notes/Route.md").rename(self.org_vault / "sources/notes/ROUTE.md")
+        body = json.loads(
+            run_cli("-", str(self.source), str(self.org_vault), "--json", stdin_bytes=json.dumps(plan).encode()).stdout
+        )
+        self.assertFalse(body["completeness"]["complete"])
+        self.assertIn("stale_destination_plan", body["completeness"]["missing_data_reasons"])
+        route_ref = next(r for r in body["refused"] if r["source"] == "route.md")
+        self.assertIn("ROUTE.md", route_ref["reason"])
+        self.assertNotIn("Route.md", route_ref["reason"])
+
+        # 2. Mid-listing OSError keeps readable siblings and reports blocked + existing="identical".
+        partial_vault = self.base / "partial-vault"
+        (partial_vault / "sources/notes").mkdir(parents=True)
+        same_bytes = b"# Same\n"
+        (partial_vault / "sources/notes/same.md").write_bytes(same_bytes)
+        vault_fd = titles.open_plain_directory(partial_vault)
+        self.addCleanup(os.close, vault_fd)
+
+        def failing_scandir(dir_fd: int):
+            real = os.scandir(dir_fd)
+
+            class _PartialIter:
+                def __enter__(self):
+                    self._it = real.__enter__()
+                    self._yielded = False
+                    return self
+
+                def __exit__(self, *exc):
+                    return real.__exit__(*exc)
+
+                def __iter__(self):
+                    return self
+
+                def __next__(self):
+                    if not self._yielded:
+                        self._yielded = True
+                        return next(self._it)
+                    raise OSError("simulated mid-listing failure")
+
+            return _PartialIter()
+
+        scan = titles.scan_vault_notes_fd(vault_fd, scandir_fn=failing_scandir)
+        self.assertFalse(scan.complete)
+        self.assertIn(".", scan.incomplete_dirs)
+        self.assertEqual([n.vault_path for n in scan.notes], ["sources/notes/same.md"])
+        planned = exposure.PlannedFile(
+            source="same.md",
+            destination="sources/notes/same.md",
+            size=len(same_bytes),
+            sha256=hashlib.sha256(same_bytes).hexdigest(),
+            status="blocked",
+            reason="incomplete vault listing",
+            existing="identical",
+        )
+        status, reason, existing = exposure._classify_live_destination(
+            planned,
+            vault_fd,
+            scan.entries,
+            {n.vault_path: n for n in scan.notes},
+            {},
+            incomplete_dirs=scan.incomplete_dirs,
+        )
+        self.assertEqual(status, "blocked")
+        self.assertEqual(reason, "incomplete vault listing")
+        self.assertEqual(existing, "identical")
+
+        # 3. Symlinked plan file and parent traversal (..) in plan path are rejected.
+        real_plan = self.base / "real-plan.json"
+        real_plan.write_text(json.dumps(plan), encoding="utf-8")
+        sym_plan = self.base / "sym-plan.json"
+        sym_plan.symlink_to(real_plan)
+        sub = self.base / "sub"
+        sub.mkdir()
+        for bad_plan in (str(sym_plan), str(sub / "../real-plan.json")):
+            res = run_cli(bad_plan, str(self.source), str(self.org_vault), "--shareable")
+            self.assertEqual(res.returncode, 2, bad_plan)
+            self.assertEqual(res.stdout, b"", bad_plan)
+            self.assertNotIn("real-plan.json", res.stderr.decode())
+            self.assertNotIn("sym-plan.json", res.stderr.decode())
 
     def test_destination_reconciliation_catches_obstructions_collisions_and_live_ambiguity(self):
         # 1. Parent obstruction created after planning (sources/notes becomes a regular file).
@@ -759,6 +854,9 @@ class AccessBoundaryAndMissingDataTests(unittest.TestCase):
             '"size": 1, "sha256": "' + ("0" * 64) + '", "status": "copy"}], "ignored": [], "ambiguous_titles": []}'
         ).encode()
 
+        nan_plan = b'{"version": 1, "subtree": "sources/notes", "files": [], "ignored": [], "ambiguous_titles": [], "extra": NaN}'
+        surrogate_plan = b'{"version": 1, "subtree": "sources/notes", "files": [], "ignored": [{"source": "bad\\ud800.md", "reason": "not_markdown"}], "ambiguous_titles": []}'
+
         cases = [
             (["-", str(self.source), str(self.org_vault), "--shareable", "--json"], json.dumps(bad_sha_plan).encode()),
             (["-", str(self.source), str(self.org_vault), "--as", "person:Private_Alice!", "--shareable"], json.dumps(plan).encode()),
@@ -773,6 +871,8 @@ class AccessBoundaryAndMissingDataTests(unittest.TestCase):
             (["-", str(self.source), str(self.org_vault), "--shareable"], dup_version),
             (["-", str(self.source), str(self.org_vault), "--shareable"], dup_status),
             (["-", str(self.source), str(self.org_vault), "--shareable"], dup_dest),
+            (["-", str(self.source), str(self.org_vault), "--shareable"], nan_plan),
+            (["-", str(self.source), str(self.org_vault), "--shareable"], surrogate_plan),
         ]
         for args, stdin_bytes in cases:
             res = run_cli(*args, stdin_bytes=stdin_bytes)
@@ -1010,6 +1110,79 @@ class RealPlannerIntegrationTests(unittest.TestCase):
                 self.assertNotIn(leaked, share_text)
             self.assertEqual(before, snapshot(base))
 
+    def test_real_planner_foreign_vault_plan_hides_alice_metadata(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            source = base / "source"
+            source.mkdir()
+            (source / "note.md").write_bytes(b"# Private Plan\nSame bytes.\n")
+            (source / "route.md").write_bytes(b"# Route\nSouth.\n")
+
+            root = base / "root"
+            alice_vault = root / "vaults/person/alice"
+            bob_vault = root / "vaults/person/bob"
+            (alice_vault / "sources/notes").mkdir(parents=True)
+            (bob_vault / "sources/notes").mkdir(parents=True)
+            (root / "exograph.toml").write_text(
+                'schema = 2\norganisation = "o"\n[people.alice]\n[people.bob]\n', encoding="utf-8"
+            )
+            (alice_vault / "confidential-acquisition.md").write_bytes(b"# Private Plan\n")
+            (alice_vault / "sources/notes/note.md").write_bytes(b"# Private Plan\nSame bytes.\n")
+            (alice_vault / "sources/notes/Route.md").write_bytes(b"# Other\nNorth.\n")
+            (bob_vault / "sources/notes/note.md").write_bytes(b"# Bob Note\nDifferent bytes.\n")
+
+            # Generate genuine Rust plan directly from examples/import/plan (no Python fallback).
+            plan_bytes = subprocess.check_output(
+                [str(PLAN_SCRIPT), str(source), str(alice_vault), "notes"], timeout=60
+            )
+            rust_plan = json.loads(plan_bytes)
+            by_src = {f["source"]: f for f in rust_plan["files"]}
+            self.assertEqual(by_src["note.md"]["status"], "identical")
+            self.assertEqual(by_src["route.md"]["status"], "case_collision")
+            self.assertIn("confidential-acquisition.md", json.dumps(rust_plan["ambiguous_titles"]))
+
+            res = run_cli(
+                "-", str(source), str(bob_vault), "--root", str(root),
+                "--as", "person:bob", "--json", stdin_bytes=plan_bytes,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr.decode())
+            text = res.stdout.decode()
+            for secret in ("confidential-acquisition.md", "Route.md", "case_collision", "identical_in_plan"):
+                self.assertNotIn(secret, text)
+            body = json.loads(text)
+            self.assertEqual(body["existing_personal_entries"][0]["plan_relation"], "changed_in_plan")
+            self.assertIn("stale_destination_plan", body["completeness"]["missing_data_reasons"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux PATH_MAX boundary check")
+    def test_real_planner_long_path_boundary_matches_rust(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            source = base / "s"
+            vault = base / "v"
+            vault.mkdir()
+            # Build nested directories under `source` so `source/.../n.md` fits under 4096 bytes
+            # while `vault/sources/<200-char-name>/.../n.md` exceeds Linux PATH_MAX (4096).
+            seg = "a" * 100
+            cur = source
+            while len(str(cur / seg / "n.md")) < 4050:
+                cur = cur / seg
+            cur.mkdir(parents=True)
+            (cur / "n.md").write_bytes(b"# Deep Note\n")
+            subtree_name = "b" * 200
+            plan_bytes = subprocess.check_output(
+                [str(PLAN_SCRIPT), str(source), str(vault), subtree_name], timeout=60
+            )
+            rust_plan = json.loads(plan_bytes)
+            self.assertEqual(rust_plan["files"][0]["status"], "blocked")
+
+            body = json.loads(
+                run_cli("-", str(source), str(vault), "--json", stdin_bytes=plan_bytes).stdout
+            )
+            self.assertEqual(body["proposed_additions"], [])
+            self.assertEqual(len(body["refused"]), 1)
+            self.assertEqual(body["refused"][0]["status"], "blocked")
+            self.assertNotIn("stale_destination_plan", body["completeness"]["missing_data_reasons"])
+
 
 @unittest.skipUnless(
     RUST_BINARY.is_file() and os.access(RUST_BINARY, os.X_OK),
@@ -1191,9 +1364,21 @@ class RustParityDifferentialTests(unittest.TestCase):
                 True,
             ),
             (
-                "invalid_repo_id_and_dup_refs",
+                "valid_distinct_refs",
                 'schema = 2\norganisation = "parity"\n[people.alice]\n'
-                '[[repo]]\nurl = "project"\nid = "../invalid"\nrefs = ["HEAD", "HEAD"]\n',
+                '[[repo]]\nurl = "https://example.test/a/b.git"\nrefs = ["HEAD", "main"]\n',
+                True,
+            ),
+            (
+                "invalid_repo_id",
+                'schema = 2\norganisation = "parity"\n[people.alice]\n'
+                '[[repo]]\nurl = "project"\nid = "../invalid"\nrefs = ["HEAD"]\n',
+                False,
+            ),
+            (
+                "duplicate_refs",
+                'schema = 2\norganisation = "parity"\n[people.alice]\n'
+                '[[repo]]\nurl = "https://example.test/a/b.git"\nrefs = ["HEAD", "HEAD"]\n',
                 False,
             ),
             (
@@ -1204,10 +1389,29 @@ class RustParityDifferentialTests(unittest.TestCase):
                 False,
             ),
             (
+                "unicode_host_duplicate_ascii_case",
+                'schema = 2\norganisation = "parity"\n[people.alice]\n'
+                '[[repo]]\nurl = "https://Ä.test/project.git"\n'
+                '[[repo]]\nurl = "other"\nid = "Ä.test/project"\n',
+                False,
+            ),
+            (
+                "unicode_host_distinct_ascii_case",
+                'schema = 2\norganisation = "parity"\n[people.alice]\n'
+                '[[repo]]\nurl = "https://Ä.test/project.git"\n'
+                '[[repo]]\nurl = "other"\nid = "ä.test/project"\n',
+                True,
+            ),
+            (
                 "u64_overflow_poll_seconds",
                 'schema = 2\norganisation = "parity"\n[people.alice]\n'
                 '[fetch]\npoll_seconds = 18446744073709551616\n',
                 False,
+            ),
+            (
+                "large_config_over_1mib",
+                'schema = 2\norganisation = "parity"\n[people.alice]\n' + ("# padding comment line\n" * 55000),
+                True,
             ),
         ]
         for label, cfg, expected_valid in config_cases:
@@ -1216,6 +1420,8 @@ class RustParityDifferentialTests(unittest.TestCase):
                 self.assertEqual(py_org is not None and py_code is None, expected_valid)
                 with tempfile.TemporaryDirectory() as temp:
                     root = Path(temp).resolve()
+                    vault = root / "vaults/person/alice"
+                    vault.mkdir(parents=True)
                     (root / "exograph.toml").write_text(cfg, encoding="utf-8")
                     proc = subprocess.run(
                         [str(RUST_BINARY), "call", "--root", str(root), "--as", "person:alice", "status", "{}"],
@@ -1223,6 +1429,19 @@ class RustParityDifferentialTests(unittest.TestCase):
                         timeout=60,
                     )
                     self.assertEqual(proc.returncode == 0, expected_valid, f"Rust disagreed on {label}: {proc.stderr.decode()}")
+                    if not expected_valid:
+                        err = json.loads(proc.stdout)["error"]
+                        self.assertEqual(err["code"], "internal")
+                        self.assertTrue(err["message"].startswith("config:"), err)
+                    elif label == "large_config_over_1mib":
+                        # Also verify `_read_config_from_root_fd` reads >1 MiB end-to-end.
+                        aud = audience.resolve_audience(vault, explicit_root=root, caller_chain=[("person", "alice")])
+                        try:
+                            self.assertEqual(aud.audience_status, "resolved")
+                            self.assertTrue(aud.vault_access_allowed)
+                        finally:
+                            if aud.vault_fd is not None:
+                                os.close(aud.vault_fd)
 
 
 if __name__ == "__main__":

@@ -23,7 +23,6 @@ import unicodedata
 
 from titles import open_plain_directory, reject_parent_traversal, rust_strip
 
-MAX_CONFIG_BYTES = 1024 * 1024
 MAX_CHAIN_LEN = 8
 MAX_U64 = (1 << 64) - 1
 
@@ -254,6 +253,11 @@ def _unusable_repo_id(repo_id: str) -> str | None:
     return None
 
 
+def _ascii_lower(text: str) -> str:
+    """ASCII-only lowercasing matching Rust's `str::to_ascii_lowercase()`."""
+    return "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in text)
+
+
 def _repo_id_from_url(url: str) -> str | None:
     """Match `exo_config::config::repo_id_from_url`."""
     trimmed = rust_strip(url)
@@ -274,7 +278,7 @@ def _repo_id_from_url(url: str) -> str | None:
             host = host_port[1:].split("]", 1)[0]
         else:
             host = host_port.split(":", 1)[0]
-        host = host.lower()
+        host = _ascii_lower(host)
     elif _is_local_path(trimmed):
         host = "localhost"
         path = trimmed
@@ -283,7 +287,7 @@ def _repo_id_from_url(url: str) -> str | None:
             authority, path = trimmed.split(":", 1)
         else:
             authority, path = trimmed, ""
-        host = authority.rsplit("@", 1)[-1].lower()
+        host = _ascii_lower(authority.rsplit("@", 1)[-1])
     if not host:
         return None
     segments = [seg for seg in path.split("/") if seg not in ("", ".", "..")]
@@ -309,7 +313,11 @@ def _check_team_list(value: object, table: str) -> tuple[tuple[str, ...] | None,
 
 
 def _read_config_from_root_fd(root_fd: int) -> tuple[str | None, str | None, str | None]:
-    """Read `exograph.toml` relative to an open `root_fd` without following symlinks."""
+    """Read `exograph.toml` relative to an open `root_fd` without following symlinks.
+
+    Matches `exo_config::Config::read()` by reading the complete regular file without an
+    artificial 1 MiB size cap.
+    """
     flags = os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK
     try:
         fd = os.open("exograph.toml", flags, dir_fd=root_fd)
@@ -319,17 +327,13 @@ def _read_config_from_root_fd(root_fd: int) -> tuple[str | None, str | None, str
         return None, "unreadable_config", "exograph.toml cannot be opened as a plain regular file"
     try:
         fst = os.fstat(fd)
-        if not stat.S_ISREG(fst.st_mode) or fst.st_size > MAX_CONFIG_BYTES:
+        if not stat.S_ISREG(fst.st_mode):
             return None, "unreadable_config", "exograph.toml is not a readable regular file"
         chunks: list[bytes] = []
-        total = 0
         while True:
-            chunk = os.read(fd, min(65536, MAX_CONFIG_BYTES - total + 1))
+            chunk = os.read(fd, 65536)
             if not chunk:
                 break
-            total += len(chunk)
-            if total > MAX_CONFIG_BYTES:
-                return None, "unreadable_config", "exograph.toml exceeds size limit"
             chunks.append(chunk)
         return b"".join(chunks).decode("utf-8"), None, None
     except (OSError, UnicodeDecodeError):
@@ -530,7 +534,7 @@ def parse_org_config(text: str) -> tuple[OrgConfig | None, str | None, str | Non
     folded: dict[str, str] = {}
     for kind, names in (("person", sorted(people)), ("agent", sorted(agents)), ("team", sorted(all_teams))):
         for name in names:
-            key = name.lower()
+            key = _ascii_lower(name)
             if key in folded:
                 return (
                     None,

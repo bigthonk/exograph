@@ -75,6 +75,26 @@ def _is_strict_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _reject_json_constant(token: str) -> object:
+    raise ExposureInputError(f"the plan contains nonstandard JSON constant {token!r}", "invalid plan")
+
+
+def _validate_json_scalars(value: object) -> None:
+    """Reject unpaired UTF-16 surrogates in decoded JSON strings (matching Rust serde_json)."""
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ExposureInputError("the plan contains an invalid Unicode surrogate", "invalid plan") from exc
+    elif isinstance(value, list):
+        for item in value:
+            _validate_json_scalars(item)
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            _validate_json_scalars(k)
+            _validate_json_scalars(v)
+
+
 def _no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     """Reject duplicate JSON object keys (stricter than Rust Serde, which rejects duplicate
     recognized fields while ignoring unknown fields).
@@ -116,11 +136,16 @@ class Plan:
 def parse_plan(text: str) -> Plan:
     """Parse and strictly validate a version-1 JSON plan from `examples/import/plan`."""
     try:
-        raw = json.loads(text, object_pairs_hook=_no_duplicate_keys)
+        raw = json.loads(
+            text,
+            object_pairs_hook=_no_duplicate_keys,
+            parse_constant=_reject_json_constant,
+        )
     except ExposureInputError:
         raise
     except (ValueError, TypeError, RecursionError) as exc:
         raise ExposureInputError(f"the plan is not valid JSON: {exc}", "invalid plan") from exc
+    _validate_json_scalars(raw)
     if not isinstance(raw, dict):
         raise ExposureInputError("the plan must be a JSON object", "invalid plan")
 
@@ -275,16 +300,25 @@ def _destination_status_live(
     vault_fd: int,
     vault_entries: dict[str, str],
     vault_by_path: dict[str, VaultNote],
+    incomplete_dirs: frozenset[str],
+    vault_abs_bytes_len: int | None = None,
+    path_max: int | None = None,
 ) -> tuple[str, str | None]:
     """Mirror `examples/import/main.rs::destination_status` along the candidate's own prefixes."""
     dest = planned.destination
-    incomplete = vault_entries.get(".") == "unreadable"
+    incomplete = "." in incomplete_dirs
 
     for prefix in _prefixes(dest):
         kind = vault_entries.get(prefix)
         if kind is None:
             if incomplete:
                 break
+            if (
+                vault_abs_bytes_len is not None
+                and path_max is not None
+                and vault_abs_bytes_len + 1 + len(prefix.encode("utf-8")) >= path_max
+            ):
+                return "blocked", f"cannot check {prefix}"
             st, err = stat_entry_at(vault_fd, prefix)
             if err == "missing":
                 continue
@@ -292,6 +326,8 @@ def _destination_status_live(
                 return "case_collision", f"{prefix} resolves to another spelling"
             return "blocked", f"cannot check {prefix}"
         if kind == "directory" and prefix != dest:
+            if prefix in incomplete_dirs:
+                incomplete = True
             continue
         if kind in ("note", "oversize") and prefix == dest:
             if incomplete:
@@ -313,6 +349,9 @@ def _classify_live_destination(
     vault_entries: dict[str, str],
     vault_by_path: dict[str, VaultNote],
     spellings: dict[str, set[str]],
+    incomplete_dirs: frozenset[str] = frozenset(),
+    vault_abs_bytes_len: int | None = None,
+    path_max: int | None = None,
 ) -> tuple[str, str | None, str | None]:
     """Recompute planner classification against the live authorized vault.
 
@@ -321,7 +360,15 @@ def _classify_live_destination(
     deleted/changed files, or resolved refusals) is detected accurately.
     """
     dest = planned.destination
-    status, reason = _destination_status_live(planned, vault_fd, vault_entries, vault_by_path)
+    status, reason = _destination_status_live(
+        planned,
+        vault_fd,
+        vault_entries,
+        vault_by_path,
+        incomplete_dirs,
+        vault_abs_bytes_len=vault_abs_bytes_len,
+        path_max=path_max,
+    )
 
     for prefix in _prefixes(dest):
         names = spellings.get(_fold(prefix))
@@ -383,16 +430,20 @@ def _audience_dict(audience: AudienceResult) -> dict:
     }
 
 
-def _existing_entry_dict(note: VaultNote, subtree: str, plan_by_dest: dict[str, PlannedFile]) -> dict:
-    planned = plan_by_dest.get(note.vault_path)
-    if planned is None:
+def _existing_entry_dict(
+    note: VaultNote,
+    subtree: str,
+    live_status_by_dest: dict[str, str],
+) -> dict:
+    live_status = live_status_by_dest.get(note.vault_path)
+    if live_status is None:
         relation = "vault_only"
-    elif planned.status == "identical":
+    elif live_status == "identical":
         relation = "identical_in_plan"
-    elif planned.status == "changed":
+    elif live_status == "changed":
         relation = "changed_in_plan"
     else:
-        relation = f"{planned.status}_in_plan"
+        relation = f"{live_status}_in_plan"
     return {
         "vault_path": note.vault_path,
         "filename": note.filename,
@@ -515,8 +566,14 @@ def build_report(
         missing_reasons.update(vault_scan.missing_data_reasons)
         vault_complete = vault_scan.complete
 
-        plan_by_dest = {entry.destination: entry for entry in plan.files}
         vault_by_path = {note.vault_path: note for note in vault_scan.notes}
+
+        vault_abs_str = str(vault if vault.is_absolute() else (Path(os.getcwd()) / vault))
+        vault_abs_bytes_len = len(vault_abs_str.encode("utf-8", errors="surrogateescape"))
+        try:
+            path_max = os.pathconf(vault_fd, "PC_PATH_MAX")
+        except (OSError, ValueError, AttributeError):
+            path_max = None
 
         # Build live spellings and live title index from the authorized vault + plan candidates.
         spellings: dict[str, set[str]] = {}
@@ -538,6 +595,7 @@ def build_report(
 
         # Independently classify every planned file against the live authorized vault.
         live_classifications: dict[str, tuple[str, str | None, str | None]] = {}
+        live_status_by_dest: dict[str, str] = {}
         stale_destination = False
         for planned in plan.files:
             live_status, live_reason, live_existing = _classify_live_destination(
@@ -546,9 +604,17 @@ def build_report(
                 vault_scan.entries,
                 vault_by_path,
                 spellings,
+                incomplete_dirs=vault_scan.incomplete_dirs,
+                vault_abs_bytes_len=vault_abs_bytes_len,
+                path_max=path_max,
             )
             live_classifications[planned.source] = (live_status, live_reason, live_existing)
-            if live_status != planned.status or live_existing != planned.existing:
+            live_status_by_dest[planned.destination] = live_status
+            if (
+                live_status != planned.status
+                or live_existing != planned.existing
+                or live_reason != planned.reason
+            ):
                 stale_destination = True
 
         # Independently compute live ambiguous title groups from authorized vault + verified candidates.
@@ -594,7 +660,7 @@ def build_report(
         )
 
         existing_all = [
-            _existing_entry_dict(note, plan.subtree, plan_by_dest)
+            _existing_entry_dict(note, plan.subtree, live_status_by_dest)
             for note in vault_scan.notes
         ]
         existing_filenames: set[str] = set()
@@ -1146,34 +1212,50 @@ def _read_plan_input(plan_arg: str) -> str:
             return raw.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise ExposureInputError("plan input is not valid UTF-8", "invalid plan") from exc
+    if not plan_arg:
+        raise ExposureInputError("plan path cannot be empty", "invalid plan")
     plan_path = Path(plan_arg)
-    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
     try:
-        fd = os.open(plan_path, flags)
-    except OSError as exc:
-        raise ExposureInputError(f"cannot open plan file: {exc.strerror or exc}", "invalid plan") from exc
+        reject_parent_traversal(plan_path)
+    except ValueError as exc:
+        raise ExposureInputError(str(exc), "invalid plan") from exc
+    leaf = plan_path.name
+    if not leaf or leaf in (".", ".."):
+        raise ExposureInputError("plan path must name a regular file", "invalid plan")
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise ExposureInputError("plan path must be a regular file", "invalid plan")
-        if st.st_size > MAX_PLAN_BYTES:
-            raise ExposureInputError("plan file exceeds 64 MiB limit", "invalid plan")
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            chunk = os.read(fd, min(65536, MAX_PLAN_BYTES - total + 1))
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > MAX_PLAN_BYTES:
-                raise ExposureInputError("plan file exceeds 64 MiB limit", "invalid plan")
-            chunks.append(chunk)
+        parent_fd = open_plain_directory(plan_path.parent)
+    except ValueError as exc:
+        raise ExposureInputError(f"cannot open plan directory: {exc}", "invalid plan") from exc
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
         try:
-            return b"".join(chunks).decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise ExposureInputError("plan file is not valid UTF-8", "invalid plan") from exc
+            fd = os.open(leaf, flags, dir_fd=parent_fd)
+        except OSError as exc:
+            raise ExposureInputError(f"cannot open plan file: {exc.strerror or exc}", "invalid plan") from exc
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise ExposureInputError("plan path must be a regular file", "invalid plan")
+            if st.st_size > MAX_PLAN_BYTES:
+                raise ExposureInputError("plan file exceeds 64 MiB limit", "invalid plan")
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = os.read(fd, min(65536, MAX_PLAN_BYTES - total + 1))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_PLAN_BYTES:
+                    raise ExposureInputError("plan file exceeds 64 MiB limit", "invalid plan")
+                chunks.append(chunk)
+            try:
+                return b"".join(chunks).decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise ExposureInputError("plan file is not valid UTF-8", "invalid plan") from exc
+        finally:
+            os.close(fd)
     finally:
-        os.close(fd)
+        os.close(parent_fd)
 
 
 class _SafeArgumentParser(argparse.ArgumentParser):
