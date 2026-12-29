@@ -16,11 +16,64 @@ writing, and plays one through two assistants and a correction.
 cargo build --release
 python3 examples/decision-record/run.py         # a few seconds; ends in PASS
 python3 examples/decision-record/run_test.py    # checks the run, and breaks its rules one by one
+python3 examples/decision-record/preflight_test.py -v  # checks the reader during joint updates
 ```
 
 Python 3.9 and Git 2.29 or later (run so far on Python 3.12). No model, no network, no account. The roots are
 temporary, and the people, the company and the sources are invented. `--binary PATH` or
 `EXOGRAPH_BINARY` names another binary.
+
+## Before acting on a decision and an endorsement
+
+After `decision_record.py show`, look at the current decision and the submitted
+`[endorsed]` line. An approval under “Also tied” can belong to an **earlier**
+revision. Copy each vault-relative note path and line ID (12 lowercase hex
+digits) from the text view or a detailed `read`. Set `ROOT` to your Exograph root.
+In this Alder example replace both placeholders with the IDs from your run.
+The writer's stamp affects the ID.
+
+```sh
+python3 examples/decision-record/preflight.py --root "$ROOT" --as person:pat --vault org \
+    --decision 'rule.md#^DECISION_ID' --endorsement 'review.md#^ENDORSEMENT_ID' --on 2026-12-02
+```
+
+The companion opens a fresh read-only session with the same `--as`, optional
+repeated `--for` and binary options as `show`. Use your own identity chain.
+`--on` defaults to today locally. It checks the dates in the evidence visible
+now, including future changes and explicit periods (start inclusive, end
+exclusive). It cannot reconstruct what a reader saw on a past date.
+
+The JSON answer gives `on`, `status` and `usable`. Only exit 0 passes.
+Malformed arguments or failure to start a session (including an invalid
+identity chain) give a command-line error (exit 2, no JSON).
+
+| Status | Exit | What the reader established |
+|---|---|---|
+| `usable` | 0 | Both lines hold on that day and the stated endorsement points to this exact decision revision. |
+| `orphaned_endorsement` | 1 | The endorsement is active but names another revision, or the supplied decision is outside its period or superseded. |
+| `pending_reapproval` | 1 | The submitted endorsement was superseded or is outside its period. This takes precedence over a known mismatch or an inactive decision. Supply a new endorsement explicitly. |
+| `missing_evidence` | 3 | The pair could not be checked. This includes unreadable, missing, incomplete, ambiguous or changing evidence. It says nothing about whether anyone refused approval. |
+
+The check follows one resolved pointer per endorsement or correction, matching
+the directed relation at both ends by vault, path, line ID, position and note
+checksum. A corrected decision must trace back to a `[decision]`. A direct
+correction ends the line it points to when the correction takes effect.
+If the correction has no validity date, its stamp can establish when the old
+line ends. Both submitted lines still need their own validity dates. Only a
+single chain is supported. Unknown dates, duplicate IDs in one note, forks and results that
+exceed one detailed read per note or one page of 200 relations per line
+yield `missing_evidence`. The reader uses only `read` and `links` in the
+requested vault. As with `show`, normal server indexing and logging apply.
+
+The reader checks the notes again for changes. These calls share no atomic
+snapshot or lock. Check again after a write. The result covers the submitted
+pair only. It cannot establish who may approve, settle objections, or verify
+the truth of the decision.
+
+The preflight tests replay both
+[Alder update orders](../../eval/freshness/README.md#can-a-worker-act-between-two-writes)
+with temporary homes. Only the initial pair and the explicitly re-endorsed
+replacement pass at the four steps of each order.
 
 ## The convention in brief
 
@@ -298,7 +351,7 @@ reason needs another home: the user's words filed under `sources/`, and cited.
   rest.
 - **What a reader is shown as session context is what the server serves that reader**
   (contract 7.5): a note of a vault the reader does not reach is not listed.
-- **CI does not run this.** Run the two commands above.
+- **CI does not run this.** Follow [Run it](#run-it) to check the examples locally.
 
 ## Files
 
@@ -308,5 +361,6 @@ reason needs another home: the user's words filed under `sources/`, and cited.
 | [record.py](record.py) | Reads the records of a note with `read` and `links`; prints one; hands one back as a draft |
 | [draft.py](draft.py) | Checks a draft, plans and previews its lines, and writes them when asked |
 | [decision_record.py](decision_record.py) | The command line: `show` and `draft` |
+| [preflight.py](preflight.py), [preflight_test.py](preflight_test.py) | Check a submitted pair and replay both update orders |
 | [scenario.json](scenario.json), [expected.json](expected.json) | The story, and its answer key |
 | [run.py](run.py), [run_test.py](run_test.py) | The run, and the checks on the run |

@@ -12,6 +12,9 @@ every required report, even one you cannot open. The helper reads sources
 directly through local Exograph stdio. It makes no changes to the experiment
 ledger and does not authorize a retry.
 
+This check wants each report to match the whole window. When several
+inspections each cover a part of it, use the [coverage check](COVERAGE.md).
+
 ## Try it
 
 Use the temporary `root`, `work` and `EXOGRAPH_BINARY` from the

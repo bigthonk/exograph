@@ -150,6 +150,71 @@ import. A registration cannot tell you which client made it, and a client
 may have kept its former target after a settings change. Review both roots
 with their owner before any recovery. The script copies no notes.
 
+## Does a Codex profile still point to the approved memory?
+
+Alongside the [Codex workflow](../../examples/memory-workflow/clients/codex.md#choose-one-policy),
+record the directory identities **at approval**, before any switch.
+The managed block binds a project, launch and policy but cannot tell you
+the device and inode the owner approved. If those are already in doubt,
+stop and review with the owner. Never reconstruct consent from today's
+registration or use this report to authorize a write.
+
+After the owner chooses `ask` or `private` and verifies the project with
+`codex-workflow check`, quit the clients and servers. Export that profile's
+registration and unedited `AGENTS.md` privately. Use the **original** profile
+directory for `--profile` (only its directory identity is read). Choose one
+authorized person vault, one client number and the independently confirmed
+root number in the inventory snapshot. For example, if client 1 uses a
+link to approved root 1, in a fresh private folder outside the inputs:
+
+```sh
+umask 077
+python3 -IB scripts/root-inventory/inventory.py --snapshot --vault person/alice \
+  --root "$OLD" --root "$ALIAS" --client "$BACKUP/config.toml" > "$BACKUP/initial.json"
+python3 -IB scripts/root-inventory/consent.py --vault person/alice \
+  --inventory "$BACKUP/initial.json" --client 1 --profile "$PROFILE" \
+  --workflow "$BACKUP/AGENTS.md" --capture 1 > "$BACKUP/approved.json"
+```
+
+Keep the baseline only on exit 0. It holds the capture ID and private,
+linkable fingerprints of the vault, root, profile and policy including
+the binding. Keep it separate from backups you might clone or replace.
+For a later audit, quit clients again, take **fresh** exports and a new
+snapshot, and repeat for each profile with its own baseline. Select the
+client by its number in the new snapshot, even if the order changed.
+
+```sh
+umask 077
+python3 -IB scripts/root-inventory/inventory.py --snapshot --vault person/alice \
+  --root "$OLD" --root "$ROOT" --root "$ALIAS" --client "$EXPORTS/config.toml" \
+  > "$EXPORTS/current.json"
+python3 -IB scripts/root-inventory/consent.py --vault person/alice \
+  --inventory "$EXPORTS/current.json" --client 1 --profile "$PROFILE" \
+  --workflow "$EXPORTS/AGENTS.md" --approved "$BACKUP/approved.json"
+```
+
+- `roots` lists the client's current aliases by number. `memory: different`
+  means a distinct directory, even for a byte-for-byte clone reached by
+  the same link. A copied profile can independently show `profile: different`
+  with the same label and policy. A changed managed body gives
+  `workflow: different`. Unrelated profile prose is ignored.
+- Exit 0 on comparison means all three matched. Exit 1 means review,
+  including a known difference. `workflow: absent` means a readable export
+  without a managed block. `unknown` includes missing inputs, an edited or
+  unsupported block, unavailable identity or reuse of the initial snapshot.
+  The client's `no_named_entry` and `unselected` retain their meanings above.
+  Exit 2 means invalid invocation.
+- Supply trusted, correctly paired exports from the same machine. Use only
+  snapshots you may read in full. As above, reused identities and remounts
+  can mislead. Log availability is independent of directory identity.
+  The comparison reads the selected files and the checkout's workflow
+  template. It never runs a launcher, probes a server, follows paths from
+  an export or changes a profile. It cannot authenticate the baseline,
+  check a changed caller or executable, establish prompt visibility or
+  detect a store replaced in place. Keep using the workflow's scope checks.
+  After a deliberate switch, review the new destination and consent with
+  the owner before taking a new baseline.
+
 ## Preview one write with the vault owner
 
 To check an attempt from `old.new_only`, take the **after** snapshot above
@@ -177,19 +242,58 @@ identities to two distinct groups in that snapshot and checks both
 histories and digests again. It can check any one attempt by position,
 even a shared one. It cannot establish when a client switched.
 
+Repeat `--preview` for each selected attempt with a fresh plan filename.
+Once the old write and its provenance check out, `items` reports one result
+per logged observation, in write order. Here the destination contains
+the first two lines, but another note reverses the first. The third
+line has no literal match.
+
+```json
+{
+  "state": "contradicted",
+  "items": [
+    {"representation": "present", "review": ["destination_supersedes"]},
+    {"representation": "present", "review": []},
+    {"representation": "absent", "review": []}
+  ],
+  "plan": false
+}
+```
+
+`representation` compares destination observations literally. A copy can
+be `present` **and** reversed. `absent` means no literal match was observed.
+`different_attribution` means the words match but the full line differs.
+Check the whole write's `state` even when an item's `review` list is empty.
+Never split a write or replay a line just because its text is absent.
+
+Read `source_supersedes` or `destination_supersedes` as a warning to inspect
+the replacement with the owner. The [line format](../../docs/CONTRACT.md#44-line-ids-and-pointers)
+uses the same pointer for a replacement and a withdrawal without replacement.
+The preview cannot tell which was intended. A `source_contradiction` or
+`destination_contradiction` calls for review even if neither side withdrew
+the decision. Keep the originals and follow the pointers privately.
+
 | `state` | What was observed |
 |---|---|
-| `missing` | The old note holds the verified observations and the destination has no match. Only this result creates a plan. |
+| `missing` | All verified observations are absent, none is a review line and all recovery checks passed. Only this result creates a plan. |
 | `interrupted` | The old note still has the before checksum and none of the logged lines. A later rollback can look the same. |
 | `present`, `partial` | All or some exact observation lines already appear in destination notes, even without copied logs. |
 | `different_attribution` | A claim matches but the complete line differs, for example by author, date, provenance or citation. |
-| `contradicted` | A supersession or contradiction in either vault points at a selected line ID. This takes precedence even over a copy. |
-| `possible_conflict` | The same destination path holds a different decision absent from the old note. |
+| `contradicted` | A supersession or contradiction in either root touches the selected branch. This takes precedence even over a copy. |
+| `possible_conflict` | The destination has a different decision at the same path, or the whole write is absent and includes a review line. Check the review target manually even when the pointer is intact and the predecessor is present. |
 | `incomplete_provenance` | The author, stamp, provenance or evidence is missing or unsupported. |
 | `unknown`, `drift` | A check was inconclusive or the capture no longer matches. Check the media, aliases and histories before taking a fresh snapshot. |
 
-The last two rows return exit 1. Other rows return 0. Invalid arguments,
-a metadata-only snapshot or failure to create a plan return 2. Check for
+Review lines are `endorsed`, `supersedes` (also spelled `superseded`) and
+`contradiction`. For example, a missing endorsement of a copied decision
+can yield `possible_conflict` with an empty `review` list. The ID matches,
+but the preview cannot tell whether the title still resolves to that note.
+A missing predecessor instead gives `unknown`. Incomplete or ambiguous
+lineage takes precedence over a reversal, which takes precedence over a copy.
+
+`incomplete_provenance`, `unknown` and `drift` return exit 1. Other rows
+return 0. Invalid arguments, a metadata-only snapshot or failure to create
+a plan return 2. Check for
 `"plan": true` on stdout before looking at a file. Use a new absolute
 filename each time. The script creates it exclusively with mode 0600.
 The plan contains **private note text**, including the original stamps,
@@ -211,11 +315,26 @@ The preview is deliberately narrow.
   owner-fiat explanation. Citation dates may specify a year, month or day.
   It neither opens nor verifies citation targets.
   It omits read sets, credentials and client settings from the plan.
-- It compares literal claims before their attribution. It checks explicit
-  correction pointers by ID across derived notes regardless of title or
-  clock order. An unrelated decision can block review. Paraphrases and
-  unlinked corrections elsewhere can escape detection. A match does not
-  identify a writer or prove that two decisions mean the same thing.
+- It checks explicit review pointers by ID across the selected vault's
+  derived notes, regardless of title or clock order. It follows the source
+  line back to earlier decisions and checks incoming reviews on both sides,
+  including withdrawals of endorsements and competing replacements of a
+  common predecessor. Correcting a reversal never revives earlier advice.
+  It also checks reviews of destination lines with the same literal claim.
+  It cannot verify title resolution, infer intent from prose, detect all
+  paraphrases or recover history lost from both the logs and the notes.
+- `duplicate_line_id` flags repeated observations within either vault or
+  conflicting bytes for the same ID. `duplicate_write_id` flags different
+  logged writes sharing an ID. `incomplete_lineage` includes missing
+  predecessors, missing pointers and relevant logged lines no longer in
+  the expected file. These yield `unknown`. A logged correction alone cannot
+  establish a reversal. Duplicate IDs anywhere in the selected vault pair,
+  unreadable log payloads or a correction without a target identifiable in
+  either root flag every item for review, even an exact copy.
+  A relation-only append includes its relation text in the log. Empty or
+  missing `lines` leave the history incomplete. Markdown checkboxes in a
+  note are outside the observation grammar and do not count as duplicates.
+  Missing review lines never get a plan, even with matching predecessor IDs.
 - The file and link restrictions below apply. Each note or author file is
   limited to 16 MiB. Memory grows with the selected vault contents.
 
@@ -245,11 +364,16 @@ square of the number of groups.
 
 ```sh
 python3 -IB scripts/root-inventory/test_inventory.py
+python3 -IB scripts/root-inventory/test_consent.py
 EXOGRAPH_TEST_BINARY=rattle/rust/target/debug/exograph python3 -IB scripts/root-inventory/test_inventory.py
+EXOGRAPH_TEST_BINARY=rattle/rust/target/debug/exograph python3 -IB scripts/root-inventory/test_consent.py
 ```
 
-The second command includes a real local write with a built binary. Tests
-use disposable homes. `Inventory.test_upgrade_clients` exercises the
+The binary runs include a real local write and both managed policies with
+the offline Codex double from [codex-workflow-1](../../eval/codex_workflow/README.md).
+Tests use disposable homes. `Consent.test_switch_with_unchanged_registration`
+checks the directory change and verifies that neither profile nor store
+changed during inspection. `Inventory.test_upgrade_clients` exercises the
 [upgrade client question](../../eval/launch_upgrade/README.md#what-it-checks)
 with preserved settings that still point at different roots.
 `Inventory.test_stranded_after_switch` checks the same question after new
@@ -257,3 +381,6 @@ writes on both sides with unchanged registrations. `Inventory.test_preview_stran
 checks the upgrade question about losing or doubling a note with an alias,
 an interrupted append, a copy, changed attribution and a later correction.
 It checks both directory trees for changes.
+`Inventory.test_preview_divergent_approval_and_withdrawal` forks a shared
+history, then checks a source approval against a withdrawal on another
+branch, a copied report and a log-only attempt. No plan is created.

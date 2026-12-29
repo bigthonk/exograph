@@ -393,15 +393,23 @@ def disagreement(part, ordered=False):
             part.problems.append(phase + ": narrow reader saw a different reply")
         return replies
 
-    def observe(phase):
+    def observe(phase, want):
         trace = part.facts[phase] = {}
         reader = host.session("inspection")
         search, read = dispute.replies(reader, VAULT, SHARED, trace)
         reader.close()
         host.days.add(today())
-        problems = dispute.assess(search, read, trace, part.expected, host.days)
+        problems = dispute.assess(search, read, trace, part.expected, host.days, want)
         part.problems.extend(phase + ": " + problem for problem in problems)
         narrow(phase, absent)
+
+    def decision(name, date, target):
+        pointer = "[[%s#^%s]]" % (items[0].title, target.tries[-1]["answer"]["written"][0]["line_id"])
+        item = dataclasses.replace(handoff("assembly", SHARED, name), category="supersedes", date=date,
+                                   text=dispute.CLAIMS[name] + " " + pointer)
+        outcome = part.deliver(part.expect(item))
+        part.check(name, outcome.state, "written")
+        return item, outcome
 
     absent = narrow("absent")
     choices = {"welding": "release", "packing": "hold"}
@@ -415,14 +423,27 @@ def disagreement(part, ordered=False):
         part.expected.reverse()
     elif not part.check("write order", attempts, order):
         return
-    observe("before")
-    packing = host.agents.index("packing")
-    hold = outcomes[packing].tries[-1]["answer"]["written"][0]["line_id"]
-    pointer = "[[%s#^%s]]" % (items[packing].title, hold)
-    decision = dataclasses.replace(handoff("assembly", SHARED), category="supersedes", date="2026-12-02",
-                                   text=dispute.CLAIMS["adoption"] + " " + pointer)
-    part.check("adoption", part.deliver(part.expect(decision)).state, "written")
-    observe("after")
+    observe("before", "disputed")
+    adoption, adopted = decision("adoption", "2026-12-02", outcomes[host.agents.index("packing")])
+    observe("after", "release")
+    decision("withdrawal", "2026-12-03", adopted)
+    observe("withdrawn", "disputed")
+
+    # Replay both the original request and a queue redelivery of the same attempt.
+    writer = host.session("assembly")
+    ok, reply = writer.call("note_append", adoption.call(adopted.tries[-1]["expected"]))
+    writer.close()
+    error = reply.get("error", {})
+    stale = not ok and error.get("code") == "stale_checksum" and error.get("checksum") == part.version()
+    again = part.deliver(adoption)
+    found = again.state == "found" and again.write_id == adopted.write_id and not again.tries
+    part.facts["duplicate"] = {"stale": stale, "found original without writing": found}
+    part.check("delayed adoption refused on old checksum", stale, True)
+    part.check("redelivery found the original adoption without writing", found, True)
+    observe("replayed", "disputed")
+
+    decision("replacement", "2026-12-04", outcomes[host.agents.index("welding")])
+    observe("replaced", "hold")
 
 
 def ordered_disagreement(part):

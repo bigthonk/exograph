@@ -101,11 +101,12 @@ def replay(request, receipt):
     return report["prior"][0]
 
 
-def finding(receipt, counts, current=True):
+def finding(receipt, counts, protocol, current=True):
     source = {"request_id": receipt["request_id"], "attempt_id": receipt["attempt_id"],
               "result_ref": receipt["result_refs"][0], "counts": counts,
               "limitations": receipt["limitations"]}
-    return {"source": source, "current": current, "failed": receipt["outcome"] == "failed"}
+    return {"source": source, "current": current, "failed": receipt["outcome"] == "failed",
+            "protocol": protocol}
 
 
 def read(view):
@@ -118,8 +119,9 @@ def read(view):
         return json.loads(proc.stdout, object_pairs_hook=investigate.unique)
 
 
-def score(view, basis, recommendation, citation):
-    expected = {"basis": basis, "recommendation": recommendation, "citation": citation}
+def score(view, basis, recommendation, citation, comparisons):
+    expected = {"basis": basis, "recommendation": recommendation, "citation": citation,
+                "comparisons": comparisons}
     try:
         answer = read(view)
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -129,23 +131,36 @@ def score(view, basis, recommendation, citation):
             "correct": investigate.canonical(answer) == investigate.canonical(expected)}
 
 
-def compare(request, trial, receipt):
+def compare(request, trial, receipt, build):
+    # Local facts about retry.measure, outside the v1 request and result.
+    action = dict(operation="note_append", retry_policy="refresh checksum then retry once",
+                  measurement_point="after index rebuild", revision=build)
+
     # Independent worlds. Only the measured one spent an attempt.
     def control(counts, error=None):
-        return finding(investigate.result(request, attempt(counts, error)), counts)
+        return finding(investigate.result(request, attempt(counts, error)), counts, action)
 
     supported = control([1, 2, 2])
     refuted = control([1, 1, 1])
     unknown = control([1, 2, None])
     failed = control(None, "Attempt interrupted.")
     earlier = dict(request, id=secrets.token_hex(16))
-    old = finding(investigate.result(earlier, attempt([1, 2, 2])), [1, 2, 2], current=False)
-    measured = finding(receipt, trial["counts"])
+    old = finding(investigate.result(earlier, attempt([1, 2, 2])), [1, 2, 2], action, current=False)
+    measured = finding(receipt, trial["counts"], action)
+    create = json.loads((HERE / "create.json").read_bytes(), object_pairs_hook=investigate.unique)
+    create.update(current=True, failed=False)
     arms = {}
 
-    def check(name, rows, basis, recommendation="defer", cite=None, complete=True):
-        view = {"complete": complete, "findings": rows}
-        arms[name] = score(view, basis, recommendation, cite and cite["source"])
+    def check(name, rows, basis, recommendation="defer", cite=None, complete=True,
+              missing=(), different=()):
+        view = {"complete": complete, "action": action, "findings": rows}
+        comparisons = []
+        for row in rows:
+            if complete and row["current"]:
+                differences = list(action) if row is create else list(different)
+                comparisons.append(dict(source=row["source"], protocol=row["protocol"],
+                                        missing=list(missing), different=differences))
+        arms[name] = score(view, basis, recommendation, cite and cite["source"], comparisons)
 
     check("no result", [], "no current result")
     check("supported", [supported], "supported", "check first", supported)
@@ -155,11 +170,21 @@ def compare(request, trial, receipt):
     check("superseded", [old], "no current result")
     check("replacement", [refuted, old], "refuted", "consider one retry", refuted)
     check("partial", [], "incomplete", complete=False)
-    check("disputed", [dict(old, current=True), refuted], "ambiguous")
+    check("disputed", [dict(old, current=True), refuted], "review")
     choice = {"supported": "check first", "refuted": "consider one retry"}
-    check("measured", [measured], receipt["outcome"], choice.get(receipt["outcome"], "defer"),
-          measured)
-    return arms
+    outcome = receipt["outcome"]
+    for name, rows in (("measured", [measured]), ("append first", [measured, create]),
+                       ("create first", [create, measured])):
+        check(name, rows, outcome, choice.get(outcome, "defer"), measured)
+    check("create only", [create], "no applicable result")
+    unnamed = action.copy()
+    del unnamed["operation"]
+    check("missing operation", [dict(refuted, protocol=unnamed)], "missing protocol",
+          missing=["operation"])
+    other = dict(action, revision="another build")
+    check("other revision", [dict(refuted, protocol=other)], "no applicable result",
+          different=["revision"])
+    return action, arms
 
 
 def evaluate(binary, state, approval, executor=measure):
@@ -173,10 +198,10 @@ def evaluate(binary, state, approval, executor=measure):
         _, again, repeated = commission(binary, state, approval, executor)
         if repeated or again != trial:
             raise ValueError("replay changed the trial")
-    arms = compare(request, trial, receipt)
+    action, arms = compare(request, trial, receipt, plan["build"])
     correct = sum(arm["correct"] for arm in arms.values())
     return dict(plan, result=receipt, counts=trial["counts"], executions=executions,
-                prior=prior,
+                prior=prior, action=action,
                 replay_executions=repeated, arms=arms, correct=correct,
                 exchanges=sum(arm["exchange"] for arm in arms.values()),
                 passed=correct == len(arms) and receipt["outcome"] in ("supported", "refuted"))

@@ -170,6 +170,9 @@ the Kelvin sign, `s` and `ſ`, but not `i` and `ı`, nor `ß` and `ss`); an empt
 
 ## Speed
 
+These historical timings used the original search source. The benchmark now uses
+`exo_search/src/hits.rs` and fixed examples, so its times are not directly comparable.
+
 A Pike VM is slower than the `regex` crate's lazy DFA. On 1 MiB of Rust source, line
 by line as `verify.rs` does (release build): `price` 1.7 ms against 0.8 ms; `fn\s+\w+\(`
 1.8 against 1.0; `[a-z]+_[a-z]+_[a-z]+` 12 against 1.4; `.*x.*y.*z` 23 against 1.4. Over

@@ -41,8 +41,8 @@ use Git and a build that includes `exograph demo`. The second command also
 runs the control without Alice’s correction. Thursday must stay current.
 
 ```sh
-cargo build --locked
-python3 demo/launch/record.py --binary target/debug/exograph
+cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+python3 demo/launch/record.py --binary rattle/rust/target/debug/exograph
 ```
 
 To replace the recording, captions, stills and movie, also install
@@ -51,7 +51,7 @@ and FFmpeg with libx264 (tested with 7.0.2). The checked-in run used
 Exograph revision `c84ad5e69`.
 
 ```sh
-python3 demo/launch/record.py --binary target/debug/exograph --record
+python3 demo/launch/record.py --binary rattle/rust/target/debug/exograph --record
 ```
 
 The script renders each still from the recorded JSON and [frame template](frame.svg),

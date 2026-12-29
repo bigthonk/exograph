@@ -630,6 +630,16 @@
     },
     {
       "file": "review-compose.e2e.ts",
+      "title": "Review triage › triage dialogs align margins with the title, scroll in short windows, and keep Append in sight",
+      "areas": ["review", "accessibility"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
+      "title": "Review triage › dialogs stay reachable by sight or wheel in a short window",
+      "areas": ["editing", "accessibility"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
       "title": "human writes from the browser › Supersede on an AI #inferred line appends one #stated [supersedes] line under alice",
       "areas": ["review", "editing", "attribution"]
     },
@@ -680,6 +690,11 @@
       "areas": ["graph"]
     },
     {
+      "file": "saved-views.e2e.ts",
+      "title": "a checkpoint shows a late correction on every return, and closed notes as closed",
+      "areas": ["graph", "access", "accessibility"]
+    },
+    {
       "file": "search-inspect.e2e.ts",
       "title": "Cmd+K, Search and the Inspector › the first and last of seven open tabs both answer a search",
       "areas": ["search", "live activity"]
@@ -708,6 +723,16 @@
       "file": "search-inspect.e2e.ts",
       "title": "Cmd+K, Search and the Inspector › the Inspector shows the lineage of an AI line: who, for whom, on what evidence, when",
       "areas": ["attribution"]
+    },
+    {
+      "file": "search-origins.e2e.ts",
+      "title": "search results by recorded origin › fold ten copies under one and show the other sources, 1440 pixels wide",
+      "areas": ["search", "accessibility"]
+    },
+    {
+      "file": "search-origins.e2e.ts",
+      "title": "search results by recorded origin › fold ten copies under one and show the other sources, 390 pixels wide",
+      "areas": ["search", "accessibility"]
     },
     {
       "file": "setup.e2e.ts",
@@ -756,6 +781,11 @@
       "areas": ["access", "accessibility"]
     },
     {
+      "file": "status.e2e.ts",
+      "title": "Status of a memory that init has just made shows no fault: no notes yet, and what is optional not set up",
+      "areas": ["access", "accessibility"]
+    },
+    {
       "file": "welcome.e2e.ts",
       "title": "a clean install opens the welcome screen through the usual sign-in link",
       "areas": ["sign-in", "keyboard"]
@@ -779,6 +809,36 @@
       "file": "welcome.e2e.ts",
       "title": "a note copied with Bring notes is found and read on a phone",
       "areas": ["search", "accessibility"]
+    },
+    {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › five citations are two origins, asked for only when a person does",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › one origin cited three ways is one, and a trace that stopped says where",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › a title that two sources have does not pass for a whole answer",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › two pins of one file are one origin, which opens at the pinned revision",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › is reached and read by keyboard, beside the note and on a phone, light",
+      "areas": ["accessibility", "keyboard"]
+    },
+    {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › is reached and read by keyboard, beside the note and on a phone, dark",
+      "areas": ["accessibility", "keyboard"]
     },
     {
       "file": "why-panel.e2e.ts",

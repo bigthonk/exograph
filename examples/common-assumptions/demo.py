@@ -19,7 +19,7 @@ def seed(binary, root, env):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / name).write_bytes((HERE / "eval" / name).read_bytes())
     subprocess.run([binary, "sync", "--root", root, "--no-fetch"], check=True,
-                   env=env, stdout=subprocess.DEVNULL)
+                   env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
 
 
 def command(binary, root, actor):
@@ -33,7 +33,9 @@ def command(binary, root, actor):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", default="exograph")
-    parser.add_argument("--budget", type=int, help="compare the sample replay predictions")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--budget", type=int, help="compare the sample replay predictions")
+    mode.add_argument("--review-retest", action="store_true", help="review JSON from stdin")
     parser.add_argument("--publication", action="store_true",
                         help="include the competing claims and publication rule")
     parser.add_argument("--as", dest="actor", choices=["person:alex", "person:bob"],
@@ -46,6 +48,8 @@ if __name__ == "__main__":
         seed(args.binary, Path(directory), env)
         cmd = command(args.binary, directory, args.actor)
         data = None
+        if args.review_retest:
+            cmd.append("--review-retest")
         if args.budget is not None:
             cmd.extend(["--budget", str(args.budget)])
             data = (HERE / "eval/replays.json").read_bytes()

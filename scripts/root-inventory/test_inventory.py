@@ -23,6 +23,16 @@ SESSION = "123456abcdef"
 STAMP = " #stated (by:alice@8f5c015b 2026-12-11) src:[[Meeting]] @m2 (2026-12-10)"
 
 
+def pointer(title, line):
+    identifier = hashlib.sha256(line[2:].strip().encode()).hexdigest()[:12]
+    return f"[[{title}#^{identifier}]]"
+
+
+def trees(*roots):
+    return {p: (p.lstat().st_mtime_ns, p.read_bytes() if not p.is_symlink() and p.is_file() else None)
+            for root in roots for p in [root, *root.rglob("*")]}
+
+
 def write(root, number, before, after, note=SECRET + ".md"):
     folder = root / LOGS
     folder.mkdir(parents=True, exist_ok=True)
@@ -94,9 +104,14 @@ class Inventory(unittest.TestCase):
                             "--old", "1", "--current", "2", code=code)
 
     def preview(self, after, old, current, attempt, code=0):
-        return self.run_cli("--preview", after, "--vault", "org", "--old", "1",
-                            "--current", "2", "--root", old, "--root", current,
-                            "--attempt", str(attempt), "--plan", self.home / "plan", code=code)
+        unchanged = trees(old.resolve(), current.resolve())
+        result = self.run_cli("--preview", after, "--vault", "org", "--old", "1",
+                              "--current", "2", "--root", old, "--root", current,
+                              "--attempt", str(attempt), "--plan", self.home / "plan", code=code)
+        self.assertEqual(trees(old.resolve(), current.resolve()), unchanged)
+        if code != 2:
+            self.assertIs(result["plan"], result["state"] == "missing")
+        return result
 
     def recovery_pair(self):
         old = self.home / "old"
@@ -141,14 +156,9 @@ class Inventory(unittest.TestCase):
         self.append(current, 5, "other.md", "- [fact] same" + stamp.replace("@m2", "@m3"))
         decided = "- [decision] Monday" + stamp
         self.append(old, 6, "date.md", decided)
-        pointer = hashlib.sha256(decided[2:].encode()).hexdigest()[:12]
-        self.append(current, 7, "review.md", f"- [supersedes] Tuesday [[Date#^{pointer}]]" + stamp)
+        self.append(current, 7, "review.md", "- [supersedes] Tuesday " + pointer("Date", decided) + stamp)
 
-        def trees():
-            return {p: (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
-                    for root in (old, current) for p in [root, *root.rglob("*")]}
-
-        unchanged = trees()
+        unchanged = trees(old, current)
         after = self.snapshot("after", roots, notes=True)
         self.assertEqual(self.changes(before, after)["old"]["new_only"], [1, 2, 4, 5])
         plan = self.home / "plan"
@@ -156,7 +166,12 @@ class Inventory(unittest.TestCase):
                                          "different_attribution", "contradicted"), 1):
             with self.subTest(attempt=attempt):
                 result = self.preview(after, alias, current, attempt)
-                self.assertEqual(result, dict(state=state, plan=attempt == 1))
+                expected = dict(state=state, plan=attempt == 1)
+                if attempt != 2:
+                    match = {3: "present", 4: "different_attribution"}.get(attempt, "absent")
+                    review = ["destination_supersedes"] if attempt == 5 else []
+                    expected["items"] = [dict(representation=match, review=review)]
+                self.assertEqual(result, expected)
                 if attempt == 1:
                     self.assertEqual(plan.stat().st_mode & 0o777, 0o600)
                     data = json.loads(plan.read_text())
@@ -167,7 +182,211 @@ class Inventory(unittest.TestCase):
                     self.assertNotIn("unrelated", plan.read_text())
                     plan.unlink()
                 self.assertFalse(plan.exists())
-        self.assertEqual(trees(), unchanged)
+        self.assertEqual(trees(old, current), unchanged)
+
+    def test_preview_divergent_approval_and_withdrawal(self):
+        old, current, alias = roots = self.recovery_pair()
+        original = "- [decision] Hold" + STAMP
+        revised = "- [supersedes] Trial " + pointer("policy", original) + STAMP
+        for root in (old, current):
+            self.append(root, 1, "policy.md", original)
+            self.append(root, 2, "trial.md", revised)
+        before = self.snapshot("before", roots)
+        approval = "- [supersedes] Approve " + pointer("trial", revised) + STAMP
+        self.append(old, 3, "approval.md", approval)
+        report = "- [fact] " + SECRET + STAMP
+        self.append(old, 4, "report.md", report)
+        self.append(old, 5, "report.md", "- [fact] interrupted" + STAMP, interrupted=True)
+        self.append(current, 6, "copy.md", report)
+        withdrawal = "- [superseded] Withdraw " + pointer("policy", original) + STAMP
+        self.append(current, 7, "review.md", withdrawal)
+        unchanged = trees(old, current)
+        after = self.snapshot("after", roots, notes=True)
+        self.assertEqual(self.changes(before, after)["old"]["new_only"], [3, 4, 5])
+        self.assertEqual(self.preview(after, alias, current, 3), dict(
+            state="contradicted", plan=False,
+            items=[dict(representation="absent", review=["destination_supersedes"])]))
+        self.assertEqual(self.preview(after, alias, current, 4), dict(
+            state="present", plan=False, items=[dict(representation="present", review=[])]))
+        self.assertEqual(self.preview(after, alias, current, 5),
+                         dict(state="interrupted", plan=False))
+        self.assertFalse((self.home / "plan").exists())
+        self.assertEqual(trees(old, current), unchanged)
+
+    def test_preview_reports_each_line_even_after_a_reversal(self):
+        old, current, alias = roots = self.recovery_pair()
+        decision = "- [decision] Launch" + STAMP
+        report = "- [fact] Completed" + STAMP
+        absent = "- [fact] Pending" + STAMP
+        self.append(old, 1, "launch.md", [decision, report, absent])
+        self.append(current, 2, "launch.md", [report, decision])
+        withdrawal = "- [supersedes] Withdraw " + pointer("launch", decision) + STAMP
+        self.append(current, 3, "stop.md", withdrawal)
+        later = "- [supersedes] Wait " + pointer("stop", withdrawal) + STAMP
+        self.append(current, 4, "later.md", later)
+        after = self.snapshot("after", roots, notes=True)
+        self.assertEqual(self.preview(after, alias, current, 1), dict(
+            state="contradicted", plan=False, items=[
+                dict(representation="present", review=["destination_supersedes"]),
+                dict(representation="present", review=[]),
+                dict(representation="absent", review=[])]))
+        self.assertFalse((self.home / "plan").exists())
+
+    def test_preview_refuses_ambiguous_ids_and_missing_lineage(self):
+        old, current, alias = roots = self.recovery_pair()
+        decision = "- [decision] Sail" + STAMP
+        self.append(old, 1, "port.md", decision)
+        proposal = "- [endorsed] Approved " + pointer("port", decision) + STAMP
+        self.append(old, 2, "approval.md", proposal)
+
+        def refused(attempt, reason):
+            after = self.snapshot("after", roots, notes=True)
+            result = self.preview(after, alias, current, attempt, code=1)
+            self.assertEqual(result["state"], "unknown")
+            self.assertIn(reason, result["items"][0]["review"])
+            self.assertFalse(result["plan"] or (self.home / "plan").exists())
+
+        refused(2, "incomplete_lineage")
+        copy = current / "vaults/org/port.md"
+        copy.write_text(decision + "\n")
+        after = self.snapshot("after", roots, notes=True)
+        self.assertEqual(self.preview(after, alias, current, 2), dict(
+            state="possible_conflict", plan=False, items=[dict(representation="absent", review=[])]))
+        self.append(old, 3, "mixed.md", proposal.replace("Approved", "Approved [[bad#^123]]"))
+        refused(3, "incomplete_lineage")
+        copy.write_text(decision + "\n" + decision + "\n")
+        refused(1, "duplicate_line_id")
+        refused(2, "duplicate_line_id")
+        copy.write_text(decision + "\n")
+        (current / "vaults/org/again.md").write_text(decision + "\n")
+        refused(1, "duplicate_line_id")
+        copy.unlink()
+        self.append(current, 1, "unrelated.md", "- [fact] Other" + STAMP)
+        refused(1, "duplicate_write_id")
+        self.append(old, 4, "lost.md", "- [supersedes] Missing [[gone#^abcdef012345]]" + STAMP)
+        refused(4, "incomplete_lineage")
+
+    def test_preview_missing_cross_note_reversal_is_not_a_negative_result(self):
+        old, current, alias = roots = self.recovery_pair()
+        decision = "- [decision] Sail" + STAMP
+        self.append(old, 1, "port.md", decision)
+        withdrawal = "- [supersedes] Withdraw " + pointer("port", decision) + STAMP
+        self.append(current, 2, "stop.md", withdrawal)
+        (current / "vaults/org/stop.md").unlink()
+        after = self.snapshot("after", roots, notes=True)
+        result = self.preview(after, alias, current, 1, code=1)
+        self.assertEqual(result, dict(state="unknown", plan=False, items=[
+            dict(representation="absent", review=["incomplete_lineage"])]))
+        self.assertFalse((self.home / "plan").exists())
+
+    def test_preview_refuses_duplicates_elsewhere_in_the_selected_pair(self):
+        old, current, alias = roots = self.recovery_pair()
+        self.append(old, 1, "port.md", "- [decision] Sail" + STAMP)
+        self.append(old, 2, "other.md", "- [fact] Trial" + STAMP)
+        report = "- [fact] Report" + STAMP
+        self.append(current, 3, "report.md", report)
+        copy = current / "vaults/org/copy.md"
+        copy.write_text(report + "\n")
+        for reason in ("duplicate_line_id", "duplicate_write_id"):
+            if reason == "duplicate_write_id":
+                copy.unlink()
+                self.append(current, 2, "different.md", "- [fact] Cancel" + STAMP)
+            after = self.snapshot("after", roots, notes=True)
+            self.assertEqual(self.preview(after, alias, current, 1, code=1), dict(
+                state="unknown", plan=False, items=[dict(representation="absent", review=[reason])]))
+            self.assertFalse((self.home / "plan").exists())
+
+    def test_preview_ignores_checkboxes_and_supports_relation_only_history(self):
+        old, current, alias = roots = self.recovery_pair()
+        self.append(old, 1, "port.md", "- [fact] Ferry" + STAMP)
+        self.append(current, 2, "links.md", "- depends_on [[Port]]")
+        tasks = current / "vaults/org/tasks.md"
+        tasks.write_text("".join(f"- [{mark}] Ferry\n" * 2 for mark in (" ", "x", "X", "-"))
+                         + "- [fact] \n- [supersedes] \n- [fact]  \t\n" * 2)
+        after = self.snapshot("after", roots, notes=True)
+        self.assertEqual(self.preview(after, alias, current, 1), dict(
+            state="missing", plan=True, items=[dict(representation="absent", review=[])]))
+        (self.home / "plan").unlink()
+
+        # Server logs include the relation itself. An empty or missing
+        # payload could have been a correction whose evidence was lost.
+        log = current / LOGS / (SESSION + ".jsonl")
+        entry = json.loads(log.read_text())
+        self.assertEqual(entry.pop("lines"), ["- depends_on [[Port]]"])
+        for record in (entry, dict(entry, lines=[])):
+            log.write_text(json.dumps(record) + "\n")
+            after = self.snapshot("after", roots, notes=True)
+            result = self.preview(after, alias, current, 1, code=1)
+            self.assertEqual(result, dict(state="unknown", plan=False, items=[
+                dict(representation="absent", review=["incomplete_lineage"])]))
+            self.assertFalse((self.home / "plan").exists())
+
+    def test_preview_marks_copies_for_review_when_a_target_is_unknown(self):
+        old, current, alias = roots = self.recovery_pair()
+        decision = "- [decision] Sail" + STAMP
+        report = "- [fact] Report" + STAMP
+        self.append(old, 1, "port.md", [decision, report])
+        self.append(current, 2, "copy.md", [decision, report.replace("@m2", "@m3")])
+        for target in ("[[gone#^123456abcdef]]", pointer("", decision)):
+            (current / "vaults/org/review.md").write_text(
+                "- [supersedes] Withdraw " + target + STAMP + "\n")
+            after = self.snapshot("after", roots, notes=True)
+            self.assertEqual(self.preview(after, alias, current, 1, code=1), dict(
+                state="unknown", plan=False, items=[
+                    dict(representation="present", review=["incomplete_lineage"]),
+                    dict(representation="different_attribution", review=["incomplete_lineage"])]))
+        self.assertFalse((self.home / "plan").exists())
+
+    def test_preview_withdrawn_endorsement_and_unlinked_correction(self):
+        old, current, alias = roots = self.recovery_pair()
+        decision = "- [decision] Sail" + STAMP
+        self.append(old, 1, "port.md", decision)
+        approval = "- [endorsed] Checked " + pointer("port", decision) + STAMP
+        self.append(current, 2, "approval.md", approval)
+        withdrawal = "- [supersedes] Withdraw " + pointer("approval", approval) + STAMP
+        review = current / "vaults/org/review.md"
+        review.write_text(withdrawal + "\n")
+        after = self.snapshot("after", roots, notes=True)
+        result = self.preview(after, alias, current, 1)
+        self.assertEqual(result["state"], "contradicted")
+        self.assertEqual(result["items"][0]["review"], ["destination_supersedes"])
+        for link in ("[[port#^broken]]", "[[gone#^123456abcdef]]", "src:" + pointer("port", decision)):
+            review.write_text("- [supersedes] Withdraw " + link + STAMP + "\n")
+            after = self.snapshot("after", roots, notes=True)
+            result = self.preview(after, alias, current, 1, code=1)
+            self.assertEqual(result["state"], "unknown")
+            self.assertEqual(result["items"][0]["review"], ["incomplete_lineage"])
+        self.assertFalse((self.home / "plan").exists())
+
+    def test_preview_checks_reversals_of_source_only_approvals(self):
+        old, current, alias = roots = self.recovery_pair()
+        decision = "- [decision] Sail" + STAMP
+        approval = "- [endorsed] Checked " + pointer("port", decision) + STAMP
+        self.append(old, 1, "port.md", decision)
+        self.append(old, 2, "approval.md", approval)
+        withdrawal = "- [supersedes] Withdraw " + pointer("approval", approval) + STAMP
+        self.append(current, 3, "stop.md", withdrawal)
+        after = self.snapshot("after", roots, notes=True)
+        result = self.preview(after, alias, current, 1)
+        self.assertEqual(result["state"], "contradicted")
+        self.assertEqual(result["items"][0]["review"], ["destination_supersedes"])
+        self.assertFalse((self.home / "plan").exists())
+
+    def test_preview_compares_reviews_of_reattributed_copies(self):
+        old, current, alias = roots = self.recovery_pair()
+        decision = "- [decision] Sail" + STAMP
+        copy = decision.replace("@m2", "@m3")
+        self.append(old, 1, "port.md", decision)
+        self.append(current, 2, "report.md", copy)
+        self.append(current, 3, "review.md", "- [contradiction] Dispute " +
+                    pointer("report", copy) + STAMP)
+        self.append(old, 4, "update.md", "- [supersedes] Cancel " + pointer("port", decision) + STAMP)
+        after = self.snapshot("after", roots, notes=True)
+        self.assertEqual(self.preview(after, alias, current, 1), dict(
+            state="contradicted", plan=False, items=[dict(
+                representation="different_attribution",
+                review=["destination_contradiction", "source_supersedes"])]))
+        self.assertFalse((self.home / "plan").exists())
 
     def test_preview_legacy_author_and_citation_dates(self):
         old, current, alias = roots = self.recovery_pair()
@@ -183,10 +402,11 @@ class Inventory(unittest.TestCase):
             self.append(old, n, f"trip{n}.md", line, author="015ee0e9")
             after = self.snapshot("after", roots, notes=True)
             if n == 4:
-                self.assertEqual(self.preview(after, alias, current, n, code=1)["state"],
-                                 "incomplete_provenance")
+                self.assertEqual(self.preview(after, alias, current, n, code=1),
+                                 dict(state="incomplete_provenance", plan=False))
             else:
-                self.assertEqual(self.preview(after, alias, current, n)["state"], "missing")
+                self.assertEqual(self.preview(after, alias, current, n), dict(
+                    state="missing", plan=True, items=[dict(representation="absent", review=[])]))
                 plan = self.home / "plan"
                 self.assertEqual(json.loads(plan.read_text())["source"]["lines"], [line])
                 plan.unlink()
@@ -205,12 +425,13 @@ class Inventory(unittest.TestCase):
         self.preview(after, old, alias, 1, code=1)
         note = current / "vaults/org/free.md"
         note.write_text(SECRET)
-        self.assertEqual(self.preview(after, old, current, 1, code=1)["state"], "drift")
+        self.assertEqual(self.preview(after, old, current, 1, code=1), dict(state="drift", plan=False))
         note.unlink()
         self.append(current, 2, "fact.md", "- [decision] Sunday" + STAMP)
-        self.assertEqual(self.preview(after, old, current, 1, code=1)["state"], "drift")
+        self.assertEqual(self.preview(after, old, current, 1, code=1), dict(state="drift", plan=False))
         updated = self.snapshot("updated", roots, notes=True)
-        self.assertEqual(self.preview(updated, old, current, 1)["state"], "possible_conflict")
+        self.assertEqual(self.preview(updated, old, current, 1), dict(
+            state="possible_conflict", plan=False, items=[dict(representation="absent", review=[])]))
         (current / "vaults/org/fact.md").unlink()
         missing = self.snapshot("missing", roots, notes=True)
         self.assertEqual(self.preview(missing, old, current, 1, code=1)["state"], "unknown")
@@ -227,17 +448,21 @@ class Inventory(unittest.TestCase):
         other = current / "vaults/org/.other.md"
         other.write_text(f"---\n{line}\n---\n~~~\n{line}\n~~~\n")
         after = self.snapshot("after", roots, notes=True)
-        self.assertEqual(self.preview(after, alias, current, 1)["state"], "missing")
+        self.assertEqual(self.preview(after, alias, current, 1), dict(
+            state="missing", plan=True, items=[dict(representation="absent", review=[])]))
         plan = self.home / "plan"
         self.assertEqual(json.loads(plan.read_text())["source"]["lines"], [line])
         plan.unlink()
         other.write_text(line + "\n")
         after = self.snapshot("after", roots, notes=True)
-        self.assertEqual(self.preview(after, alias, current, 1)["state"], "present")
-        pointer = hashlib.sha256(line[2:].encode()).hexdigest()[:12]
-        other.write_text(f"{line}\n- [contradiction] See [[Port#^{pointer} |later]]\n")
+        self.assertEqual(self.preview(after, alias, current, 1), dict(
+            state="present", plan=False, items=[dict(representation="present", review=[])]))
+        link = pointer("Port", line).replace("]]", " |later]]")
+        other.write_text(f"{line}\n- [contradiction] See {link}\n")
         after = self.snapshot("after", roots, notes=True)
-        self.assertEqual(self.preview(after, alias, current, 1)["state"], "contradicted")
+        self.assertEqual(self.preview(after, alias, current, 1), dict(
+            state="contradicted", plan=False, items=[
+                dict(representation="present", review=["destination_contradiction"])]))
         self.assertFalse(plan.exists())
 
     def test_preview_requires_durable_lines_and_attribution(self):
@@ -267,12 +492,21 @@ class Inventory(unittest.TestCase):
         old, current, alias = roots = self.recovery_pair()
         lines = ["- [fact] tide" + STAMP, "- [fact] time" + STAMP]
         self.append(old, 1, "pair.md", lines)
-        self.append(current, 1, "pair.md", lines[0])
-        self.append(old, 2, "retry.md", lines[1], interrupted=True)
-        self.append(old, 3, "retry.md", lines[1])
-        after = self.snapshot("after", roots, notes=True)
-        self.assertEqual(self.preview(after, alias, current, 1)["state"], "partial")
+        self.append(current, 4, "pair.md", lines[0])
+        partial = self.snapshot("partial", roots, notes=True)
+        expected = dict(state="partial", plan=False, items=[
+            dict(representation="present", review=[]), dict(representation="absent", review=[])])
+        self.assertEqual(self.preview(partial, alias, current, 1), expected)
+        retry = "- [fact] Retry only" + STAMP
+        self.append(old, 2, "retry.md", retry, interrupted=True)
+        self.append(old, 3, "retry.md", retry)
+        after = self.snapshot("retry", roots, notes=True)
+        self.assertEqual(self.preview(after, alias, current, 1), expected)
         for attempt in (2, 3):
+            self.assertEqual(self.preview(after, old, current, attempt, code=1)["state"], "unknown")
+        self.append(old, 5, "duplicate.md", lines[1])
+        after = self.snapshot("after", roots, notes=True)
+        for attempt in (1, 2, 3):
             self.assertEqual(self.preview(after, old, current, attempt, code=1)["state"], "unknown")
         self.assertFalse((self.home / "plan").exists())
 
@@ -657,7 +891,9 @@ class Inventory(unittest.TestCase):
                         "note_append", json.dumps(args)], env=env, cwd=self.home,
                        capture_output=True, check=True)
         corrected = self.snapshot("corrected", [root, clone], notes=True)
-        self.assertEqual(self.preview(corrected, root, clone, attempt)["state"], "contradicted")
+        self.assertEqual(self.preview(corrected, root, clone, attempt), dict(
+            state="contradicted", plan=False,
+            items=[dict(representation="absent", review=["destination_supersedes"])]))
         self.assertFalse((self.home / "plan").exists())
 
 

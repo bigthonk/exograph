@@ -88,6 +88,7 @@ Query strings are part of the view and are restored by Back:
 - `/search?q=<query>&scope=notes,code&prov=stated&author=<id>&vault=<id>&since=&until=&as_of=&drift=1&defect=1`.
   `repo=<id>&file=<path>&commit=<id>&lines=<first>-<last>&symbol=<name>` beside them is the code result
   open in the reader (section 8.2). A commit has no `file`; `in=diffs` says it was found by its diff.
+  `group=origin` lists the results by recorded origin.
 - `/inspect?vault=<id>&note=<path>&line=<line_id>&at=<number>.<version>&as_of=<when>`. `at` is
   the line of a source that a search found, which has no id: its number in the file, and the first
   8 digits of the checksum of the version it was found in.
@@ -938,6 +939,16 @@ same paths there. Removing a bookmark leaves the
 vault alone. The name is stored on this device, so choose one suitable for
 anyone with access to the browser profile.
 
+Changes, beside a bookmark, compares the view with the checkpoint the person set there: new,
+changed and no longer visible entries. An entry that can still be read has its line on the
+map and its evidence; the others are counted, with the reason. It reads on demand, and only
+"Set checkpoint" and "Move checkpoint here" mark anything as seen. The panel keeps apart an
+entry that was edited or removed, one in a vault that is not open to the reader now, and one
+the reading did not reach, and says "Nothing changed" only after reading the whole view. The
+checkpoint is an entry of its own in browser storage: a time and salted digests, with no
+note text, title, path or vault. Removing it or its bookmark starts over. See
+`ui/src/saved-views/README.md` for its rules and limits.
+
 On a hosted server, use Share current view and copy the View reference field.
 It opens after sign-in with Live off and shows only items still readable by that reader.
 The regular address bar can contain private paths. Share only the generated
@@ -1070,6 +1081,18 @@ recorded replacement. A line with an end of its own does not tell when its
 replacement starts: Search and the palette mark it at once, and so does the map
 when the replacement is in another note.
 
+**Group by origin** lists the hits that the facets leave by where their
+citations end (`links`, by the rules of `ui/src/atlas/resonance`), under the
+best ranked of each group. Rows keep their rank. A hit joins a group only when
+all its origins are known and it contradicts and replaces the same lines,
+never by its words. A recorded contradiction or correction is named under the
+group, also when the search did not find it. A line that cites nothing, one
+whose origin cannot be followed and one that could not be asked about say so
+in different words, and each stays alone. The default is the list by rank.
+A search that is read again (section 8.6) looks the origins up again, as part
+of the same quiet reading.
+`ui/src/search/README.md` has the limits.
+
 `skipped`, `unindexed`, `partial`, `cut` and `match: "partial"` each
 produce a banner in the server's terms, never a silent omission.
 
@@ -1168,6 +1191,26 @@ not an account of why a line was written.
    source, or "Source unavailable" when it does not resolve; the unsourced
    marker if present; each `code://` anchor as a link, with drift in words, and
    in a disclosure its basis, pinned and head commit.
+   Below them, **Trace to recorded origins** (issue 879) follows the citations,
+   anchors and endorsements of the line, and theirs, by the rules of
+   `examples/source-lineage`. It asks the server for nothing until it is
+   pressed, and can be cancelled. It says how many citation paths lead to how
+   many recorded origins: one source note, one file or one whole commit is one
+   origin, however many paths, spans or versions lead there. Each origin is
+   closed and opens to its paths, every step a link to the line, the source or
+   the pinned code. Paths to one origin repeat it and are never called
+   confirmations, and separate origins are not called independent. What was
+   only served is not followed. A trace makes at most 64 `links`,
+   `read` and `search` calls, and one of the session at its end, and goes at
+   most 8 steps deep. It searches only for the notes of a file name, where a
+   citation goes by that. The answer says "Incomplete", and where it stopped,
+   when a citation does not resolve, goes round in a circle, changed on the way
+   or passes a limit, and when its name is that of several notes, unless one of
+   them alone is a source. It errs to that side where a closer look could tell
+   them apart: by a line id that one of them has, when the name is the path
+   of another note than the source, or when the title of a note comes after
+   the first 50 lines, which is all it reads for a title. When the vault has
+   closed in the meantime, nothing of the trace is shown.
 3. **Time.** Observation date, written date, `@effective` range, and the
    range the line is current (`valid.from` to `valid.to`). For a replaced
    line: an end of its own is "at the latest", as is the start of one
@@ -1807,6 +1850,7 @@ Try again when a retry can help.
 | View | Empty | Loading | Error |
 |---|---|---|---|
 | Saved view | Missing items get a dismissible notice. | "Opening saved view…" | Back to Atlas, plus Try again when a retry can help. |
+| Changes in a saved view | "No checkpoint yet." and how many entries the view holds, or "Nothing changed" when all of it was read. What was not read is listed. | "Checking this view…" | Alert in the region, plus Try again when a retry can help. Nothing is compared. |
 | Atlas | A memory in which the server counts no note, source or unreadable file: "No notes on the map yet" over the map, or beside it when there are repositories to explore, with a prompt for the assistant, where the note will be, and a sample (`ui/src/atlas/onboarding/`). The first note ends it for good, without a reload, and is selected if its write was seen live and that does not cover the map. While these steps are shown, the toolbar, the search field, the vault bar, the dates and the line under the heading are away, so that the prompt and Copy prompt are in sight without scrolling (issue 810). They stay if the person has been in one of them, if Live firing is on, or if the address names a note or a source. On a past date: "No notes on the map at this date" and Back to now. With unreadable files: "No notes you can read yet." Action: New note, if the caller can write. With sources and no other note: "3 notes in sources/ are ready to search." and Open Search too. Until they are counted, or if they cannot be: "No notes on the map yet." | "Loading the atlas" over the canvas, until `/api/graph` returns. | Banner above the canvas; the last good map stays if there is one. With no note on the map, the panel over it tells of the failure instead, unless the index cannot answer yet or code is open over the map. |
 | Atlas repositories | "No repository is configured", and the command that adds one (8.7). One without an index is listed as "not indexed yet". | "Loading the repositories". | Alert in the list, with Try again; the vaults stay. While the server fails or asks for time: "The repositories are listed once the server answers." |
 | Atlas code | A directory or file with nothing in it says so. A file without symbols shows its text. Unknown place: "Not in the code index". Repository without an index: "Not indexed yet". | "Loading the code" in place of the tiles. | Alert in place of the tiles; the breadcrumb stays. Linked notes and references fail on their own. |
@@ -1885,7 +1929,8 @@ Nothing in the product depends on motion to be understood.
   and each row is a button with `aria-expanded`. Its count is `role="status"`.
 - Sources: button "Sources (n)", region "Sources".
 - Saved views: "View name", "Pinned notes", "Local bookmarks" and, on
-  hosted servers, "View reference".
+  hosted servers, "View reference". A bookmark's button "Changes in <name>"
+  opens the region of the same name; its first line is `role="status"`.
 - Live toggle: "Live firing", `aria-pressed`.
 - Trace drawer: `role="log"`, name "Live trace". Pause: "Pause the live
   trace". Replay: "Replay this session".
@@ -2291,7 +2336,7 @@ Searched:
 | Trace drawer and replay | Section 8.6: drawer fields match the event schema; replay redraws recorded events. |
 | Time-travel `as_of` | Section 8.1: scrubber, valid time, writes off while not Now. |
 | Agent Activity and Review Inbox | Section 8.5 and the routes in section 16. |
-| Disposable index loses no vault data | The page stores theme, motion and shortcut preferences, explicit local bookmarks, and the references of the briefing and its recap (section 8.9), none of them vault data. Event files sit outside the rebuilt catalog. During a rebuild the page shows `not_indexed` and does not treat a cached note as truth. |
+| Disposable index loses no vault data | The page stores theme, motion and shortcut preferences, explicit local bookmarks and their checkpoints, and the references of the briefing and its recap (section 8.9), none of them vault data. Event files sit outside the rebuilt catalog. During a rebuild the page shows `not_indexed` and does not treat a cached note as truth. |
 | Keyboard, focus, contrast, reduced motion, empty/loading/error | Sections 3.6, 6, 7, 9, 10 and 11. |
 | Atlas at 1,000+ notes, Cmd+K, provenance inspector | Sections 5, 8.1, 8.2 and 8.3. |
 

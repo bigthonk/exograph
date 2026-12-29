@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Can a reader review the missing marigold paragraph without changing the root?"""
+"""Can a reader review and export the missing marigold paragraph without changing the root?"""
 
 import argparse
 import json
@@ -10,11 +10,18 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import run
 
+EXAMPLES = run.HERE.parents[1] / "examples"
+sys.path.insert(0, str(EXAMPLES / "memory-workflow"))
+import replay
+
 COMMAND = run.HERE / "recover.py"
 PASSAGE = "The marigold stall opens at dawn."
+SOURCE = "sources/excerpts.md"
+CITE = ("--source", SOURCE, "--at", "m2")
 
 
 def snapshot(root):
@@ -45,7 +52,7 @@ class Recovery(unittest.TestCase):
         self.assertEqual(snapshot(self.root), before)
         self.assertEqual(result.stderr, "")
         self.assertEqual(result.returncode, 1 if error else 0, result.stdout)
-        if "--preview" not in args or error:
+        if error or ("--preview" not in args and "--export" not in args):
             for secret in ("marigold", "scout", "CONFIDENTIAL", str(self.root)):
                 self.assertNotIn(secret, result.stdout)
         return json.loads(result.stdout)
@@ -70,9 +77,175 @@ class Recovery(unittest.TestCase):
                        "checksum": run.checksum(run.ORIGINAL)}}})
         self.assertFalse((self.root / "index").exists())
 
+    def test_can_a_fresh_session_find_the_exported_paragraph(self):
+        source = self.vault / SOURCE
+        source.write_text(f"m1 CONFIDENTIAL\nm2 {PASSAGE}\nm3 CONFIDENTIAL\n")
+        self.note.write_bytes(run.ORIGINAL + b"\nCONFIDENTIAL\n")
+        self.sync()
+        selection = self.invoke()["passages"][0]["preview"]
+        review = self.invoke("--preview", selection, *CITE)
+        self.assertNotIn("CONFIDENTIAL", json.dumps(review))
+        self.assertEqual(review["status"], "review")
+        args = ("--export", review["export"], *CITE)
+        proposal = self.invoke(*args)
+        self.assertEqual(proposal["status"], "proposed")
+        draft = proposal["draft"]
+        self.assertEqual(draft, dict(
+            vault="org", note=run.NOTE, title=None, asked=False, share=False,
+            original_author="unknown", source_says=PASSAGE,
+            paste=dict(vault="org", note=run.NOTE, checksum=run.checksum(self.note.read_bytes()),
+                       lines=[6, 6]),
+            citation=dict(vault="org", note=SOURCE, checksum=run.checksum(source.read_bytes()),
+                          lines=[2, 2], at="m2"),
+            line=dict(category="fact", provenance="stated", text=PASSAGE,
+                      sources=[dict(title=SOURCE, at="m2")])))
+        self.assertEqual(draft["citation"], review["citation"])
+        self.assertEqual(review["draft"], dict(text=PASSAGE, original_author="unknown",
+                                               source=draft["paste"]))
+
+        # Only the separate workflow gets consent, here simulated on invented data.
+        actor = ["person:alex"]
+        with patch.dict(os.environ, self.env, clear=True):
+            with replay.Client(BINARY, self.root, actor) as client:
+                client.identify(actor)
+                self.assertEqual(client.remember(draft)["outcome"], "proposed")
+                self.assertEqual(client.remember(dict(draft, asked=True))["outcome"],
+                                 "nobody said to share it")
+                self.assertFalse(any(x["tool"] == "note_append" for x in client.log))
+                approved = dict(draft, asked=True, share=True)
+                result = client.remember(approved)
+                self.assertEqual(result["outcome"], "written to org")
+            self.sync()
+            with replay.Client(BINARY, self.root, actor) as reader:
+                reader.identify(actor)
+                hits, cursor = [], None
+                for _ in range(replay.PAGES):
+                    page, cursor, complete = reader.search(PASSAGE, cursor, vault="org")
+                    self.assertTrue(complete)
+                    hits.extend(page)
+                    if not cursor:
+                        break
+                self.assertIsNone(cursor)
+                hit, = [h for h in hits if h["line"].get("write_id")]
+                self.assertEqual({k: hit["loc"][k] for k in result["loc"]}, result["loc"])
+                row = reader.read_line(hit["loc"], strict=True)
+                self.assertTrue(reader.approved(draft["line"], row, row["text"]))
+                self.assertEqual(row["author"]["origin"], "record")
+                self.assertEqual(row["sources"], [dict(target=SOURCE, at="m2", resolved=True)])
+                self.assertEqual(reader.evidence(row)[0]["says"], ["m2 " + PASSAGE])
+                self.assertEqual(reader.remember(approved)["outcome"], "already in org")
+                self.assertFalse(any(x["tool"] == "note_append" for x in reader.log))
+        self.assertEqual(self.invoke(*args, error=True), {"status": "stale"})
+        self.assertEqual(self.invoke()["passages"][0]["evidence"], "captured")
+
+    def test_export_revalidates_the_paste_source_and_access(self):
+        source = self.vault / SOURCE
+        source.write_text(f"m2 {PASSAGE}\n")
+        with (self.root / "exograph.toml").open("a") as config:
+            config.write("\n[people.bob]\n")
+        selection = self.invoke()["passages"][0]["preview"]
+        token = self.invoke("--preview", selection, *CITE)["export"]
+        args = ("--export", token, *CITE)
+        copy = shutil.copytree(self.root, self.root.parent / "copy")
+        with patch.object(self, "root", copy):
+            self.assertEqual(self.invoke("--preview", selection, error=True), {"status": "stale"})
+            self.assertEqual(self.invoke(*args, error=True), {"status": "stale"})
+        self.assertEqual(self.invoke(*CITE, error=True), {"status": "invalid_source"})
+        for option in (CITE[:2], CITE[2:]):
+            self.assertEqual(self.invoke("--preview", selection, *option, error=True),
+                             {"status": "invalid_source"})
+        self.assertEqual(self.invoke("--export", selection, *CITE, error=True), {"status": "stale"})
+        self.assertEqual(self.invoke("--export", token, error=True), {"status": "invalid_source"})
+        self.assertEqual(self.invoke(*args, actor="person:bob", error=True), {"status": "stale"})
+        status = json.loads(subprocess.check_output(
+            [BINARY, "call", "--root", self.root, "--as", "person:alex", "status",
+             '{"verbosity":"detailed"}'], env=self.env))
+        status["server"]["write_vaults"].remove("org")
+        reader = self.stub("status", status)
+        self.assertEqual(self.invoke("--preview", selection, binary=reader)["status"], "review")
+        self.assertEqual(self.invoke("--preview", selection, *CITE, binary=reader, error=True),
+                         {"status": "unavailable"})
+        self.assertEqual(self.invoke(*args, binary=reader, error=True), {"status": "unavailable"})
+        self.assertEqual(self.invoke(*args, binary=self.stub("search", {"cut": True}), error=True),
+                         {"status": "incomplete_search"})
+        self.note.write_bytes(run.EDITED)
+        self.assertEqual(self.invoke(*args, error=True), {"status": "stale"})
+        self.note.write_bytes(run.ORIGINAL)
+        source.write_text(f"m2 {PASSAGE}\nCONFIDENTIAL\n")
+        self.assertEqual(self.invoke(*args, error=True), {"status": "stale"})
+        source.unlink()
+        self.assertEqual(self.invoke(*args, error=True), {"status": "unavailable"})
+
+    def test_private_terminal_capture_needs_a_new_confirmation(self):
+        vault = "person/alex"
+        private = self.root / "vaults" / vault
+        (private / "sources").mkdir(parents=True)
+        (private / run.NOTE).write_bytes(run.ORIGINAL)
+        (private / SOURCE).write_text("m2 " + PASSAGE)
+        # A source in a readable private vault cannot support a shared draft.
+        public = self.invoke()["passages"][0]["preview"]
+        self.assertEqual(self.invoke("--preview", public, *CITE, error=True), {"status": "unavailable"})
+        (self.vault / SOURCE).write_text("m2 A different message.")
+        self.assertEqual(self.invoke("--preview", public, *CITE, error=True), {"status": "invalid_source"})
+        token = self.invoke(vault=vault)["passages"][0]["preview"]
+        export = self.invoke("--preview", token, *CITE, vault=vault)["export"]
+        args = ("--export", export, *CITE)
+        draft = self.invoke(*args, vault=vault)["draft"]
+        line = draft["line"]
+        source, = line["sources"]
+        command = [sys.executable, EXAMPLES / "capture/capture.py", "--binary", BINARY,
+                   "--root", self.root, "--as", "person:alex", "--json", "--vault", draft["vault"],
+                   "--note", draft["note"], "--category", line["category"], "--source", source["title"],
+                   "--at", source["at"], "--", line["text"]]
+        before = snapshot(self.root / "vaults")
+        cancelled = subprocess.run(command, env=self.env, input="no\n", capture_output=True, text=True)
+        self.assertEqual(json.loads(cancelled.stdout)["outcome"], "cancelled")
+        self.assertEqual(snapshot(self.root / "vaults"), before)
+        self.assertEqual(self.invoke(*args, vault=vault)["draft"], draft)
+        saved = subprocess.run(command, env=self.env, input="yes\n", capture_output=True, text=True,
+                               check=True)
+        receipt = json.loads(saved.stdout)
+        self.assertEqual((receipt["outcome"], receipt["vault"], receipt["differs"]),
+                         ("written", vault, []))
+        self.assertEqual(self.invoke(*args, vault=vault, error=True), {"status": "stale"})
+
+    def test_requires_one_exact_source_message(self):
+        self.note.write_text("CONFIDENTIAL\n\nFirst line\nsecond line\n")
+        selection = self.invoke()["passages"][1]["preview"]
+        preview = ("--preview", selection)
+        for path in (run.NOTE, "../" + SOURCE, run.SOURCE):
+            self.assertEqual(self.invoke(*preview, "--source", path, "--at", "m2", error=True),
+                             {"status": "invalid_source"})
+        source = self.vault / SOURCE
+        line = "m2 First line second line"
+        for wrong in (line + " except today.", line + "\nm2 CONFIDENTIAL", line.replace("m2", "m20")):
+            source.write_text(wrong)
+            self.assertEqual(self.invoke(*preview, *CITE, error=True), {"status": "invalid_source"})
+        source.write_text(line)
+        review = self.invoke(*preview, *CITE)
+        result = self.invoke("--export", review["export"], *CITE)
+        self.assertEqual(result["draft"]["line"]["text"], "First line second line")
+        self.assertNotIn("CONFIDENTIAL", json.dumps(result))
+        empty = self.stub("search", dict(vaults=["org"], hits=[], more=False))
+        self.assertEqual(self.invoke("--export", review["export"], *CITE, binary=empty, error=True),
+                         {"status": "incomplete_search"})
+
+    def test_rejects_metadata_and_oversize_text(self):
+        for text in ("Text (by:scout 2026-01-01)", "Text #inferred", "Text #stated", "Text #hunch",
+                     "Text [[other]]", "Text @effective:2026", "Text src:other", "Text (2026-01-01)",
+                     "Text (unsourced - owner fiat, meeting)", "See code://repo/file@" + "a" * 40,
+                     "x" * 2001):
+            self.note.write_text(text)
+            (self.vault / SOURCE).write_text("m2 " + text)
+            selection = self.invoke()["passages"][0]["preview"]
+            self.assertEqual(self.invoke("--preview", selection, *CITE, error=True),
+                             {"status": "unsupported_text"})
+
     def test_cited_copy_on_later_page(self):
         (self.vault / "sources/extra.md").write_text("Filler\n" * 110)
+        (self.vault / SOURCE).write_text("m2 " + PASSAGE)
         token = self.invoke()["passages"][0]["preview"]
+        export = self.invoke("--preview", token, *CITE)["export"]
         # Only test setup writes. Capture the same text in a different derived note.
         args = dict(vault="org", note="zz-saved.md", title="Saved", observations=[
             dict(text=PASSAGE, category="fact", provenance="stated",
@@ -87,6 +260,7 @@ class Recovery(unittest.TestCase):
             item, = self.invoke()["passages"]
             self.assertEqual(item, {"lines": [6, 6], "search": "missing", "evidence": "captured"})
             self.assertEqual(self.invoke("--preview", token, error=True), {"status": "stale"})
+            self.assertEqual(self.invoke("--export", export, *CITE, error=True), {"status": "stale"})
 
     def test_changed_and_selected_paragraph(self):
         self.note.write_text("# Heading\n\nCONFIDENTIAL\n\nFirst line\nsecond line\n"
