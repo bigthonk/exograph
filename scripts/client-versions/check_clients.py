@@ -10,12 +10,14 @@ tables or network ports, never edits clients, never terminates apps, and never
 reveals credentials.
 
 Exit codes:
-  0  All active targets verified clean with live version, executable and live root evidence.
+  0  All active targets verified clean, each with its live version, executable and live root
+     bound to one running process.
   1  One or more mismatches, stale processes, source builds, wrong roots, incomplete
      or inaccessible probes, or non-executable binaries.
   2  Invalid invocation or missing/unreadable explicit input file.
   3  No concrete mismatch found, but live version, live root, process executable identity,
-     or unexecuted binary version remains unobservable (manual verification required).
+     or unexecuted binary version remains unobservable, or the evidence is not bound to one
+     instance (manual verification required).
 """
 
 from __future__ import annotations
@@ -285,6 +287,9 @@ def format_report(report: dict[str, Any]) -> str:
                 live_suffix = " (live MISMATCH)"
             else:
                 live_suffix = " (live unverified)"
+            if t.get("pairing_trust") and not t.get("root_identity_verified_live"):
+                # the root is the named process's; say what ties it to the observed version
+                live_suffix += f" [process root; pairing {t['pairing_trust']}]"
             lines.append(f"  Observed root:    {live_root}{live_suffix}")
         elif t.get("remote_status_fingerprint"):
             lines.append(

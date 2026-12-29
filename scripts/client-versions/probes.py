@@ -19,6 +19,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import time
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -104,6 +105,171 @@ def _open_connection(
         context = ssl.create_default_context(cafile=ca_file)
         return http.client.HTTPSConnection(host, port=port, timeout=timeout, context=context)
     return http.client.HTTPConnection(host, port=port, timeout=timeout)
+
+
+BIND_WAIT_SECONDS = 0.5
+BIND_POLL_SECONDS = 0.005
+
+
+def _normalize_sockaddr(addr: Any) -> tuple[str, int] | None:
+    """`(ip, port)` of a socket address, with IPv4-mapped IPv6 written as IPv4."""
+    if not isinstance(addr, tuple) or len(addr) < 2:
+        return None
+    try:
+        ip = ipaddress.ip_address(str(addr[0]).split("%", 1)[0])
+        port = int(addr[1])
+    except ValueError:
+        return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return (str(ip), port)
+
+
+class _ProbeChannel:
+    """Carries every request of one probe and records the TCP connection of each answer.
+
+    A URL names an address, not a responder. Two listeners can share an address
+    (`SO_REUSEPORT`, an inherited socket), and a listener can be replaced between two requests.
+    So the requests of a probe share one connection for as long as the server keeps it open,
+    each further connection is recorded with its own peer, and for every explicit PID in
+    `bind_pids` the channel looks in that one process for the server end of the connection (the
+    same address pair, an established socket among the process's own descriptors). Only that
+    binds an answer to a process. A listener on the address only suggests one.
+    """
+
+    def __init__(
+        self,
+        scheme: str,
+        host: str,
+        port: int,
+        *,
+        timeout: float,
+        ca_file: str | None,
+        bind_pids: list[int] | None,
+    ) -> None:
+        self._target = (scheme, host, port)
+        self._timeout = timeout
+        self._ca_file = ca_file
+        self._bind_pids = [p for p in dict.fromkeys(bind_pids or []) if p > 0]
+        self._conn: http.client.HTTPConnection | None = None
+        self._record: dict[str, Any] | None = None
+        self._records: list[dict[str, Any]] = []
+
+    def _connect(self) -> None:
+        scheme, host, port = self._target
+        conn = _open_connection(scheme, host, port, timeout=self._timeout, ca_file=self._ca_file)
+        conn.connect()
+        record: dict[str, Any] = {"peer": None, "local": None, "holders": {}, "evidence": False}
+        if conn.sock is not None:
+            try:
+                record["peer"] = _normalize_sockaddr(conn.sock.getpeername())
+                record["local"] = _normalize_sockaddr(conn.sock.getsockname())
+            except OSError:
+                pass
+        self._conn = conn
+        self._record = record
+        self._records.append(record)
+        self._observe_holders(wait=True)
+
+    def _observe_holders(self, *, wait: bool) -> None:
+        record = self._record
+        if record is None or not self._bind_pids:
+            return
+        if record["peer"] is None or record["local"] is None:
+            return
+        deadline = time.monotonic() + (min(self._timeout, BIND_WAIT_SECONDS) if wait else 0.0)
+        while True:
+            pending = [p for p in self._bind_pids if p not in record["holders"]]
+            for pid in pending:
+                ticks = _pid_holds_connection(pid, server=record["peer"], client=record["local"])
+                if ticks is not None:
+                    record["holders"][pid] = ticks
+            if len(record["holders"]) == len(self._bind_pids) or time.monotonic() >= deadline:
+                return
+            time.sleep(BIND_POLL_SECONDS)
+
+    def _drop(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except OSError:
+                pass
+        self._conn = None
+        self._record = None
+
+    def close(self) -> None:
+        self._drop()
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        headers: dict[str, str],
+        body: bytes | None = None,
+        limit: int,
+        evidence: bool = True,
+    ) -> tuple[int, dict[str, str], bytes]:
+        """Send one request. `evidence` says whether the answer feeds the report."""
+        while True:
+            reused = self._conn is not None
+            if not reused:
+                self._connect()
+            conn = self._conn
+            record = self._record
+            assert conn is not None and record is not None
+            try:
+                conn.request(method, path, body=body, headers=headers)
+                resp = conn.getresponse()
+            except (http.client.RemoteDisconnected, BrokenPipeError, ConnectionResetError):
+                self._drop()
+                if reused:
+                    # The server closed a connection it had kept open. The retry runs on a new
+                    # connection, which is recorded and bound on its own.
+                    continue
+                raise
+            except BaseException:
+                self._drop()
+                raise
+            try:
+                raw = resp.read(limit)
+                status = resp.status
+                resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+                reusable = resp.isclosed() and not resp.will_close
+            except BaseException:
+                self._drop()
+                raise
+            if evidence:
+                record["evidence"] = True
+            # A slow server may accept only when it reads the request. While the connection
+            # is still open after the answer, look once more.
+            self._observe_holders(wait=False)
+            if not reusable:
+                self._drop()
+            return status, resp_headers, raw
+
+    def summary(self) -> dict[str, Any]:
+        """What the answers of this probe were bound to (keys with `_` stay out of reports)."""
+        evidence = [r for r in self._records if r["evidence"]]
+        peers: list[tuple[str, int]] = []
+        for record in evidence:
+            if record["peer"] is not None and record["peer"] not in peers:
+                peers.append(record["peer"])
+        bound: dict[int, int] = {}
+        for pid in self._bind_pids:
+            ticks = {record["holders"].get(pid) for record in evidence}
+            if evidence and len(ticks) == 1 and None not in ticks:
+                bound[pid] = next(iter(ticks))
+        out: dict[str, Any] = {
+            "connected_peer_ip": peers[0][0] if peers else None,
+            "connected_peer_port": peers[0][1] if peers else None,
+            "evidence_connections": len(evidence),
+            "evidence_peers": [f"{ip}:{port}" for ip, port in peers],
+            "connection_bound_pids": sorted(bound),
+            "_evidence_peers_raw": peers,
+            "_bound_pid_ticks": bound,
+        }
+        return out
 
 
 def _classify_transport_error(exc: Exception) -> tuple[str, str]:
@@ -203,6 +369,8 @@ def _extract_status_from_mcp_result(
     structured_body = (
         structured if (isinstance(structured, dict) and isinstance(structured.get("server"), dict)) else None
     )
+    # Every text item that holds a status object is evidence. A client shows any of them, so
+    # a later item that reports another version must not be skipped after the first one.
     text_body: dict[str, Any] | None = None
     content = result.get("content")
     if isinstance(content, list):
@@ -210,11 +378,12 @@ def _extract_status_from_mcp_result(
             if isinstance(item, dict) and isinstance(item.get("text"), str):
                 try:
                     parsed = json.loads(item["text"])
-                    if isinstance(parsed, dict) and isinstance(parsed.get("server"), dict):
-                        text_body = parsed
-                        break
                 except ValueError:
                     continue
+                if isinstance(parsed, dict) and isinstance(parsed.get("server"), dict):
+                    if text_body is not None and parsed != text_body:
+                        return None, "contradictory text content items in MCP status tool result"
+                    text_body = parsed
 
     if structured_body is not None and text_body is not None:
         if structured_body != text_body:
@@ -313,8 +482,13 @@ def probe_http_mcp(
     host_header: str | None = None,
     ca_file: str | None = None,
     timeout: float = 5.0,
+    bind_pids: list[int] | None = None,
 ) -> dict[str, Any]:
-    """Perform a read-only authorized Streamable HTTP MCP probe (initialize + status + DELETE)."""
+    """Perform a read-only authorized Streamable HTTP MCP probe (initialize + status + DELETE).
+
+    `bind_pids` are explicit PIDs the operator named for this endpoint. The result says which
+    of them held the server end of every connection an answer arrived on.
+    """
     clean_url, url_redacted = configs.sanitize_url(url)
     result: dict[str, Any] = {
         "url": clean_url,
@@ -322,6 +496,9 @@ def probe_http_mcp(
         "url_port": None,
         "connected_peer_ip": None,
         "connected_peer_port": None,
+        "evidence_connections": 0,
+        "evidence_peers": [],
+        "connection_bound_pids": [],
         "url_had_redacted_parts": url_redacted,
         "probe_state": "inaccessible",
         "http_status": None,
@@ -360,10 +537,15 @@ def probe_http_mcp(
     session_id: str | None = None
     negotiated_protocol: str = MCP_PROTOCOL_VERSION
 
+    channel = _ProbeChannel(
+        scheme, host, port, timeout=timeout, ca_file=ca_file, bind_pids=bind_pids
+    )
+
     def do_request(
         method: str,
         extra_headers: dict[str, str] | None = None,
         body_obj: dict[str, Any] | None = None,
+        evidence: bool = True,
     ) -> tuple[int, dict[str, str], bytes]:
         headers = dict(base_headers)
         if extra_headers:
@@ -371,23 +553,14 @@ def probe_http_mcp(
         payload = json.dumps(body_obj).encode("utf-8") if body_obj is not None else b""
         if body_obj is None:
             headers.pop("Content-Type", None)
-        conn = _open_connection(scheme, host, port, timeout=timeout, ca_file=ca_file)
-        try:
-            conn.request(method, path, body=payload if body_obj is not None else None, headers=headers)
-            if result["connected_peer_ip"] is None and conn.sock is not None:
-                try:
-                    peer = conn.sock.getpeername()
-                    if isinstance(peer, tuple) and len(peer) >= 2:
-                        result["connected_peer_ip"] = str(ipaddress.ip_address(peer[0]))
-                        result["connected_peer_port"] = int(peer[1])
-                except (OSError, ValueError):
-                    pass
-            resp = conn.getresponse()
-            raw = resp.read(2 * 1024 * 1024)
-            resp_headers = {k.lower(): v for k, v in resp.getheaders()}
-            return resp.status, resp_headers, raw
-        finally:
-            conn.close()
+        return channel.request(
+            method,
+            path,
+            headers=headers,
+            body=payload if body_obj is not None else None,
+            limit=2 * 1024 * 1024,
+            evidence=evidence,
+        )
 
     try:
         # 1. MCP initialize handshake (id=1)
@@ -571,6 +744,7 @@ def probe_http_mcp(
             result["status_error"] = desc
         return result
     finally:
+        result.update(channel.summary())
         if session_id:
             try:
                 do_request(
@@ -580,9 +754,11 @@ def probe_http_mcp(
                         "MCP-Protocol-Version": negotiated_protocol,
                     },
                     body_obj=None,
+                    evidence=False,
                 )
             except Exception:
                 pass
+        channel.close()
 
 
 def probe_ui(
@@ -592,8 +768,12 @@ def probe_ui(
     host_header: str | None = None,
     ca_file: str | None = None,
     timeout: float = 5.0,
+    bind_pids: list[int] | None = None,
 ) -> dict[str, Any]:
-    """Perform a read-only authorized probe of Exograph's web UI (/api/session + /api/status)."""
+    """Perform a read-only authorized probe of Exograph's web UI (/api/session + /api/status).
+
+    `bind_pids` are explicit PIDs the operator named for this endpoint, as in `probe_http_mcp`.
+    """
     clean_url, url_redacted = configs.sanitize_url(url)
     result: dict[str, Any] = {
         "url": clean_url,
@@ -601,6 +781,9 @@ def probe_ui(
         "url_port": None,
         "connected_peer_ip": None,
         "connected_peer_port": None,
+        "evidence_connections": 0,
+        "evidence_peers": [],
+        "connection_bound_pids": [],
         "url_had_redacted_parts": url_redacted,
         "probe_state": "inaccessible",
         "http_status": None,
@@ -636,23 +819,13 @@ def probe_ui(
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
+    channel = _ProbeChannel(
+        scheme, host, port, timeout=timeout, ca_file=ca_file, bind_pids=bind_pids
+    )
     try:
-        conn = _open_connection(scheme, host, port, timeout=timeout, ca_file=ca_file)
-        try:
-            conn.request("GET", f"{base_path}/api/session", headers=headers)
-            if conn.sock is not None:
-                try:
-                    peer = conn.sock.getpeername()
-                    if isinstance(peer, tuple) and len(peer) >= 2:
-                        result["connected_peer_ip"] = str(ipaddress.ip_address(peer[0]))
-                        result["connected_peer_port"] = int(peer[1])
-                except (OSError, ValueError):
-                    pass
-            resp = conn.getresponse()
-            raw = resp.read(1024 * 1024)
-            status_code = resp.status
-        finally:
-            conn.close()
+        status_code, _, raw = channel.request(
+            "GET", f"{base_path}/api/session", headers=headers, limit=1024 * 1024
+        )
 
         result["http_status"] = status_code
         if status_code in (401, 403):
@@ -718,14 +891,13 @@ def probe_ui(
         # Read-only POST /api/status — MUST succeed and return essential fields
         status_headers = dict(headers)
         status_headers["Content-Type"] = "application/json"
-        conn = _open_connection(scheme, host, port, timeout=timeout, ca_file=ca_file)
-        try:
-            conn.request("POST", f"{base_path}/api/status", body=b"{}", headers=status_headers)
-            resp2 = conn.getresponse()
-            raw2 = resp2.read(2 * 1024 * 1024)
-            status_http = resp2.status
-        finally:
-            conn.close()
+        status_http, _, raw2 = channel.request(
+            "POST",
+            f"{base_path}/api/status",
+            body=b"{}",
+            headers=status_headers,
+            limit=2 * 1024 * 1024,
+        )
 
         if status_http in (401, 403):
             result["probe_state"] = "unauthorized"
@@ -783,6 +955,9 @@ def probe_ui(
             result["probe_state"] = "partial_error"
             result["status_error"] = desc
         return result
+    finally:
+        result.update(channel.summary())
+        channel.close()
 
 
 def _read_proc_launch_env(proc_dir: pathlib.Path) -> tuple[str | None, pathlib.Path | None, bool]:
@@ -841,12 +1016,11 @@ def _decode_proc_ip(hex_ip: str, is_v6: bool) -> str | None:
     return None
 
 
-def _read_proc_listening_sockets(proc_dir: pathlib.Path) -> tuple[list[tuple[str, int]] | None, bool]:
-    """Return `(listen_ip, listen_port)` pairs that ONLY this explicit PID listens on (no scanning)."""
-    fd_dir = proc_dir / "fd"
+def _read_proc_socket_inodes(proc_dir: pathlib.Path) -> set[str] | None:
+    """Inodes of the sockets among this one PID's descriptors, or None when unreadable."""
     socket_inodes: set[str] = set()
     try:
-        for entry in fd_dir.iterdir():
+        for entry in (proc_dir / "fd").iterdir():
             try:
                 link = os.readlink(str(entry))
             except OSError:
@@ -854,33 +1028,103 @@ def _read_proc_listening_sockets(proc_dir: pathlib.Path) -> tuple[list[tuple[str
             if link.startswith("socket:[") and link.endswith("]"):
                 socket_inodes.add(link[8:-1])
     except OSError:
-        return None, False
+        return None
+    return socket_inodes
 
-    sockets_found: set[tuple[str, int]] = set()
+
+def _read_proc_tcp_rows(
+    proc_dir: pathlib.Path, socket_inodes: set[str]
+) -> tuple[list[tuple[str, tuple[str, int], tuple[str, int]]], bool]:
+    """`(state, local, remote)` of the TCP sockets whose inode is in `socket_inodes`.
+
+    The table is the one of the PID's network namespace. Rows of other processes are dropped
+    as they are read, and nothing is learned about them.
+    """
+    rows: list[tuple[str, tuple[str, int], tuple[str, int]]] = []
     read_any_table = False
     for table, is_v6 in (("tcp", False), ("tcp6", True)):
-        net_file = proc_dir / "net" / table
         try:
-            lines = net_file.read_text(encoding="utf-8", errors="replace").splitlines()
+            lines = (proc_dir / "net" / table).read_text(
+                encoding="utf-8", errors="replace"
+            ).splitlines()
             read_any_table = True
         except OSError:
             continue
         for line in lines[1:]:
             cols = line.split()
-            if len(cols) >= 10 and cols[3] == "0A" and cols[9] in socket_inodes:
-                local_addr = cols[1]
-                if ":" in local_addr:
-                    ip_hex, port_hex = local_addr.rsplit(":", 1)
-                    ip_str = _decode_proc_ip(ip_hex, is_v6)
-                    try:
-                        port_num = int(port_hex, 16)
-                    except ValueError:
-                        continue
-                    if ip_str is not None:
-                        sockets_found.add((ip_str, port_num))
+            if len(cols) < 10 or cols[9] not in socket_inodes:
+                continue
+            ends: list[tuple[str, int]] = []
+            for addr in (cols[1], cols[2]):
+                if ":" not in addr:
+                    break
+                ip_hex, port_hex = addr.rsplit(":", 1)
+                ip_str = _decode_proc_ip(ip_hex, is_v6)
+                try:
+                    port_num = int(port_hex, 16)
+                except ValueError:
+                    break
+                if ip_str is None:
+                    break
+                ends.append((ip_str, port_num))
+            if len(ends) == 2:
+                rows.append((cols[3], ends[0], ends[1]))
+    return rows, read_any_table
+
+
+def _read_proc_listening_sockets(proc_dir: pathlib.Path) -> tuple[list[tuple[str, int]] | None, bool]:
+    """Return `(listen_ip, listen_port)` pairs that ONLY this explicit PID listens on (no scanning)."""
+    socket_inodes = _read_proc_socket_inodes(proc_dir)
+    if socket_inodes is None:
+        return None, False
+    rows, read_any_table = _read_proc_tcp_rows(proc_dir, socket_inodes)
     if not read_any_table:
         return None, False
-    return sorted(sockets_found), True
+    return sorted({local for state, local, _ in rows if state == "0A"}), True
+
+
+def _read_proc_start_ticks(proc_dir: pathlib.Path) -> int | None:
+    """Start time of the process in clock ticks since boot: tells a PID from its later reuse."""
+    try:
+        stat_text = (proc_dir / "stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    fields = stat_text.rsplit(")", 1)[-1].split()
+    try:
+        return int(fields[19])
+    except (IndexError, ValueError):
+        return None
+
+
+def _pid_holds_connection(
+    pid: int, *, server: tuple[str, int], client: tuple[str, int]
+) -> int | None:
+    """Start ticks of `pid` if it holds the server end of the connection `client -> server`.
+
+    Looks only at this one PID: an established socket among its own descriptors whose local
+    address is `server` and whose remote address is `client`. Within one network namespace
+    that address pair names one connection, so the namespace must be the checker's own.
+    Returns None when the socket is not there or nothing can be read (other platforms too).
+    """
+    if not sys.platform.startswith("linux"):
+        return None
+    proc_dir = pathlib.Path("/proc") / str(pid)
+    if _same_namespace(proc_dir, "net") is not True:
+        return None
+    ticks = _read_proc_start_ticks(proc_dir)
+    socket_inodes = _read_proc_socket_inodes(proc_dir)
+    if ticks is None or not socket_inodes:
+        return None
+    rows, read_any_table = _read_proc_tcp_rows(proc_dir, socket_inodes)
+    if not read_any_table:
+        return None
+    if not any(
+        state == "01" and local == server and remote == client for state, local, remote in rows
+    ):
+        return None
+    if _read_proc_start_ticks(proc_dir) != ticks:
+        return None
+    return ticks
 
 
 def _same_namespace(proc_dir: pathlib.Path, ns_name: str) -> bool | None:
@@ -930,6 +1174,8 @@ def inspect_pid(
         "same_mount_namespace": None,
         "same_fs_root": None,
         "_pid_chain": None,
+        "_start_ticks": None,
+        "endpoint_pairing": None,
         "live_root": None,
         "note": None,
     }
@@ -960,6 +1206,7 @@ def inspect_pid(
             info["note"] = f"could not read process cmdline: {exc.strerror or type(exc).__name__}"
             return info
 
+        info["_start_ticks"] = _read_proc_start_ticks(proc_dir)
         argv = [part.decode("utf-8", errors="replace") for part in raw_cmdline.split(b"\x00") if part]
         parsed: dict[str, Any] | None = None
         if argv:

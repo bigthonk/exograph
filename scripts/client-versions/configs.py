@@ -46,6 +46,9 @@ SENSITIVE_FLAGS = {
     "--authorization",
 }
 
+DEFAULT_EXEC_PATH = "/usr/bin:/bin"
+VALUE_FLAGS_REQUIRED = ("--root", "--as", "--for", "--agent")
+
 ENV_FLAGS_WITH_ARG = {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}
 ENV_FLAGS_NO_ARG = {"-i", "--ignore-environment", "-0", "--null", "-v", "--debug"}
 
@@ -123,30 +126,103 @@ def redact_secret_text(text: str) -> str:
     return out
 
 
+INVALID_URL = "[invalid-url]"
+_URL_SCHEME_PATTERN = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):(?=[/\\])")
+_URL_HOSTPORT_PATTERN = re.compile(
+    r"^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(?::([0-9]{1,5}))?$"
+)
+_ASSIGNMENT_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def _split_at_first(text: str, chars: str) -> tuple[str, str]:
+    for i, ch in enumerate(text):
+        if ch in chars:
+            return text[:i], text[i:]
+    return text, ""
+
+
 def sanitize_url(raw: str) -> tuple[str, bool]:
-    """Strip userinfo, query parameters, fragments and token-shaped path segments (even on relative URLs)."""
+    """Return a URL that is safe to print, and whether anything was left out.
+
+    Only what is known to be harmless is kept: the scheme, a host name or address made of host
+    characters, a numeric port and the path. Userinfo, the query and the fragment are replaced,
+    and token-shaped text is removed from the host and the path. A value whose authority cannot
+    be told apart from credentials (`https:/user:pass@host`, backslashes, percent-encoded or
+    empty authorities, white space) is not repaired: it is omitted as `[invalid-url]`.
+    """
+    text = raw.strip()
+    if not text:
+        return ("", False)
+    if any(ch.isspace() or ord(ch) < 0x20 or ch == "\\" for ch in text):
+        return (INVALID_URL, True)
+
     redacted = False
-    try:
-        parts = urlsplit(raw)
-        _ = parts.port
-    except ValueError:
-        return ("[invalid-url]", True)
-    netloc = parts.netloc
-    if "@" in netloc:
-        _, hostport = netloc.rsplit("@", 1)
-        netloc = f"[redacted]@{hostport}"
+    scheme = ""
+    authority: str | None = None
+    authority_prefix = ""
+    match = _URL_SCHEME_PATTERN.match(text)
+    if match:
+        scheme = match.group(1)
+        rest = text[match.end() :]
+        if not rest.startswith("//") or (rest.startswith("///") and scheme.lower() != "file"):
+            return (INVALID_URL, True)
+        authority, rest = _split_at_first(rest[2:], "/?#")
+        authority_prefix = "//"
+    elif text.startswith("//"):
+        authority, rest = _split_at_first(text[2:], "/?#")
+        authority_prefix = "//"
+    else:
+        head, tail = _split_at_first(text, "/?#")
+        if "@" in head:
+            # `user:pass@host/mcp` and `https:user:pass@host/mcp`: userinfo without `//`
+            authority, rest = head, tail
+        else:
+            rest = text
+
+    netloc = ""
+    if authority is not None:
+        if "@" in authority:
+            authority = authority.rsplit("@", 1)[1]
+            netloc = "[redacted]@"
+            redacted = True
+        if authority or scheme.lower() != "file":
+            host_match = _URL_HOSTPORT_PATTERN.match(authority)
+            if host_match is None:
+                return (INVALID_URL, True)
+            port_text = host_match.group(2)
+            if port_text is not None and int(port_text) > 65535:
+                return (INVALID_URL, True)
+            clean_host = redact_secret_text(host_match.group(1))
+            if clean_host != host_match.group(1):
+                redacted = True
+            netloc += clean_host + (f":{port_text}" if port_text is not None else "")
+
+    before_fragment, hash_mark, fragment = rest.partition("#")
+    path, question_mark, query = before_fragment.partition("?")
+    clean_path = redact_secret_text(path)
+    if clean_path != path:
         redacted = True
-    clean_path = redact_secret_text(parts.path)
-    if clean_path != parts.path:
+    out = (f"{scheme}:" if scheme else "") + authority_prefix + netloc + clean_path
+    if question_mark and query:
+        out += "?[redacted]"
         redacted = True
-    query = "[redacted]" if parts.query else ""
-    if parts.query:
+    if hash_mark and fragment:
+        out += "#[redacted]"
         redacted = True
-    fragment = "[redacted]" if parts.fragment else ""
-    if parts.fragment:
-        redacted = True
-    clean = urlunsplit((parts.scheme, netloc, clean_path, query, fragment))
-    return (clean, redacted)
+    return (out, redacted)
+
+
+def _sanitize_value(val: str) -> str:
+    """Sanitize one free-form argument value: anything that can carry a URL part goes through
+    `sanitize_url`, whether or not it is written as a well-formed absolute URL."""
+    if (
+        _URL_SCHEME_PATTERN.match(val)
+        or val.startswith("//")
+        or any(ch in val for ch in "?#@")
+    ):
+        cleaned, _ = sanitize_url(val)
+        return redact_secret_text(cleaned)
+    return redact_secret_text(val)
 
 
 def redact_path_text(
@@ -188,14 +264,18 @@ def sanitize_arg(
             return f"{flag}=[redacted]"
         if flag == "--root" and redact_paths:
             return f"{flag}={redact_path_text(val, home, True, opaque_label=root_opaque_label)}"
-        if "://" in val:
-            cleaned, _ = sanitize_url(val)
-            return f"{flag}={redact_secret_text(cleaned)}"
-        return f"{flag}={redact_secret_text(val)}"
-    if "://" in arg:
-        cleaned, _ = sanitize_url(arg)
-        return redact_secret_text(cleaned)
-    return redact_secret_text(arg)
+        return f"{flag}={_sanitize_value(val)}"
+    if _ASSIGNMENT_PATTERN.match(arg):
+        # `NAME=value` words are environment assignments wherever a wrapper puts them
+        # (`env env NAME=value ...`, `nice env NAME=value ...`): the value is never shown.
+        key, val = arg.split("=", 1)
+        if key == "EXOGRAPH_ROOT":
+            shown = redact_path_text(
+                _sanitize_value(val), home, redact_paths, opaque_label=root_opaque_label
+            )
+            return f"{key}={shown}"
+        return f"{key}=[redacted]"
+    return _sanitize_value(arg)
 
 
 def _strip_env_wrapper(
@@ -422,7 +502,9 @@ def sanitize_command_line(
                 else:
                     parts.append(f"{key}=[redacted]")
                 continue
-            in_env_prefix = False
+            # The program word ends this env prefix. If it is `env` again, a new prefix begins.
+            in_env_prefix = pathlib.Path(arg).name == "env"
+            env_end_of_options = False
             parts.append(redact_path_text(redact_secret_text(arg), home, redact_paths))
             continue
         lower = arg.lower()
@@ -477,6 +559,7 @@ def parse_exograph_args(args: list[str]) -> dict[str, Any]:
         "as_identity": None,
         "for_identities": [],
         "agent_name": None,
+        "missing_values": [],
     }
     if not args:
         return info
@@ -504,6 +587,11 @@ def parse_exograph_args(args: list[str]) -> dict[str, Any]:
                 val = args[idx]
                 idx += 1
                 return val
+            # A root or identity flag with nothing after it has no value. Exograph refuses
+            # such a command line (`--root needs a value`); reading it as "flag absent" would
+            # report the default root or no identity for a server that cannot start.
+            if flag in VALUE_FLAGS_REQUIRED and flag not in info["missing_values"]:
+                info["missing_values"].append(flag)
             return None
 
         if flag == "--root":
@@ -560,6 +648,9 @@ def expected_chain_from_args(parsed: dict[str, Any] | None) -> tuple[list[str] |
     """
     if not isinstance(parsed, dict):
         return None, None
+    for flag in parsed.get("missing_values") or []:
+        if flag in ("--as", "--for", "--agent"):
+            return None, f"{flag} has no value"
     agent_name = parsed.get("agent_name")
     as_id = parsed.get("as_identity")
     for_ids = parsed.get("for_identities") or []
@@ -668,6 +759,7 @@ def inspect_binary(
     *,
     home: pathlib.Path,
     path_env: str | None = None,
+    exec_path_env: str | None = None,
     allow_exec: bool = True,
     authorized_stat_keys: set[tuple[int, int]] | None = None,
     expected_sha256: str | None = None,
@@ -678,6 +770,11 @@ def inspect_binary(
 
     On Linux, opens a single file descriptor for fstat, SHA-256 hashing, authorization, and
     `/proc/self/fd/<fd>` execution so an atomic binary replacement cannot race verification.
+
+    `path_env` is only searched for a bare command name. It may come from a client's config, so
+    it never reaches the child: `--version` runs with `exec_path_env`, the checker's own `PATH`.
+    Otherwise a digest-matched wrapper (`#!/usr/bin/env sh`) would run whichever interpreter
+    the config put first.
     """
     result: dict[str, Any] = {
         "configured_path": redact_path_text(raw_command, home, redact_paths)
@@ -814,7 +911,7 @@ def inspect_binary(
                         timeout=timeout,
                         check=False,
                         pass_fds=pass_fds,
-                        env={"PATH": path_env or "/usr/bin:/bin", "HOME": str(home)},
+                        env={"PATH": exec_path_env or DEFAULT_EXEC_PATH, "HOME": str(home)},
                     )
                     combined = (proc.stdout or proc.stderr or "").strip()
                     first_line = combined.splitlines()[0].strip() if combined else ""
@@ -884,26 +981,35 @@ def inspect_root(
     """Inspect a local root directory and return its opaque identity and safe metadata.
 
     Literal `~` is NOT expanded: MCP JSON/TOML args and env values pass `~` verbatim to execve.
+    A relative `home` or `default_root` is resolved against `cwd` (the working directory of the
+    process the value belongs to) and is reported as unknown when `cwd` is not given.
     """
+    unknown = {
+        "opaque_id": None,
+        "basis": "unknown_launch_environment",
+        "relative": False,
+        "exists": None,
+        "has_config": None,
+        "config_schema": None,
+        "has_legacy_index": None,
+        "has_rewrite_index": None,
+        "matches_intended": None,
+    }
     if raw_root is None:
         if default_root is not None:
             resolved = default_root
-            basis = f"default_{source}"
         elif home is not None:
             resolved = home / "exograph"
-            basis = f"default_{source}"
         else:
-            return {
-                "opaque_id": None,
-                "basis": "unknown_launch_environment",
-                "relative": False,
-                "exists": None,
-                "has_config": None,
-                "config_schema": None,
-                "has_legacy_index": None,
-                "has_rewrite_index": None,
-                "matches_intended": None,
-            }
+            return unknown
+        basis = f"default_{source}"
+        if not resolved.is_absolute():
+            # A relative HOME names a directory below the working directory of the process that
+            # has it, never below the checker's own. Without that directory the root is unknown.
+            if cwd is None or not cwd.is_absolute():
+                return {**unknown, "basis": "relative_home_unknown_cwd"}
+            resolved = cwd / resolved
+            basis = f"resolved_from_cwd_{source}"
     elif not raw_root.strip():
         return {
             "opaque_id": None,

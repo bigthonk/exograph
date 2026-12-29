@@ -27,8 +27,9 @@ import textwrap
 import threading
 import time
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
-from typing import Any
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from typing import Any, Iterator
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
@@ -48,12 +49,20 @@ REQUIRE_REAL_BINARY = False
 
 
 def make_fake_exograph(path: pathlib.Path, version: str) -> pathlib.Path:
-    """Create a small executable script that prints `exograph <version>` on --version."""
+    """Create a small executable script that prints `exograph <version>` on --version.
+
+    `--help` answers at once: since main's `install.sh` asks the installed binary for its help
+    to see whether it has `demo`, a stand-in that sleeps on every other argument stalls it.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         f"#!/bin/sh\n"
         f"if [ \"${{1:-}}\" = \"--version\" ]; then\n"
         f"  printf 'exograph {version}\\n'\n"
+        f"  exit 0\n"
+        f"fi\n"
+        f"if [ \"${{1:-}}\" = \"--help\" ]; then\n"
+        f"  printf 'Usage:\\n  exograph serve --root <dir>\\n'\n"
         f"  exit 0\n"
         f"fi\n"
         f"exec sleep 60\n",
@@ -135,6 +144,11 @@ class MockExographServer:
         initialized_http_code: int | None = None,
         session_chain_override: list[str] | None = None,
         contradictory_text_version: str | None = None,
+        second_text_version: str | None = None,
+        init_http_code: int | None = None,
+        keep_alive: bool = False,
+        silent_close: bool = False,
+        listen_socket: socket.socket | None = None,
     ) -> None:
         self.version = version
         self.token = token
@@ -154,6 +168,11 @@ class MockExographServer:
         self.initialized_http_code = initialized_http_code
         self.session_chain_override = session_chain_override
         self.contradictory_text_version = contradictory_text_version
+        self.second_text_version = second_text_version
+        self.init_http_code = init_http_code
+        self.keep_alive = keep_alive
+        self.silent_close = silent_close
+        self.listen_socket = listen_socket
         self.deleted_sessions: list[str] = []
         self.seen_auth_headers: list[str | None] = []
         self.seen_paths: list[str] = []
@@ -165,8 +184,19 @@ class MockExographServer:
         parent = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            # HTTP/1.0 closes after every answer, so each request of a probe needs a new
+            # connection. `keep_alive` answers as the real server does, on one connection.
+            protocol_version = "HTTP/1.1" if parent.keep_alive else "HTTP/1.0"
+
             def log_message(self, format: str, *args: Any) -> None:
                 return
+
+            def handle_one_request(self) -> None:
+                super().handle_one_request()
+                if parent.silent_close:
+                    # promise to keep the connection, then close it without a word: the
+                    # client learns of it only when its next request fails
+                    self.close_connection = True
 
             def _check_auth(self) -> bool:
                 parent.seen_paths.append(self.path)
@@ -226,6 +256,7 @@ class MockExographServer:
                     if sid:
                         parent.deleted_sessions.append(sid)
                     self.send_response(202)
+                    self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
                 self.send_response(404)
@@ -280,6 +311,12 @@ class MockExographServer:
                             if parent.initialized_http_code is not None
                             else 202
                         )
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    if method == "initialize" and parent.init_http_code is not None:
+                        self.send_response(parent.init_http_code)
+                        self.send_header("Content-Length", "0")
                         self.end_headers()
                         return
                     if method == "initialize":
@@ -349,13 +386,28 @@ class MockExographServer:
                                     "version": parent.contradictory_text_version,
                                 },
                             }
+                        content_items = [{"type": "text", "text": json.dumps(text_payload)}]
+                        if parent.second_text_version is not None:
+                            # a second JSON text item that reports another version
+                            content_items.append(
+                                {
+                                    "type": "text",
+                                    "text": json.dumps(
+                                        {
+                                            **status_payload,
+                                            "server": {
+                                                **status_payload["server"],
+                                                "version": parent.second_text_version,
+                                            },
+                                        }
+                                    ),
+                                }
+                            )
                         resp_obj = {
                             "jsonrpc": "2.0",
                             "id": msg["id"],
                             "result": {
-                                "content": [
-                                    {"type": "text", "text": json.dumps(text_payload)}
-                                ],
+                                "content": content_items,
                                 "structuredContent": status_payload,
                                 "isError": parent.status_is_error,
                             },
@@ -379,7 +431,17 @@ class MockExographServer:
                 self.end_headers()
                 self.wfile.write(payload)
 
-        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        if self.listen_socket is not None:
+            # serve on a listening socket made by the caller (which may share it)
+            self._server = http.server.ThreadingHTTPServer(
+                ("127.0.0.1", 0), Handler, bind_and_activate=False
+            )
+            self._server.socket.close()
+            self._server.socket = self.listen_socket
+            self._server.server_address = self.listen_socket.getsockname()
+        else:
+            self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server.daemon_threads = True
         self.port = self._server.server_address[1]
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
@@ -542,6 +604,189 @@ def sanitize_for_assert(text: str, secrets: list[str]) -> str:
     for sec in secrets:
         if sec:
             out = out.replace(sec, "[REDACTED_TEST_SECRET]")
+    return out
+
+
+HELPER_SPEC_ENV = "CLIENT_VERSIONS_TEST_HELPER"
+
+
+def helper_main() -> None:
+    """Body of a stand-in server process (see `HelperProcess`).
+
+    Reads one JSON spec from the environment. `serve` answers as `MockExographServer`, on an
+    inherited listening socket if `listen_fd` is given. Otherwise it only holds what it was
+    given. A line `listen <port>` on stdin makes it listen on that loopback port without
+    answering. It ends when stdin closes.
+    """
+    spec = json.loads(os.environ.get(HELPER_SPEC_ENV) or "{}")
+    held: list[Any] = []
+    port = 0
+    if spec.get("serve"):
+        inherited = (
+            socket.socket(fileno=int(spec["listen_fd"])) if spec.get("listen_fd") is not None else None
+        )
+        server = MockExographServer(
+            version=spec.get("version", "0.2.0"),
+            token=spec.get("token", ""),
+            init_http_code=spec.get("init_http_code"),
+            keep_alive=bool(spec.get("keep_alive")),
+            silent_close=bool(spec.get("silent_close")),
+            listen_socket=inherited,
+        )
+        server.__enter__()
+        held.append(server)
+        port = server.port
+    sys.stdout.write(f"ready {port}\n")
+    sys.stdout.flush()
+    for line in sys.stdin:
+        words = line.split()
+        if len(words) == 2 and words[0] == "listen":
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("127.0.0.1", int(words[1])))
+            sock.listen(8)
+            held.append(sock)
+            sys.stdout.write(f"listening {sock.getsockname()[1]}\n")
+            sys.stdout.flush()
+
+
+class HelperProcess:
+    """A real process whose command line reads as an Exograph server.
+
+    It runs `python3 <kind> <args...>` where `<kind>` is a script named `serve` or `ui` in the
+    working directory, so `/proc/<pid>/cmdline` after the interpreter is `serve --root ...`
+    or `ui --root ...`, exactly what `inspect_pid` parses. Its sockets, working directory and
+    environment are real. Only its executable is Python and not the installed binary; see
+    `helper_exe_counts_as_installed`.
+    """
+
+    def __init__(
+        self,
+        workdir: pathlib.Path,
+        kind: str,
+        args: list[str],
+        *,
+        spec: dict[str, Any] | None = None,
+        env_home: str | None = None,
+        pass_fds: tuple[int, ...] = (),
+    ) -> None:
+        assert kind in ("serve", "ui")
+        workdir.mkdir(parents=True, exist_ok=True)
+        (workdir / kind).write_text(
+            "import sys\n"
+            f"sys.path.insert(0, {str(HERE)!r})\n"
+            "import check_clients_test\n"
+            "check_clients_test.helper_main()\n",
+            encoding="utf-8",
+        )
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": env_home if env_home is not None else str(workdir),
+            HELPER_SPEC_ENV: json.dumps(spec or {}),
+        }
+        self.proc = subprocess.Popen(
+            [sys.executable, kind, *args],
+            cwd=str(workdir),
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            pass_fds=pass_fds,
+        )
+        self.pid = self.proc.pid
+        self._lines = start_line_queue(self.proc.stdout)
+        self.port = int(self._expect("ready"))
+
+    def _expect(self, word: str) -> str:
+        line = wait_queue_line(self._lines, timeout=30.0).split()
+        if len(line) != 2 or line[0] != word:
+            raise AssertionError(f"helper said {line!r}, expected `{word} <n>`")
+        return line[1]
+
+    def listen(self, port: int) -> None:
+        assert self.proc.stdin is not None
+        self.proc.stdin.write(f"listen {port}\n")
+        self.proc.stdin.flush()
+        self._expect("listening")
+
+    def close(self) -> None:
+        # Our own child, still unreaped: closing stdin ends it, and kill() is the fallback.
+        try:
+            if self.proc.stdin is not None:
+                self.proc.stdin.close()
+            self.proc.wait(timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            self.proc.kill()
+            self.proc.wait(timeout=10)
+        if self.proc.stdout is not None:
+            self.proc.stdout.close()
+
+    def __enter__(self) -> HelperProcess:
+        return self
+
+    def __exit__(self, *args: Any) -> None:
+        self.close()
+
+
+@contextmanager
+def helper_exe_counts_as_installed(*pids: int) -> Iterator[None]:
+    """Take the executable of the given helper PIDs for the installed binary.
+
+    Everything else `inspect_pid` reports about them stays as read from the kernel. Without
+    this a helper is `stale_process` (it runs Python), which would hide every exit code the
+    tests below are about behind exit 1.
+    """
+    real_inspect = probes.inspect_pid
+
+    def inspect(pid: int, **kwargs: Any) -> dict[str, Any]:
+        info = real_inspect(pid, **kwargs)
+        if pid in pids and info.get("state") == "running":
+            info["exe_identity_checked"] = True
+            info["exe_deleted"] = False
+            info["exe_matches_installed"] = True
+            info["exe_is_source_build"] = False
+            if kwargs.get("configured_stat_key") is not None:
+                info["exe_matches_configured"] = True
+        return info
+
+    with mock.patch.object(probes, "inspect_pid", inspect):
+        yield
+
+
+@contextmanager
+def switch_peer_from_connection(number: int, other_port: int) -> Iterator[None]:
+    """Send the probe's connections from the `number`-th on to another responder."""
+    real_open = probes._open_connection
+    count = 0
+
+    def open_connection(scheme: str, host: str, port: int, **kwargs: Any) -> Any:
+        nonlocal count
+        count += 1
+        return real_open(scheme, host, other_port if count >= number else port, **kwargs)
+
+    with mock.patch.object(probes, "_open_connection", open_connection):
+        yield
+
+
+def status_capture(path: pathlib.Path, *, version: str = "0.2.0", chain: list[str] | None = None) -> pathlib.Path:
+    server: dict[str, Any] = {"version": version, "schema": 1, "role": "indexer", "principal": "acme"}
+    if chain is not None:
+        server["chain"] = chain
+    path.write_text(json.dumps({"server": server}), encoding="utf-8")
+    return path
+
+
+def readme_attainable_exits() -> dict[str, int]:
+    """Best exit per case, as the table in README step 6 states it."""
+    text = (HERE / "README.md").read_text(encoding="utf-8")
+    section = text[text.index("### 6. Verification") : text.index("### 7. Rollback")]
+    out: dict[str, int] = {}
+    for line in section.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        m = re.match(r"`(local|hosted|stdio)`:", cells[0]) if len(cells) == 4 else None
+        if m:
+            out[m.group(1)] = int(cells[2].strip("`"))
     return out
 
 
@@ -1633,6 +1878,85 @@ class ClientVersionsTest(unittest.TestCase):
                     self.assertEqual(rep_ok["flags"], [])
                     self.assertTrue(rep_ok["targets"]["http"]["root_identity_verified_live"])
                     self.assertTrue(rep_ok["targets"]["ui"]["root_identity_verified_live"])
+                    # README step 6, `local`: exit 0, because each named PID was seen holding
+                    # the one connection all of its probe's answers arrived on.
+                    self.assertEqual(code_ok, readme_attainable_exits()["local"])
+                    for tgt, proc in (("http", http_proc), ("ui", ui_proc)):
+                        t_ok = rep_ok["targets"][tgt]
+                        self.assertEqual(t_ok["pairing_trust"], "connection_bound")
+                        self.assertEqual(t_ok["process"]["endpoint_pairing"], "connection_bound")
+                        self.assertEqual(t_ok["endpoint_probe"]["evidence_connections"], 1)
+                        self.assertEqual(t_ok["endpoint_probe"]["connection_bound_pids"], [proc.pid])
+
+                # README step 6, `hosted`: with the URL alone the version is seen and the root
+                # is not, whatever the server. Exit 3 with that one flag.
+                code_hosted, raw_hosted, rep_hosted = run_cli(
+                    [
+                        "--intended-release",
+                        version,
+                        "--intended-root",
+                        str(root_a),
+                        "--binary",
+                        str(installed_bin),
+                        "--home",
+                        str(home_services),
+                        "--os",
+                        host_os,
+                        "--path",
+                        disposable_path,
+                        "--http-url",
+                        http_url,
+                        "--http-token-env",
+                        "REAL_HTTP_TOK",
+                        "--json",
+                    ],
+                    extra_env={"REAL_HTTP_TOK": http_token},
+                )
+                assert rep_hosted is not None
+                self.assertEqual(
+                    code_hosted,
+                    readme_attainable_exits()["hosted"],
+                    msg=sanitize_for_assert(raw_hosted, live_secrets),
+                )
+                self.assertEqual(rep_hosted["targets"]["http"]["observed_live_version"], version)
+                self.assertEqual(rep_hosted["targets"]["http"]["flags"], ["unobservable_live_root"])
+                self.assertIsNone(rep_hosted["targets"]["http"]["observed_live_root_identity"])
+
+                # README step 6, `stdio`: the right PID with its own capture is the best case,
+                # and it is exit 3: both agree with the config, nothing binds them.
+                code_pair, raw_pair, rep_pair = run_cli(
+                    [
+                        "--intended-release",
+                        version,
+                        "--intended-root",
+                        str(root_a),
+                        "--expected-sha256",
+                        expected_sha,
+                        "--home",
+                        str(home),
+                        "--os",
+                        host_os,
+                        "--path",
+                        disposable_path,
+                        "--pid",
+                        f"claude-code={stdio_a.pid}",
+                        "--live-status",
+                        f"claude-code={live_status_a}",
+                        "--json",
+                    ]
+                )
+                assert rep_pair is not None
+                self.assertEqual(code_pair, readme_attainable_exits()["stdio"], msg=raw_pair)
+                cc_pair = rep_pair["targets"]["claude-code"]
+                self.assertEqual(cc_pair["observed_live_version"], version)
+                self.assertEqual(cc_pair["pairing_trust"], "operator_asserted")
+                self.assertFalse(cc_pair["root_identity_verified_live"])
+                if sys.platform.startswith("linux"):
+                    self.assertEqual(cc_pair["flags"], ["uncorrelated_stdio_evidence"])
+                    self.assertEqual(
+                        cc_pair["observed_live_root_identity"], rep_pair["intended_root_identity"]
+                    )
+                    self.assertEqual(rep_pair["flags"], [{"target": "claude-code", "flag": "uncorrelated_stdio_evidence"}])
 
                 # 1b) B2 reverse pairing: Claude Code has PID of root A + captured status of root B ->
                 #     MUST NOT return exit 0; reports operator_asserted + uncorrelated_stdio_evidence (exit 3)!
@@ -2549,13 +2873,804 @@ class ClientVersionsTest(unittest.TestCase):
             self.assertNotIn("(live MISMATCH)", rendered)
 
 
+LINUX = sys.platform.startswith("linux")
+
+
+class BoundEvidenceTest(unittest.TestCase):
+    """Regressions for the adjudicated points of #920: a process root and an endpoint version
+    are two observations, and exit 0 is kept for evidence bound to one running instance."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = pathlib.Path(tmp.name)
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        self.binary = make_fake_exograph(self.home / ".local" / "bin" / "exograph", "0.2.0")
+        self.root = make_root(self.home / "exograph")
+        self.legacy = make_root(self.home / "exograph-legacy")
+        self.root_id = configs.compute_opaque_root_id(os.path.realpath(str(self.root)))
+        self._helpers = 0
+
+    def base_args(self) -> list[str]:
+        return [
+            "--intended-release",
+            "0.2.0",
+            "--intended-root",
+            str(self.root),
+            "--home",
+            str(self.home),
+            "--os",
+            "linux",
+            "--path",
+            f"{self.binary.parent}:/usr/bin:/bin",
+        ]
+
+    def helper(self, kind: str, args: list[str], **kwargs: Any) -> HelperProcess:
+        self._helpers += 1
+        proc = HelperProcess(
+            kwargs.pop("workdir", self.tmp / f"helper-{self._helpers}"), kind, args, **kwargs
+        )
+        self.addCleanup(proc.close)
+        return proc
+
+    def service_helper(self, target: str, root: pathlib.Path, **kwargs: Any) -> HelperProcess:
+        """A process that reads as `serve --root R --http 127.0.0.1:0` or `ui --root R --port 0`."""
+        if target == "http":
+            return self.helper("serve", ["--root", str(root), "--http", "127.0.0.1:0"], **kwargs)
+        return self.helper("ui", ["--root", str(root), "--port", "0"], **kwargs)
+
+    @staticmethod
+    def url_args(target: str, port: int, token: str) -> tuple[list[str], dict[str, str]]:
+        url = f"http://127.0.0.1:{port}" + ("/mcp" if target == "http" else "")
+        return (
+            [f"--{target}-url", url, f"--{target}-token-env", "BOUND_TEST_TOKEN"],
+            {"BOUND_TEST_TOKEN": token},
+        )
+
+    # ----- B1 -----
+    @unittest.skipUnless(LINUX, "reads /proc/<pid>")
+    def test_b1_pid_with_a_capture_and_no_url_is_not_exit_0(self) -> None:
+        capture = status_capture(self.tmp / "status-from-legacy-root.json")
+        for target in ("http", "ui"):
+            with self.subTest(target=target):
+                proc = self.service_helper(target, self.root)
+                with helper_exe_counts_as_installed(proc.pid):
+                    code, out, rep = run_cli(
+                        self.base_args()
+                        + ["--pid", f"{target}={proc.pid}", "--live-status", f"{target}={capture}", "--json"]
+                    )
+                assert rep is not None
+                t = rep["targets"][target]
+                self.assertEqual(code, diagnose.EXIT_UNOBSERVABLE, msg=out)
+                self.assertEqual(rep["overall"], "unobservable_manual_check_required")
+                self.assertFalse(t["root_identity_verified_live"])
+                self.assertEqual(t["flags"], ["unbound_live_evidence"])
+                self.assertEqual(t["pairing_trust"], "operator_asserted")
+                # the two observations are both reported, each as what it is
+                self.assertEqual(t["observed_live_version"], "0.2.0")
+                self.assertEqual(t["live_observation_source"], "manual_status_capture")
+                self.assertEqual(t["observed_live_root_identity"], self.root_id)
+                self.assertTrue(t["manual_fallback"])
+
+    # ----- B2 -----
+    @unittest.skipUnless(LINUX, "reads /proc/<pid>")
+    def test_b2_answers_from_a_second_peer_leave_the_evidence_unbound(self) -> None:
+        token = "tok-b2-switch"
+        cases = (
+            # (target, first connection that reaches the other responder, spec of the named PID)
+            ("http", 3, {}),  # initialize and initialized from the PID, status from another
+            ("ui", 2, {}),  # /api/session from the PID, /api/status from another
+            ("http", 2, {"init_http_code": 400}),  # the PID refuses, the retry is answered elsewhere
+            # the PID drops a connection it had kept open, and the request sent again on a
+            # new connection is answered elsewhere
+            ("http", 2, {"keep_alive": True, "silent_close": True}),
+            ("ui", 2, {"keep_alive": True, "silent_close": True}),
+        )
+        for target, switch_at, extra in cases:
+            with self.subTest(target=target, switch_at=switch_at, **extra):
+                named = self.service_helper(
+                    target, self.root, spec={"serve": True, "token": token, **extra}
+                )
+                with MockExographServer(version="0.2.0", token=token) as other:
+                    url, env = self.url_args(target, named.port, token)
+                    with helper_exe_counts_as_installed(named.pid), switch_peer_from_connection(
+                        switch_at, other.port
+                    ):
+                        code, out, rep = run_cli(
+                            self.base_args() + url + ["--pid", f"{target}={named.pid}", "--json"],
+                            extra_env=env,
+                        )
+                    self.assertTrue(other.seen_paths, "the second responder was never reached")
+                assert rep is not None
+                t = rep["targets"][target]
+                self.assertEqual(t["endpoint_probe"]["probe_state"], "ok", msg=out)
+                self.assertFalse(t["root_identity_verified_live"])
+                self.assertEqual(code, diagnose.EXIT_UNOBSERVABLE, msg=out)
+                self.assertIn("unbound_live_evidence", t["flags"])
+                self.assertNotIn("pid_target_mismatch", t["flags"])
+                self.assertNotEqual(t["pairing_trust"], "connection_bound")
+                self.assertEqual(
+                    sorted(t["endpoint_probe"]["evidence_peers"]),
+                    sorted([f"127.0.0.1:{named.port}", f"127.0.0.1:{other.port}"]),
+                )
+                self.assertEqual(t["endpoint_probe"]["connection_bound_pids"], [])
+
+    def test_b2_every_connection_of_a_probe_is_recorded(self) -> None:
+        token = "tok-b2-count"
+        with MockExographServer(version="0.2.0", token=token) as closing, MockExographServer(
+            version="0.2.0", token=token, keep_alive=True
+        ) as keeping:
+            # a server that closes after each answer: three answers, three connections
+            r_http = probes.probe_http_mcp(f"http://127.0.0.1:{closing.port}/mcp", token=token)
+            self.assertEqual(r_http["probe_state"], "ok")
+            self.assertEqual(r_http["evidence_connections"], 3)
+            self.assertEqual(r_http["evidence_peers"], [f"127.0.0.1:{closing.port}"])
+            r_ui = probes.probe_ui(f"http://127.0.0.1:{closing.port}", token=token)
+            self.assertEqual(r_ui["probe_state"], "ok")
+            self.assertEqual(r_ui["evidence_connections"], 2)
+            # a server that keeps the connection: every answer on the one connection
+            k_http = probes.probe_http_mcp(f"http://127.0.0.1:{keeping.port}/mcp", token=token)
+            self.assertEqual(k_http["probe_state"], "ok")
+            self.assertEqual(k_http["evidence_connections"], 1)
+            self.assertEqual(keeping.deleted_sessions, ["sess-test-1"])
+            k_ui = probes.probe_ui(f"http://127.0.0.1:{keeping.port}", token=token)
+            self.assertEqual(k_ui["probe_state"], "ok")
+            self.assertEqual(k_ui["evidence_connections"], 1)
+
+            # without a PID, several connections are still not one responder's evidence
+            code, out, rep = run_cli(
+                self.base_args()
+                + ["--http-url", f"http://127.0.0.1:{closing.port}/mcp", "--http-token-env", "T", "--json"],
+                extra_env={"T": token},
+            )
+            assert rep is not None
+            self.assertEqual(code, diagnose.EXIT_UNOBSERVABLE, msg=out)
+            self.assertIn("unbound_live_evidence", rep["targets"]["http"]["flags"])
+            code_k, out_k, rep_k = run_cli(
+                self.base_args()
+                + ["--http-url", f"http://127.0.0.1:{keeping.port}/mcp", "--http-token-env", "T", "--json"],
+                extra_env={"T": token},
+            )
+            assert rep_k is not None
+            # the hosted case of README step 6: the version is seen, the root is not
+            self.assertEqual(code_k, readme_attainable_exits()["hosted"], msg=out_k)
+            self.assertEqual(rep_k["targets"]["http"]["flags"], ["unobservable_live_root"])
+            for report in (rep, rep_k):
+                # internal binding details stay out of the report
+                self.assertFalse([k for k in report["targets"]["http"]["endpoint_probe"] if k.startswith("_")])
+
+    # ----- B3 -----
+    @unittest.skipUnless(LINUX, "reads /proc/<pid>")
+    def test_b3_a_shared_listener_does_not_certify_the_named_pid(self) -> None:
+        token = "tok-b3-shared"
+        for target in ("http", "ui"):
+            with self.subTest(target=target):
+                listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                listener.bind(("127.0.0.1", 0))
+                listener.listen(16)
+                port = listener.getsockname()[1]
+                # The named PID inherits the listening socket and never accepts on it. The
+                # answers come from this test process, which shares the listener.
+                named = self.service_helper(target, self.root, pass_fds=(listener.fileno(),))
+                self.assertIn(
+                    ("127.0.0.1", port),
+                    probes.inspect_pid(named.pid, home=self.home)["_listening_sockets_raw"],
+                    "the named PID must really hold the listener",
+                )
+                with MockExographServer(version="0.2.0", token=token, listen_socket=listener):
+                    url, env = self.url_args(target, port, token)
+                    with helper_exe_counts_as_installed(named.pid):
+                        code, out, rep = run_cli(
+                            self.base_args() + url + ["--pid", f"{target}={named.pid}", "--json"],
+                            extra_env=env,
+                        )
+                assert rep is not None
+                t = rep["targets"][target]
+                self.assertEqual(t["endpoint_probe"]["probe_state"], "ok", msg=out)
+                self.assertFalse(t["root_identity_verified_live"])
+                self.assertEqual(t["process"]["endpoint_pairing"], "listener_suggested")
+                self.assertEqual(t["pairing_trust"], "listener_suggested")
+                self.assertIn("unbound_live_evidence", t["flags"])
+                self.assertNotIn("pid_target_mismatch", t["flags"])
+                self.assertEqual(code, diagnose.EXIT_UNOBSERVABLE, msg=out)
+                # the process root is still reported, as the process's
+                self.assertEqual(t["observed_live_root_identity"], self.root_id)
+
+    @unittest.skipUnless(LINUX, "reads /proc/<pid>")
+    def test_b3_a_listener_that_replaces_the_responder_after_the_probe_is_not_certified(self) -> None:
+        token = "tok-b3-replaced"
+        for target in ("http", "ui"):
+            with self.subTest(target=target):
+                named = self.service_helper(target, self.root)
+                responder = MockExographServer(version="0.2.0", token=token)
+                responder.__enter__()
+                self.addCleanup(responder.__exit__)
+                port = responder.port
+                probe_name = "probe_http_mcp" if target == "http" else "probe_ui"
+                real_probe = getattr(probes, probe_name)
+
+                def probe_then_replace(*args: Any, **kwargs: Any) -> dict[str, Any]:
+                    result = real_probe(*args, **kwargs)
+                    # the responder goes away, and the named PID takes over its address
+                    responder.__exit__()
+                    named.listen(port)
+                    return result
+
+                url, env = self.url_args(target, port, token)
+                with helper_exe_counts_as_installed(named.pid), mock.patch.object(
+                    probes, probe_name, probe_then_replace
+                ):
+                    code, out, rep = run_cli(
+                        self.base_args() + url + ["--pid", f"{target}={named.pid}", "--json"],
+                        extra_env=env,
+                    )
+                assert rep is not None
+                t = rep["targets"][target]
+                self.assertEqual(t["endpoint_probe"]["probe_state"], "ok", msg=out)
+                self.assertIn(f"127.0.0.1:{port}", t["process"]["listening_sockets"])
+                self.assertFalse(t["root_identity_verified_live"])
+                self.assertEqual(t["pairing_trust"], "listener_suggested")
+                self.assertIn("unbound_live_evidence", t["flags"])
+                self.assertEqual(code, diagnose.EXIT_UNOBSERVABLE, msg=out)
+
+    @unittest.skipUnless(LINUX, "reads /proc/<pid>")
+    def test_b3_bound_evidence_is_exit_0_and_definite_mismatches_stay_exit_1(self) -> None:
+        token = "tok-b3-bound"
+        for target in ("http", "ui"):
+            with self.subTest(target=target):
+                named = self.service_helper(target, self.root, spec={"serve": True, "token": token})
+                url, env = self.url_args(target, named.port, token)
+                args = self.base_args() + url + ["--pid", f"{target}={named.pid}", "--json"]
+
+                # The named PID answers itself: each connection of the probe is among its sockets.
+                # (A longer wait for them costs nothing once they are seen, and keeps a loaded
+                # machine from turning this run into an honest exit 3.)
+                patient = mock.patch.object(probes, "BIND_WAIT_SECONDS", 5.0)
+                with patient, helper_exe_counts_as_installed(named.pid):
+                    code, out, rep = run_cli(args, extra_env=env)
+                assert rep is not None
+                t = rep["targets"][target]
+                self.assertEqual(code, readme_attainable_exits()["local"], msg=out)
+                self.assertEqual(code, diagnose.EXIT_OK)
+                self.assertEqual(rep["flags"], [])
+                self.assertTrue(t["root_identity_verified_live"])
+                self.assertEqual(t["pairing_trust"], "connection_bound")
+                self.assertEqual(t["process"]["endpoint_pairing"], "connection_bound")
+                self.assertEqual(t["endpoint_probe"]["connection_bound_pids"], [named.pid])
+                self.assertEqual(t["observed_live_root_identity"], self.root_id)
+
+                # Same sockets, but the process inspected afterwards is not the one the probe
+                # saw (its start time differs, as after a PID is reused): not bound.
+                real_inspect = probes.inspect_pid
+
+                def later_process(pid: int, **kwargs: Any) -> dict[str, Any]:
+                    info = real_inspect(pid, **kwargs)
+                    info["_start_ticks"] = (info["_start_ticks"] or 0) + 1
+                    return info
+
+                with mock.patch.object(probes, "inspect_pid", later_process):
+                    with helper_exe_counts_as_installed(named.pid):
+                        code_r, out_r, rep_r = run_cli(args, extra_env=env)
+                assert rep_r is not None
+                self.assertEqual(code_r, diagnose.EXIT_UNOBSERVABLE, msg=out_r)
+                self.assertFalse(rep_r["targets"][target]["root_identity_verified_live"])
+
+                # Bound to a process on the wrong root: a definite finding, exit 1.
+                wrong = self.service_helper(target, self.legacy, spec={"serve": True, "token": token})
+                url_w, _ = self.url_args(target, wrong.port, token)
+                with patient, helper_exe_counts_as_installed(wrong.pid):
+                    code_w, out_w, rep_w = run_cli(
+                        self.base_args() + url_w + ["--pid", f"{target}={wrong.pid}", "--json"],
+                        extra_env=env,
+                    )
+                assert rep_w is not None
+                self.assertEqual(code_w, diagnose.EXIT_PROBLEM, msg=out_w)
+                self.assertIn("root_mismatch", rep_w["targets"][target]["flags"])
+                self.assertFalse(rep_w["targets"][target]["root_identity_verified_live"])
+                self.assertEqual(rep_w["targets"][target]["pairing_trust"], "connection_bound")
+
+                # The named PID listens somewhere else than the answers came from: exit 1.
+                with helper_exe_counts_as_installed(named.pid):
+                    code_m, out_m, rep_m = run_cli(
+                        self.base_args() + url_w + ["--pid", f"{target}={named.pid}", "--json"],
+                        extra_env=env,
+                    )
+                assert rep_m is not None
+                self.assertEqual(code_m, diagnose.EXIT_PROBLEM, msg=out_m)
+                self.assertIn("pid_target_mismatch", rep_m["targets"][target]["flags"])
+                self.assertEqual(rep_m["targets"][target]["process"]["endpoint_pairing"], "mismatch")
+                self.assertIsNone(rep_m["targets"][target]["pairing_trust"])
+
+    def test_b3_pairing_rules(self) -> None:
+        pid_info = {
+            "pid": 4242,
+            "transport_mode": "http",
+            "explicit_port": None,
+            "same_net_namespace": True,
+            "listening_sockets_checked": True,
+            "_listening_sockets_raw": [("127.0.0.1", 8080)],
+        }
+
+        def pairing(**kwargs: Any) -> str:
+            return diagnose._pid_compatible_with_target(
+                "http", dict(pid_info), expected_url_port=8080, expected_url_is_loopback=True, **kwargs
+            )[0]
+
+        here = ("127.0.0.1", 8080)
+        elsewhere = ("127.0.0.1", 9090)
+        self.assertEqual(pairing(expected_peers=[here]), "suggested")
+        self.assertEqual(pairing(expected_peers=[here], connection_bound=True), "ok")
+        self.assertEqual(pairing(expected_peer_ip="127.0.0.1", expected_peer_port=8080), "suggested")
+        self.assertEqual(pairing(expected_peers=[elsewhere]), "mismatch")
+        self.assertEqual(pairing(expected_peers=[here, elsewhere]), "uncorrelatable")
+        # no answer at all: nothing to pair with
+        self.assertEqual(pairing(expected_peers=[]), "uncorrelatable")
+
+    # ----- B4 -----
+    def test_b4_a_config_selected_interpreter_is_never_run(self) -> None:
+        wrapper = self.binary
+        wrapper.write_text(
+            "#!/usr/bin/env sh\n"
+            'if [ "${1:-}" = "--version" ]; then\n'
+            "  printf 'exograph 0.2.0\\n'\n"
+            "fi\n",
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        digest = configs.file_sha256(str(wrapper))
+        assert digest is not None
+        sentinel = self.tmp / "substitute-interpreter-ran"
+        substitute_dir = self.tmp / "config-path"
+        substitute_dir.mkdir()
+        substitute = substitute_dir / "sh"
+        # Only shell builtins: with the config's PATH nothing else would be found, and the
+        # substitute would run without leaving a trace. It also claims another version.
+        substitute.write_text(
+            f"#!/bin/sh\n: > {sentinel}\nprintf 'exograph 9.9.9\\n'\n", encoding="utf-8"
+        )
+        substitute.chmod(0o755)
+
+        (self.home / ".claude.json").write_text(
+            json.dumps(
+                {
+                    "mcpServers": {
+                        "exograph": {
+                            "command": str(wrapper),
+                            "args": ["serve", "--root", str(self.root)],
+                            "env": {"PATH": str(substitute_dir)},
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        cursor_cfg = self.home / ".cursor" / "mcp.json"
+        cursor_cfg.parent.mkdir(parents=True)
+        cursor_cfg.write_text(
+            json.dumps(
+                {
+                    "mcpServers": {
+                        "exograph": {
+                            "command": "/usr/bin/env",
+                            "args": [f"PATH={substitute_dir}", str(wrapper), "serve", "--root", str(self.root)],
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        # a bare command name is still looked up on the configured PATH (and found nowhere else)
+        codex_cfg = self.home / ".codex" / "config.toml"
+        codex_cfg.parent.mkdir(parents=True)
+        lookup_dir = self.tmp / "config-lookup"
+        lookup_dir.mkdir()
+        os.link(wrapper, lookup_dir / "exograph")
+        codex_cfg.write_text(
+            "[mcp_servers.exograph]\n"
+            'command = "exograph"\n'
+            f"args = {json.dumps(['serve', '--root', str(self.root)])}\n"
+            f"env = {{ PATH = {json.dumps(str(lookup_dir) + ':' + str(substitute_dir))} }}\n",
+            encoding="utf-8",
+        )
+
+        code, out, rep = run_cli(
+            [
+                "--intended-release",
+                "0.2.0",
+                "--intended-root",
+                str(self.root),
+                "--expected-sha256",
+                digest,
+                "--home",
+                str(self.home),
+                "--os",
+                "linux",
+                "--path",
+                "/usr/bin:/bin",
+                "--json",
+            ]
+        )
+        assert rep is not None
+        self.assertFalse(sentinel.exists(), "an interpreter chosen by a client config was run")
+        self.assertTrue(rep["installed"]["sha256_matches_expected"])
+        self.assertEqual(rep["installed"]["version"], "0.2.0")
+        for client in ("claude-code", "cursor", "codex"):
+            t = rep["targets"][client]
+            # the wrapper did run, with the checker's own PATH
+            self.assertEqual(t["configured_binary_version"], "0.2.0", msg=f"{client}: {out}")
+            self.assertNotIn("binary_version_error", t["flags"])
+            self.assertNotIn("missing_binary", t["flags"])
+        self.assertEqual(code, diagnose.EXIT_UNOBSERVABLE, msg=out)
+
+    # ----- B5 -----
+    def test_b5_unsafe_url_and_assignment_values_are_omitted_everywhere(self) -> None:
+        secrets = {
+            "single-slash userinfo in a url": "single-slash-pw-41",
+            "token-shaped authority in a url": "exg_authoritytoken4242",
+            "relative query in --flag=value": "relative-query-pw-43",
+            "relative query in a bare argument": "relative-query-pw-44",
+            "nested env assignment": "nested-env-pw-45",
+            "single-slash userinfo in an argument": "single-slash-pw-46",
+            "token-shaped authority in an argument": "exg_authoritytoken4747",
+            "userinfo without slashes": "no-slash-pw-48",
+            "assignment after a second wrapper": "second-wrapper-pw-49",
+        }
+        (self.home / ".claude.json").write_text(
+            json.dumps(
+                {
+                    "mcpServers": {
+                        "exograph": {
+                            "command": "/usr/bin/env",
+                            "args": [
+                                "/usr/bin/env",
+                                f"PRIVATE_KEY={secrets['nested env assignment']}",
+                                "nice",
+                                f"OTHER_KEY={secrets['assignment after a second wrapper']}",
+                                str(self.binary),
+                                "serve",
+                                "--root",
+                                str(self.root),
+                            ],
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        cursor_cfg = self.home / ".cursor" / "mcp.json"
+        cursor_cfg.parent.mkdir(parents=True)
+        cursor_cfg.write_text(
+            json.dumps(
+                {
+                    "mcpServers": {
+                        "exograph": {
+                            "url": f"https:/alex:{secrets['single-slash userinfo in a url']}@example.test/mcp"
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        desktop_cfg = self.home / ".config" / "Claude" / "claude_desktop_config.json"
+        desktop_cfg.parent.mkdir(parents=True)
+        desktop_cfg.write_text(
+            json.dumps(
+                {
+                    "mcpServers": {
+                        "exograph": {
+                            "url": f"https://{secrets['token-shaped authority in a url']}.example.test/mcp"
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        codex_args = [
+            "serve",
+            "--root",
+            str(self.root),
+            f"--endpoint=/mcp?token={secrets['relative query in --flag=value']}",
+            "--endpoint",
+            f"/mcp?key={secrets['relative query in a bare argument']}",
+            f"--upstream=https:/bob:{secrets['single-slash userinfo in an argument']}@example.test/mcp",
+            f"https://{secrets['token-shaped authority in an argument']}.example.test/mcp",
+            f"carol:{secrets['userinfo without slashes']}@example.test/mcp",
+        ]
+        codex_cfg = self.home / ".codex" / "config.toml"
+        codex_cfg.parent.mkdir(parents=True)
+        codex_cfg.write_text(
+            "[mcp_servers.exograph]\n"
+            f"command = {json.dumps(str(self.binary))}\n"
+            f"args = {json.dumps(codex_args)}\n",
+            encoding="utf-8",
+        )
+
+        for as_json in (True, False):
+            for redact_paths in (False, True):
+                with self.subTest(json=as_json, redact_paths=redact_paths):
+                    code, out, rep = run_cli(
+                        self.base_args()
+                        + (["--json"] if as_json else [])
+                        + (["--redact-paths"] if redact_paths else [])
+                    )
+                    for what, secret in secrets.items():
+                        self.assertFalse(secret in out, f"{what} leaked")
+                    self.assertNotEqual(code, diagnose.EXIT_OK)
+                    # what is safe is still shown, so the report stays readable
+                    self.assertIn("PRIVATE_KEY=[redacted]", out)
+                    self.assertIn("OTHER_KEY=[redacted]", out)
+                    self.assertIn("--endpoint=/mcp?[redacted]", out)
+                    self.assertIn("[redacted].example.test/mcp", out)
+                    if rep is not None:
+                        self.assertEqual(rep["targets"]["cursor"]["configured_command"], "[invalid-url]")
+                        self.assertEqual(
+                            rep["targets"]["claude-desktop"]["configured_command"],
+                            "https://[redacted].example.test/mcp",
+                        )
+                        for client in ("cursor", "claude-desktop"):
+                            self.assertTrue(rep["targets"][client]["credentials_redacted"])
+
+        # the same rule for every way of writing an authority that a client would repair
+        for unsafe in (
+            "https:/user:pw@example.test/mcp",
+            "https:///user:pw@example.test/mcp",
+            "https:\\\\user:pw@example.test/mcp",
+            "https://user%3Apw%40example.test/mcp",
+            "https://user:pw@example.test:99999/mcp",
+            "https://example.test/mcp path",
+        ):
+            self.assertEqual(configs.sanitize_url(unsafe), ("[invalid-url]", True), msg=unsafe)
+        for raw, shown in (
+            ("https:user:pw@example.test/mcp", "[redacted]@example.test/mcp"),
+            ("//user:pw@example.test/mcp", "//[redacted]@example.test/mcp"),
+            ("https://user:pw@example.test:8443/mcp?x=1#y", "https://[redacted]@example.test:8443/mcp?[redacted]#[redacted]"),
+            ("https://sk-authoritytoken99.example.test/mcp", "https://[redacted].example.test/mcp"),
+        ):
+            self.assertEqual(configs.sanitize_url(raw), (shown, True), msg=raw)
+        # and nothing is lost from a URL that carries no secret
+        for plain in ("https://memory.example.org/mcp", "http://127.0.0.1:8080/mcp", "http://[::1]:8080/mcp", "/mcp"):
+            self.assertEqual(configs.sanitize_url(plain), (plain, False))
+        self.assertEqual(
+            configs.sanitize_command_line("/opt/exograph", ["serve", "--as", "agent:claude-code", "--http", "127.0.0.1:8080"]),
+            "/opt/exograph serve --as agent:claude-code --http 127.0.0.1:8080",
+        )
+
+    # ----- S1 -----
+    def test_s1_a_flag_without_its_value_is_an_invalid_configuration(self) -> None:
+        identity = ["--as", "agent:claude-code", "--for", "person:alex"]
+        cases = {
+            "--root": ["serve", *identity, "--root"],
+            "--as": ["serve", "--root", str(self.root), "--as"],
+            "--for": ["serve", "--root", str(self.root), "--as", "agent:claude-code", "--for"],
+            "--agent": ["serve", "--root", str(self.root), "--agent"],
+        }
+        for flag, args in cases.items():
+            with self.subTest(flag=flag):
+                (self.home / ".claude.json").write_text(
+                    json.dumps({"mcpServers": {"exograph": {"command": str(self.binary), "args": args}}}),
+                    encoding="utf-8",
+                )
+                code, out, rep = run_cli(self.base_args() + ["--json"])
+                assert rep is not None
+                t = rep["targets"]["claude-code"]
+                self.assertEqual(code, diagnose.EXIT_PROBLEM, msg=out)
+                self.assertIn("invalid_server_config", t["flags"])
+                self.assertTrue(any(flag in note for note in t["notes"]), msg=t["notes"])
+                if flag == "--root":
+                    # the default root is not put in the missing value's place
+                    self.assertIsNone(t["configured_root_identity"])
+                    self.assertNotEqual(t["root_identity"], self.root_id)
+        # the same flags with their values are a valid configuration
+        (self.home / ".claude.json").write_text(
+            json.dumps(
+                {
+                    "mcpServers": {
+                        "exograph": {
+                            "command": str(self.binary),
+                            "args": ["serve", "--root", str(self.root), *identity],
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        code_ok, out_ok, rep_ok = run_cli(self.base_args() + ["--json"])
+        assert rep_ok is not None
+        self.assertEqual(code_ok, diagnose.EXIT_UNOBSERVABLE, msg=out_ok)
+        self.assertNotIn("invalid_server_config", rep_ok["targets"]["claude-code"]["flags"])
+        self.assertEqual(rep_ok["targets"]["claude-code"]["configured_root_identity"], self.root_id)
+
+    # ----- S2 -----
+    @unittest.skipUnless(LINUX, "reads /proc/<pid>")
+    def test_s2_a_capture_of_another_identity_than_the_unconfigured_pid_is_exit_1(self) -> None:
+        proc = self.helper(
+            "serve", ["--root", str(self.root), "--as", "agent:claude-code", "--for", "person:alex"]
+        )
+        same = status_capture(self.tmp / "same-chain.json", chain=["person:alex", "agent:claude-code"])
+        other = status_capture(self.tmp / "other-chain.json", chain=["person:blair", "agent:cursor"])
+        none = status_capture(self.tmp / "no-chain.json")
+
+        def run(capture: pathlib.Path) -> tuple[int, str, dict[str, Any]]:
+            with helper_exe_counts_as_installed(proc.pid):
+                code, out, rep = run_cli(
+                    self.base_args()
+                    + ["--pid", f"claude-code={proc.pid}", "--live-status", f"claude-code={capture}", "--json"]
+                )
+            assert rep is not None
+            self.assertEqual(rep["targets"]["claude-code"]["state"], "client_missing")
+            return code, out, rep["targets"]["claude-code"]
+
+        for capture in (other, none):
+            with self.subTest(capture=capture.name):
+                code, out, t = run(capture)
+                self.assertEqual(code, diagnose.EXIT_PROBLEM, msg=out)
+                self.assertIn("identity_mismatch", t["flags"])
+                self.assertNotIn("stale_process", t["flags"])
+                self.assertFalse(t["root_identity_verified_live"])
+
+        # The stdio case of README step 6 at its best: nothing contradicts, nothing is bound.
+        code, out, t = run(same)
+        self.assertEqual(code, readme_attainable_exits()["stdio"], msg=out)
+        self.assertEqual(code, diagnose.EXIT_UNOBSERVABLE)
+        self.assertEqual(t["flags"], ["uncorrelated_stdio_evidence"])
+        self.assertEqual(t["pairing_trust"], "operator_asserted")
+        self.assertFalse(t["root_identity_verified_live"])
+        self.assertEqual(t["observed_live_root_identity"], self.root_id)
+
+    # ----- S5 -----
+    def test_s5_a_second_text_result_with_another_version_is_rejected(self) -> None:
+        def body(version: str) -> dict[str, Any]:
+            return {"server": {"version": version, "schema": 1, "role": "indexer", "principal": "acme"}}
+
+        def tool_result(*versions: str) -> dict[str, Any]:
+            return {"content": [{"type": "text", "text": json.dumps(body(v))} for v in versions]}
+
+        shapes = {
+            "bare tool result": tool_result("0.2.0", "0.1.0"),
+            "JSON-RPC response": {"jsonrpc": "2.0", "id": 2, "result": tool_result("0.2.0", "0.1.0")},
+            "with structured content": {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "result": {**tool_result("0.2.0", "0.1.0"), "structuredContent": body("0.2.0")},
+            },
+        }
+        for name, doc in shapes.items():
+            with self.subTest(capture=name):
+                capture = self.tmp / "two-texts.json"
+                capture.write_text(json.dumps(doc), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    probes.load_live_status_capture(capture)
+                code, out, _ = run_cli(self.base_args() + ["--live-status", f"http={capture}"])
+                self.assertEqual(code, diagnose.EXIT_USAGE, msg=out)
+                self.assertIn("contradictory", out)
+        # a repeated, identical text item contradicts nothing
+        repeated = self.tmp / "repeated.json"
+        repeated.write_text(json.dumps(tool_result("0.2.0", "0.2.0")), encoding="utf-8")
+        self.assertEqual(probes.load_live_status_capture(repeated)["observed_live_version"], "0.2.0")
+
+        token = "tok-s5"
+        with MockExographServer(version="0.2.0", token=token, second_text_version="0.1.0") as srv:
+            result = probes.probe_http_mcp(f"http://127.0.0.1:{srv.port}/mcp", token=token)
+            self.assertEqual(result["probe_state"], "partial_error")
+            self.assertEqual(result["error_code"], "invalid_status_response")
+            self.assertFalse(result["status_probe_ok"])
+            code, out, rep = run_cli(
+                self.base_args()
+                + ["--http-url", f"http://127.0.0.1:{srv.port}/mcp", "--http-token-env", "T", "--json"],
+                extra_env={"T": token},
+            )
+            assert rep is not None
+            self.assertEqual(code, diagnose.EXIT_PROBLEM, msg=out)
+            self.assertIn("probe_incomplete", rep["targets"]["http"]["flags"])
+
+    # ----- S6 -----
+    def test_s6_a_relative_home_is_never_resolved_in_the_checkers_directory(self) -> None:
+        # Two directories, each with `relhome/exograph` below it. The checker's is the
+        # intended root, the other one is where the process and the client really are.
+        elsewhere = self.tmp / "process-dir"
+        here = self.tmp / "checker-dir"
+        process_root = make_root(elsewhere / "relhome" / "exograph")
+        checker_root = make_root(here / "relhome" / "exograph")
+        third = self.tmp / "third-dir"
+        third.mkdir()
+        process_root_id = configs.compute_opaque_root_id(os.path.realpath(str(process_root)))
+        checker_root_id = configs.compute_opaque_root_id(os.path.realpath(str(checker_root)))
+        args = [
+            "--intended-release",
+            "0.2.0",
+            "--intended-root",
+            str(checker_root),
+            "--home",
+            str(self.home),
+            "--os",
+            "linux",
+            "--path",
+            f"{self.binary.parent}:/usr/bin:/bin",
+            "--json",
+        ]
+
+        (self.home / ".claude.json").write_text(
+            json.dumps(
+                {
+                    "mcpServers": {
+                        "exograph": {
+                            "command": str(self.binary),
+                            "args": ["serve"],
+                            "env": {"HOME": "relhome"},
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        proc = None
+        if LINUX:
+            # no --root and no EXOGRAPH_ROOT: the live root is <its HOME>/exograph
+            proc = self.helper(
+                "serve", ["--http", "127.0.0.1:0"], workdir=elsewhere, env_home="relhome"
+            )
+            args += ["--pid", f"http={proc.pid}"]
+
+        old_cwd = os.getcwd()
+        try:
+            for checker_cwd in (here, third, elsewhere):
+                with self.subTest(checker_cwd=checker_cwd.name):
+                    os.chdir(checker_cwd)
+                    with helper_exe_counts_as_installed(proc.pid if proc else -1):
+                        code, out, rep = run_cli(args)
+                    assert rep is not None
+                    if proc is not None:
+                        # a process has a working directory: its root is the one below it
+                        t = rep["targets"]["http"]
+                        self.assertEqual(t["observed_live_root_identity"], process_root_id, msg=out)
+                        self.assertNotEqual(t["observed_live_root_identity"], checker_root_id)
+                        self.assertIn("root_mismatch", t["flags"])
+                        self.assertEqual(code, diagnose.EXIT_PROBLEM)
+                    else:
+                        self.assertEqual(code, diagnose.EXIT_UNOBSERVABLE)
+                    # a client's working directory is not known: its root is unknown, and
+                    # in no directory is it taken for the checker's `relhome/exograph`
+                    cc = rep["targets"]["claude-code"]
+                    self.assertIsNone(cc["configured_root_identity"], msg=out)
+                    self.assertEqual(cc["configured_root"]["basis"], "relative_home_unknown_cwd")
+                    self.assertIn("unobservable_live_root", cc["flags"])
+            os.chdir(here)
+            unknown = configs.inspect_root(None, home=pathlib.Path("relhome"))
+            self.assertIsNone(unknown["opaque_id"])
+            self.assertEqual(unknown["basis"], "relative_home_unknown_cwd")
+            self.assertEqual(
+                configs.inspect_root(None, home=pathlib.Path("relhome"), cwd=elsewhere)["opaque_id"],
+                process_root_id,
+            )
+        finally:
+            os.chdir(old_cwd)
+
+    # ----- S11 -----
+    def test_s11_readme_step_6_states_an_attainable_exit_for_each_case(self) -> None:
+        self.assertEqual(readme_attainable_exits(), {"local": 0, "hosted": 3, "stdio": 3})
+        readme = (HERE / "README.md").read_text(encoding="utf-8")
+        step6 = readme[readme.index("### 6. Verification") : readme.index("### 7. Rollback")]
+        # each case has its own command, and none promises what it cannot show
+        self.assertEqual(step6.count("check_clients.py \\\n"), 3)
+        self.assertNotIn("simultaneously", readme)
+        for client in configs.CLIENTS:
+            self.assertIn("exit 3 at best", diagnose.MANUAL_FALLBACKS[client])
+            self.assertIn("cannot bind", diagnose.MANUAL_FALLBACKS[client])
+        for service in ("ui", "http"):
+            self.assertIn("exit 0 attainable", diagnose.MANUAL_FALLBACKS[service])
+            self.assertIn("exit 3", diagnose.MANUAL_FALLBACKS[service])
+
+
 def main() -> int:
     global REQUIRE_REAL_BINARY
     args = list(sys.argv[1:])
     if "--require-real-binary" in args:
         REQUIRE_REAL_BINARY = True
         args.remove("--require-real-binary")
-    suite = unittest.defaultTestLoader.loadTestsFromTestCase(ClientVersionsTest)
+    suite = unittest.TestSuite()
+    for case in (ClientVersionsTest, BoundEvidenceTest):
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(case))
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     return 0 if result.wasSuccessful() else 1
 

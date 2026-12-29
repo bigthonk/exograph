@@ -50,9 +50,15 @@ correction survives an installed cross-client handoff) by verifying *which binar
   root identity (`configured_root_identity`) and independently observed live root identity
   (`observed_live_root_identity`) are kept strictly separate. Because Exograph's `status`
   tool omits local filesystem paths, a live `status` check alone cannot certify the live
-  root (`unobservable_live_root`, exit `3`); pass `--pid <target>=<pid>` on Linux to verify
-  the running process's actual `--root` and launch environment. Pass `--redact-paths` to
-  replace local paths in `configured_command` with opaque placeholders for sharing reports.
+  root (`unobservable_live_root`, exit `3`); pass `--pid <target>=<pid>` on Linux to read
+  the running process's actual `--root` and launch environment. A process root and an
+  endpoint's version stay two separate observations until something binds them: the root
+  is reported as verified only when the probe saw that PID hold the server end of every
+  connection an answer arrived on (`pairing_trust: connection_bound`). A PID that merely
+  listens on the probed address is `listener_suggested`, and a PID given next to a pasted
+  capture is `operator_asserted`; both end with exit `3` (`unbound_live_evidence`). Pass
+  `--redact-paths` to replace local paths in `configured_command` with opaque placeholders
+  for sharing reports.
 - **Honest binary provenance:** path-based classification (`heuristic_release_path`,
   `source_build`, `cargo_install`, `custom_path`) is a heuristic only — a locally compiled
   binary copied into `~/.local/bin/exograph` cannot be distinguished by path alone. Pass
@@ -76,8 +82,8 @@ python3 scripts/client-versions/check_clients.py \
 ```
 
 With authorized loopback UI and HTTP probes, explicit server PIDs, and release SHA-256
-verification (full exit `0` verification on Linux when kernel socket + mount/root
-correlation succeeds):
+verification (exit `0` on Linux when each PID is seen holding the probe's own connections
+and shares the checker's network and mount namespaces and filesystem root):
 
 ```sh
 python3 scripts/client-versions/check_clients.py \
@@ -100,18 +106,26 @@ For a hosted HTTPS endpoint behind a TLS reverse proxy (such as
 to the public hostname, so live root correlation is reported as `unobservable_live_root`
 (exit `3`). Similarly, for stdio assistant clients (`claude-code`, `claude-desktop`,
 `cursor`, `codex`), passing `--pid` and `--live-status` validates both independently and
-flags mismatches (`exit 1`), while marking their pairing `operator_asserted`
+flags mismatches (`exit 1`, including a capture whose `server.chain` differs from the
+PID's `--as`/`--for` flags), while marking their pairing `operator_asserted`
 (`uncorrelated_stdio_evidence`, exit `3`) because an external read-only tool cannot bind
-a pasted capture to a private stdio pipe.
+a pasted capture to a private stdio pipe. The same holds for `--pid ui=<pid>` or
+`--pid http=<pid>` next to a `--live-status` capture and no URL: the capture may come
+from a server on another root (`unbound_live_evidence`, exit `3`).
+
+On loopback the probe sends all its requests over one connection for as long as the server
+keeps it open, and records every further connection with its own peer. Answers that arrive
+over several connections, or from several addresses, are not taken for one responder's
+unless the supplied PID held each of those connections.
 
 ### Exit codes
 
 | Exit | Meaning |
 |---|---|
-| `0` | All active targets verified clean with live version and live root evidence |
+| `0` | Every active target is clean, and its live version and live root are bound to one running process (see [step 6](#6-verification) for where that is attainable) |
 | `1` | One or more concrete mismatches, stale processes, conflicting evidence, wrong chains, source builds, wrong roots, non-executable binaries, or incomplete/inaccessible/unauthorized probes |
 | `2` | Invalid CLI usage or missing/unreadable explicit input file |
-| `3` | No concrete mismatch found, but at least one configured instance has unobservable live version, live root, or unexecuted binary version (manual check required) |
+| `3` | No concrete mismatch found, but at least one configured instance has an unobservable live version, live root or unexecuted binary version, or its evidence is not bound to one instance (manual check required) |
 
 ### What is reported per target
 
@@ -161,10 +175,17 @@ client is flagged `unobservable_instance` or `unobservable_live_root`:
    `server.chain`.
 4. **Codex:** In an active Codex session, ask Codex to call `status` with `{}`. Note that
    `codex mcp get exograph` inspects saved configuration only, not a running session.
-5. **Combining version + live-root evidence:** Save a client's read-only `status` JSON
+5. **Combining version and root evidence:** Save a client's read-only `status` JSON
    response (keeping private notes/credentials out of shared logs) and pass
-   `--live-status <client>=<file>` together with `--pid <client>=<pid>` (on Linux) to
-   verify both live version/chain and live root path simultaneously.
+   `--live-status <client>=<file>` together with `--pid <client>=<pid>` (on Linux). The
+   tool then checks the capture's version and chain, the root and executable of that
+   process, and that the two do not contradict each other. It cannot show that the capture
+   came from that process, so the result is exit `3` with `pairing_trust:
+   operator_asserted`, never exit `0`. Two checks remain yours:
+   - The PID is the client's own child. `ps -o pid,ppid,args -p <pid>` prints its parent;
+     `ps -o pid,args -p <ppid>` should name the assistant app.
+   - The capture was taken in that client's running session after its last restart, not
+     copied from another session or machine.
 
 ---
 
@@ -315,9 +336,21 @@ their indexes separately inside the same root.
 
 ### 6. Verification
 
-Run `check_clients.py` against the intended release, verified binary path, and intended
-root, supplying explicit URLs/token env vars for UI and HTTP and explicit PIDs / live
-`status` captures where available:
+`check_clients.py` cannot confirm every root in one run. What it can bind depends on how
+each surface is reached, so step 6 is three runs, each with its own best attainable exit:
+
+| Case | What the tool binds | Best exit | Manual check that remains |
+|---|---|---|---|
+| `local`: UI or HTTP on loopback, checked on the same Linux host with `--ui-url`/`--http-url` and `--pid` | each answer's connection to the PID, and so the live version to the process root | `0` | none |
+| `hosted`: an HTTPS endpoint reached through a proxy or from another machine | the endpoint's version only; no local process can be tied to a public name | `3` | run the `local` case on the server host, then confirm the proxy forwards to that listener |
+| `stdio`: Claude Code, Claude Desktop, Cursor, Codex | nothing; the capture's version and the PID's root are checked separately | `3` | confirm the PID is the client's child and the capture is from that session |
+
+Exit `1` in any case is a concrete finding and is never a pairing question. On macOS and
+other hosts without `/proc`, the `local` case also ends with exit `3`.
+
+**Local services (exit `0` attainable).** On the host that runs `exograph ui` or
+`exograph serve --http`, with `UI_PID` and `HTTP_PID` set to the PIDs of the two servers
+you started in step 4:
 
 ```sh
 python3 scripts/client-versions/check_clients.py \
@@ -326,24 +359,62 @@ python3 scripts/client-versions/check_clients.py \
   --binary "$EXO_NEW" \
   --ui-url http://127.0.0.1:4747 \
   --ui-token-env EXOGRAPH_UI_TOKEN \
+  --pid ui="$UI_PID" \
+  --http-url http://127.0.0.1:8080/mcp \
+  --http-token-env EXOGRAPH_HTTP_TOKEN \
+  --pid http="$HTTP_PID"
+```
+
+Exit `0` needs `root_identity_verified_live: true` and `pairing_trust: connection_bound`
+for both targets, and no assistant config in that home (an active stdio client keeps the
+run at `3`, see below). `unbound_live_evidence` with `listener_suggested` means the PID
+listens on that address but was not seen answering: another process shares the listener,
+or it was replaced during the run. Give the PID of the process that answers and run again.
+
+**Hosted HTTP (exit `3` at best).** From outside, only the endpoint's version is observable:
+
+```sh
+python3 scripts/client-versions/check_clients.py \
+  --intended-release 0.2.0 \
+  --intended-root "$HOME/exograph" \
+  --binary "$EXO_NEW" \
   --http-url https://memory.example.org/mcp \
   --http-token-env EXOGRAPH_HTTP_TOKEN
 ```
 
-Confirm:
+Expect `Observed live` equal to `--intended-release` and the single flag
+`unobservable_live_root`. To confirm the root, run the local case on the server host
+against the loopback address the server binds, and check by hand that the proxy in front
+of it forwards the public name to that address. Adding `--pid http=<pid>` to a run against
+the public name does not help: it stays `unobservable_live_root`.
+
+**Stdio assistants (exit `3` at best).** For each client, save its `status` answer as in
+the [manual fallback](#manual-fallback-for-clients-without-introspection) and pass it with
+the PID of its `exograph serve` child (here `STATUS_JSON` is the saved file and `SERVE_PID`
+that PID):
+
+```sh
+python3 scripts/client-versions/check_clients.py \
+  --intended-release 0.2.0 \
+  --intended-root "$HOME/exograph" \
+  --binary "$EXO_NEW" \
+  --live-status claude-code="$STATUS_JSON" \
+  --pid claude-code="$SERVE_PID"
+```
+
+Expect `Observed live` equal to `--intended-release`, `Configured root` and `Observed root`
+equal to `Intended root` (shown as `live unverified`), and no flag beyond
+`uncorrelated_stdio_evidence`. Then do the two manual checks of the fallback's item 5. A
+client you did not capture stays `unobservable_instance`.
+
+In every run, also confirm:
 - `Installed binary` matches `--intended-release`, is executable, has no `source_build` or
   `path_shadowing` flags (and matches `--expected-sha256` if supplied).
-- Every active client shows:
-  - `Configured cmd` pointing to `"$EXO_NEW"` (not a source build or old path)
-  - `Configured root` and `Observed live root` matching `Intended root` (not the separate
-    legacy root)
-  - `Observed live` equal to `--intended-release` (via live probe for UI/HTTP, or via the
-    [manual fallback](#manual-fallback-for-clients-without-introspection) / `--live-status`
-    for stdio clients)
-  - Zero `stale_process`, `version_mismatch`, `conflicting_live_evidence`,
-    `identity_mismatch`, `root_mismatch`, `probe_incomplete`, or `inaccessible_remote` flags
-- In each client's live `status` output, check that `totals.behind` drops to `0` once
-  reindexing completes and no repository reports an unexpected `sync_error`.
+- `Configured cmd` of every client points to `"$EXO_NEW"` (not a source build or old path).
+- Zero `stale_process`, `version_mismatch`, `conflicting_live_evidence`,
+  `identity_mismatch`, `root_mismatch`, `probe_incomplete`, or `inaccessible_remote` flags.
+- In each client's live `status` output, `totals.behind` drops to `0` once reindexing
+  completes and no repository reports an unexpected `sync_error`.
 
 ### 7. Rollback (including a separate legacy root)
 
@@ -377,6 +448,8 @@ upgrade:
      --intended-root "$HOME/exograph" \
      --binary "$EXO_OLD"
    ```
+   This run reads disk and config only, so it ends with exit `3`. Add the evidence of
+   [step 6](#6-verification) for each surface; its table says which exit each can reach.
 
 #### Option B: Restore the pre-upgrade snapshot or switch back to a separate legacy root
 
@@ -403,8 +476,9 @@ the upgraded root after the backup) or if you kept a separate legacy root untouc
      back to the separate legacy root (for example, `$HOME/exograph-legacy`).
 4. Restart your assistants and HTTP server, then verify with `check_clients.py` targeting
    `--intended-release 0.1.0`, `--binary "$EXO_OLD"`, and `--intended-root "$HOME/exograph-legacy"`
-   (or the restored root) so every client's opaque `root_identity` confirms it is back on
-   the expected root and `0.1.0` binary.
+   (or the restored root) so every client's opaque `configured_root_identity` shows the
+   expected root and `0.1.0` binary. As in [step 6](#6-verification), a live root is
+   confirmed only for a local service with `--pid`; for stdio clients the manual checks remain.
 
 ---
 

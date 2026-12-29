@@ -58,48 +58,62 @@ UNOBSERVABLE_FLAGS = frozenset(
         "unobservable_binary_version",
         "unobservable_process_exe",
         "uncorrelated_stdio_evidence",
+        "unbound_live_evidence",
     }
 )
 
+# What each fallback can and cannot settle is spelled out: `--pid` reads one process's root,
+# `--live-status` reads one capture's version, and only a loopback probe whose connections the
+# PID holds binds a version to a root. README step 6 walks through the three cases.
 MANUAL_FALLBACKS = {
     "claude-code": (
         "In the running Claude Code session, call Exograph's `status` tool with `{}` "
         "(or run `/mcp`) and check `server.version`, `server.role` and `server.chain`. "
         "A fresh shell `exograph --version` does not inspect the running session. "
-        "Pass `--live-status claude-code=<file>` and (on Linux) `--pid claude-code=<pid>` "
-        "to verify both live version and live root."
+        "`--live-status claude-code=<file>` checks that capture's version and (on Linux) "
+        "`--pid claude-code=<pid>` reads that process's root; the tool cannot bind the two "
+        "(exit 3 at best), so confirm yourself that the PID is Claude Code's child "
+        "(`ps -o pid,ppid,args -p <pid>`) and that the capture is from this session."
     ),
     "claude-desktop": (
         "In an open Claude Desktop conversation, ask it to call Exograph's `status` tool "
         "with `{}` and inspect `server.version` and `server.chain`. After an upgrade, "
         "fully quit Claude Desktop (not just close the window) and reopen it. "
-        "Pass `--live-status claude-desktop=<file>` and `--pid claude-desktop=<pid>` "
-        "to verify both live version and live root."
+        "`--live-status claude-desktop=<file>` checks that capture's version and "
+        "`--pid claude-desktop=<pid>` reads that process's root; the tool cannot bind the "
+        "two (exit 3 at best), so confirm yourself that the PID is Claude Desktop's child "
+        "and that the capture is from this conversation."
     ),
     "cursor": (
         "Open Cursor's MCP settings to confirm the `exograph` server is active, then ask "
         "Cursor to call Exograph's `status` tool with `{}` and check `server.version` and "
         "`server.chain`. Reload MCP servers or fully restart Cursor after an upgrade. "
-        "Pass `--live-status cursor=<file>` and `--pid cursor=<pid>` to verify both live "
-        "version and live root."
+        "`--live-status cursor=<file>` checks that capture's version and `--pid cursor=<pid>` "
+        "reads that process's root; the tool cannot bind the two (exit 3 at best), so "
+        "confirm yourself that the PID is Cursor's child and that the capture is from this window."
     ),
     "codex": (
         "In an active Codex session, ask it to call Exograph's `status` tool with `{}` "
         "and check `server.version` and `server.chain`. (`codex mcp get exograph` checks "
         "saved config only, not a running session.) Start a fresh Codex session after upgrading. "
-        "Pass `--live-status codex=<file>` and `--pid codex=<pid>` to verify both live "
-        "version and live root."
+        "`--live-status codex=<file>` checks that capture's version and `--pid codex=<pid>` "
+        "reads that process's root; the tool cannot bind the two (exit 3 at best), so "
+        "confirm yourself that the PID is Codex's child and that the capture is from this session."
     ),
     "ui": (
-        "Pass `--ui-url http://127.0.0.1:<port>` with `--ui-token-env <VAR>` (or "
-        "`--ui-token-file <PATH>`) and `--pid ui=<pid>` on the host to probe `/api/session` "
-        "+ `/api/status` and verify the running root. Note: 0.1.0 has no web UI."
+        "On the host that runs the UI, pass `--ui-url http://127.0.0.1:<port>` with "
+        "`--ui-token-env <VAR>` (or `--ui-token-file <PATH>`) and `--pid ui=<pid>`: the live "
+        "root is verified (exit 0 attainable, Linux only) when that PID holds the probe's "
+        "connections. A PID that only listens on the address, or a PID next to a "
+        "`--live-status` capture, is not proof (exit 3). Note: 0.1.0 has no web UI."
     ),
     "http": (
         "Pass `--http-url https://<host>/mcp` with `--http-token-env <VAR>` (or "
         "`--http-token-file <PATH>`) to run an authorized read-only MCP `initialize` + "
-        "`status` probe, and `--pid http=<pid>` on the server host to establish the live "
-        "root path (`status` omits local filesystem paths)."
+        "`status` probe. Through a public name only the version is observable (exit 3 at "
+        "best; `status` omits local filesystem paths). To verify the root, run on the server "
+        "host against the loopback address it binds with `--pid http=<pid>` (exit 0 attainable, "
+        "Linux only), then confirm by hand that the proxy forwards the public name to that address."
     ),
 }
 
@@ -118,7 +132,7 @@ def _strip_internal_status(status_info: dict[str, Any] | None) -> dict[str, Any]
 def _strip_internal_probe(probe_res: dict[str, Any] | None) -> dict[str, Any] | None:
     if not probe_res:
         return None
-    out = dict(probe_res)
+    out = {k: v for k, v in probe_res.items() if not k.startswith("_")}
     if isinstance(out.get("status_info"), dict):
         out["status_info"] = _strip_internal_status(out["status_info"]) or {}
     return out
@@ -183,6 +197,7 @@ def _evaluate_root_flags(root_info: dict[str, Any] | None, flags: list[str]) -> 
         return
     if root_info.get("basis") in (
         "unknown_launch_environment",
+        "relative_home_unknown_cwd",
         "live_env_unreadable",
         "live_env_unavailable",
         "different_mount_namespace",
@@ -224,13 +239,20 @@ def _pid_compatible_with_target(
     client_transport: str | None = None,
     expected_peer_ip: str | None = None,
     expected_peer_port: int | None = None,
+    expected_peers: list[tuple[str, int]] | None = None,
+    connection_bound: bool = False,
     expected_url_port: int | None = None,
     expected_url_is_loopback: bool = False,
     expected_chain: list[str] | None = None,
 ) -> tuple[str, str | None]:
     """Verify the inspected PID corresponds to `target`'s expected transport, identity and socket.
 
-    Returns `(status, reason)` where status is `"ok"`, `"mismatch"`, or `"uncorrelatable"`.
+    Returns `(status, reason)` where status is `"ok"`, `"suggested"`, `"mismatch"`, or
+    `"uncorrelatable"`. For a probed endpoint, `"ok"` needs `connection_bound`: the probe saw
+    this PID hold the server end of every connection an answer arrived on. A listener on the
+    probed address is only `"suggested"`: another process can share that address, and the
+    listener can be replaced after the probe. A PID that listens on none of the addresses the
+    answers came from is a definite `"mismatch"`.
     """
     mode = pid_info.get("transport_mode")
     if target == "http":
@@ -289,22 +311,43 @@ def _pid_compatible_with_target(
                 f"PID {pid_info['pid']} binds port {explicit_port}, which differs from probed URL port {expected_url_port}",
             )
 
-        if pid_info.get("listening_sockets_checked") and expected_peer_ip and expected_peer_port:
-            raw_sockets = pid_info.get("_listening_sockets_raw") or []
-            if (expected_peer_ip, expected_peer_port) in raw_sockets:
-                return "ok", None
+        peers = list(expected_peers or [])
+        if not peers and expected_peer_ip and expected_peer_port:
+            peers = [(expected_peer_ip, expected_peer_port)]
+        if pid_info.get("listening_sockets_checked") and peers:
+            raw_sockets = [tuple(item) for item in (pid_info.get("_listening_sockets_raw") or [])]
+            exact = [peer for peer in peers if peer in raw_sockets]
             # Wildcard bind on matching port could be shadowed by a more-specific loopback bind
-            if any(
-                pt == expected_peer_port and ip in ("0.0.0.0", "::")
-                for ip, pt in raw_sockets
-            ):
+            wildcard = [
+                peer
+                for peer in peers
+                if peer not in exact
+                and any(pt == peer[1] and ip in ("0.0.0.0", "::") for ip, pt in raw_sockets)
+            ]
+            if connection_bound:
+                # it held the connections themselves; its listeners add nothing to that
+                return "ok", None
+            if not exact and not wildcard:
+                shown = ", ".join(f"{ip}:{pt}" for ip, pt in peers)
+                return (
+                    "mismatch",
+                    f"PID {pid_info['pid']} is not listening on connected peer {shown}",
+                )
+            if len(exact) + len(wildcard) < len(peers):
                 return (
                     "uncorrelatable",
-                    f"PID {pid_info['pid']} listens on a wildcard address for port {expected_peer_port}; exact loopback address ownership cannot be proven",
+                    f"probe answers came from {len(peers)} addresses and PID {pid_info['pid']} listens on only some of them; the answers are not one responder's",
+                )
+            if wildcard:
+                return (
+                    "uncorrelatable",
+                    f"PID {pid_info['pid']} listens on a wildcard address for port {wildcard[0][1]}; exact loopback address ownership cannot be proven",
                 )
             return (
-                "mismatch",
-                f"PID {pid_info['pid']} is not listening on connected peer {expected_peer_ip}:{expected_peer_port}",
+                "suggested",
+                f"PID {pid_info['pid']} listens on the probed address, which suggests but does not prove that it answered: "
+                "the probe's connections were not seen among its sockets (a shared or inherited listener, "
+                "or one replaced after the probe, looks the same)",
             )
         return (
             "uncorrelatable",
@@ -322,13 +365,20 @@ def _evaluate_pid_flags(
     intended_root_id: str | None,
     expected_peer_ip: str | None = None,
     expected_peer_port: int | None = None,
+    expected_peers: list[tuple[str, int]] | None = None,
+    connection_bound: bool = False,
     expected_url_port: int | None,
     expected_url_is_loopback: bool = False,
     expected_chain: list[str] | None,
     flags: list[str],
     notes: list[str],
 ) -> bool:
-    """Evaluate PID flags and return True only if this PID is positively correlated with `target`."""
+    """Evaluate PID flags and return True only if this PID is positively correlated with `target`.
+
+    Sets `pid_info["endpoint_pairing"]` when an endpoint was probed. A `listener_suggested`
+    PID returns False, but what is true of the process itself (stale executable, wrong root)
+    is still flagged: those are facts about the PID the operator named, whatever answered.
+    """
     state = pid_info.get("state")
     if state == "not_running":
         _add_flag(flags, "pid_not_running")
@@ -343,20 +393,33 @@ def _evaluate_pid_flags(
         client_transport=client_transport,
         expected_peer_ip=expected_peer_ip,
         expected_peer_port=expected_peer_port,
+        expected_peers=expected_peers,
+        connection_bound=connection_bound,
         expected_url_port=expected_url_port,
         expected_url_is_loopback=expected_url_is_loopback,
         expected_chain=expected_chain,
     )
+    probed_endpoint = target in ("http", "ui") and expected_url_port is not None
     if compat_status == "mismatch":
+        if probed_endpoint:
+            pid_info["endpoint_pairing"] = "mismatch"
         _add_flag(flags, "pid_target_mismatch")
         if reason:
             notes.append(reason)
         return False
     if compat_status == "uncorrelatable":
+        pid_info["endpoint_pairing"] = "uncorrelatable"
         _add_flag(flags, "unobservable_live_root")
         if reason:
             notes.append(reason)
         return False
+    if compat_status == "suggested":
+        pid_info["endpoint_pairing"] = "listener_suggested"
+        _add_flag(flags, "unbound_live_evidence")
+        if reason:
+            notes.append(reason)
+    elif probed_endpoint:
+        pid_info["endpoint_pairing"] = "connection_bound"
 
     if pid_info.get("exe_deleted"):
         _add_flag(flags, "stale_process")
@@ -380,7 +443,7 @@ def _evaluate_pid_flags(
         if configured_root_id is not None and live_id is not None and live_id != configured_root_id:
             _add_flag(flags, "stale_process")
             _add_flag(flags, "root_mismatch")
-    return True
+    return compat_status == "ok"
 
 
 def _record_probe_outcome(
@@ -443,10 +506,14 @@ def diagnose(
     unauth_clients = allow_unauthenticated_clients or set()
     expected = expected_clients or set()
 
+    # The operator's own home is theirs to give relative to where they run the checker. Every
+    # other relative home (a client's `env.HOME`, a process's `HOME`) belongs to another
+    # working directory and is never joined to this one.
+    own_home = pathlib.Path(os.path.abspath(str(home)))
     intended_root_info = configs.inspect_root(
         intended_root,
-        home=home,
-        default_root=home / "exograph",
+        home=own_home,
+        default_root=own_home / "exograph",
         intended_root_id=None,
         source="intended",
     )
@@ -465,6 +532,7 @@ def diagnose(
         chosen_binary,
         home=home,
         path_env=path_env,
+        exec_path_env=path_env,
         allow_exec=allow_exec,
         authorized_stat_keys=None,
         expected_sha256=expected_sha256,
@@ -581,17 +649,22 @@ def diagnose(
                 elif entry.get("env_home") is not None:
                     launch_home = pathlib.Path(entry["env_home"])
                 else:
-                    launch_home = home
-                configured_root_info = configs.inspect_root(
-                    raw_root,
-                    home=launch_home,
-                    default_root=(launch_home / "exograph") if launch_home is not None else None,
-                    intended_root_id=intended_root_id,
-                    source=root_source,
-                )
+                    launch_home = own_home
+                missing_values = list(parsed.get("missing_values") or [])
+                if "--root" in missing_values:
+                    # `--root` with nothing after it: no root is configured, least of all the default
+                    configured_root_info = None
+                else:
+                    configured_root_info = configs.inspect_root(
+                        raw_root,
+                        home=launch_home,
+                        default_root=(launch_home / "exograph") if launch_home is not None else None,
+                        intended_root_id=intended_root_id,
+                        source=root_source,
+                    )
                 cfg_root_label = (
                     f"<{configured_root_info['opaque_id']}>"
-                    if configured_root_info.get("opaque_id")
+                    if configured_root_info and configured_root_info.get("opaque_id")
                     else None
                 )
                 configured_command = configs.sanitize_command_line(
@@ -609,10 +682,12 @@ def diagnose(
                     effective_path = ""
                 else:
                     effective_path = path_env
+                # The client's PATH finds the command. It is never the PATH `--version` runs with.
                 bin_raw = configs.inspect_binary(
                     entry["command"],
                     home=home,
                     path_env=effective_path,
+                    exec_path_env=path_env,
                     allow_exec=allow_exec and is_enabled,
                     authorized_stat_keys=auth_keys,
                     expected_sha256=expected_sha256,
@@ -638,6 +713,13 @@ def diagnose(
                     if entry.get("chain_error"):
                         _add_flag(flags, "invalid_server_config")
                         notes.append(f"configured identity flags invalid: {entry['chain_error']}")
+                    if missing_values:
+                        _add_flag(flags, "invalid_server_config")
+                        notes.append(
+                            "configured command ends before the value of "
+                            + ", ".join(missing_values)
+                            + "; exograph does not start with it, and no default was assumed"
+                        )
 
             elif entry["remote_url_raw"] is not None:
                 configured_command = entry["remote_url"]
@@ -689,6 +771,7 @@ def diagnose(
         # Inspect ALL supplied explicit PIDs for this client
         pid_infos: list[dict[str, Any]] = []
         valid_live_roots: list[dict[str, Any]] = []
+        pid_chains: list[tuple[int, list[str]]] = []
         for pid_val in client_pids:
             p_info = probes.inspect_pid(
                 pid_val,
@@ -715,6 +798,8 @@ def diagnose(
             pid_infos.append(p_info)
             if compatible and isinstance(p_info.get("live_root"), dict) and p_info["live_root"].get("opaque_id"):
                 valid_live_roots.append(p_info["live_root"])
+            if compatible and isinstance(p_info.get("_pid_chain"), list):
+                pid_chains.append((pid_val, p_info["_pid_chain"]))
 
         distinct_live_root_ids = {r["opaque_id"] for r in valid_live_roots}
         if len(distinct_live_root_ids) > 1:
@@ -759,12 +844,30 @@ def diagnose(
                     cap_status["chain_matches_configured"] = False
                 else:
                     cap_status["chain_matches_configured"] = True
+            else:
+                # No saved config to hold the capture to: hold it to the identity flags of each
+                # supplied PID. A capture of another identity is not that process's answer.
+                for chain_pid, pid_chain in pid_chains:
+                    if obs_chain != pid_chain:
+                        _add_flag(flags, "identity_mismatch")
+                        cap_status["chain_matches_pid"] = False
+                        notes.append(
+                            f"captured live `status` omitted `server.chain`, but PID {chain_pid} runs with --as/--for identity flags"
+                            if obs_chain is None
+                            else f"captured live `status` chain does not match the --as/--for identity flags of PID {chain_pid}"
+                        )
+                    else:
+                        cap_status.setdefault("chain_matches_pid", True)
             if obs_chain is not None:
                 observed_chains.append(obs_chain)
             if not live_status_info:
                 live_status_info = cap_status
 
-        if len({tuple(c) for c in observed_chains}) > 1 or len(observed_principals) > 1:
+        if (
+            len({tuple(c) for c in observed_chains}) > 1
+            or len(observed_principals) > 1
+            or len({tuple(c) for _, c in pid_chains}) > 1
+        ):
             _add_flag(flags, "conflicting_live_evidence")
             _add_flag(flags, "identity_mismatch")
 
@@ -842,6 +945,7 @@ def diagnose(
                 "unobservable_live_root",
                 "unobservable_process_exe",
                 "uncorrelated_stdio_evidence",
+                "unbound_live_evidence",
                 "stale_process",
                 "version_mismatch",
                 "conflicting_live_evidence",
@@ -930,6 +1034,25 @@ def diagnose(
         redact_paths=redact_paths,
     )
 
+    # Exit 0 is reserved for evidence bound to one instance: an active target whose live root
+    # is not verified must carry a flag, whichever path produced it.
+    for name in configs.ALL_TARGETS:
+        entry_t = targets[name]
+        active_t = (
+            entry_t["state"] == "configured"
+            or bool(pids_map.get(name))
+            or bool(captures_map.get(name))
+        )
+        if (
+            active_t
+            and not entry_t["root_identity_verified_live"]
+            and not any(f in PROBLEM_FLAGS or f in UNOBSERVABLE_FLAGS for f in entry_t["flags"])
+        ):
+            _add_flag(entry_t["flags"], "unbound_live_evidence")
+            entry_t["notes"].append(
+                "live version and live root were not bound to one running instance"
+            )
+
     all_flags: list[dict[str, str]] = [
         {"target": "installed", "flag": f} for f in global_flags
     ]
@@ -1005,8 +1128,9 @@ def _diagnose_service(
     remote_status_fingerprint: str | None = None
     expected_url_port: int | None = None
     expected_url_is_loopback = False
-    expected_peer_ip: str | None = None
-    expected_peer_port: int | None = None
+    expected_peers: list[tuple[str, int]] = []
+    bound_pid_ticks: dict[int, int] = {}
+    evidence_connections = 0
     observed_principals: set[str] = set()
     observed_chains: list[list[str]] = []
 
@@ -1030,6 +1154,7 @@ def _diagnose_service(
             "observed_live_version": None,
             "observed_endpoint_version": None,
             "live_observation_source": None,
+            "pairing_trust": None,
             "live_status": None,
             "process": None,
             "endpoint_probe": None,
@@ -1057,6 +1182,7 @@ def _diagnose_service(
                 host_header=host_header,
                 ca_file=ca_file,
                 timeout=timeout,
+                bind_pids=pid_list,
             )
             probe_kind = "ui_api_probe"
         else:
@@ -1066,13 +1192,15 @@ def _diagnose_service(
                 host_header=host_header,
                 ca_file=ca_file,
                 timeout=timeout,
+                bind_pids=pid_list,
             )
             probe_kind = "http_mcp_probe"
 
         expected_url_port = probe_result.get("url_port")
         expected_url_is_loopback = bool(probe_result.get("url_host_is_loopback"))
-        expected_peer_ip = probe_result.get("connected_peer_ip")
-        expected_peer_port = probe_result.get("connected_peer_port")
+        expected_peers = [tuple(peer) for peer in (probe_result.get("_evidence_peers_raw") or [])]
+        bound_pid_ticks = dict(probe_result.get("_bound_pid_ticks") or {})
+        evidence_connections = int(probe_result.get("evidence_connections") or 0)
         if probe_result.get("url_had_redacted_parts"):
             notes.append(
                 f"URL contained credentials, query or fragment that were redacted; pass tokens via --{target}-token-env or --{target}-token-file"
@@ -1096,6 +1224,7 @@ def _diagnose_service(
 
     pid_infos: list[dict[str, Any]] = []
     valid_live_roots: list[dict[str, Any]] = []
+    correlated_pids = 0
     for pid_val in pid_list:
         p_info = probes.inspect_pid(
             pid_val,
@@ -1107,14 +1236,18 @@ def _diagnose_service(
         )
         if configured_command is None and p_info.get("cmdline"):
             configured_command = p_info["cmdline"]
+        # Bound means: the probe saw this PID hold the server end of every connection an answer
+        # arrived on, and the process inspected now is the one it saw then (same start time).
+        start_ticks = p_info.get("_start_ticks")
+        connection_bound = start_ticks is not None and bound_pid_ticks.get(pid_val) == start_ticks
         compatible = _evaluate_pid_flags(
             target,
             p_info,
             client_transport=None,
             configured_root_id=None,
             intended_root_id=intended_root_id,
-            expected_peer_ip=expected_peer_ip,
-            expected_peer_port=expected_peer_port,
+            expected_peers=expected_peers,
+            connection_bound=connection_bound,
             expected_url_port=expected_url_port,
             expected_url_is_loopback=expected_url_is_loopback,
             expected_chain=None,
@@ -1122,7 +1255,15 @@ def _diagnose_service(
             notes=notes,
         )
         pid_infos.append(p_info)
-        if compatible and isinstance(p_info.get("live_root"), dict) and p_info["live_root"].get("opaque_id"):
+        if compatible:
+            correlated_pids += 1
+        # The root of a listener-suggested PID is still that process's root. It is reported as
+        # the process root and never as verified for the endpoint.
+        if (
+            (compatible or p_info.get("endpoint_pairing") == "listener_suggested")
+            and isinstance(p_info.get("live_root"), dict)
+            and p_info["live_root"].get("opaque_id")
+        ):
             valid_live_roots.append(p_info["live_root"])
 
     distinct_live_root_ids = {r["opaque_id"] for r in valid_live_roots}
@@ -1187,6 +1328,7 @@ def _diagnose_service(
         and observed_live_root_info.get("matches_intended") is True
         and bool(pid_list)
         and len(valid_live_roots) == len(pid_list)
+        and correlated_pids == len(pid_list)
         and (url is not None and probe_result is not None and probe_result.get("probe_state") == "ok")
         and not any(
             f in flags
@@ -1197,12 +1339,41 @@ def _diagnose_service(
                 "stale_process",
                 "unobservable_process_exe",
                 "unobservable_live_root",
+                "unbound_live_evidence",
                 "root_mismatch",
                 "conflicting_live_evidence",
                 "identity_mismatch",
             )
         )
     )
+
+    # What ties the observed version to the process whose root is reported. This is about the
+    # pairing alone: a bound process can still be stale or on the wrong root.
+    all_pids_bound = bool(pid_list) and correlated_pids == len(pid_list) and url is not None
+    pairings = [p.get("endpoint_pairing") for p in pid_infos]
+    pairing_trust: str | None = None
+    if all_pids_bound:
+        pairing_trust = "connection_bound"
+    elif "mismatch" in pairings:
+        pairing_trust = None
+    elif "listener_suggested" in pairings:
+        pairing_trust = "listener_suggested"
+    elif pid_list and (capture_list or url is not None):
+        pairing_trust = "operator_asserted"
+
+    if evidence_connections > 1 and not all_pids_bound:
+        _add_flag(flags, "unbound_live_evidence")
+        notes.append(
+            f"the probe's answers arrived over {evidence_connections} separate connections"
+            + (f" to {len(expected_peers)} addresses" if len(expected_peers) > 1 else "")
+            + "; nothing shows that one responder gave them all"
+        )
+    if pid_list and capture_list and not live_root_verified:
+        _add_flag(flags, "unbound_live_evidence")
+        notes.append(
+            f"`--pid {target}=<pid>` and a `--live-status` capture cannot be bound to one running instance; "
+            "their pairing is operator-asserted (the capture may come from a server on another root)"
+        )
     if live_root_id is None:
         if not any(
             f in flags
@@ -1219,12 +1390,23 @@ def _diagnose_service(
                 f"(`status` omits local filesystem paths; pass --pid {target}=<pid> on the server host)"
             )
 
+    # Exit 0 is for evidence bound to one instance. Whatever combination led here, an active
+    # target without a verified live root never passes without a flag.
+    if not live_root_verified and not any(
+        f in PROBLEM_FLAGS or f in UNOBSERVABLE_FLAGS for f in flags
+    ):
+        _add_flag(flags, "unbound_live_evidence")
+        notes.append(
+            f"live {configs.CLIENT_LABELS[target]} version and live root were not bound to one running instance"
+        )
+
     needs_fallback = any(
         f in flags
         for f in (
             "unobservable_instance",
             "unobservable_live_root",
             "unobservable_process_exe",
+            "unbound_live_evidence",
             "stale_process",
             "version_mismatch",
             "conflicting_live_evidence",
@@ -1252,6 +1434,7 @@ def _diagnose_service(
             probe_result.get("observed_live_version") if probe_result else None
         ),
         "live_observation_source": live_source,
+        "pairing_trust": pairing_trust,
         "live_status": _strip_internal_status(live_status_info),
         "process": clean_pids[0] if len(clean_pids) == 1 else (clean_pids or None),
         "endpoint_probe": _strip_internal_probe(probe_result),
