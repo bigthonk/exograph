@@ -55,7 +55,7 @@ export function Sample({
   // action together in view without changing where Tab goes.
   useLayoutEffect(() => {
     if (stepIndex > 0 || keptThursday) actions.current?.scrollIntoView({ block: 'nearest' });
-  }, [stepIndex, keptThursday]);
+  }, [stepIndex, keptThursday, inspected]);
 
   const applyCorrection = () => {
     setCorrected(true);

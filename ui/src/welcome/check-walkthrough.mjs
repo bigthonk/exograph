@@ -179,17 +179,26 @@ try {
       await expect(keepThursday).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(page.getByText(/unverified AI inference/)).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Change to Wednesday' })).toBeInViewport({
+        ratio: 1,
+      });
 
       const change = await tabTo(page, 'button', 'Change to Wednesday', { reverse: true });
       await expect(change).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(page.getByText('Superseded', { exact: true })).toBeVisible();
       await expect(page.getByText(/We ship on Wednesdays/)).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Follow the correction' })).toBeInViewport({
+        ratio: 1,
+      });
 
       const follow = await tabTo(page, 'button', 'Follow the correction');
       await expect(follow).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(page.getByText(/Staff two support engineers on Wednesday/)).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: 'Inspect why Thursday no longer holds' }),
+      ).toBeInViewport({ ratio: 1 });
 
       const inspect = await tabTo(page, 'button', 'Inspect why Thursday no longer holds');
       await expect(inspect).toBeFocused();
