@@ -632,10 +632,12 @@ def resolve_and_classify(parsed_request, evidence_dir, result_raw=None, receipt_
     if missing_runs:
         if receipt is not None:
             raise ConsumerFailure("invalid_result", "incomplete_factory_observation")
-        recomputed = "failed" if claimed == "failed" else "inconclusive"
+        # Independently derive the measurement outcome from the readings alone; never let the
+        # executor's claimed outcome change the recomputed classification.
+        recomputed = "inconclusive"
         classification = "missing_data"
         is_negative = False
-        open_reason = "execution_failed" if claimed == "failed" else "missing_readings"
+        open_reason = "missing_readings"
         if claimed in ("supported", "refuted"):
             raise ConsumerFailure(
                 "mismatch",
@@ -688,6 +690,7 @@ def resolve_and_classify(parsed_request, evidence_dir, result_raw=None, receipt_
         "evidence_sha256": ev_sha256,
         "factory_artifact": receipt is not None,
         "claimed_outcome": claimed,
+        "executor_reported_failure": claimed == "failed",
         "recomputed_outcome": recomputed,
         "classification": classification,
         "is_negative_result": is_negative,
@@ -724,6 +727,7 @@ def _verify_live_pins(reader, parsed_request, today):
     stale_pins = []
     verified_decisions = []
     verified_evidence = []
+    observed_supersessions = {}
 
     for dec in parsed_request["decisions"]:
         body = _read_note_cached(reader, vault, dec["note"], notes)
@@ -732,13 +736,17 @@ def _verify_live_pins(reader, parsed_request, today):
         obs = next((o for o in body.get("lines", []) if record.key_of(o["loc"]) == key), None)
         superseded = False
         if obs is not None:
-            has_update = bool(obs.get("superseded_by"))
-            if not has_update:
-                for edge in relations(reader, key):
-                    if edge["to"] == obs["loc"] and edge["name"] == "supersedes":
-                        has_update = True
-                        break
-            if has_update:
+            sup_locs = []
+            for loc in obs.get("superseded_by", []):
+                sup_locs.append(loc)
+            for edge in relations(reader, key):
+                if edge["to"] == obs["loc"] and edge["name"] == "supersedes":
+                    sup_locs.append(edge["from"])
+            if sup_locs:
+                observed_supersessions[dec["pin"]] = sorted({
+                    (loc["vault"], loc["note"], loc.get("line_id"), loc["checksum"])
+                    for loc in sup_locs
+                })
                 # Match priority.Graph.node(): a future valid.to is not effective yet.
                 end = obs.get("valid", {}).get("to")
                 if not (end and date.fromisoformat(end) > today):
@@ -816,11 +824,20 @@ def _verify_live_pins(reader, parsed_request, today):
         })
 
     observed_notes = {note: body["loc"]["checksum"] for note, body in notes.items()}
+    for sup_list in observed_supersessions.values():
+        for sup_vault, sup_note, _sup_lid, sup_checksum in sup_list:
+            if sup_vault == vault:
+                if sup_note in observed_notes:
+                    require(observed_notes[sup_note] == sup_checksum)
+                else:
+                    observed_notes[sup_note] = sup_checksum
+
     if stale_pins:
         return {
             "stale": True,
             "stale_pins": sorted(set(stale_pins)),
             "observed_notes": observed_notes,
+            "observed_supersessions": observed_supersessions,
         }
 
     require(set(seen_runs.keys()) == (failed_set | controls_set))
@@ -829,6 +846,7 @@ def _verify_live_pins(reader, parsed_request, today):
         "decision_refs": verified_decisions,
         "evidence_refs": verified_evidence,
         "observed_notes": observed_notes,
+        "observed_supersessions": observed_supersessions,
     }
 
 
@@ -874,18 +892,20 @@ def _evaluate_disagreement(
         )
     ]
     require(len(matched) >= 1)
+    matched_decisions = {item["effect"]["decision"] for item in matched}
     case = derived["case"]
     positions = {
         "scope": case["scope"],
         "participants": list(case["participants"]),
         "claims": case["claims"],
+        "matched_decisions": sorted(matched_decisions),
         "matched_measurements": [item["measurement"] for item in matched],
         "verified_sources": {
             src: {"checksum": loc["checksum"], "lines": loc["lines"]}
             for src, loc in sorted(derived["locations"].items())
         },
     }
-    return positions, derived_revisions, derived["locations"]
+    return positions, derived_revisions, derived["locations"], matched_decisions
 
 
 def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement_packet=None, policy=None):
@@ -912,7 +932,12 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
     pin_report = _verify_live_pins(reader, parsed_request, today)
     if pin_report["stale"]:
         require(vault in readable_vaults(reader))
-        return ("stale", pin_report["stale_pins"], pin_report["observed_notes"])
+        return (
+            "stale",
+            pin_report["stale_pins"],
+            pin_report["observed_notes"],
+            pin_report["observed_supersessions"],
+        )
 
     note_checksums = dict(pin_report["observed_notes"])
     graph = priority.Graph(reader, vault, limit)
@@ -942,7 +967,7 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
     # never overwrite or bypass a live effective answer.
     if live_q["state"] in ("yes", "no") or live_q["history"]:
         require(vault in readable_vaults(reader))
-        return ("stale", [qpin["pin"]], note_checksums)
+        return ("stale", [qpin["pin"]], note_checksums, pin_report["observed_supersessions"], graph.locations)
 
     live_disputes = list(live_q["disputes"])
     eff_measurement = dict(measurement)
@@ -972,8 +997,14 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
     disagreement_positions = None
     derived_revisions = None
     derived_locations = None
+    matched_disagreement_decisions = set()
     if disagreement_packet is not None:
-        disagreement_positions, derived_revisions, derived_locations = _evaluate_disagreement(
+        (
+            disagreement_positions,
+            derived_revisions,
+            derived_locations,
+            matched_disagreement_decisions,
+        ) = _evaluate_disagreement(
             reader, vault, disagreement_packet, policy, parsed_request, decisions, graph.locations, note_checksums
         )
 
@@ -1004,7 +1035,7 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
                 "all_yes": decisions[dref][1],
                 "any_no": decisions[dref][2],
                 "verified_by_request": False,
-                "verified_by_disagreement_packet": disagreement_packet is not None,
+                "verified_by_disagreement_packet": dref in matched_disagreement_decisions,
             },
             "citations": {
                 "question_ref": qpin["pin"],
@@ -1127,7 +1158,15 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
         "choices": choices_summary,
         "authorization": authorization_boundary(),
     }
-    return ("ok", report, graph.locations, note_checksums, derived_revisions, derived_locations)
+    return (
+        "ok",
+        report,
+        graph.locations,
+        note_checksums,
+        pin_report["observed_supersessions"],
+        derived_revisions,
+        derived_locations,
+    )
 
 
 def consume(

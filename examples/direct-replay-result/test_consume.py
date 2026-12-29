@@ -329,7 +329,7 @@ class DirectReplayConsumerTests(unittest.TestCase):
             ("null_west", {"east": "fail", "west": None, "tank": "pass"},
              "inconclusive", "missing_data", "missing_readings", None),
             ("failed_exec", {},
-             "failed", "missing_data", "execution_failed", None),
+             "failed", "missing_data", "missing_readings", None),
         ]
         for name, obs, claimed, cls, reason, ctrl in open_cases:
             with self.subTest(case=name):
@@ -339,6 +339,9 @@ class DirectReplayConsumerTests(unittest.TestCase):
                 m = report["measurement"]
                 self.assertEqual(m["classification"], cls)
                 self.assertEqual(m["open_reason"], reason)
+                self.assertEqual(m["recomputed_outcome"], "inconclusive")
+                self.assertEqual(m["claimed_outcome"], claimed)
+                self.assertEqual(m["executor_reported_failure"], claimed == "failed")
                 self.assertFalse(m["is_negative_result"])
                 self.assertIsNone(m["settled_answer"])
                 self.assertEqual(m["controls_passed"], ctrl)
@@ -349,6 +352,19 @@ class DirectReplayConsumerTests(unittest.TestCase):
                 self.assertEqual([h["status"] for h in report["retained_disagreement"]["hypotheses"]],
                                  ["open", "open"])
                 self.assertIn(SOUTH_REF, {item["ref"] for item in report["outstanding_human_reviews"]})
+
+        # Identical partial evidence under 'inconclusive' vs 'failed' yields the same independently
+        # recomputed outcome while preserving executor_reported_failure separately.
+        partial_obs = {"east": "pass", "tank": "pass"}
+        req_i, ev_i, res_i, _, _ = self._emit_and_discard_executor("partial_inc", partial_obs, "inconclusive")
+        req_f, ev_f, res_f, _, _ = self._emit_and_discard_executor("partial_fail", partial_obs, "failed")
+        rep_i = self._read_fresh(req_i, ev_i, result_path=res_i, expected_code=0)
+        rep_f = self._read_fresh(req_f, ev_f, result_path=res_f, expected_code=0)
+        for field in ("recomputed_outcome", "classification", "open_reason", "is_negative_result", "readings"):
+            self.assertEqual(rep_i["measurement"][field], rep_f["measurement"][field])
+        self.assertEqual(rep_i["measurement"]["recomputed_outcome"], "inconclusive")
+        self.assertFalse(rep_i["measurement"]["executor_reported_failure"])
+        self.assertTrue(rep_f["measurement"]["executor_reported_failure"])
 
     def test_mismatched_claimed_results_are_rejected(self):
         mismatches = [
@@ -473,6 +489,39 @@ class DirectReplayConsumerTests(unittest.TestCase):
             self.assertEqual((body["status"], body["reason"]), ("incomplete", "unavailable"))
             self.assertIsNone(body["recommendations"])
         self.assertEqual(stale_pass_statuses, ["stale", "stale"])
+
+        # 6. Changing superseding decision in revised.md between passes (while choices.md,
+        # checks.md, and sources/inspection.md remain unchanged) must fail as unavailable, not stale_pin.
+        demo.gap_demo.note(self.root, "Choices", demo.gap_demo.SAIL, demo.gap_demo.PRINT, demo.gap_demo.BERTH)
+        demo.gap_demo.note(
+            self.root, "Revised",
+            demo.gap_demo.observation("supersedes", "Use North " + demo.gap_demo.pointer("Choices", demo.gap_demo.BERTH), day=3),
+        )
+        demo.gap_demo.sync(BINARY, self.root)
+
+        sup_pass_statuses = []
+
+        def sup_drift_between_passes(*p_args, **p_kwargs):
+            res = original_live_pass(*p_args, **p_kwargs)
+            sup_pass_statuses.append(res[0])
+            if len(sup_pass_statuses) == 1:
+                demo.gap_demo.note(
+                    self.root, "Revised",
+                    demo.gap_demo.observation("supersedes", "Use East " + demo.gap_demo.pointer("Choices", demo.gap_demo.BERTH), day=3),
+                )
+                demo.gap_demo.sync(BINARY, self.root)
+            return res
+
+        with patch.object(consume, "_live_pass", sup_drift_between_passes), \
+                patch.object(sys, "argv", argv), \
+                patch.dict(os.environ, demo.gap_demo.environment(self.root), clear=True), \
+                patch("sys.stdout", io.StringIO()) as out:
+            self.assertEqual(consume.main(), 1)
+            body = json.loads(out.getvalue())
+            self.assertEqual((body["status"], body["reason"]), ("incomplete", "unavailable"))
+            self.assertIsNone(body["recommendations"])
+        self.assertEqual(sup_pass_statuses, ["stale", "stale"])
+        (self.root / "vaults/org/revised.md").unlink()
 
     def test_future_dated_answer_becoming_effective_is_stale_not_overwritten(self):
         # Export while a future-dated 'no' answer is already inside checks.md.
@@ -700,6 +749,44 @@ class DirectReplayConsumerTests(unittest.TestCase):
         inf_req_path.write_bytes(self.request_raw.replace(b'"version":1', b'"version":1e9999'))
         body = self._read_fresh(inf_req_path, ev_d, result_path=res_p, expected_code=1)
         self.assertEqual((body["status"], body["reason"]), ("invalid_request", "malformed_request_json"))
+
+        # 11. Independent negative tests for embedded evidence bindings (request_id, request_sha256,
+        # attempt_id), each with a valid recomputed sha256 filename and valid result envelope.
+        req_obj = json.loads(self.request_raw.decode("utf-8"))
+        for bind_name, field_patch, expected_reason in [
+            ("ev_req_id", {"request_id": "gap-" + ("0" * 64)}, "evidence_request_id_mismatch"),
+            ("ev_req_sha", {"request_sha256": "0" * 64}, "evidence_request_digest_mismatch"),
+            ("ev_attempt", {"attempt_id": req_obj["id"] + ":2"}, "evidence_attempt_id_mismatch"),
+        ]:
+            with self.subTest(evidence_binding=bind_name):
+                bdir = self.handoff / f"bind_{bind_name}"
+                bev = bdir / "evidence"
+                bev.mkdir(parents=True)
+                ev_doc = {
+                    "version": 1,
+                    "request_sha256": sha256(self.request_raw).hexdigest(),
+                    "request_id": req_obj["id"],
+                    "attempt_id": req_obj["id"] + ":1",
+                    "inputs": dict(demo.DEFAULT_INPUTS),
+                    "observation": {"east": "pass", "west": "pass", "tank": "pass"},
+                    "limitations": [demo.DEFAULT_LIMITATION],
+                }
+                ev_doc.update(field_patch)
+                ev_bytes = (consume.canonical(ev_doc) + "\n").encode("ascii")
+                ev_hex = sha256(ev_bytes).hexdigest()
+                (bev / f"{ev_hex}.json").write_bytes(ev_bytes)
+                res_doc = {
+                    "version": 1,
+                    "request_id": req_obj["id"],
+                    "attempt_id": req_obj["id"] + ":1",
+                    "outcome": "supported",
+                    "result_refs": [f"sha256:{ev_hex}"],
+                    "limitations": [demo.DEFAULT_LIMITATION],
+                }
+                bres = bdir / "result.json"
+                bres.write_text(consume.canonical(res_doc) + "\n", encoding="utf-8")
+                body = self._read_fresh(self.request_path, bev, result_path=bres, expected_code=1)
+                self.assertEqual((body["status"], body["reason"]), ("invalid_result", expected_reason))
 
     def test_factory_artifact_and_receipt_consumed_offline_without_factory(self):
         # Both complete predictions (with v1 result + Factory receipt) and open cases (receipt only).
@@ -945,6 +1032,50 @@ class DirectReplayConsumerTests(unittest.TestCase):
         self.assertEqual(set(positions["claims"]), {"bias", "shallow"})
         self.assertEqual(set(positions["verified_sources"]), set(packet["case"]["observations"]))
         self.assertEqual(len(positions["matched_measurements"]), 1)
+
+        # Two-decision request: south.json binds only dis_walk.BERTH, NOT a second decision on
+        # dis_walk.DEPTH whose action labels are reversed; verification is tracked per decision.
+        crew_dec = demo.gap_demo.observation(
+            "decision", "Dispatch crew " + demo.gap_demo.pointer("Checks", dis_walk.DEPTH)
+        )
+        demo.gap_demo.note(
+            self.root, "Choices",
+            demo.gap_demo.SAIL, demo.gap_demo.PRINT, demo.gap_demo.BERTH, dis_walk.BERTH, crew_dec,
+        )
+        demo.gap_demo.sync(BINARY, self.root)
+        crew_choice = demo.gap_demo.choice(8, crew_dec, "send", "hold")
+        two_choices = berth_choice + crew_choice + list(demo.gap_demo.CHOICES)
+        two_review = json.loads(json.dumps(review))
+        two_review["decision_refs"] = [berth_choice[2], crew_choice[2]]
+        two_req_raw = demo.export_south_request(
+            BINARY, self.root, choices=two_choices, review=json.dumps(two_review)
+        )
+        two_req_p, two_ev_d, two_res_p, _, _ = self._emit_and_discard_executor(
+            "two_dec_dis", {"east": "pass", "west": "pass", "tank": "pass"}, "supported",
+            request_raw=two_req_raw,
+        )
+        reversed_crew_choices = (
+            berth_choice
+            + demo.gap_demo.choice(8, crew_dec, "hold", "send")
+            + list(demo.gap_demo.CHOICES)
+        )
+        two_rep = self._read_fresh(
+            two_req_p,
+            two_ev_d,
+            result_path=two_res_p,
+            choices=reversed_crew_choices,
+            extra=("--disagreement", str(dis_dir / "south.json"), "--policy", str(policy_path)),
+        )
+        recs_by_dec = {r["decision"]: r for r in two_rep["recommendations"]}
+        self.assertTrue(recs_by_dec[berth_choice[2]]["caller_supplied_action_mapping"]["verified_by_disagreement_packet"])
+        self.assertFalse(recs_by_dec[crew_choice[2]]["caller_supplied_action_mapping"]["verified_by_disagreement_packet"])
+        self.assertEqual(two_rep["retained_disagreement"]["positions"]["matched_decisions"], [berth_choice[2]])
+
+        # Restore Choices without crew_dec for the remaining checks below.
+        demo.gap_demo.note(
+            self.root, "Choices", demo.gap_demo.SAIL, demo.gap_demo.PRINT, demo.gap_demo.BERTH, dis_walk.BERTH
+        )
+        demo.gap_demo.sync(BINARY, self.root)
 
         # Reversed --choice action labels conflict with the bound disagreement packet and are rejected.
         rev_berth_choices = demo.gap_demo.choice(10, dis_walk.BERTH, "divert", "South") + list(demo.gap_demo.CHOICES)

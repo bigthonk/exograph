@@ -204,21 +204,27 @@ def run_comparison(binary):
             gap_demo.sync(binary, vault_root)
             request_raw = export_south_request(binary, vault_root, choices=choices, review=json.dumps(review))
 
-            # Simulate an executor creating a private home + ledger, emitting handoff files,
-            # and then discarding its entire executor home before the fresh reader runs.
+            # Simulate an executor producing disposable output inside its own private directory
+            # alongside a private ledger, exporting only the portable handoff files, and then
+            # discarding the entire executor directory before the fresh reader runs.
             executor_home = work / "executor_home"
             executor_home.mkdir()
             (executor_home / "ledger.json").write_text('{"spent": 1}\n', encoding="utf-8")
+            executor_out = executor_home / "out"
+            write_disposable_result(
+                request_raw, executor_out / "evidence", executor_out / "result.json", observation, claimed
+            )
 
             handoff = work / "handoff"
             handoff.mkdir()
             request_path = handoff / "request.json"
             request_path.write_bytes(request_raw)
             evidence_dir = handoff / "evidence"
+            shutil.copytree(executor_out / "evidence", evidence_dir)
             result_path = handoff / "result.json"
-            write_disposable_result(request_raw, evidence_dir, result_path, observation, claimed)
+            shutil.copyfile(executor_out / "result.json", result_path)
 
-            # Discard executor state completely.
+            # Discard executor directory and ledger completely.
             shutil.rmtree(executor_home)
             assert not executor_home.exists()
 

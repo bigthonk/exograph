@@ -20,11 +20,13 @@ python3 -IB examples/direct-replay-result/walkthrough.py --binary "$EXOGRAPH"
 python3 -B -m unittest discover -s examples/direct-replay-result -v
 ```
 
-The [walkthrough](walkthrough.py) exports a real `#1308` request in a temporary home, emits
-disposable v1 results and raw reading files in a simulated executor home,
-deletes the executor home completely, and runs [consume.py](consume.py) in a
-fresh reader subprocess as `person:pilot`. No account, remote, model, or
-Factory checkout is required.
+The [walkthrough](walkthrough.py) exports a real `#1308` request in a temporary home,
+writes disposable v1 results and raw reading files inside a separate simulated
+executor directory (alongside a private ledger), copies only the portable
+handoff files out, deletes the executor directory completely, and runs
+[consume.py](consume.py) in a fresh reader subprocess as `person:pilot` with
+its own isolated `HOME`. No account, remote, model, or Factory checkout is
+required.
 
 | Case | East, West, Tank | Claimed | Exit / Status | Classification | Berth recommendation | Safety clearance |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -98,9 +100,9 @@ python3 -IB examples/direct-replay-result/consume.py \
      `open_other_premises` / `blocked_by_other_premises`, and
      `caller_supplied_action_mapping` showing the caller's `--choice ALL_YES
      ANY_NO` labels alongside `verified_by_request: false` (since `#1308`
-     requests pin decision references, not action labels) and
-     `verified_by_disagreement_packet` (`true` only when checked against a
-     bound `--disagreement` packet).
+     requests pin decision references, not action labels) and per-decision
+     `verified_by_disagreement_packet` (`true` only for a decision actually
+     matched by a bound `--disagreement` packet).
    - **`retained_disagreement`**: both competing hypotheses from the request
      (with `implied_actions` computed via `priority.rank()` while preserving
      other live premises), the pinned original failed and control receipts, any
@@ -165,11 +167,14 @@ python3 -IB examples/direct-replay-result/consume.py \
 - **Missing data (`classification: "missing_data"`, `is_negative_result: false`)**:
   in disposable v1 mode, an absent or `null` reading paired with an
   `inconclusive` or `failed` result (with non-empty `limitations`), or an empty
-  `failed` execution, leaves the question open (`status: "open"`, exit `0`) and
-  never refutes a hypothesis. Claimed/recomputed mismatches take precedence:
-  claiming `supported` or `refuted` on missing data, or claiming `failed` on
-  complete readings, is rejected as `mismatch` (exit `1`). Factory artifacts
-  require complete readings and reject missing runs as `invalid_result`.
+  `failed` execution, always recomputes `recomputed_outcome: "inconclusive"`
+  and `open_reason: "missing_readings"` from the readings alone (preserving
+  the executor's `claimed_outcome` and `executor_reported_failure` separately),
+  leaves the question open (`status: "open"`, exit `0`), and never refutes a
+  hypothesis. Claimed/recomputed mismatches take precedence: claiming
+  `supported` or `refuted` on missing data, or claiming `failed` on complete
+  readings, is rejected as `mismatch` (exit `1`). Factory artifacts require
+  complete readings and reject missing runs as `invalid_result`.
 - **Open observation (`classification: "open_observation"`, `is_negative_result: false`)**:
   a failed control (`failed_control`), split/mixed failed runs
   (`conflicting_observations`), or a live `[contradiction]` on the question in
