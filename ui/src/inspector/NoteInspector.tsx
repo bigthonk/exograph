@@ -315,6 +315,7 @@ function WatchedNote({
   const scrolledTo = useRef<string | undefined>(undefined);
   const drawerLineRef = useRef<string | undefined>(undefined);
   const pendingDrawerLine = useRef<string | undefined>(undefined);
+  const awaitingNamedLine = useRef<string | undefined>(undefined);
   // Only this mounted note can restore its list layout. Back from another note
   // has lost the drawer, so show the returning line's status as for a bookmark.
   const listState = `inspector-list-${useId()}`;
@@ -483,6 +484,7 @@ function WatchedNote({
   const clearSelection = useCallback(() => {
     scrolledTo.current = undefined;
     pendingDrawerLine.current = undefined;
+    awaitingNamedLine.current = undefined;
     setSelectedNumber(undefined);
     setActiveProvisional(undefined);
     setDrawer('closed');
@@ -664,8 +666,11 @@ function WatchedNote({
       const row = observations.find((o) => o.number === number);
       if (!row) return;
       showStatus();
-      scrolledTo.current = row.line.loc.line_id;
+      scrolledTo.current = row.line.loc.line_id
+        ? `${row.line.loc.line_id}\0${asOf ?? ''}`
+        : undefined;
       pendingDrawerLine.current = undefined;
+      awaitingNamedLine.current = undefined;
       setSelectedNumber(number);
       setActiveProvisional(undefined);
       // A new line is a new entry in the history, so Back returns to the last one (spec 2).
@@ -679,14 +684,16 @@ function WatchedNote({
       );
       document.getElementById(optionId(number))?.scrollIntoView({ block: 'nearest' });
     },
-    [observations, update, reserveStatus, showStatus],
+    [observations, update, reserveStatus, showStatus, asOf],
   );
 
   const showLineInNote = () => {
     if (!current || lineAccessDenied || noteRefused) return;
     pendingDrawerLine.current = undefined;
     if (scrollRowIntoView(current.number)) {
-      scrolledTo.current = current.line.loc.line_id;
+      scrolledTo.current = current.line.loc.line_id
+        ? `${current.line.loc.line_id}\0${asOf ?? ''}`
+        : undefined;
     }
     listRef.current?.focus({ preventScroll: true });
   };
@@ -820,6 +827,7 @@ function WatchedNote({
   useEffect(() => {
     if (!lineToName || named.current === lineToName) return;
     named.current = lineToName;
+    awaitingNamedLine.current = lineToName;
     update(
       (next) => {
         next.set('line', lineToName);
@@ -955,6 +963,7 @@ function WatchedNote({
       ? current.number
       : undefined;
   const canAutoScroll = wide || !reserveStatus;
+  const scrollKey = lineParam === undefined ? undefined : `${lineParam}\0${asOf ?? ''}`;
   useEffect(() => {
     if (!effectiveDrawerShown) {
       drawerLineRef.current = undefined;
@@ -967,15 +976,19 @@ function WatchedNote({
       pendingDrawerLine.current = lineParam;
       drawerLineRef.current = lineParam;
     }
-    if (lineParam === undefined || addressedNumber === undefined) {
+    if (awaitingNamedLine.current !== undefined) {
+      if (lineParam !== awaitingNamedLine.current) return;
+      awaitingNamedLine.current = undefined;
+    }
+    if (scrollKey === undefined || addressedNumber === undefined) {
       scrolledTo.current = undefined;
       return;
     }
     const fromDrawerNavigation = pendingDrawerLine.current === lineParam;
     if (!canAutoScroll && !fromDrawerNavigation) return;
-    if (!fromDrawerNavigation && scrolledTo.current === lineParam) return;
+    if (!fromDrawerNavigation && scrolledTo.current === scrollKey) return;
     if (scrollRowIntoView(addressedNumber)) {
-      scrolledTo.current = lineParam;
+      scrolledTo.current = scrollKey;
       if (fromDrawerNavigation) {
         pendingDrawerLine.current = undefined;
         if (effectiveDrawerShown) {
@@ -983,7 +996,7 @@ function WatchedNote({
         }
       }
     }
-  }, [lineParam, canAutoScroll, effectiveDrawerShown, addressedNumber]);
+  }, [lineParam, scrollKey, canAutoScroll, effectiveDrawerShown, addressedNumber]);
 
   const setAsOf = (next: string | undefined) => {
     update((params) => {

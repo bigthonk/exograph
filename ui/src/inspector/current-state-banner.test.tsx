@@ -4416,6 +4416,22 @@ describe('addressed line visibility and narrow banner quote (issue 1526)', () =>
         { lineId: LINE_B_ID, arg: { block: 'center' } },
       ]);
     });
+
+    // Even when the addressed line stays valid across an as_of change, restoring other lines
+    // around it can shift it out of sight, so Return to Now re-scrolls it into view.
+    cleanup();
+    scrolls.length = 0;
+    renderApp(makeClient({ read: () => noteWithTerminalB() }), policyHref(LINE_A_ID, '2026-11-10'));
+    await waitFor(() => {
+      expect(scrolls).toEqual([{ lineId: LINE_A_ID, arg: { block: 'center' } }]);
+    });
+    await user.click(screen.getByRole('button', { name: 'Return to Now' }));
+    await waitFor(() => {
+      expect(scrolls).toEqual([
+        { lineId: LINE_A_ID, arg: { block: 'center' } },
+        { lineId: LINE_A_ID, arg: { block: 'center' } },
+      ]);
+    });
   });
 
   it('from 1100px, waits to scroll until the span containing the addressed line arrives', async () => {

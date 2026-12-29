@@ -375,4 +375,34 @@ describe('after an append', () => {
     await tick(3);
     expect(reads()).toBeGreaterThanOrEqual(retried + 2);
   });
+
+  it('does not scroll back to the previously selected line when an appended line finishes indexing', async () => {
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    const scrolls: Array<{ lineId: string | null; arg: unknown }> = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+      this: Element,
+      arg?: boolean | ScrollIntoViewOptions,
+    ) {
+      if (this.getAttribute('role') === 'option') {
+        scrolls.push({ lineId: this.getAttribute('data-line-id'), arg });
+      }
+    });
+    try {
+      const { router } = setup(2);
+      await screen.findByRole('listbox', { name: 'Lines of Refund window' });
+      scrolls.length = 0;
+
+      await user.click(screen.getByRole('button', { name: /^Supersede/ }));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Append' }));
+      await screen.findByText('Appended (indexing…)');
+      // Provisional row scrolled with nearest (no data-line-id on provisional option).
+      scrolls.length = 0;
+
+      await tick(2);
+      expect(new URLSearchParams(router.state.location.search).get('line')).toBe('eeeeeeeeeeee');
+      expect(scrolls).toEqual([{ lineId: 'eeeeeeeeeeee', arg: { block: 'center' } }]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 });

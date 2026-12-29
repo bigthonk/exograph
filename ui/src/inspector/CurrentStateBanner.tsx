@@ -5,7 +5,7 @@
 // respects Retry-After delays on retries, and offers separate actions to inspect the
 // historical citation and follow the applicable successor.
 
-import { useId } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import { Link as RouterLink } from 'react-router';
 
 import type { NoteLoc, ObsLine } from '../api/generated';
@@ -502,6 +502,14 @@ export function CurrentStateBanner({
   /** Scroll the selected line into view in the note list. */
   onShowInNote?: (() => void) | undefined;
 }) {
+  const showInNoteRef = useRef<HTMLButtonElement>(null);
+  const readyEvaluation = !accessDenied && query.status === 'ready' ? query.evaluation : undefined;
+  useLayoutEffect(() => {
+    if (readyEvaluation && document.activeElement === showInNoteRef.current) {
+      showInNoteRef.current?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [readyEvaluation]);
+
   if (accessDenied) {
     return (
       <section
@@ -763,7 +771,12 @@ export function CurrentStateBanner({
             </Button>
           ) : null}
           {!evaluation?.accessDenied && onShowInNote ? (
-            <Button key="show-in-note" variant="secondary" onClick={onShowInNote}>
+            <Button
+              key="show-in-note"
+              ref={showInNoteRef}
+              variant="secondary"
+              onClick={onShowInNote}
+            >
               Show in note
             </Button>
           ) : null}

@@ -704,5 +704,40 @@ test.describe('choosing a line leaves it where it is', () => {
       await expectInSight(successor, 'same-note successor in sight after closing drawer');
       await expect(lines(page)).toBeFocused();
     });
+
+    // Focusing Show in note while verification is in flight keeps the button focused and in sight
+    // even when a tall multi-branch replacement result expands above it in the scrollable banner.
+    await test.step('focused Show in note stays in sight across loading -> tall replaced transition at 390x844', async () => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      let releaseLinks: (() => void) | undefined;
+      const linksHold = new Promise<void>((resolve) => {
+        releaseLinks = resolve;
+      });
+      await page.route('**/api/links', async (route) => {
+        await linksHold;
+        await route.continue();
+      });
+      try {
+        await open(page, server(), href('fork.md', monday));
+        const banner = statuses(page);
+        await expect(banner).toHaveAttribute('data-current-state', 'loading', SHOWN);
+        const showBtn = banner.getByRole('button', { name: 'Show in note' });
+        await expectInSight(showBtn, 'Show in note while loading');
+        await showBtn.focus();
+        await expect(showBtn).toBeFocused();
+
+        releaseLinks?.();
+        await expect(banner).toHaveAttribute('data-current-state', 'replaced', SHOWN);
+        await expect(banner.getByRole('link', { name: 'Follow branch 2' })).toBeAttached();
+        await expect(showBtn).toBeFocused();
+        await expectInSight(showBtn, 'focused Show in note after tall replaced result');
+        await page.keyboard.press('Enter');
+        await expectInSight(line(page, MONDAY), 'selected line after Enter on Show in note');
+        await expect(lines(page)).toBeFocused();
+      } finally {
+        releaseLinks?.();
+        await page.unroute('**/api/links');
+      }
+    });
   });
 });
