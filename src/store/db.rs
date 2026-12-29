@@ -159,6 +159,24 @@ impl Catalog {
         }
         Ok(Catalog { conn, path })
     }
+
+    /// Opens the catalog read-only, or returns `Ok(None)` when `catalog_path().exists()`
+    /// is false (not created yet, or not discoverable). A discoverable file that is
+    /// damaged or built by another version is `not_indexed`, and one that fails to open
+    /// or query is an error.
+    pub fn open_ro_if_present(root: &Root) -> Result<Option<Catalog>> {
+        let path = root.catalog_path();
+        let Some(conn) = open_read_only_if_present(&path)? else {
+            return Ok(None);
+        };
+        let parser_set = meta_get(&conn, META_PARSER_SET)?;
+        if parser_set.as_deref() != Some(crate::store::indexer::catalog_parser_set().as_str()) {
+            return Err(Error::not_indexed(
+                "the catalog was built by another version and is waiting to be rebuilt",
+            ));
+        }
+        Ok(Some(Catalog { conn, path }))
+    }
 }
 
 fn open_or_create(path: &Path, ddl: &str, expected_meta: &[(&str, String)]) -> Result<Connection> {
@@ -349,11 +367,13 @@ fn open_writable(path: &Path) -> Result<Connection> {
 }
 
 fn open_read_only(path: &Path) -> Result<Connection> {
+    open_read_only_if_present(path)?
+        .ok_or_else(|| Error::not_indexed(format!("{} does not exist yet", file_name(path))))
+}
+
+fn open_read_only_if_present(path: &Path) -> Result<Option<Connection>> {
     if !path.exists() {
-        return Err(Error::not_indexed(format!(
-            "{} does not exist yet",
-            file_name(path)
-        )));
+        return Ok(None);
     }
     let open = || -> Result<Connection> {
         let conn = Connection::open_with_flags(
@@ -367,7 +387,7 @@ fn open_read_only(path: &Path) -> Result<Connection> {
         conn.query_row("SELECT count(*) FROM meta", [], |r| r.get::<_, i64>(0))?;
         Ok(conn)
     };
-    open().map_err(|e| {
+    open().map(Some).map_err(|e| {
         if e.is_damaged_index() {
             Error::not_indexed(format!(
                 "{} is damaged and is waiting to be rebuilt",
@@ -937,6 +957,36 @@ mod tests {
         assert_eq!(meta_get(&conn, META_SCHEMA).unwrap().as_deref(), Some("1"));
         drop(conn);
         assert!(!is_damaged(&path).unwrap());
+    }
+
+    #[test]
+    fn open_read_only_if_present_distinguishes_missing_damaged_and_unreadable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("catalog-v1.sqlite");
+        assert!(open_read_only_if_present(&path).unwrap().is_none());
+
+        let expected = [(META_SCHEMA, "1".to_string())];
+        let conn = open_or_create(&path, CATALOG_SQL, &expected).unwrap();
+        drop(conn);
+        assert!(open_read_only_if_present(&path).unwrap().is_some());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let denied = std::fs::File::open(&path).is_err();
+            let outcome = open_read_only_if_present(&path);
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            if denied {
+                let err = outcome.unwrap_err();
+                assert_eq!(err.code(), "internal", "{err}");
+            }
+        }
+
+        remove_index_file(&path).unwrap();
+        std::fs::write(&path, vec![0x5a; 8192]).unwrap();
+        let err = open_read_only_if_present(&path).unwrap_err();
+        assert_eq!(err.code(), "not_indexed", "{err}");
     }
 
     fn table_names(conn: &Connection) -> Vec<String> {
