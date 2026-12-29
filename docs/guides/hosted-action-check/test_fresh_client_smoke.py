@@ -1,0 +1,478 @@
+"""Checks the fresh-client smoke, and the guide and usage notes it belongs to.
+
+    EXOGRAPH=<exograph> python3 -m unittest discover -s docs/guides/hosted-action-check -v
+
+The runs need the binary, Git and a few seconds each. Nothing calls a model or leaves loopback.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+import fresh_client_smoke as smoke
+from fresh_client_smoke import Failure, FreshClient, blocks, preflight, unify
+
+HERE = Path(__file__).resolve().parent
+REPO = smoke.REPO
+GUIDE = smoke.GUIDE.read_text(encoding="utf-8")
+NOTES = (HERE / "README.md").read_text(encoding="utf-8")
+BINARY = Path(os.environ.get("EXOGRAPH") or REPO / "rattle/rust/target/debug/exograph").resolve()
+FOLDERS = ("examples/action-check", "examples/hosted-smoke")
+STOP = {"status": "unavailable", "changes": [], "reason": "cannot_verify"}
+
+
+def fences(text, language):
+    """The bodies of the fenced blocks of one language."""
+    return re.findall(r"^```%s\n(.*?)\n```$" % language, text, re.M | re.S)
+
+
+def changed(text, old, new, count=1):
+    """`text` with `old` replaced, which must be there `count` times: a plant that misses fails."""
+    assert text.count(old) == count, (old, text.count(old))
+    return text.replace(old, new)
+
+
+def in_block(name, old, new):
+    """A change inside one named block of the guide and nowhere else."""
+    def change(text):
+        start = text.index("<!-- block: %s -->" % name)
+        end = text.index("\n```\n", start)
+        return text[:start] + changed(text[start:end], old, new) + text[end:]
+    return change
+
+
+class Runs(unittest.TestCase):
+    def setUp(self):
+        self.work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.work)
+        self.temporary = os.path.join(self.work, "tmp")    # where the smoke makes its root
+        os.mkdir(self.temporary)
+
+    def command(self, *args):
+        return subprocess.Popen(
+            [sys.executable, HERE / "fresh_client_smoke.py", "--binary", BINARY, *args],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            env=dict(os.environ, HOME=self.temporary, TMPDIR=self.temporary))
+
+    def nothing_left(self):
+        self.assertEqual(os.listdir(self.temporary), [])
+        running = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=True).stdout
+        self.assertNotIn(self.temporary, running)
+
+    def smoke(self, *args):
+        """Runs the smoke. Returns its verdict."""
+        command = self.command(*args)
+        out, err = command.communicate(timeout=180)
+        self.output = out + err
+        self.assertNotIn("Traceback", err)
+        self.assertNotRegex(self.output, r"exg_[0-9a-f]")
+        verdict = json.loads(out)
+        self.assertEqual(command.returncode, verdict["exit_code"], self.output)
+        self.assertEqual(verdict["schema"], smoke.SCHEMA)
+        self.nothing_left()
+        return verdict
+
+    def shows(self, verdict, name):
+        return next(step for step in verdict["steps"] if step["step"] == name)["shows"]
+
+    def assertFailed(self, verdict, name, reason):
+        """`name` is the step that failed, and why. Every step before it passed and none came after."""
+        self.assertEqual((verdict["verdict"], verdict["exit_code"]), ("fail", 1), self.output)
+        *before, last = verdict["steps"]
+        self.assertEqual([(step["step"], step["result"]) for step in before],
+                         [(step, "pass") for step in smoke.STEPS[:smoke.STEPS.index(name)]], self.output)
+        self.assertEqual((last["step"], last["result"], last["failure"]["reason"]), (name, "fail", reason),
+                         self.output)
+
+    def guide(self, change):
+        path = os.path.join(self.work, "guide.md")
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(change(GUIDE))
+        return path
+
+    def checkout(self, *folders):
+        root = os.path.join(self.work, "checkout")
+        for folder in folders:
+            shutil.copytree(REPO / folder, os.path.join(root, folder),
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        return root
+
+    def test_every_step_passes_and_nothing_is_left(self):
+        verdict = self.smoke()
+        self.assertEqual((verdict["verdict"], verdict["exit_code"]), ("pass", 0), self.output)
+        self.assertEqual([(step["step"], step["result"]) for step in verdict["steps"]],
+                         [(name, "pass") for name in smoke.STEPS])
+        self.assertEqual(self.shows(verdict, "empty"), {"mcpServers": {}, "offered": {}})
+        discover = self.shows(verdict, "discover")
+        self.assertEqual(discover["provides"], {"status": "exograph", "search": "exograph", "read": "exograph",
+                                                "action_check": "action-check"})
+        self.assertEqual(discover["offered"]["action-check"], ["action_check"])
+        self.assertNotIn("action_check", discover["offered"]["exograph"])
+
+        handoff = self.shows(verdict, "capture")["handoff"]
+        self.assertRegex(handoff["server"], r"^http://127\.0\.0\.1:[0-9]+/mcp$")
+        self.assertEqual(set(handoff), {"server", "organisation", "scope", "evidence"})
+        line, source = handoff["evidence"]
+        self.assertEqual(self.shows(verdict, "proceed"), {
+            "status": "proceed", "changes": [], "action": handoff["scope"], "revisions": [line, source]})
+        review = self.shows(verdict, "review")
+        self.assertEqual((review["status"], review["revisions"]), ("review", [line, source]))
+        change, = review["changes"]
+        self.assertEqual((change["ref"], change["reasons"]), (line, ["superseded", "expired"]))
+        replacement, = change["superseded_by"]
+        self.assertEqual(replacement["note"], "changes.md")
+        self.assertNotEqual(replacement["checksum"], line["checksum"])
+        self.assertEqual(self.shows(verdict, "unavailable"), {
+            "absent_reference": STOP, "reference_out_of_reach": STOP, "no_token": STOP,
+            "listed_without_token": True})
+
+        absent = self.shows(verdict, "absent")
+        self.assertEqual((absent["asking_the_service"], absent["search"]), ("tool_invalid_argument", "works"))
+        for key, reason, down in (("no_entry", "not_configured", []), ("no_checkout", "not_running", ["action-check"])):
+            stop = absent[key]
+            self.assertEqual((stop["status"], stop["reason"], stop["down"]), ("stopped", reason, down))
+            self.assertEqual(list(stop["offered"]), ["exograph"])
+            self.assertIn("did not run", stop["say"])
+            self.assertIn("do not act", stop["say"])
+        self.assertEqual(self.shows(verdict, "guide")["blocks"], sorted(blocks(GUIDE)))
+
+    def test_the_companion_runs_from_two_folders_of_a_checkout(self):
+        verdict = self.smoke("--checkout", self.checkout(*FOLDERS))
+        self.assertEqual(verdict["verdict"], "pass", self.output)
+        shutil.rmtree(os.path.join(self.work, "checkout"))
+        # With one of the two it does not start, and the walk says so instead of going on.
+        verdict = self.smoke("--checkout", self.checkout(FOLDERS[0]))
+        self.assertFailed(verdict, "discover", "server_down")
+
+    def test_a_guide_that_differs_from_the_run_fails_at_its_step(self):
+        plants = {
+            "tools": ("discover", in_block("tools", '"action-check": ["action_check"]', '"action-check": []')),
+            "tool at the service": ("discover", in_block("tools", '"note_append", "status"]',
+                                                         '"note_append", "status", "action_check"]')),
+            "status": ("capture", in_block("status", '"person:bob"', '"person:alice"')),
+            "found": ("capture", in_block("found", '"more": false', '"more": true')),
+            "read": ("capture", in_block("read", '"detailed"', '"concise"')),
+            "line": ("capture", in_block("line", '"provenance": "stated"', '"provenance": "inferred"')),
+            "line text": ("capture", in_block("line", "is Thursday", "is Friday")),
+            "source": ("capture", in_block("source", "Juniper sync 2026-12-01", "Juniper thread 2026-12-03")),
+            "source-loc": ("capture", in_block("source-loc", '"truncated": false', '"truncated": true')),
+            "handoff": ("capture", in_block("handoff", '"organisation": "juniper-works"',
+                                            '"organisation": "juniper"')),
+            "call": ("proceed", in_block("call", '"action": "schedule Juniper launch"',
+                                         '"action": "schedule Spruce launch"')),
+            "proceed": ("proceed", in_block("proceed", '"status": "proceed"', '"status": "review"')),
+            "review reasons": ("review", in_block("review", '["superseded", "expired"]', '["superseded"]')),
+            "review place": ("review", in_block("review", '"note": "changes.md"',
+                                                '"note": "decisions/juniper-launch.md"')),
+            "one name, two values": ("review", in_block("review", "<changes-note>", "<launch-note>")),
+            "unavailable": ("unavailable", in_block("unavailable", '"changes": []', '"changes": [{}]')),
+        }
+        for name, (step, plant) in plants.items():
+            with self.subTest(plant=name):
+                self.assertFailed(self.smoke("--guide", self.guide(plant)), step, "guide_differs")
+
+    def test_a_guide_must_be_replayed_whole_with_one_name_for_each_value(self):
+        extra = '\n<!-- block: extra -->\n```json\n{"status": "proceed"}\n```\n'
+        verdict = self.smoke("--guide", self.guide(lambda text: text + extra))
+        self.assertFailed(verdict, "guide", "guide_block_unused")
+        # A second name for the pinned note's checksum, where the guide shows it last.
+        verdict = self.smoke("--guide", self.guide(
+            lambda text: "<pinned-note>".join(text.rsplit("<launch-note>", 1))))
+        self.assertFailed(verdict, "guide", "guide_names_alike")
+
+    def test_a_configuration_that_differs_fails(self):
+        scope = in_block("config", '"--scope", "schedule Juniper launch"', '"--scope", "schedule Spruce launch"')
+        self.assertFailed(self.smoke("--guide", self.guide(scope)), "capture", "guide_differs")
+        # Without `env` the companion is listed and has no token, so the first check cannot finish.
+        no_token = in_block("config", '],\n      "env": {"EXOGRAPH_TOKEN": "${EXOGRAPH_TOKEN}"}', "]")
+        self.assertFailed(self.smoke("--guide", self.guide(no_token)), "proceed", "guide_differs")
+        other_chain = in_block("config", "person:bob > agent:codex", "person:alice > agent:codex")
+        self.assertFailed(self.smoke("--guide", self.guide(other_chain)), "service", "no_credential")
+
+    def test_no_other_address_and_no_token_may_be_in_the_configuration(self):
+        token = "exg_" + "0" * 12 + "_" + "0" * 64
+        for plant in (in_block("config", '"--server", "https://memory.example.org/mcp"',
+                               '"--server", "https://memory.example.com/mcp"'),
+                      in_block("config", '"url": "https://memory.example.org/mcp"',
+                               '"url": "https://memory.example.com/mcp"'),
+                      in_block("config", '"--vault", "team/juniper"', '"--vault", "https://memory.example.org/mcp"'),
+                      in_block("config", "Bearer ${EXOGRAPH_TOKEN}", "Bearer " + token)):
+            with self.subTest():
+                command = self.command("--guide", self.guide(plant))
+                out, err = command.communicate(timeout=60)
+                self.output = out + err
+                self.assertNotIn(token, self.output)
+                self.assertFailed(json.loads(out), "service", "guide_config")
+                self.nothing_left()
+
+    def test_without_a_binary_nothing_starts(self):
+        command = self.command("--binary", os.path.join(self.work, "absent"))
+        out, err = command.communicate(timeout=60)
+        self.output = out + err
+        self.assertNotIn("Traceback", err)
+        self.assertFailed(json.loads(out), "service", "no_binary")
+        self.assertEqual(command.returncode, 1)
+        self.nothing_left()
+
+    def test_a_stopped_run_removes_its_root_and_its_processes(self):
+        root = self.checkout(*FOLDERS)
+        with open(os.path.join(root, FOLDERS[0], "server.py"), "w") as silent:
+            silent.write("import sys\nsys.stdin.read()\n")      # started, and never answers
+        command = self.command("--checkout", root)
+        lines = []
+        while "pass  empty" not in "".join(lines):      # the service is up and the companion starting
+            line = command.stderr.readline()
+            self.assertTrue(line, lines)
+            lines.append(line)
+        time.sleep(0.5)
+        self.assertEqual(len(os.listdir(self.temporary)), 1)
+        command.send_signal(signal.SIGTERM)
+        out, err = command.communicate(timeout=60)
+        self.assertEqual((command.returncode, out), (128 + signal.SIGTERM, ""))
+        self.assertNotIn("Traceback", err)
+        self.nothing_left()
+
+
+class Guide(unittest.TestCase):
+    def test_the_two_configurations_name_the_same_servers(self):
+        try:
+            import tomllib
+        except ImportError:     # Python 3.9 and 3.10
+            self.skipTest("tomllib comes with Python 3.11")
+        text, = fences(GUIDE, "toml")
+        codex = tomllib.loads(text)["mcp_servers"]
+        other = blocks(GUIDE)["config"]["mcpServers"]
+        self.assertEqual(set(codex), set(other))
+        self.assertEqual(codex["exograph"], {"url": other["exograph"]["url"],
+                                             "bearer_token_env_var": "EXOGRAPH_TOKEN"})
+        self.assertEqual(other["exograph"]["headers"], {"Authorization": "Bearer ${EXOGRAPH_TOKEN}"})
+        companion = other["action-check"]
+        self.assertEqual(codex["action-check"], {"command": companion["command"], "args": companion["args"],
+                                                 "env_vars": list(companion["env"])})
+        self.assertEqual(companion["env"], {"EXOGRAPH_TOKEN": "${EXOGRAPH_TOKEN}"})
+
+    def test_the_call_holds_the_saved_handoff_unchanged(self):
+        shown = blocks(GUIDE)
+        self.assertEqual(shown["call"], {"action": shown["handoff"]["scope"], "handoff": shown["handoff"]})
+        self.assertEqual(shown["proceed"]["revisions"], shown["handoff"]["evidence"])
+        self.assertEqual(shown["review"]["revisions"], shown["handoff"]["evidence"])
+        self.assertEqual(shown["review"]["changes"][0]["ref"], shown["handoff"]["evidence"][0])
+
+    def test_the_first_commands_work_on_this_checkout(self):
+        clone, help_ = fences(GUIDE, "sh")[0].split("\n")
+        self.assertEqual(clone, "git clone https://github.com/bigthonk/exograph.git " + smoke.CHECKOUT)
+        script = blocks(GUIDE)["config"]["mcpServers"]["action-check"]["args"][0]
+        self.assertEqual(help_, "python3 %s --help" % script)
+        self.assertTrue(script.startswith(smoke.CHECKOUT + "/"))
+        shown = subprocess.run([sys.executable, script.replace(smoke.CHECKOUT, str(REPO)), "--help"],
+                               capture_output=True, text=True, timeout=30)
+        self.assertEqual((shown.returncode, shown.stderr), (0, ""))
+        flags = blocks(GUIDE)["config"]["mcpServers"]["action-check"]["args"][1::2]
+        self.assertEqual(flags, ["--server", "--expect", "--vault", "--scope"])
+        for flag in flags:
+            self.assertIn("\n  %s " % flag, shown.stdout)
+
+    def test_no_page_holds_a_private_value(self):
+        for text in (GUIDE, NOTES, (HERE / "fresh_client_smoke.py").read_text(), Path(__file__).read_text()):
+            self.assertNotRegex(text, r"exg_[0-9a-f]{4}")
+            self.assertNotRegex(text, r"/(home|Users)/")
+        for text in (GUIDE, NOTES):
+            self.assertLessEqual(set(re.findall(r"https?://[^\s\"'`)>]+", text)),
+                                 {smoke.URL, "https://github.com/bigthonk/exograph.git"})
+
+    def test_the_instruction_text_names_no_server_person_or_secret(self):
+        text, = fences(GUIDE, "markdown")
+        for word in ("memory.example", "juniper", "alice", "bob", "codex", "exg_", "http", "EXOGRAPH_TOKEN"):
+            self.assertNotIn(word, text.lower() if word.islower() else text)
+        for word in ("`action_check`", "`proceed`", "`review`", "`unavailable`", "stop"):
+            self.assertIn(word, text)
+
+    def test_every_link_leads_to_a_file_and_a_heading_that_are_there(self):
+        for page in (smoke.GUIDE, HERE / "README.md"):
+            links = page_links(page.read_text(encoding="utf-8"))
+            self.assertTrue(links, page)
+            for target in links:
+                with self.subTest(page=page.name, link=target):
+                    path, _, heading = target.partition("#")
+                    file = (page.parent / path).resolve() if path else page
+                    self.assertTrue(file.is_file(), target)
+                    if heading:
+                        self.assertIn(heading, headings(file.read_text(encoding="utf-8")), target)
+
+    def test_the_usage_notes_name_the_script_and_its_options(self):
+        commands = [line for body in fences(NOTES, "sh") for line in body.split("\n")]
+        self.assertTrue(any("fresh_client_smoke.py" in line for line in commands))
+        shown = subprocess.run([sys.executable, HERE / "fresh_client_smoke.py", "--help"],
+                               capture_output=True, text=True, timeout=30).stdout
+        for line in commands:
+            for path in re.findall(r"docs/guides/[\w./-]+", line):
+                self.assertTrue((REPO / path).exists(), path)
+            for option in re.findall(r"(?<![\w-])--[a-z-]+", line):
+                if "fresh_client_smoke.py" in line:
+                    self.assertIn("\n  %s " % option, shown, line)
+        for step in smoke.STEPS:
+            self.assertIn("| `%s` |" % step, NOTES)
+
+
+def page_links(text):
+    """The targets of a page's own links: code blocks and code spans left out, web links too."""
+    text = re.sub(r"^```.*?^```$", "", text, flags=re.M | re.S)
+    text = re.sub(r"`[^`\n]*`", "", text)
+    targets = re.findall(r"(?<!!)\[[^\]\[]+\]\(([^()\s]+)\)", text)
+    return [target for target in targets if not re.match(r"[a-z]+:", target)]
+
+
+def headings(text):
+    """GitHub's anchors for a page's headings."""
+    text = re.sub(r"^```.*?^```$", "", text, flags=re.M | re.S)
+    found = set()
+    for title in re.findall(r"^#{1,6} +(.+?) *$", text, re.M):
+        title = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", title).replace("`", "")
+        found.add(re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-"))
+    return found
+
+
+class Parts(unittest.TestCase):
+    def test_a_name_stands_for_one_value(self):
+        bound = {}
+        self.assertTrue(unify({"a": "sha256:<x>", "b": ["<y>", "<x>"]},
+                              {"a": "sha256:0a", "b": ["2026-12-29", "0a"]}, bound))
+        self.assertEqual(bound, {"<x>": "0a", "<y>": "2026-12-29"})
+        self.assertFalse(unify("<x>", "0b", bound))
+        self.assertTrue(unify("by <x> on <y>", "by 0a on 2026-12-29", bound))
+        self.assertFalse(unify("<z><z>", "0a0b", {}))
+        self.assertTrue(unify("<z>-<z>", "0a-0a", {}))
+        self.assertFalse(unify("<x>", "Thursday", {}))          # ids, checksums and days only
+        self.assertFalse(unify("sha256:<x>", "sha256:", {}))
+
+    def test_shown_whole_or_in_part(self):
+        live = {"a": 1, "b": {"c": [1, 2], "d": False}}
+        self.assertTrue(unify(live, live, {}))
+        self.assertFalse(unify({"a": 1}, live, {}))
+        self.assertTrue(unify({"a": 1}, live, {}, part=True))
+        self.assertTrue(unify({"b": {"c": [1, 2]}}, live, {}, part=True))
+        self.assertFalse(unify({"b": {"c": [1]}}, live, {}, part=True))        # a list is shown whole
+        self.assertFalse(unify({"e": 1}, live, {}, part=True))
+        for shown, other in ((1, True), (0, False), (1, 1.0), ("1", 1), (None, False), ([], {}), ({}, [])):
+            self.assertFalse(unify(shown, other, {}, part=True), (shown, other))
+
+    def test_block_marks_are_read_strictly(self):
+        self.assertEqual(blocks('<!-- block: a -->\n```json\n{"b": 1}\n```\n'), {"a": {"b": 1}})
+        for text, reason in (('<!-- block: a -->\n```json\n{"b": 1}\n```\n' * 2, "guide_block_twice"),
+                             ('<!-- block: a -->\n```json\n{"b": }\n```\n', "guide_block_not_json"),
+                             ('<!-- block: a -->\n\n```json\n{}\n```\n', "guide_block_unread"),
+                             ('<!-- block: a -->\n```toml\nb = 1\n```\n', "guide_block_unread"),
+                             ('<!-- block: A -->\n```json\n{}\n```\n', "guide_block_unread")):
+            with self.assertRaises(Failure) as raised:
+                blocks(text)
+            self.assertEqual((raised.exception.kind, raised.exception.reason), ("configuration", reason))
+
+    def client(self):
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home)
+        return FreshClient(os.path.join(home, "client"), "exg_" + "1" * 12 + "_" + "2" * 64)
+
+    def test_a_fresh_client_has_no_servers_and_only_python_on_its_path(self):
+        client = self.client()
+        self.assertEqual(json.loads(client.file.read_text()), {"mcpServers": {}})
+        self.assertEqual(client.connect(), {})
+        self.assertEqual(os.listdir(client.environment["PATH"]), ["python3"])
+        self.assertIsNone(shutil.which("exograph", path=client.environment["PATH"]))
+
+    def test_an_entry_that_cannot_start_is_down_and_nothing_is_tried(self):
+        client = self.client()
+        header = {"Authorization": "Bearer ${EXOGRAPH_TOKEN}"}
+        script = [str(REPO / "examples/action-check/server.py"), "--server", smoke.URL, "--expect", "person:bob",
+                  "--vault", "org", "--scope", "act"]
+        client.write({
+            "cleartext": {"url": "http://memory.example.org/mcp", "headers": header},
+            "by name": {"url": "http://localhost:8080/mcp", "headers": header},
+            "no variable": {"url": smoke.URL, "headers": {"Authorization": "Bearer ${OTHER_TOKEN}"}},
+            "no token": {"url": smoke.URL, "headers": {"Authorization": "Bearer token"}},
+            "no command": {"command": "exograph", "args": ["serve"]},
+            "no variable for the process": {"command": "python3", "args": script, "env": {"A": "${OTHER_TOKEN}"}},
+            "no script": {"command": "python3", "args": [str(client.home / "absent.py")]},
+        })
+        self.assertEqual(client.connect(), {})
+        self.assertEqual(client.down, {
+            "cleartext": "url", "by name": "url", "no variable": "variable_not_set", "no token": "no_bearer_token",
+            "no command": "no_command", "no variable for the process": "variable_not_set",
+            "no script": "not_running"})
+        stop = preflight(client, "act", {})
+        self.assertEqual((stop["status"], stop["reason"], stop["down"]),
+                         ("stopped", "not_running", sorted(client.down)))
+
+    def test_the_companion_alone_is_listed_and_stops_without_a_service(self):
+        client = self.client()
+        script = str(REPO / "examples/action-check/server.py")
+        # Port 9 on loopback: nothing listens, and no name is resolved.
+        args = [script, "--server", "http://127.0.0.1:9/mcp", "--expect", "person:bob", "--vault", "org",
+                "--scope", "act"]
+        client.write({"action-check": {"command": "python3", "args": args,
+                                       "env": {"EXOGRAPH_TOKEN": "${EXOGRAPH_TOKEN}"}}})
+        self.addCleanup(client.disconnect)
+        self.assertEqual(client.connect(), {"action-check": ["action_check"]})
+        handoff = {"server": "http://127.0.0.1:9/mcp", "organisation": "o", "scope": "act", "evidence": []}
+        self.assertEqual(preflight(client, "act", handoff), STOP)
+
+    def test_every_server_is_stopped_even_when_one_does_not_end_well(self):
+        class Server:
+            session, closed = "open", False
+
+            def __init__(self, failure=None):
+                self.failure = failure
+
+            def close(self):
+                self.closed = True
+                if self.failure:
+                    raise self.failure
+
+        client = self.client()
+        first = Failure("wrong_answer", "session_not_closed", "a closed session still answers")
+        servers = client.servers = {"a": Server(first), "b": Server(), "c": Server(Failure("transport", "x", "y"))}
+        client.offered, client.down = {"a": ["search"]}, {"d": "url"}
+        with self.assertRaises(Failure) as raised:
+            client.disconnect()
+        self.assertIs(raised.exception, first)
+        self.assertEqual([server.closed for server in servers.values()], [True, True, True])
+        self.assertEqual((client.servers, client.offered, client.down), ({}, {}, {}))
+
+    def test_only_a_verdict_of_the_companion_is_passed_on(self):
+        class Fake:
+            offered, down = {"exograph": ["search"], "other": ["action_check"]}, {}
+            provider = FreshClient.provider
+
+            def call(self, tool, arguments):
+                self.asked = (tool, arguments)
+                if isinstance(self.answer, Exception):
+                    raise self.answer
+                return self.answer
+
+        fake = Fake()
+        for status in ("proceed", "review", "unavailable"):
+            fake.answer = {"status": status, "changes": []}
+            self.assertEqual(preflight(fake, "act", {"scope": "act"}), fake.answer)
+            self.assertEqual(fake.asked, ("action_check", {"action": "act", "handoff": {"scope": "act"}}))
+        fake.answer = Failure("unavailable", "not_running", "the process has ended")
+        stop = preflight(fake, "act", {})
+        self.assertEqual((stop["status"], stop["reason"]), ("stopped", "no_answer"))
+        self.assertIn("Nothing is known", stop["say"])
+        for answer in ({"status": "ok"}, {"status": "stopped"}, {}):
+            fake.answer = answer
+            with self.assertRaises(Failure):
+                preflight(fake, "act", {})
+        fake.offered = {"exograph": ["search", "action_check"], "other": ["action_check"]}
+        with self.assertRaises(Failure) as raised:
+            preflight(fake, "act", {})
+        self.assertEqual(raised.exception.reason, "tool_offered_twice")
+
+
+if __name__ == "__main__":
+    unittest.main()
