@@ -2104,6 +2104,358 @@ class BranchComparison(unittest.TestCase):
         bad_id = self.run_compare(base=base, left=left, right=right, person="agent:scout", expected_status=2)
         self.assertEqual(bad_id["withheld_reasons"], ["invalid_input"])
 
+    def grow_common(self, home: Path, seed: Path, head: str) -> Path:
+        """A copy of the seed that takes further writes before it serves as the common snapshot."""
+        common = home / "common"
+        self.clone_branch(seed, common, head)
+        return common
+
+    def compare_both_orders(self, *, base: Path, left: Path, right: Path, note: str,
+                            expected_status: int, person: str = "bob") -> dict:
+        """Run the command with the branches as given and swapped, and hold the two reports equal."""
+        lr = self.run_compare(base=base, left=left, right=right, person=person,
+                              note=note, expected_status=expected_status)
+        rl = self.run_compare(base=base, left=right, right=left, person=person,
+                              note=note, expected_status=expected_status)
+        self.assertEqual(flip_branches(lr), rl)
+        return lr
+
+    def test_outgoing_target_line_without_write_log_withheld_reversed(self):
+        # The subject review.md endorses a line of timing.md in the common snapshot. One branch
+        # adds a line to timing.md that no relation touches, and its write log is lost.
+        home = self.make_env_root()
+        seed, _, shared, _, _, head = self.seed_base(home)
+        base = self.grow_common(home, seed, head)
+        self.append_obs(
+            base, fixture.REVIEW,
+            [{"category": "endorsed", "text": f"Approved [[Timing#^{shared['written'][0]['line_id']}]]",
+              "provenance": "stated", "unsourced": "Kitchen review"}],
+            person="bob", title="Review",
+        )
+        left = home / "left"
+        right = home / "right"
+        self.clone_branch(base, left, head)
+        self.clone_branch(base, right, head)
+        added = self.append_obs(
+            right, fixture.SHARED,
+            [{"category": "fact", "text": "The fan oven runs ten degrees hot.",
+              "provenance": "stated", "unsourced": "Kitchen log"}],
+            person="bob", expected_checksum=shared["checksum"],
+        )
+        fixture.log_file(right, "org", added["write_id"]).unlink()
+
+        lr = self.compare_both_orders(base=base, left=left, right=right, note="review.md", expected_status=2)
+        self.assertEqual(lr["status"], "withheld")
+        self.assertTrue(lr["conclusions_withheld"])
+        self.assertEqual(lr["withheld_reasons"], ["incomplete_lineage"])
+        self.assertEqual(lr["incomplete_lineage"], [{
+            "branch": "right",
+            "vault": "org",
+            "note": "timing.md",
+            "line": added["written"][0]["line"],
+            "line_id": added["written"][0]["line_id"],
+            "missing": ["write_id"],
+        }])
+
+    def test_competing_corrections_survive_attribution_conflict_of_their_batch_reversed(self):
+        # One write holds fact A and an endorsement of `Timing`. A second note named Timing.md
+        # takes that title on one branch, so the endorsement resolves on the other branch only and
+        # the write is an attribution conflict. Both branches correct A, each in its own way.
+        home = self.make_env_root()
+        seed, _, shared, _, _, head = self.seed_base(home)
+        base = self.grow_common(home, seed, head)
+        batch = self.append_obs(
+            base, fixture.SHARED,
+            [{"category": "fact", "text": "Rest the dough ten minutes.",
+              "provenance": "stated", "unsourced": "Kitchen log"},
+             {"category": "endorsed", "text": f"Approved [[Timing#^{shared['written'][0]['line_id']}]]",
+              "provenance": "stated", "unsourced": "Kitchen check"}],
+            person="bob", expected_checksum=shared["checksum"],
+        )
+        fact_id = batch["written"][0]["line_id"]
+        left = home / "left"
+        right = home / "right"
+        self.clone_branch(base, left, head)
+        self.clone_branch(base, right, head)
+        (left / "vaults/org/Timing.md").write_text("# Shadow\n\nA page that takes the title.\n")
+        fixture.sync(self.binary, left)
+        l_corr = self.append_obs(
+            left, fixture.SHARED,
+            [{"category": "supersedes", "text": f"Rest the dough twelve minutes [[timing#^{fact_id}]]",
+              "provenance": "stated", "unsourced": "Left trial"}],
+            person="alice", expected_checksum=batch["checksum"],
+        )
+        r_corr = self.append_obs(
+            right, fixture.SHARED,
+            [{"category": "supersedes", "text": f"Rest the dough fifteen minutes [[timing#^{fact_id}]]",
+              "provenance": "stated", "unsourced": "Right trial"}],
+            person="bob", expected_checksum=batch["checksum"],
+        )
+
+        # With the write in the common snapshot, and with the same write made after an older one.
+        for label, common, in_common in (("common", base, True), ("post-base", seed, False)):
+            with self.subTest(batch=label):
+                lr = self.compare_both_orders(base=common, left=left, right=right,
+                                              note="timing.md", expected_status=1)
+                self.assertEqual(sorted(c["conflict_kind"] for c in lr["conflicts"]),
+                                 ["competing_corrections", "conflicting_attribution"])
+                competing, attribution = lr["conflicts"]
+                self.assertEqual(competing["predecessor"]["note"], "timing.md")
+                self.assertEqual(competing["predecessor"]["line_id"], fact_id)
+                self.assertEqual(competing["predecessor"]["write_id"], batch["write_id"])
+                self.assertIs(competing["predecessor"]["in_common_snapshot"], in_common)
+                self.assertEqual(
+                    sorted((e["branch"], e["relation"], e["occurrence"]["write_id"]) for e in competing["entries"]),
+                    sorted([("left", "supersedes", l_corr["write_id"]), ("right", "supersedes", r_corr["write_id"])]),
+                )
+                self.assertEqual({e["occurrence"]["write_id"] for e in attribution["entries"]},
+                                 {batch["write_id"]})
+                self.assertEqual(lr["one_sided_changes"], [])
+                for change in lr["proposed_reviews"]:
+                    self.assertEqual(change["review_kind"], "conflict")
+
+    def test_one_sided_endorsement_of_mixed_author_batch_is_attribution_conflict_reversed(self):
+        # On one branch a single write log claims two lines of timing.md with different recorded
+        # authors. The same branch endorses one of them from review.md.
+        home = self.make_env_root()
+        seed, _, shared, _, _, head = self.seed_base(home)
+        base = self.grow_common(home, seed, head)
+        checklist = self.append_obs(
+            base, fixture.REVIEW,
+            [{"category": "fact", "text": "Review checklist opened.",
+              "provenance": "stated", "unsourced": "Kitchen log"}],
+            person="bob", title="Review",
+        )
+        left = home / "left"
+        right = home / "right"
+        self.clone_branch(base, left, head)
+        self.clone_branch(base, right, head)
+        first = self.append_obs(
+            left, fixture.SHARED,
+            [{"category": "fact", "text": "Proof the dough overnight.",
+              "provenance": "stated", "unsourced": "Kitchen log"}],
+            person="bob", expected_checksum=shared["checksum"],
+        )
+        second = self.append_obs(
+            left, fixture.SHARED,
+            [{"category": "fact", "text": "Chill the tray first.",
+              "provenance": "stated", "unsourced": "Kitchen log"}],
+            person="alice", expected_checksum=first["checksum"],
+        )
+        first_log = fixture.log_file(left, "org", first["write_id"])
+        second_log = fixture.log_file(left, "org", second["write_id"])
+        entry = json.loads(first_log.read_bytes())
+        other = json.loads(second_log.read_bytes())
+        entry["lines"] = entry["lines"] + other["lines"]
+        entry["after"] = other["after"]
+        first_log.write_text(json.dumps(entry) + "\n")
+        second_log.unlink()
+        fixture.sync(self.binary, left)
+        approval = self.append_obs(
+            left, fixture.REVIEW,
+            [{"category": "endorsed", "text": f"Approved [[Timing#^{first['written'][0]['line_id']}]]",
+              "provenance": "stated", "unsourced": "Kitchen review"}],
+            person="bob", expected_checksum=checklist["checksum"],
+        )
+
+        for note in ("review.md", "timing.md"):
+            with self.subTest(note=note):
+                lr = self.compare_both_orders(base=base, left=left, right=right, note=note, expected_status=1)
+                self.assertEqual(lr["one_sided_changes"], [])
+                self.assertEqual({c["conflict_kind"] for c in lr["conflicts"]}, {"conflicting_attribution"})
+                citing = [c for c in lr["conflicts"]
+                          if any(e["occurrence"]["write_id"] == approval["write_id"] for e in c["entries"])]
+                self.assertEqual(len(citing), 1)
+                self.assertEqual([(e["branch"], e["relation"]) for e in citing[0]["entries"]],
+                                 [("left", "endorses")])
+                pins = citing[0]["proposed_review"]["endorsement_targets"]
+                self.assertEqual(
+                    [(p["branch"], p["endorsement_write_id"], p["endorsed_revision_note"],
+                      p["endorsed_revision_line_id"], p["endorsed_revision_write_id"]) for p in pins],
+                    [("left", approval["write_id"], "timing.md",
+                      first["written"][0]["line_id"], first["write_id"])],
+                )
+                for review in lr["proposed_reviews"]:
+                    self.assertEqual((review["review_kind"], review["conflict_kind"]),
+                                     ("conflict", "conflicting_attribution"))
+
+    def test_competing_corrections_inside_related_note_from_either_subject_reversed(self):
+        # review.md endorses timing.md and also holds a fact of its own. Both branches correct
+        # that fact, each in its own way. The conflict is the same whichever note is compared.
+        home = self.make_env_root()
+        seed, _, shared, _, _, head = self.seed_base(home)
+        base = self.grow_common(home, seed, head)
+        approval = self.append_obs(
+            base, fixture.REVIEW,
+            [{"category": "endorsed", "text": f"Approved [[Timing#^{shared['written'][0]['line_id']}]]",
+              "provenance": "stated", "unsourced": "Kitchen review"}],
+            person="bob", title="Review",
+        )
+        fact = self.append_obs(
+            base, fixture.REVIEW,
+            [{"category": "fact", "text": "The taste panel met on Monday.",
+              "provenance": "stated", "unsourced": "Kitchen log"}],
+            person="bob", expected_checksum=approval["checksum"],
+        )
+        fact_id = fact["written"][0]["line_id"]
+        left = home / "left"
+        right = home / "right"
+        self.clone_branch(base, left, head)
+        self.clone_branch(base, right, head)
+        l_corr = self.append_obs(
+            left, fixture.REVIEW,
+            [{"category": "supersedes", "text": f"The taste panel met on Tuesday [[Review#^{fact_id}]]",
+              "provenance": "stated", "unsourced": "Left diary"}],
+            person="bob", expected_checksum=fact["checksum"],
+        )
+        r_corr = self.append_obs(
+            right, fixture.REVIEW,
+            [{"category": "supersedes", "text": f"The taste panel met on Wednesday [[Review#^{fact_id}]]",
+              "provenance": "stated", "unsourced": "Right diary"}],
+            person="alice", expected_checksum=fact["checksum"],
+        )
+
+        conflicts = {}
+        for note in ("timing.md", "review.md"):
+            with self.subTest(note=note):
+                lr = self.compare_both_orders(base=base, left=left, right=right, note=note, expected_status=1)
+                self.assertEqual([c["conflict_kind"] for c in lr["conflicts"]], ["competing_corrections"])
+                conflict = lr["conflicts"][0]
+                self.assertEqual(conflict["predecessor"]["note"], "review.md")
+                self.assertEqual(conflict["predecessor"]["line_id"], fact_id)
+                self.assertEqual(conflict["predecessor"]["write_id"], fact["write_id"])
+                self.assertTrue(conflict["predecessor"]["in_common_snapshot"])
+                self.assertEqual(
+                    sorted((e["branch"], e["relation"], e["occurrence"]["write_id"]) for e in conflict["entries"]),
+                    sorted([("left", "supersedes", l_corr["write_id"]), ("right", "supersedes", r_corr["write_id"])]),
+                )
+                self.assertEqual(lr["one_sided_changes"], [])
+                conflicts[note] = lr["conflicts"]
+        self.assertEqual(conflicts["timing.md"], conflicts["review.md"])
+
+    def test_endorsement_of_two_lines_keeps_both_pins_opposite_a_correction_reversed(self):
+        # One line of review.md endorses lines A and B of timing.md. The other branch corrects A.
+        home = self.make_env_root()
+        seed, _, shared, _, _, head = self.seed_base(home)
+        first_id = shared["written"][0]["line_id"]
+        base = self.grow_common(home, seed, head)
+        second = self.append_obs(
+            base, fixture.SHARED,
+            [{"category": "fact", "text": "Preheat for ten minutes.",
+              "provenance": "stated", "unsourced": "Kitchen log"}],
+            person="bob", expected_checksum=shared["checksum"],
+        )
+        second_id = second["written"][0]["line_id"]
+        left = home / "left"
+        right = home / "right"
+        self.clone_branch(base, left, head)
+        self.clone_branch(base, right, head)
+        approval = self.append_obs(
+            left, fixture.REVIEW,
+            [{"category": "endorsed",
+              "text": f"Approved both [[Timing#^{first_id}]] [[Timing#^{second_id}]]",
+              "provenance": "stated", "unsourced": "Kitchen review"}],
+            person="bob", title="Review",
+        )
+        correction = self.append_obs(
+            right, fixture.SHARED,
+            [{"category": "supersedes", "text": f"Use fourteen minutes [[Timing#^{first_id}]]",
+              "provenance": "stated", "unsourced": "Right trial"}],
+            person="alice", expected_checksum=second["checksum"],
+        )
+
+        lr = self.compare_both_orders(base=base, left=left, right=right, note="timing.md", expected_status=1)
+        self.assertEqual([c["conflict_kind"] for c in lr["conflicts"]], ["correction_vs_endorsement"])
+        conflict = lr["conflicts"][0]
+        self.assertEqual(conflict["predecessor"]["line_id"], first_id)
+        self.assertEqual(
+            sorted((e["relation"], e["occurrence"]["write_id"]) for e in conflict["entries"]),
+            sorted([("endorses", approval["write_id"]), ("supersedes", correction["write_id"])]),
+        )
+        pins = conflict["proposed_review"]["endorsement_targets"]
+        self.assertEqual(
+            sorted((p["branch"], p["endorsement_line_id"], p["endorsement_write_id"],
+                    p["endorsed_revision_note"], p["endorsed_revision_line_id"],
+                    p["endorsed_revision_write_id"]) for p in pins),
+            sorted([
+                ("left", approval["written"][0]["line_id"], approval["write_id"],
+                 "timing.md", first_id, shared["write_id"]),
+                ("left", approval["written"][0]["line_id"], approval["write_id"],
+                 "timing.md", second_id, second["write_id"]),
+            ]),
+        )
+        for pin in pins:
+            self.assertTrue(pin["applies_only_to_endorsed_revision"])
+        self.assertEqual(lr["one_sided_changes"], [])
+        self.assertEqual(lr["proposed_reviews"][0]["endorsement_targets"], pins)
+
+    def test_correction_of_two_lines_keeps_held_endorsement_of_the_other_line_reversed(self):
+        # Line B of timing.md is endorsed in the common snapshot. One branch replaces lines A and
+        # B with one correction; the other branch endorses A. The conflict is on A, and still
+        # says which held endorsement of B must not move to the correction.
+        home = self.make_env_root()
+        seed, _, shared, _, _, head = self.seed_base(home)
+        first_id = shared["written"][0]["line_id"]
+        base = self.grow_common(home, seed, head)
+        second = self.append_obs(
+            base, fixture.SHARED,
+            [{"category": "fact", "text": "Preheat for ten minutes.",
+              "provenance": "stated", "unsourced": "Kitchen log"}],
+            person="bob", expected_checksum=shared["checksum"],
+        )
+        second_id = second["written"][0]["line_id"]
+        held = self.append_obs(
+            base, fixture.REVIEW,
+            [{"category": "endorsed", "text": f"Approved preheating [[Timing#^{second_id}]]",
+              "provenance": "stated", "unsourced": "Kitchen review"}],
+            person="bob", title="Review",
+        )
+        left = home / "left"
+        right = home / "right"
+        lone = home / "lone"
+        for copy in (left, right, lone):
+            self.clone_branch(base, copy, head)
+        correction = self.append_obs(
+            left, fixture.SHARED,
+            [{"category": "supersedes",
+              "text": f"Bake fourteen minutes from cold [[Timing#^{first_id}]] [[Timing#^{second_id}]]",
+              "provenance": "stated", "unsourced": "Left trial"}],
+            person="alice", expected_checksum=second["checksum"],
+        )
+        approval = self.append_obs(
+            right, fixture.SHARED,
+            [{"category": "endorsed", "text": f"Approved inline [[Timing#^{first_id}]]",
+              "provenance": "stated", "unsourced": "Kitchen check"}],
+            person="bob", expected_checksum=second["checksum"],
+        )
+
+        def pin_of(record):
+            return (record.get("branch", record.get("origin")), record["endorsement_write_id"],
+                    record["endorsed_revision_line_id"], record["endorsed_revision_write_id"])
+
+        # Nothing opposite: the one-sided correction names the held endorsement of B.
+        alone = self.compare_both_orders(base=base, left=left, right=lone, note="timing.md", expected_status=1)
+        self.assertEqual(alone["conflicts"], [])
+        self.assertEqual([c["change_kind"] for c in alone["one_sided_changes"]], ["correction"])
+        held_pin = ("common_snapshot", held["write_id"], second_id, second["write_id"])
+        self.assertEqual([pin_of(p) for p in alone["one_sided_changes"][0]["existing_predecessor_endorsements"]],
+                         [held_pin])
+
+        lr = self.compare_both_orders(base=base, left=left, right=right, note="timing.md", expected_status=1)
+        self.assertEqual([c["conflict_kind"] for c in lr["conflicts"]], ["correction_vs_endorsement"])
+        conflict = lr["conflicts"][0]
+        self.assertEqual(conflict["predecessor"]["line_id"], first_id)
+        self.assertEqual(
+            sorted((e["branch"], e["relation"], e["occurrence"]["write_id"]) for e in conflict["entries"]),
+            sorted([("left", "supersedes", correction["write_id"]), ("right", "endorses", approval["write_id"])]),
+        )
+        self.assertEqual(
+            sorted(pin_of(p) for p in conflict["proposed_review"]["endorsement_targets"]),
+            sorted([held_pin, ("right", approval["write_id"], first_id, shared["write_id"])]),
+        )
+        self.assertEqual(conflict["existing_predecessor_endorsements"], [])
+        self.assertEqual(lr["one_sided_changes"], [])
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

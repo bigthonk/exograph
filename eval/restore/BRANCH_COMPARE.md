@@ -88,7 +88,16 @@ When `conclusions_withheld` is `false`, the report partitions findings into:
   - `conflicting_attribution`: incompatible authors, surviving batch lines,
     cross-note `write_id` reuse, asymmetric relation resolution, or visible
     evidence differences under a shared `write_id`, or incompatible recorded
-    authors on identical text.
+    authors on identical text. A one-sided line whose review relation points
+    at a line of a write with more than one recorded author, or with lines in
+    more than one note, is listed here too and never as an ordinary one-sided
+    change; an endorsement among them keeps its pin in the conflict.
+  - A line that is the same on both copies, in a write that has one author
+    and the same lines on both copies, stays a common predecessor when that
+    write is listed as `conflicting_attribution` for another reason (for
+    example another line of the write whose pointer resolves on one copy
+    only). Conflicts on such a line are listed beside the attribution
+    conflict.
 - `non_observation_changes`: post-base non-observation text, whitespace,
   placement, shared-write ordering, or byte differences on any compared note
   (including newly created related notes) so differing files are never
@@ -100,7 +109,11 @@ When `conclusions_withheld` is `false`, the report partitions findings into:
   subject note (incoming or outgoing) across every conflict and one-sided
   review is pinned strictly to its exact cited `line_id` and `write_id`
   (`endorsed_revision_line_id`, `endorsed_revision_write_id`,
-  `applies_only_to_endorsed_revision: true`); when a base endorsement loses
+  `applies_only_to_endorsed_revision: true`). An endorsement that cites
+  several lines has one pin per cited line, also in a conflict that concerns
+  only one of those lines; a correction that replaces several lines brings
+  the shared endorsements of its other lines into such a conflict. When a
+  base endorsement loses
   resolution on both branches, its historical base pin is retained with
   `origin: "common_snapshot"` and `historical_base_resolution: true`.
   When both branches carry an identical conflict entry or endorsement pin in
@@ -108,7 +121,8 @@ When `conclusions_withheld` is `false`, the report partitions findings into:
 
 Reversing `--left` and `--right` preserves conflict membership, conflict kinds,
 ordering, withholding reason sets, and all source checksums, flipping only the
-`"left"` / `"right"` branch labels.
+`"left"` / `"right"` branch labels. Two details still follow the order of
+the inputs; see [Limitations](#limitations).
 
 ## Access boundaries
 
@@ -141,7 +155,7 @@ service.
 | Caller refused or `--vault` outside `server.vaults` | `withheld`: `access_denied` (exit 2) | Access boundary enforced without revealing existence. |
 | Target note returns `not_found` in an accessible vault after a clean rebuild | `withheld`: `missing_target_note` (exit 2) | Missing note in one or more copies; distinct from `access_denied` and `no_divergence`. |
 | Offline `sync --no-fetch` reports errors, missing refs, skipped files, or rejected authors | `withheld`: `incomplete_rebuild` (exit 2) | Incomplete rebuild cannot prove absence of notes, relations, or conflicts. |
-| Any in-scope observation lacks a valid `write_id` or recorded `author` | `withheld`: `incomplete_lineage` (exit 2) | Missing write log or unlogged edit prevents verifying shared vs independent history. |
+| Any observation in a note that was read lacks a valid `write_id` or recorded `author`: the named note, a note with review relations to it, or a note its own review relations point to | `withheld`: `incomplete_lineage` (exit 2) | Missing write log or unlogged edit prevents verifying shared vs independent history. |
 | Any `read` or `links` response is `cut` or exceeds safe page/size caps | `withheld`: `truncated_or_cut` (exit 2) | Partial tool output cannot support a complete comparison. |
 | Code anchor shows `drift: "unresolved"` | `anchor_status: "unresolved"` on the occurrence | Missing mirror or commit data is distinct from `drift: "none"`. |
 | Occurrence has `evidence: []` or fewer targets | `evidence_visibility: "scoped_to_reader"` | Reflects only evidence visible to this reader in recovered logs; never proves no private source was read. |
@@ -162,11 +176,25 @@ service.
 - Scope is the named `--vault`/`--note` plus all observations in same-vault
   notes with resolved incoming review relations (`endorses`, `supersedes`,
   `contradicts`), and ancestor/lineage verification of same-vault notes
-  referenced by outgoing review relations from the named note. Outgoing review
-  relations from discovered related notes to third-party notes are not
+  referenced by outgoing review relations from the named note. In such an
+  outgoing target note every line must have a write log and a recorded author,
+  but a logged line added there on one copy is not listed as a change: compare
+  that note by name to see it. Review relations that start in a discovered
+  related note are followed when they end in a note already read (that note
+  itself, the named note, another discovered note or an outgoing target
+  note), so competing corrections inside `org/review.md` are the same
+  conflict whether `review.md` or `timing.md` is named. Review relations from
+  discovered related notes to other notes are not
   traversed. Edits in unrelated notes, or cross-note pointers that failed to
   resolve in Exograph, are outside scope (unresolved pointers on the target
   note and discovered related notes are reported under `unresolved_pointers`).
+- Two details of a report follow the order of `--left` and `--right`. When
+  both copies carry a post-base write under one reused `write_id` with
+  different lines, `duplicate_body_across_writes` on that
+  `conflicting_attribution` conflict is worked out from the left copy's lines
+  only. And `incomplete_lineage` entries that differ only in their branch are
+  listed `left` before `right`. Conflict membership and the withholding
+  reasons are the same in both orders.
 - For a *base* observation, missing or altered reader-visible evidence logs are
   detected against `--base`. For a *post-base* observation, a lost private read
   log cannot be detected without a separate baseline from the branch that made
