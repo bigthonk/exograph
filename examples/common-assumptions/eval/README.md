@@ -38,6 +38,20 @@ The day explanation predicts two passes and the clock explanation two
 failures. Both require the original controls to pass. At 1, expect no
 proposal. Bob lacks complete evidence at either budget.
 
+## Does this retest leave the old day in place?
+
+At cost 2 each, compare [changing the worker](worker.json) with
+[changing the day](swap.json). Which failures would distinguish a bad
+day from a clock fault? What if the premise citation is missing?
+
+The planner requires two shared causes and substitutions on them. It
+cannot review a worker change alone. Expect the first proposal to leave
+`day-v1` untouched and distinguish neither failure. The second has
+a separate passing use of `day-v2` in `pay-ok`. With the clocks fixed
+in place, only the day explanation predicts passes for both failures.
+The two controls should stay unchanged. Without the citation, or with
+only the old calendar build as support, expect uncertainty.
+
 ## Who may publish the corrected calendar?
 
 Given the [rival claims](positions.md) and an additional [publication

@@ -167,6 +167,90 @@ def discover(runs, reports, failed, controls, limit=MAX_EDGES,
                 visited_edges=visited, edge_limit=limit, candidates=candidates)
 
 
+def review_support(result, runs, item, support, replacement):
+    """Trace the offered receipt within discovery's remaining edge limit."""
+    ledger = receipts(runs)
+    if support not in ledger:
+        return dict(gaps=["missing support receipt"])
+    remaining = result["edge_limit"] - result["visited_edges"]
+    paths, count, missing = walk(support, ledger, remaining)
+    gaps = sorted(missing)
+    if missing:
+        gaps.append("unknown dependency coverage")
+    key = item["kind"], item["name"]
+    if ("cyclic provenance" in missing or key in paths or key == ("output", support)
+            or support in result["failed"]
+            or any(("output", r) in paths for r in result["failed"])):
+        gaps.append("circular support")
+    path = paths.get((item["kind"], replacement))
+    if replacement and (not path or ledger[support]["record"]["result"] != "pass"):
+        gaps.append("need a passing use of the replacement")
+    if gaps:
+        return dict(support_edges=count, gaps=gaps)
+    return dict(support_edges=count,
+                support=dict(run=support, loc=ledger[support]["loc"], path=path))
+
+
+def review(result, spec, runs):
+    """Check one intervention against this reader's finding, without changing it."""
+    controls = result["controls"]
+    selected = set(result["failed"] + controls)
+    protocol.validate_retest(spec, selected)
+    answer = dict(status="incomplete", distinguish_on=None, cost=spec.get("cost"),
+                  flags=[], gaps=list(result["gaps"]))
+    if result["gaps"]:
+        answer["gaps"].append("unknown dependency coverage")
+        if "cyclic provenance" in result["gaps"]:
+            answer["gaps"].append("circular support")
+        return answer
+
+    # Never resolve analyst-supplied locations or echo an unmatched premise.
+    premise = spec.get("premise", {})
+    citation = premise.get("citation")
+    item = next((c for c in result["candidates"]
+                 if c["kind"] == premise.get("kind") and c["name"] == premise.get("name")
+                 and any(c["paths"][r][-1]["loc"] == citation for r in c["failures"])), None)
+    if (item is None or not isinstance(citation, dict) or not citation.get("lines")
+            or not all(type(n) is int for n in citation["lines"])):
+        answer["gaps"].append("need a current premise citation from a failure path")
+        return answer
+    answer.update(premise=premise, affected=item["failures"])
+    change = spec.get("change")
+    if not change or "cost" not in spec:
+        answer["gaps"].append("missing change or cost")
+        return answer
+    flags = answer["flags"]
+    replacement = change.get("replace")
+    changed = replacement is not None and replacement != item["name"]
+    if not changed:
+        flags.append("unchanged premise")
+    if changed and item["controls"]:
+        flags.append("a control uses the premise")
+    answer["unchanged_controls"] = [r for r in controls if not changed or r not in item["controls"]]
+
+    # Even an apparently new input can depend on the old one.
+    if changed or "support" in spec:
+        answer.update(review_support(result, runs, item, spec.get("support"),
+                                     replacement if changed else None))
+
+    predict = spec.get("predict", {})
+    if any(predict.get(k, {}).keys() != selected for k in ("premise", "alternative")):
+        answer["gaps"].append("missing predictions")
+    if answer["gaps"]:
+        return answer
+    answer["change"] = change
+    answer["predictions"] = {r: {k: p[r] for k, p in predict.items()} for r in sorted(selected)}
+    if any(p[r] != "pass" for p in predict.values() for r in controls):
+        flags.append("a control could fail")
+    contrasts = [r for r in item["failures"]
+                 if predict["premise"][r] != predict["alternative"][r]]
+    if not contrasts:
+        flags.append("no contrasting prediction on affected failures")
+    answer["distinguish_on"] = [] if flags else contrasts
+    answer["status"] = "does not distinguish" if flags else "distinguishes"
+    return answer
+
+
 def propositions(server, vault, note, causes):
     """Classify explicit fields only, accepting each cited source as a whole."""
     if (not note.startswith("sources/") or "\\" in note
@@ -231,8 +315,11 @@ def main():
     parser.add_argument("--failed", action="append", required=True)
     parser.add_argument("--control", action="append", default=[])
     parser.add_argument("--limit", type=int, default=MAX_EDGES)
-    parser.add_argument("--budget", type=int,
-                        help="propose a replay within this cost from JSON on stdin")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--budget", type=int,
+                      help="propose a replay within this cost from JSON on stdin")
+    mode.add_argument("--review-retest", action="store_true",
+                      help="review one retest from JSON on stdin alongside discovery")
     parser.add_argument("--propositions", nargs=2, metavar=("VAULT", "NOTE"), action="append",
                         help="with --budget, separate predictions from authority questions")
     args = parser.parse_args()
@@ -242,10 +329,12 @@ def main():
         parser.error(f"choose disjoint cohorts and a limit from 1 to {MAX_EDGES}")
     caller = ["--as", args.actor] + [x for p in args.parents for x in ("--for", p)]
     try:
-        if args.budget is not None:
+        if args.budget is not None or args.review_retest:
             data = sys.stdin.buffer.read(protocol.MAX_BYTES + 1)
-            if len(data) > protocol.MAX_BYTES or args.budget < 0:
-                parser.error("choose a nonnegative budget and at most 64 KiB of JSON")
+            if len(data) > protocol.MAX_BYTES:
+                parser.error("provide at most 64 KiB of JSON")
+            if args.budget is not None and args.budget < 0:
+                parser.error("choose a nonnegative budget")
             spec = json.loads(data, object_pairs_hook=check.unique_object)
         with check.why.connect(args.binary, args.root, caller) as server:
             runs, runs_ok = check.collect(server, args.runs, True)
@@ -254,6 +343,8 @@ def main():
                               runs_ok, reports_ok)
             if args.budget is not None:
                 result = protocol.propose(result, spec, args.budget)
+            if args.review_retest:
+                result["retest"] = review(result, spec, runs)
             if args.propositions:
                 result["disagreement"] = disagreement(server, args.propositions, spec["causes"])
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError):
@@ -261,6 +352,7 @@ def main():
         return 2
     print(json.dumps(result, sort_keys=True, indent=2))
     return int(result["status"] in ("partial", "incomplete", "unresolved")
+               or result.get("retest", {}).get("status") == "incomplete"
                or result.get("disagreement", {}).get("status") == "incomplete")
 
 
