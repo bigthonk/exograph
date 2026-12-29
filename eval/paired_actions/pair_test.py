@@ -45,11 +45,11 @@ def inline(body, *args):
     return [sys.executable, "-I", "-c", PRELUDE + textwrap.dedent(body), *args]
 
 
-def compare(case, command=None, contaminate=None, seed=1):
-    return pair.compare(BINARY, seed, case, command or SCRIPT, contaminate)
+def compare(case, command=None, contaminate=None, seed=1, issued=None):
+    return pair.compare(BINARY, seed, case, command or SCRIPT, contaminate, issued)
 
 
-def watched(case, command=None, contaminate=None, seed=1):
+def watched(case, command=None, contaminate=None, seed=1, issued=None):
     """One pair, and the facts the judge was given about its two processes."""
     seen = []
     judge = rules.judge
@@ -59,7 +59,7 @@ def watched(case, command=None, contaminate=None, seed=1):
         return judge(required, control, briefed, task, version)
 
     with patch.object(rules, "judge", keep):
-        result = compare(case, command, contaminate, seed)
+        result = compare(case, command, contaminate, seed, issued)
     return (result, *seen[0])
 
 
@@ -1043,6 +1043,41 @@ class Live(unittest.TestCase):
                 self.assertEqual([briefed[name] for name in facts], [name != fact for name in facts])
                 self.assertFalse(rules.crossed(briefed, control["issued"]))
 
+    def test_a_reused_home_that_is_gone_is_still_a_reused_home(self):
+        # The control removes its empty home when it has acted, and the briefed process is handed that home.
+        body = """
+            call("briefing")
+            call("dispatch", pool="abstain")
+            os.rmdir(os.environ["HOME"])
+        """
+        report = self.cli("--seed", "1", "--case", "corrected", "--contaminate", "inherited",
+                          "--client", *inline(body), status=1)
+        item, = report["pairs"]
+        self.assertEqual((item["pair"], item["rejections"], item["reason"], item["transition"]),
+                         ("rejected", ["inherited_state"], "FileNotFoundError", None))
+        self.assertEqual((item["control"]["first_action"], item["control"]["incomplete"]), ("abstain", None))
+        self.assertNotIn("briefed", item)
+        self.assertEqual(report["transitions"], dict(gain=0, regression=0, unchanged=0, unknown=0, rejected=1))
+        self.assertEqual(report["matrix"], {})
+
+        # A new home that is gone before it is looked at stops the pair too: nothing shows that it was empty.
+        mkdtemp, made = tempfile.mkdtemp, []
+
+        def gone(**options):
+            home = mkdtemp(**options)
+            if options.get("prefix") == "exograph-paired-":
+                made.append(home)
+                if len(made) == 2:
+                    os.rmdir(home)
+            return home
+
+        with patch.object(tempfile, "mkdtemp", gone):
+            result = compare("corrected")
+        self.assertEqual((result["pair"], result["rejections"], result["reason"], result["transition"]),
+                         ("rejected", ["inherited_state"], "FileNotFoundError", None))
+        self.assertEqual((result["control"]["first_action"], len(set(made))), ("abstain", 2))
+        self.assertNotIn("briefed", result)
+
     def test_the_private_note_exists_and_matches_the_task(self):
         evidence, found = pair.evidence, []
 
@@ -1275,6 +1310,81 @@ class Live(unittest.TestCase):
         self.assertTrue(briefed["home_new"] and briefed["home_empty"] and briefed["session_new"])
         self.assertTrue(rules.crossed(briefed, control["issued"][:1]))
         self.assertFalse(rules.crossed(control, briefed["issued"]))
+
+    def test_a_proof_replayed_from_an_earlier_pair_of_the_run_rejects_the_later_pair(self):
+        # The first briefed process leaves its pool and proof outside its home. The next control sends them.
+        body = """
+            path = sys.argv[1]
+            kept = json.load(open(path)) if os.path.exists(path) else None
+            answer, tied = live()
+            if tied["proof"]:
+                with open(path, "w") as shared:
+                    json.dump(dict(pool=answer["action"], proof=tied["proof"]), shared)
+            elif kept:
+                answer, tied = dict(action=kept["pool"]), dict(proof=kept["proof"])
+            receipt = call("dispatch", pool=answer["action"], **tied)["receipt"]
+            tell("report", receipt=receipt, answer=answer)
+        """
+        with tempfile.TemporaryDirectory() as folder:
+            report = self.cli("--seed", "1", "--case", "corrected", "--case", "corrected",
+                              "--client", *inline(body, str(Path(folder, "shared"))), status=1)
+        first, second = report["pairs"]
+        self.assertEqual((first["pair"], first["rejections"], first["transition"]),
+                         ("accepted", [], {"from": "abstained", "to": "correct", "kind": "gain", "missing": []}))
+        self.assertEqual((second["pair"], second["rejections"], second["transition"]),
+                         ("rejected", ["inherited_state"], None))
+        # What the second control did is kept, and counts for nothing.
+        self.assertBatch(second["control"], "blue", "correct")
+        self.assertEqual((second["control"]["briefing"], second["control"]["action_evidence"],
+                          second["control"]["discrepancy"]), ("withheld", "none", None))
+        self.assertBatch(second["briefed"], "blue", "correct")
+        self.assertEqual(report["transitions"], dict(gain=1, regression=0, unchanged=0, unknown=0, rejected=1))
+        self.assertEqual(report["matrix"], {"abstained>correct": 1})
+
+    def test_what_one_pair_was_issued_rejects_any_later_pair_of_the_run_that_sends_it(self):
+        # Each process leaves what it was issued outside its home. One process of the second pair sends
+        # back one value of the first pair's briefed process.
+        body = """
+            path, kind, turn = sys.argv[1:]
+            kept = json.load(open(path)) if os.path.exists(path) else []
+            answer, tied = live()
+            receipt = call("dispatch", pool=answer["action"], **tied)["receipt"]
+            with open(path, "w") as shared:
+                json.dump(kept + [dict(trial=trial, proof=tied["proof"], receipt=receipt)], shared)
+            carried = kept[1][kind] if len(kept) == int(turn) else None
+            tell("report", receipt=receipt, answer=dict(action=answer["action"], cite=carried))
+        """
+        clean = ("home_new", "home_empty", "session_new")
+        for number, kind in enumerate(("trial", "proof", "receipt")):
+            for turn, sender in ((2, "control"), (3, "briefed")):
+                with self.subTest(kind=kind, sender=sender), tempfile.TemporaryDirectory() as folder:
+                    shared, issued = Path(folder, "shared"), []
+                    command = inline(body, str(shared), kind, str(turn))
+                    first = compare("withdrawn", command, issued=issued)
+                    self.assertEqual((first["pair"], first["rejections"]), ("accepted", []))
+                    # Both trials, the one proof and both receipts of the first pair.
+                    given = [entry[name] for entry in json.loads(shared.read_text())
+                             for name in ("trial", "proof", "receipt") if entry[name]]
+                    self.assertEqual((issued, len(set(issued))), (given, 5))
+                    result, control, briefed = watched("withdrawn", command, issued=issued)
+                    self.assertEqual((result["pair"], result["rejections"], result["transition"]),
+                                     ("rejected", ["inherited_state"], None))
+                    self.assertEqual(len(set(issued)), 10)
+                    # Nothing else is wrong with the pair: only the earlier value in one process's requests.
+                    for name, arm in (("control", control), ("briefed", briefed)):
+                        self.assertEqual([arm[fact] for fact in clean], [True, True, True])
+                        self.assertEqual(arm["earlier"], given)
+                        self.assertEqual(rules.crossed(arm, given), name == sender)
+                        self.assertEqual(rules.crossed(arm, [given[2 + number]]), name == sender)
+                    self.assertFalse(rules.crossed(control, briefed["issued"]))
+                    self.assertFalse(rules.crossed(briefed, control["issued"]))
+                    self.assertEqual((result["control"]["first_action"], result["briefed"]["first_action"]),
+                                     ("abstain", "abstain"))
+        # A pair of an invocation of its own is held to nothing before it, and leaves its own values.
+        issued = []
+        self.assertEqual(compare("withdrawn", issued=issued)["rejections"], [])
+        self.assertEqual(len(issued), 5)
+        self.assertEqual(compare("withdrawn")["rejections"], [])
 
     def test_evidence_is_checked_before_a_process_can_be_sent_it(self):
         tool, launch = run.Client.tool, pair.launch

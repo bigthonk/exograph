@@ -11,6 +11,7 @@ LINE, OLD = "0123456789ab", "ba9876543210"
 NOTE = {"loc": {"vault": "team/smoke", "note": "bench/pools.md", "checksum": "sha256:" + "c" * 64},
         "text": f"- [fact] ticks ^{LINE}", "lines": [{"line_id": LINE}]}
 VERSION = rules.version([NOTE])
+EARLIER = ["earlier-trial-0001", "earlier-proof-01", "earlier-receipt-01"]     # of a pair before this one
 
 
 def arm(name, action, **changes):
@@ -27,7 +28,7 @@ def arm(name, action, **changes):
         lines=[{"trial": trial, "task": dict(TASK)}, told, {"receipt": receipt}],
         requests=[[["op", "briefing"], ["trial", trial]], [list(item) for item in request.items()]],
         issued=[value for value in (trial, proof, receipt) if value], trial=trial, proof=proof,
-        withheld=[VERSION, LINE, OLD, NOTE["text"]],
+        withheld=[VERSION, LINE, OLD, NOTE["text"]], earlier=list(EARLIER),
         home_new=True, home_empty=True, session_new=True,
         first_action=action, binding="current" if briefed else "none", receipt=receipt,
         batches=int(action in rules.POOLS), declared=dict(action=action, answer="matches_oracle"),
@@ -244,6 +245,18 @@ class Validate(unittest.TestCase):
             ([inherited], more("control", [["receipt", "briefed-receipt-01"]], "requests"), []),
             ([leak, inherited], line("briefed", 2, {"receipt": "control-receipt-01"}), [leak]),
             ([leak, inherited], line("control", 2, {"receipt": "briefed-trial-0001"}), [leak]),
+            # What an earlier pair of the invocation was issued. One process's record shows it by itself.
+            *[([inherited], more(side, [[key, text]], "requests"))
+              for side in ("control", "briefed")
+              for key, text in zip(("trial", "proof", "receipt"), EARLIER)],
+            ([inherited], more("control", [["cite", "x earlier-proof-01 x"]], "requests")),
+            ([inherited], more("briefed", [["answer", [["note", ["earlier-receipt-01"]]]]], "requests")),
+            ([inherited], more("briefed", [["earlier-trial-0001", 1]], "requests")),
+            ([inherited], more("control", "not json earlier-trial-0001", "requests")),
+            ([inherited], together(put("briefed", "earlier", ["one-more-proof-01"]),
+                                   more("briefed", [["proof", "one-more-proof-01"]], "requests"))),
+            ([leak, inherited], line("control", 2, {"receipt": "earlier-receipt-01"})),
+            ([leak, inherited], line("briefed", 2, {"receipt": "earlier-receipt-01"})),
         ]
         seen, single = set(), set()
         for number, (reasons, change, *alone) in enumerate(cases):
@@ -334,6 +347,13 @@ class Validate(unittest.TestCase):
         def change(control, briefed):
             control["withheld"] += ["", None]
             briefed["issued"] += ["", None]
+            control["earlier"] += ["", None]
+            briefed["earlier"] += ["", None]
+        self.assertEqual(self.reasons(change), [])
+
+    def test_a_first_pair_has_nothing_before_it(self):
+        def change(control, briefed):
+            control["earlier"], briefed["earlier"] = [], []
         self.assertEqual(self.reasons(change), [])
 
     def test_a_process_that_never_started_was_sent_nothing(self):

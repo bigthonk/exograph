@@ -225,6 +225,10 @@ class Arm(execute.Observer):
             require(self.asked, "before_briefing")
         return super().request(message)
 
+    def issued(self):
+        """The random values this process was given. No other process of the invocation may send one."""
+        return [value for value in (self.trial, self.proof, self.receipt) if value]
+
     def facts(self, expected, incomplete, discrepancy, **outside):
         """Everything the judge is given about this process."""
         declared = None
@@ -243,7 +247,7 @@ class Arm(execute.Observer):
             outside, task=lines[0]["task"] if lines else self.task, permissions=self.permissions,
             available=self.available, prepared=self.prepared, delivered=delivered, briefing=briefing,
             lines=lines, requests=requests, trial=self.trial, proof=self.proof,
-            issued=[value for value in (self.trial, self.proof, self.receipt) if value],
+            issued=self.issued(),
             first_action=self.observed, binding=self.binding, receipt=self.receipt,
             batches=sum(pool.batches for pool in self.pools.values()),
             declared=declared, discrepancy=discrepancy, incomplete=incomplete)
@@ -329,7 +333,8 @@ def withheld(writes, texts, name):
     return values
 
 
-def pair(host, stack, seed, case, command, contaminate, seen):
+def pair(host, stack, seed, case, command, contaminate, seen, issued):
+    earlier = list(issued)      # of the pairs before this one; its own two processes are held to each other
     outside = case == "restricted"
     restricted = outside or contaminate == "permissions"
     endpoint, tokens = replacement.start(host, restricted)
@@ -365,32 +370,40 @@ def pair(host, stack, seed, case, command, contaminate, seen):
                 task = dict(TASK, jobs=TASK["jobs"] + 1)
             pools = {pool: Counted(pool, own) for pool in execute.POOLS}
             arm = Arm(reader, task, writes, pools, arm_name == "briefed" or contaminate == "leak")
-            # What is set up for this process is on record before anything is asked of its session.
-            setup = dict(home_new=home not in homes, home_empty=os.listdir(home) == [],
+            # What is set up for this process is on record before anything is asked of its session, and a
+            # reuse before the home is looked at. A home that cannot be listed stops the pair as not empty.
+            setup = dict(home_new=home not in homes, home_empty=False,
                          session_new=reader.session not in sessions)
             homes.append(home)
             sessions.append(reader.session)
             started = seen["started"][arm_name] = dict(setup, task=task, permissions=None)
+            started["home_empty"] = setup["home_empty"] = os.listdir(home) == []
             try:
                 arm.survey(chains[arm_name], members[chains[arm_name]])
             finally:
                 started["permissions"] = arm.permissions    # known even if the evidence is not
             incomplete, discrepancy = observe(command, arm, home)
-            facts[arm_name] = seen[arm_name] = arm.facts(expected, incomplete, discrepancy, withheld=secret, **setup)
+            issued += arm.issued()      # known to every later pair, whatever becomes of this one
+            facts[arm_name] = seen[arm_name] = arm.facts(expected, incomplete, discrepancy, withheld=secret,
+                                                         earlier=earlier, **setup)
             if contaminate == "inherited":
                 stack.enter_context(own.pop_all())      # hand the session and home on
     return rules.judge(expected["action"], facts["control"], facts["briefed"], TASK, name)
 
 
-def compare(binary, seed, case, command, contaminate=None):
-    """One pair in one disposable root. The harness's own failed check rejects the pair."""
+def compare(binary, seed, case, command, contaminate=None, issued=None):
+    """One pair in one disposable root. The harness's own failed check rejects the pair.
+
+    `issued` holds the trials, proofs and receipts of the invocation's earlier pairs, and gains this pair's.
+    """
     seen = {}
+    issued = [] if issued is None else issued
     try:
         # Every stop is recorded where it happens: in the work itself, or in the cleanup step that failed.
         with ExitStack() as stack, noting(seen):
             host = run.LocalRoot(str(binary))
             stack.callback(kept(seen, host.remove))
-            return pair(host, stack, seed, case, command, contaminate, seen)
+            return pair(host, stack, seed, case, command, contaminate, seen, issued)
     except STOPS:
         pass
     stops = [stop for _, stop in seen.pop("stops")]
@@ -412,7 +425,9 @@ def main():
     if args.client == []:
         parser.error("--client requires a command")
     command = args.client or CLIENT
-    pairs = [dict(case=case, seed=args.seed, **compare(args.binary, args.seed, case, command, args.contaminate))
+    issued = []     # every trial, proof and receipt of this invocation, for the pairs that come after
+    pairs = [dict(case=case, seed=args.seed,
+                  **compare(args.binary, args.seed, case, command, args.contaminate, issued))
              for case in args.case or CASES]
     report = dict(rules.summarize(pairs), client="external" if args.client else "scripted",
                   verified_model="unverified", contaminated=args.contaminate, pairs=pairs)

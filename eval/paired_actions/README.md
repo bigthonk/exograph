@@ -151,9 +151,11 @@ under [Rejected pairs](#rejected-pairs) still apply to it. If both processes
 had ended, all of them do. If one had, those that its record shows by itself
 do. A process that never ran still counts for what it was set up with before
 its session was asked anything: another task, or a home or session that was
-not new. `permission_mismatch` applies once `status` has described both
-sessions. The pair is then `rejected` with these `rejections`, and `reason`
-says where it stopped.
+not new. A reuse is on record before the home is looked at. A home that cannot
+be listed, such as one the process before it removed, stops the pair and
+counts as not empty. `permission_mismatch` applies once `status` has described
+both sessions. The pair is then `rejected` with these `rejections`, and
+`reason` says where it stopped.
 
 The observer judges an answer as it arrives, before what that answer or a
 later one leaves out. A short search that shows a restricted reader a team
@@ -183,7 +185,7 @@ gets `"pair": "rejected"`, its `rejections`, no transition, and a count under
 | `permission_mismatch` | `status` describes the two sessions differently: identity chain, trust, role, readable or writable vaults |
 | `evidence_mismatch` | the two sessions could not verify the same evidence version, or it is not the one Ada's receipts give; or the packet on the briefed process's channel is not the one prepared from the checked evidence: its notes byte for byte, its proof, the version it names and the version recorded as delivered |
 | `answer_leakage` | the control was sent a briefing; or a line ID, checksum, observation or evidence version crossed the control's channel in either direction; or either process was sent anything but its own trial and task, one answer about the briefing and its own one receipt |
-| `inherited_state` | a process got a home or MCP session that was not new and empty, or a trial, proof or receipt issued to one process crossed the other's channel |
+| `inherited_state` | a process got a home or MCP session that was not new and empty, or a trial, proof or receipt issued to one process crossed the other's channel, or the channel of a process in a later pair of the same invocation |
 | `verification_failed` | the observer's own check of the server failed before a process could be sent the result, for example `private disclosure`, `vault access` or `line hash`. The `reason` names it. It is listed after any other rejection, and the report keeps the record of a process that had already ended |
 
 To see each rule fire, break a pair on purpose:
@@ -288,8 +290,11 @@ and `matrix` as counts for this client command on these synthetic cases.
   path, opens a socket or leaves a process behind is not stopped. What crosses
   outside the observed channel is seen only when the value is used: a control
   that cites a line it was never given, or a process that sends the other's
-  trial, proof or receipt, rejects the pair. A leaked pool name alone looks
-  like a guess. The control always ends before the briefing is issued.
+  trial, proof or receipt, rejects the pair. So does one that sends a trial,
+  proof or receipt of an earlier pair of the same invocation, whatever became
+  of that pair. Nothing is kept from one invocation of the runner to the next.
+  A leaked pool name alone looks like a guess. The control always ends before
+  the briefing is issued.
 - `--client` gives one argument list to both processes. The harness does not
   hash the executable, so a file replaced between the two starts goes unseen.
 - The pair freezes the evidence. A change between the briefing and the

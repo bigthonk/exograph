@@ -111,6 +111,9 @@ def alone(name, arm, task, recorded):
         reasons.add("evidence_mismatch")
     if not sent(arm, briefed) or not briefed and (arm["delivered"] is not None or crossed(arm, arm["withheld"])):
         reasons.add("answer_leakage")
+    # A trial, proof or receipt of an earlier pair of the same invocation.
+    if crossed(arm, arm["earlier"]):
+        reasons.add("inherited_state")
     return reasons
 
 
