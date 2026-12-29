@@ -113,6 +113,16 @@ The evaluation is in `eval/` (`docs/EVAL.md`). Its checks against git and the
 recomputing of the published tables cost nothing. A new comparison run
 (`eval/compare/`) calls a model, so it costs real money.
 
+The examples and evaluations import one another's helpers. CI runs the test files of
+`examples/` and `eval/` with the portable build whenever a pull request changes more
+than prose or the UI. Run them yourself after changing one
+([what runs](scripts/example-tests/README.md)):
+
+```sh
+cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+python3 scripts/example-tests/run.py --binary rattle/rust/target/debug/exograph
+```
+
 - **Tests carry correctness.** Every behaviour change comes with a test that fails before
   the change and passes after it. The standing test must keep passing: delete the index,
   rebuild, and get identical answers.

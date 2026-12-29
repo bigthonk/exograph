@@ -1,0 +1,75 @@
+{
+  "eval/compare/run_test.py": {
+    "skipped": 1,
+    "why": "one test needs an OpenMemory install (OPENMEMORY_PYTHON and OPENMEMORY_SOURCE)"
+  },
+  "eval/compare/test_system_openmemory.py": {
+    "skipped": 1,
+    "why": "one test needs an OpenMemory install (OPENMEMORY_PYTHON and OPENMEMORY_SOURCE)"
+  },
+  "eval/installed_handoff/run_test.py": {
+    "run": false,
+    "why": "needs the claude and codex programs on PATH"
+  },
+  "eval/installed_handoff/stale_reader_test.py": {
+    "skipped": 3,
+    "why": "the swap needs an earlier build as well (BEFORE)"
+  },
+  "eval/manual_edits/recover_test.py": {
+    "args": ["--binary", "{binary}", "-v"],
+    "why": "takes the build as --binary only"
+  },
+  "eval/memory_scale/run_test.py": {
+    "args": ["{binary}", "-v"],
+    "why": "takes the build as its first argument, and else expects a release build in the checkout"
+  },
+  "eval/release_handoff/test_action.py": {
+    "run": false,
+    "why": "needs a staged release archive (--target and --name)"
+  },
+  "eval/release_handoff/test_gate.py": {
+    "run": false,
+    "why": "needs a staged release archive (--target and --name)"
+  },
+  "eval/rewrite/run_test.py": {
+    "args": ["--binary", "{binary}", "-v"],
+    "skipped": 1,
+    "why": "takes the build as --binary only; the negative control needs the original build (--original)"
+  },
+  "examples/decision-policy/test_policy.py": {
+    "skipped": 1,
+    "why": "one test needs a rebuilt disagreement report (DISAGREEMENT_REPORT)"
+  },
+  "examples/drift-review/test_moves.py": {
+    "args": ["--binary", "{binary}"],
+    "why": "takes the build as --binary, and else expects a debug build in the checkout"
+  },
+  "examples/drift-review/test_review.py": {
+    "args": ["--binary", "{binary}"],
+    "why": "takes the build as --binary, and else expects a debug build in the checkout"
+  },
+  "examples/gap-priority/test_export.py": {
+    "skipped": 1,
+    "why": "one test needs a Factory checkout (FACTORY_ROOT)"
+  },
+  "examples/hosted-seed/test_hosted_seed.py": {
+    "args": ["--binary", "{binary}", "-v"],
+    "why": "takes the build as --binary, and else expects a release build in the checkout"
+  },
+  "examples/memory-review/test_memory_review.py": {
+    "args": ["--binary", "{binary}"],
+    "why": "takes the build as --binary, and else expects a debug build in the checkout"
+  },
+  "examples/recall-experiment/recall_test.py": {
+    "args": ["--binary", "{binary}", "-v"],
+    "why": "takes the build as --binary only"
+  },
+  "examples/recall-experiment/reformulate_test.py": {
+    "args": ["--binary", "{binary}", "-v"],
+    "why": "takes the build as --binary only"
+  },
+  "examples/recall-experiment/scopes_test.py": {
+    "args": ["--binary", "{binary}", "-v"],
+    "why": "takes the build as --binary only"
+  }
+}

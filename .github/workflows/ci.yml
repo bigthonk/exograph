@@ -367,10 +367,34 @@ jobs:
       - name: Check the visualization (demo/viz/check.py)
         run: python3 demo/viz/check.py --exograph target/release/exograph --require-chrome
 
+  # The test files of examples/ and eval/, each in an empty home with the portable build
+  # of this checkout. No model, account or network. The examples import one another's
+  # helpers, so a change to one of them runs them all. scripts/example-tests/README.md
+  # says how each file is run and names the few that are not.
+  examples:
+    name: examples and evaluations (their own tests)
+    needs: scope
+    if: needs.scope.outputs.route == 'full'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The token stays out of .git/config, where the tests of the pull request
+          # being checked could read it.
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update
+      - run: python3 scripts/example-tests/test_run.py
+      - run: cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+      - run: python3 scripts/example-tests/run.py --binary rattle/rust/target/debug/exograph
+
   required:
     name: Required checks
     if: always()
-    needs: [scope, rust, rewrite, props, deny, scripts, comparison, demo, content, checks, web]
+    needs: [scope, rust, rewrite, props, deny, scripts, comparison, demo, content, checks, web, examples]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
