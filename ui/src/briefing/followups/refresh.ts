@@ -13,6 +13,8 @@ import {
   fateOf,
   indexLines,
   isIncomplete,
+  isShortened,
+  partialLines,
   passage,
   refKey,
   timing,
@@ -90,7 +92,8 @@ export interface Approval extends Passage {
 export interface Refreshed {
   /**
    * The places in `kept` of the records it is for: every record of the question and
-   * answer. Nothing else of a record comes back, so no id of a line that was not read does.
+   * answer. Nothing else of a record comes back: the passages are of lines that were read
+   * now, with their words as the notes have them.
    */
   records: number[];
   kind: Kept['kind'];
@@ -133,26 +136,19 @@ function readingOf({ project, asOf, recorded = asOf }: Omit<RefreshInput, 'kept'
       named.set(key, (named.get(key) ?? new Set()).add(path));
     }
   }
-  const entries = indexLines(project);
-  // A line the server shortened may be an endorsement whose pointer was left out, unless
-  // its stamp or its day puts it after the day asked about.
-  const shortened = [...entries.values()].some(
-    ({ line }) =>
-      (line.cut ||
-        line.loc.cut ||
-        line.author.cut ||
-        line.valid?.cut ||
-        line.pointers.some((p) => p.cut)) &&
-      timing(line, recorded, 'replacement', asOf) !== 'future',
+  // A line that was not read whole may be an endorsement whose pointer was left out,
+  // unless its stamp or its day puts it after the day asked about.
+  const partial = partialLines(project).some(
+    (line) => timing(line, recorded, 'replacement', asOf) !== 'future',
   );
   return {
-    entries,
+    entries: indexLines(project),
     named,
     asOf,
     recorded,
     // An endorsement can be in any note of the vault, and nothing on the endorsed line
     // names it. So only a whole vault read to its end shows that there is none.
-    incomplete: isIncomplete(project.gaps) || project.scope.folder !== null || shortened,
+    incomplete: isIncomplete(project.gaps) || project.scope.folder !== null || partial,
   };
 }
 
@@ -176,7 +172,7 @@ function endorsements(reading: Reading, target: Entry, kept: readonly Reference[
       entries.has(refKey({ ...target.ref, note: path })),
     );
     if (!notes.includes(target.ref.note)) return 'no';
-    return notes.length > 1 || p.cut || !p.resolved ? 'unsure' : 'yes';
+    return notes.length > 1 || !p.resolved ? 'unsure' : 'yes';
   };
   const names = new Set(kept.map(refKey));
   for (const entry of entries.values()) {
@@ -186,7 +182,7 @@ function endorsements(reading: Reading, target: Entry, kept: readonly Reference[
     // out of a shortened line, and the day it was written down still rules it out or not.
     if (!aimed.includes('yes') && !aimed.includes('unsure') && !names.has(refKey(ref))) continue;
     const when = timing(line, recorded, 'replacement', asOf);
-    const whole = !line.cut && !line.author.cut;
+    const whole = !isShortened(line);
     // What is surely no approval on the day, whatever else is not known of it: a line that
     // starts or was written down later, one that is not a person's stated line, and one
     // without a day of its own, which confirms nothing.
@@ -285,7 +281,8 @@ function refresh(reading: Reading, { records, kept }: Group): Refreshed {
   const readable = (ref: Reference) => {
     const entry = entries.get(refKey(ref));
     if (!entry || timing(entry.line, recorded, 'comparison', asOf) !== 'visible') return undefined;
-    return passage(ref, entry).words ? entry : undefined;
+    // A shortened line may lack what names its replacement.
+    return passage(ref, entry).words && !isShortened(entry.line) ? entry : undefined;
   };
   const source = readable(kept.original);
   if (!source) return result('inaccessible', 'question');

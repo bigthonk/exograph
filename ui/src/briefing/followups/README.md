@@ -143,26 +143,29 @@ by its own date.
 
 `inaccessible` keeps missing data apart from a finding. Its reasons:
 
-- `question`, `answer`: the line is not among the lines the reading has for the day.
+- `question`, `answer`: the line is not among the lines the reading has whole for the day.
 - `replacement`: a line the server names as replacing the answer, or a line that replaced
-  it, is outside the reading, was cut, belongs to another reading of its note, or has a
-  stamp of a month or year that is not over.
+  it, is outside the reading, was shortened, belongs to another reading of its note, or
+  has a stamp of a month or year that is not over.
 - `question-replacement`: the same of a line that replaces the question. It may answer the
   question otherwise, so an answer that holds with its endorsement is not confirmed.
 - `approval`: an endorsement that a record names, or a line that may be one, cannot be read
   or placed, or two notes of one title hold the line it names. A line that is surely none
   on the day does not count here: one written down or starting later, one by an agent, one
-  that is not stated. A line the server shortened may lack its day, its author or its
-  pointers, so nothing is read from what it lacks: only a stamp after `recorded` or a
-  start after `asOf` rules it out.
+  that is not stated.
 - `incomplete`: no approval was found, and not every line of the vault was read whole.
-  The reading has a note or listing gap, the project is one folder, or the server shortened
-  a line that is on record for the day. An endorsement can be
+  The reading has a note or listing gap, the project is one folder, or a line that is on
+  record for the day was shortened or came without its id or text. An endorsement can be
   in any note of the vault, and nothing on the endorsed line names it.
 
 What was found is never taken back by that: an answer with an endorsement that holds is
 `answered` in an incomplete reading too, and a replacement that was read is shown. The
 card offers Reopen and Dismiss on every result but `answered`.
+
+A line that the server shortened in any part (the line, its place, its author, its days or
+a pointer; contract 3.2) may lack a member that was left out. So no finding rests on one,
+and nothing is read from what it lacks: only a stamp or date after `recorded`, or a start
+after `asOf`, rules such a line out.
 
 A record with `disposition: 'dismissed'` comes back as `dismissed`, with nothing of the
 notes, and it takes every other record of the same question and answer with it, whichever

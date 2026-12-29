@@ -59,14 +59,25 @@ export interface Entry {
   raw: string;
 }
 
+/**
+ * The server shortened the line or a part of it to the byte cap (contract 3.2), so a
+ * member may have been left out.
+ */
+export const isShortened = (line: ObsLine): boolean =>
+  line.cut === true ||
+  line.loc.cut === true ||
+  line.author.cut === true ||
+  line.valid?.cut === true ||
+  line.pointers.some((p) => p.cut === true);
+
 // Gate all three clocks before pairing. In particular a backdated answer was not known
 // until its stamp. A month or year alone can't give the gap between the two writings.
 // `day` is what was on record. `effective` is the day the line must apply on: the same
-// day here, and an earlier one when `./refresh` reads later writing for a fixed day.
-// A line without a day of its own starts on the day it was written down, as
-// `examples/current-answer` reads it. A stamp of a month does not say which day that was.
-// A line the server shortened may have a day that was left out, so nothing is read from
-// its absence.
+// day here, and an earlier one when `./refresh` reads later writing for a fixed day. Then
+// a line without a day of its own starts on the day it was written down, as
+// `examples/current-answer` reads it, and a stamp of a month does not say which day that
+// was. A line the server shortened may have a day that was left out, so its stamp alone
+// does not put it later.
 export function timing(
   line: ObsLine,
   day: string,
@@ -75,10 +86,12 @@ export function timing(
 ) {
   const written = line.written === undefined ? undefined : daysOf(line.written);
   const observed = line.date === undefined ? undefined : daysOf(line.date);
+  const undated = !line.valid;
   if (
     (written && written.first > day) ||
     (observed && observed.first > day) ||
-    (line.valid ? line.valid.from > effective : !line.cut && written && written.first > effective)
+    (line.valid && line.valid.from > effective) ||
+    (undated && !isShortened(line) && written && written.first > effective)
   ) {
     return 'future';
   }
@@ -88,7 +101,7 @@ export function timing(
     line.valid?.cut ||
     !written ||
     (purpose === 'comparison' ? written.first !== written.last : written.last > day) ||
-    (!line.valid && written.last > effective) ||
+    (undated && written.last > effective) ||
     (line.date !== undefined && !observed) ||
     (line.valid && !isDay(line.valid.from))
   ) {
@@ -132,23 +145,40 @@ export const isIncomplete = (gaps: FollowupInput['project']['gaps']) =>
       gap.kind !== 'queue' && (gap.kind !== 'cut' || gap.what === 'note' || gap.what === 'listing'),
   );
 
+type ReadNote = FollowupInput['project']['notes'][number];
+
+/** A line of a note with its id and text, when the reading has both. */
+function identify(note: ReadNote, line: ObsLine): Entry | undefined {
+  const loc = line.loc;
+  if (loc.vault !== note.vault || loc.note !== note.path || !loc.line_id || !loc.lines) {
+    return undefined;
+  }
+  const raw = note.text.get(loc.lines[0]);
+  if (!raw) return undefined;
+  return { ref: { vault: note.vault, note: note.path, line: loc.line_id }, line, raw };
+}
+
 /** Every identified line of the reading that is in its scope, by `refKey`. */
 export function indexLines(project: FollowupInput['project']): Map<string, Entry> {
   const entries = new Map<string, Entry>();
   for (const note of project.notes) {
     if (!inScope(project.scope, note.vault, note.path)) continue;
     for (const line of note.lines) {
-      const loc = line.loc;
-      if (loc.vault !== note.vault || loc.note !== note.path || !loc.line_id || !loc.lines) {
-        continue;
-      }
-      const raw = note.text.get(loc.lines[0]);
-      if (!raw) continue;
-      const ref = { vault: note.vault, note: note.path, line: loc.line_id };
-      entries.set(refKey(ref), { ref, line, raw });
+      const entry = identify(note, line);
+      if (entry) entries.set(refKey(entry.ref), entry);
     }
   }
   return entries;
+}
+
+/**
+ * The lines that the reading does not have whole: one the server shortened, and one
+ * without the id or the text to find it by. Such a line may say more than is seen.
+ */
+export function partialLines(project: FollowupInput['project']): ObsLine[] {
+  return project.notes.flatMap((note) =>
+    note.lines.filter((line) => isShortened(line) || !identify(note, line)),
+  );
 }
 
 /** What ends a line by `asOf`, from what was written down by `recorded`. */
@@ -165,7 +195,7 @@ export function fateOf(
   entries: ReadonlyMap<string, Entry>,
   { line, raw }: Pick<Entry, 'line' | 'raw'>,
   asOf: string,
-  recorded: string = asOf,
+  recorded?: string,
 ): Fate {
   const named = line.superseded_by ?? [];
   // valid.to can be derived from a *later writing*, even one backdated into
@@ -184,9 +214,16 @@ export function fateOf(
     }
     // A replacement needs no day gap. Once the entire stamp period has
     // passed we can tell that it was written by the cutoff.
+    if (recorded === undefined) {
+      const when = timing(replacement.line, asOf, 'replacement');
+      if (when === 'visible') by.push(replacement);
+      if (when === 'unknown') unchecked = true;
+      continue;
+    }
+    // For `./refresh`: a shortened replacement may lack what names its own replacement.
     const when = timing(replacement.line, recorded, 'replacement', asOf);
-    if (when === 'visible') by.push(replacement);
-    if (when === 'unknown') unchecked = true;
+    if (when === 'visible' && !isShortened(replacement.line)) by.push(replacement);
+    else if (when !== 'future') unchecked = true;
   }
   return { ended, by, unchecked };
 }

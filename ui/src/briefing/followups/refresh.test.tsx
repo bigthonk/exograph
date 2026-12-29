@@ -260,6 +260,14 @@ it('counts only a person’s stated endorsement of that very line, in force on t
   }
 });
 
+/** A pointer that aims at nothing in the reading. */
+const NOWHERE: ObsLine['pointers'][number] = {
+  type: 'supersedes',
+  target: 'Exit',
+  line_id: 'ffffffffffff',
+  resolved: false,
+};
+
 function pointer(line: ObsLine) {
   const [first] = line.pointers;
   if (!first) throw new Error('Missing pointer');
@@ -522,6 +530,30 @@ it('leaves what was written down later out of an earlier record, whatever it lac
       refreshFollowups({ ...input([{ ...KEPT, approvals: [] }]), recorded: '2026-01-10' }),
     ).toMatchObject([{ status: 'unresolved', reason: 'no-approval' }]);
   }
+  // Shortened in a part only, with its own late stamp: the day left out may be the one
+  // asked about, so the stamp does not put it later.
+  for (const change of [
+    (line: ObsLine) => (line.author = { ...line.author, cut: true }),
+    (line: ObsLine) => (line.loc = { ...line.loc, cut: true }),
+    (line: ObsLine) => (line.pointers = [{ ...pointer(line), cut: true }]),
+  ]) {
+    const { at, input } = await reading(CONFIRMED);
+    const confirmation = at(lines.confirmation);
+    change(confirmation);
+    delete confirmation.valid;
+    expect(refreshFollowups(input())).toMatchObject([
+      { status: 'inaccessible', reason: 'approval' },
+    ]);
+    expect(refreshFollowups({ ...input(), recorded: CORRECTED })).toMatchObject([
+      { status: 'unresolved', reason: 'unapproved-replacement' },
+    ]);
+    const correction = at(lines.correction);
+    change(correction);
+    delete correction.valid;
+    expect(refreshFollowups({ ...input(), recorded: CORRECTED })).toMatchObject([
+      { status: 'inaccessible', reason: 'replacement' },
+    ]);
+  }
   // A line the server shortened may lack what would rule it out: nothing is known of it.
   for (const change of [
     (line: ObsLine) => (line.cut = true),
@@ -583,6 +615,58 @@ it('takes no shortened line for proof that nobody endorsed the answer', async ()
   }
 });
 
+it('rests no finding on a line that the server shortened in any part', async () => {
+  const parts: Array<[string, (line: ObsLine) => void]> = [
+    ['the line', (line) => (line.cut = true)],
+    ['its place', (line) => (line.loc = { ...line.loc, cut: true })],
+    ['its author', (line) => (line.author = { ...line.author, cut: true })],
+    ['its days', (line) => line.valid && (line.valid = { ...line.valid, cut: true })],
+    ['a pointer', (line) => (line.pointers = [...line.pointers, { ...NOWHERE, cut: true }])],
+  ];
+  const rests: Array<[string, string]> = [
+    [lines.question, 'inaccessible/question'],
+    [lines.report, 'inaccessible/answer'],
+    [lines.correction, 'inaccessible/replacement'],
+    [lines.confirmation, 'inaccessible/approval'],
+  ];
+  for (const [what, shorten] of parts) {
+    for (const [id, expected] of rests) {
+      const { at, now } = await reading(CONFIRMED);
+      expect(now()).toBe('replaced/endorsed');
+      shorten(at(id));
+      expect([what, id, now()]).toEqual([what, id, expected]);
+    }
+  }
+});
+
+it('takes no line it cannot find for proof that nobody endorsed the correction', async () => {
+  const changes: Array<[string, (line: ObsLine, text: Map<number, string>) => void]> = [
+    [
+      'its id was left out',
+      (line) => {
+        delete line.loc.line_id;
+        line.loc.cut = true;
+      },
+    ],
+    ['it has no id', (line) => delete line.loc.line_id],
+    ['it has no line numbers', (line) => delete line.loc.lines],
+    ['its text was not read', (line, text) => text.delete(line.loc.lines?.[0] ?? 0)],
+    ['it is placed in another note', (line) => (line.loc = { ...line.loc, note: 'projects/x.md' })],
+  ];
+  for (const [what, change] of changes) {
+    const { at, input, entrance } = await reading(CONFIRMED);
+    change(at(lines.confirmation), entrance.text);
+    const status = (recorded: string) => {
+      const [first] = refreshFollowups({ ...input(), recorded });
+      return `${first?.status ?? ''}/${first?.reason ?? ''}`;
+    };
+    // The reading reports no gap, and still it does not show that there is no endorsement.
+    expect([what, status(CONFIRMED)]).toEqual([what, 'inaccessible/incomplete']);
+    // The day before, the line was not on record by its stamp: nothing is missing.
+    expect([what, status(CORRECTED)]).toEqual([what, 'unresolved/unapproved-replacement']);
+  }
+});
+
 it('tells an approval that was taken back from one that never was', async () => {
   const { at, replace, input } = await reading(CONFIRMED);
   replace('aaaaaaaaaaaa', at(lines.confirmation));
@@ -596,6 +680,11 @@ it('tells an approval that was taken back from one that never was', async () => 
       ],
     },
   ]);
+  // Shortened, the line that took the endorsement back proves nothing either way.
+  const other = await reading(CONFIRMED);
+  const taker = other.replace('aaaaaaaaaaaa', other.at(lines.confirmation));
+  taker.author = { ...taker.author, cut: true };
+  expect(other.now()).toBe('inaccessible/approval');
   view(input());
   await userEvent.setup().click(screen.getByText('Recheck answers set aside'));
   expect(screen.getByText(/every endorsement of that line by a person has ended/)).toBeVisible();
