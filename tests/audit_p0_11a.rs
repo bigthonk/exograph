@@ -9,7 +9,7 @@
 //!
 //! ```text
 //! cargo test --locked --test audit_p0_11a                 # the evidence; passes
-//! cargo test --locked --test audit_p0_11a a_write_with_a_credential
+//! cargo test --locked --test audit_p0_11a a_write_with_a_credential  # both lease roles
 //! cargo test --locked --test audit_p0_11a -- --ignored    # the findings; fail now
 //! ```
 //!
@@ -391,6 +391,10 @@ fn an_exchanged_credential_is_stored_like_an_issued_one() {
 /// A write made with a credential leaves a 16-digit reference in the write log and
 /// nothing else of the credential anywhere: not the token, not its hash, and the id
 /// only in `credentials/`.
+///
+/// Each role starts on a fresh root. The indexer sees its own write immediately.
+/// For the reader we hold the lease separately in this process and run the vault
+/// pass ourselves. This checks catalog readiness without testing server polling.
 #[test]
 fn a_write_with_a_credential_records_a_reference_and_no_secret() {
     check_credentialed_write(Role::Indexer);
@@ -421,15 +425,21 @@ fn check_credentialed_write(role: Role) {
              "unsourced": "agent"}]}),
     )
     .unwrap();
+    let id = issued.credential.id.as_str();
+    let hash = sha256_hex(issued.token.as_bytes());
+    let check_redaction = |text: &str| {
+        assert!(!text.contains(secret_of(&issued.token)));
+        assert!(!text.contains(&hash) && !text.contains(id));
+    };
     let query = json!({"query": "zebra", "scope": ["notes"]});
     if let Some(lease) = indexer {
-        // A reader's append leaves indexing to the lease holder. No server polls
-        // this test root, so run its vault pass before expecting a hit.
         let error = call_tool(&mut ctx, "search", &query).unwrap_err();
+        check_redaction(&format!("{error} {}", error.to_json()));
         assert_eq!(error.code(), "not_indexed");
         sync_vault(&t.root, &lease).unwrap();
     }
-    let found = call_tool(&mut ctx, "search", &query).unwrap();
+    let found = call_tool(&mut ctx, "search", &query)
+        .unwrap_or_else(|e| panic!("{role:?} search after indexing: {e}"));
     let loc = &found["hits"][0]["loc"];
     assert_eq!(loc["vault"], "person/alice");
     assert_eq!(loc["note"], "plans/juno.md");
@@ -440,12 +450,8 @@ fn check_credentialed_write(role: Role) {
     let status = call_tool(&mut ctx, "status", &json!({"verbosity": "detailed"})).unwrap();
     drop(ctx);
 
-    let id = issued.credential.id.as_str();
-    let hash = sha256_hex(issued.token.as_bytes());
     for answer in [&written, &found, &status] {
-        let text = answer.to_string();
-        assert!(!text.contains(secret_of(&issued.token)), "{text}");
-        assert!(!text.contains(&hash) && !text.contains(id), "{text}");
+        check_redaction(&answer.to_string());
     }
     assert_eq!(
         files_holding(root, secret_of(&issued.token)),
