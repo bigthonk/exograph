@@ -38,6 +38,10 @@ note so a reader sees whether the choice still holds before copying it.
    - **Retry verification**: shown when a transient server/network error occurred,
      honoring any server-requested `Retry-After` delay before re-sending.
 
+5. **Evidence** in **Why this line** keeps **Trace to recorded origins**, as the lineage
+   panel has it elsewhere. Here it asks through the panel's own client, so what it reads
+   is held to the same access as the rest of the panel.
+
 ## Helpers
 
 - `current-state.ts` (`evaluateCurrentState`): pure bounded-graph evaluation engine

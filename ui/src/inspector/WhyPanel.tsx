@@ -17,6 +17,7 @@ import {
   LINK,
   LineText,
   LineagePanel,
+  OriginsView,
   ProvenanceChip,
   ReplacementSection,
   ServedSection,
@@ -521,7 +522,16 @@ function VerifiedLineage({
   return (
     <div className="flex flex-col gap-6">
       <AuthorSection key={`author-${lineKey}`} author={line.author} viewer={viewer} />
-      <EvidenceSection key={`evidence-${lineKey}`} line={line} cited={safeCited} asOf={asOf} />
+      <EvidenceSection key={`evidence-${lineKey}`} line={line} cited={safeCited} asOf={asOf}>
+        {/* As in LineagePanel. It asks through this panel's client, so what it reads is
+            held to the same access as the rest of the panel. */}
+        <OriginsView
+          key={`${line.loc.vault}/${line.loc.note}#${lineKey}`}
+          line={line}
+          raw={raw}
+          asOf={asOf}
+        />
+      </EvidenceSection>
       <TimeSection line={ownChain ? chainLine : line} raw={raw} startOf={startOf} />
       {useFilteredReplacement ? (
         <FilteredReplacementNote

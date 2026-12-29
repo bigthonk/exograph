@@ -5,7 +5,7 @@
 // responses), Retry-After handling, separate citation and successor actions keeping as_of,
 // browser back, narrow layouts, and keyboard Tab reachability.
 
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -2426,6 +2426,26 @@ describe('Inspector current state after the adjudication of #970', () => {
     // No drawer is offered for a line that is not listed, and none is open.
     expect(screen.queryByRole('button', { name: 'Why this line' })).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps the trace to recorded origins that main put in Evidence, in the verified panel and in the drawer', async () => {
+    const user = userEvent.setup();
+    renderApp(makeClient({}), policyHref(LINE_A_ID));
+    const panel = await screen.findByRole('complementary', { name: 'Why this line' });
+    const evidence = await within(panel).findByRole('region', { name: 'Evidence' });
+    expect(
+      within(evidence).getByRole('button', { name: 'Trace to recorded origins' }),
+    ).toBeInTheDocument();
+    cleanup();
+
+    setViewportWidth(390);
+    renderApp(makeClient({}), policyHref(LINE_A_ID));
+    await user.click(await screen.findByRole('button', { name: 'Why this line' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Why this line' });
+    const inDrawer = await within(drawer).findByRole('region', { name: 'Evidence' });
+    expect(
+      within(inDrawer).getByRole('button', { name: 'Trace to recorded origins' }),
+    ).toBeInTheDocument();
   });
 
   it('from 1100px, leaves the missing bookmark to the panel, which is beside the note (S7)', async () => {
