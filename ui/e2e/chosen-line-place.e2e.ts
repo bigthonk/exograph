@@ -136,6 +136,7 @@ test.describe('choosing a line leaves it where it is', () => {
   let original = '';
   let rule35 = '';
   let rule38 = '';
+  let sameNoteReplaced = '';
   const server = () => {
     if (!alice) throw new Error('no server');
     return alice;
@@ -168,6 +169,13 @@ test.describe('choosing a line leaves it where it is', () => {
     rule38 = longNote.written[37]?.line_id ?? '';
     expect(rule35).toMatch(/^[0-9a-f]{12}$/);
     expect(rule38).toMatch(/^[0-9a-f]{12}$/);
+    const longSame = append(
+      'long-same.md',
+      Array.from({ length: 40 }, (_, i) => `Clause ${String(i + 1)} applies to all rooms.`),
+      { title: 'Long same' },
+    );
+    sameNoteReplaced = longSame.written[9]?.line_id ?? '';
+    expect(sameNoteReplaced).toMatch(/^[0-9a-f]{12}$/);
     const fork = append('fork.md', [MONDAY], { title: 'Fork' });
     monday = fork.written[0]?.line_id ?? '';
     expect(monday).toMatch(/^[0-9a-f]{12}$/);
@@ -176,6 +184,11 @@ test.describe('choosing a line leaves it where it is', () => {
     append('long-update.md', [`Rule 38 now holds on Fridays. Replaces [[Long#^${rule38}]]`], {
       title: 'Long update',
     });
+    append(
+      'long-same.md',
+      [`Clause 10 now applies to floor two. Replaces [[Long same#^${sameNoteReplaced}]]`],
+      { expected_checksum: longSame.checksum },
+    );
     append(
       'fork.md',
       [TUESDAY, FRIDAY].map((text) => `${text} Replaces [[Fork#^${monday}]]`),
@@ -605,14 +618,21 @@ test.describe('choosing a line leaves it where it is', () => {
           await expectStatus(page, panel(page), 'current', what);
           await expectInSight(row, `${what}: selected line in sight`);
           await expect(panel(page).getByRole('blockquote')).toContainText(target, SHOWN);
-          // Clicking a nearby line still leaves it under the pointer.
+          // Clicking a nearby line still leaves it under the pointer, including a fully visible
+          // row positioned only 8px below the scroll container's top edge (issue 1518).
           const next = line(page, rule(36));
+          await next.evaluate((el) => {
+            const main = document.getElementById('main');
+            if (!main) return;
+            const delta = el.getBoundingClientRect().top - main.getBoundingClientRect().top - 8;
+            main.scrollTop += delta;
+          });
           const before = await topOf(next);
           const stop = await watchTop(next);
           await next.click();
           await expect(next).toHaveAttribute('aria-selected', 'true');
           await statusIs(page, 'current', `${what}: next line`);
-          expectUnmoved(await stop(), before, `${what}: next line`);
+          expectUnmoved(await stop(), before, `${what}: next line near top edge`);
         } else {
           await expectStatus(page, page.getByRole('main'), 'current', what);
           const banner = statuses(page);
@@ -657,6 +677,29 @@ test.describe('choosing a line leaves it where it is', () => {
       await expect(row).toHaveAttribute('aria-selected', 'true', SHOWN);
       await expectStatus(page, panel(page), 'replaced', 'replaced far line on desktop');
       await expectInSight(row, 'replaced line in sight on desktop');
+    });
+
+    // Following a same-note successor inside a drawer opened from a narrow bookmark leaves the
+    // successor in sight and the list focused once the drawer closes.
+    await test.step('bookmark-origin drawer follows same-note successor at 390x844', async () => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await open(page, server(), href('long-same.md', sameNoteReplaced));
+      const replaced = line(page, 'Clause 10 applies to all rooms.');
+      await expect(replaced).toHaveAttribute('aria-selected', 'true', SHOWN);
+      await expectStatus(page, page.getByRole('main'), 'replaced', 'same-note replaced bookmark');
+      await statuses(page).getByRole('button', { name: 'Show in note' }).click();
+      await expectInSight(replaced, 'same-note replaced line after Show in note');
+      await page.keyboard.press('Enter');
+      const dialog = drawer(page);
+      await expectStatus(page, dialog, 'replaced', 'same-note replaced in drawer');
+      await dialog.getByRole('link', { name: 'Follow applicable successor' }).click();
+      const successor = line(page, 'Clause 10 now applies to floor two.');
+      await expect(successor).toHaveAttribute('aria-selected', 'true', SHOWN);
+      await expectStatus(page, dialog, 'current', 'same-note successor in drawer');
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expectInSight(successor, 'same-note successor in sight after closing drawer');
+      await expect(lines(page)).toBeFocused();
     });
   });
 });

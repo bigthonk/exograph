@@ -4263,8 +4263,42 @@ describe('addressed line visibility and narrow banner quote (issue 1526)', () =>
   it('from 1100px, scrolls an addressed line into view once, follows same-note links and Back, and does not re-scroll on refresh or list click', async () => {
     const user = userEvent.setup();
     const scrolls = spyOptionScrolls();
+    let reads = 0;
+    let releaseRefresh: (() => void) | undefined;
+    const refreshReady = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    const refreshedNote = (): ReadResult => {
+      const base = noteWithTerminalB();
+      const extraText = 'Extra observation after refresh.';
+      const checksum = `sha256:${'f'.repeat(64)}`;
+      const extraLineNumber = base.text.split('\n').length;
+      return {
+        ...base,
+        loc: { ...base.loc, checksum },
+        text: `${base.text}- [fact] ${extraText} #stated\n`,
+        lines: [
+          ...(base.lines ?? []),
+          obsLine({
+            loc: { ...noteLoc(extraLineNumber, '999999999999', VAULT, POLICY_NOTE), checksum },
+            category: 'fact',
+            provenance: 'stated',
+            written: '2026-12-15',
+            valid: { from: '2026-12-15' },
+          }),
+        ],
+      };
+    };
     const router = renderApp(
-      makeClient({ read: () => noteWithTerminalB() }),
+      makeClient({
+        read: (args) => {
+          if (args['note'] === POLICY_NOTE && !args['lines']) {
+            reads += 1;
+            if (reads >= 2) return refreshReady.then(refreshedNote);
+          }
+          return noteWithTerminalB();
+        },
+      }),
       policyHref(LINE_A_ID),
     );
 
@@ -4277,16 +4311,15 @@ describe('addressed line visibility and narrow banner quote (issue 1526)', () =>
     expect(within(banner).queryByRole('blockquote')).toBeNull();
     expect(within(banner).queryByRole('button', { name: 'Show in note' })).toBeNull();
 
-    // Background refresh keeps the user's scroll place.
+    // Background refresh completes observably and keeps the user's scroll place.
     act(() => {
       publishMemoryChange('write');
     });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Line status' })).toHaveAttribute(
-        'data-current-state',
-        'replaced',
-      );
+      expect(reads).toBe(2);
     });
+    releaseRefresh?.();
+    await screen.findByRole('option', { name: /Extra observation after refresh\./ });
     expect(scrolls).toHaveLength(1);
 
     // Following a same-note successor link scrolls the target line into view.
@@ -4324,8 +4357,18 @@ describe('addressed line visibility and narrow banner quote (issue 1526)', () =>
     expect(scrolls).toEqual([{ lineId: LINE_B_ID, arg: { block: 'nearest' } }]);
   });
 
-  it('from 1100px, uses block: start when the addressed row is taller than half the viewport', async () => {
-    const scrolls = spyOptionScrolls();
+  it('from 1100px, uses block: start with temporary scrollMarginTop when the addressed row is taller than half the viewport', async () => {
+    const margins: string[] = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+      this: Element,
+      arg?: boolean | ScrollIntoViewOptions,
+    ) {
+      if (this.getAttribute('role') === 'option') {
+        margins.push(
+          `${this.getAttribute('data-line-id') ?? ''}:${JSON.stringify(arg)}:${(this as HTMLElement).style.scrollMarginTop}`,
+        );
+      }
+    });
     const heightSpy = vi
       .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
       .mockImplementation(function (this: HTMLElement) {
@@ -4334,11 +4377,45 @@ describe('addressed line visibility and narrow banner quote (issue 1526)', () =>
     try {
       renderApp(makeClient({ read: () => noteWithTerminalB() }), policyHref(LINE_B_ID));
       await waitFor(() => {
-        expect(scrolls).toEqual([{ lineId: LINE_B_ID, arg: { block: 'start' } }]);
+        expect(margins).toEqual([`${LINE_B_ID}:{"block":"start"}:16px`]);
       });
+      const row = screen.getByRole('option', { name: new RegExp(B_TEXT) });
+      expect(row.style.scrollMarginTop).toBe('');
     } finally {
       heightSpy.mockRestore();
     }
+  });
+
+  it('from 1100px, scrolls the addressed line back into view after Return to Now restores a date-hidden line', async () => {
+    const user = userEvent.setup();
+    const scrolls = spyOptionScrolls();
+    const router = renderApp(
+      makeClient({ read: () => noteWithTerminalB() }),
+      policyHref(LINE_B_ID),
+    );
+
+    await waitFor(() => {
+      expect(scrolls).toEqual([{ lineId: LINE_B_ID, arg: { block: 'center' } }]);
+    });
+
+    // Filtering to an earlier date hides LINE_B_ID (effective 2026-11-15) from the list.
+    await act(async () => {
+      await router.navigate(policyHref(LINE_B_ID, '2026-11-10'));
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('option', { name: new RegExp(B_TEXT) })).toBeNull();
+    });
+    expect(scrolls).toHaveLength(1);
+
+    // Returning to Now restores LINE_B_ID in the list and scrolls it back into view.
+    await user.click(screen.getByRole('button', { name: 'Return to Now' }));
+    await screen.findByRole('option', { name: new RegExp(B_TEXT) });
+    await waitFor(() => {
+      expect(scrolls).toEqual([
+        { lineId: LINE_B_ID, arg: { block: 'center' } },
+        { lineId: LINE_B_ID, arg: { block: 'center' } },
+      ]);
+    });
   });
 
   it('from 1100px, waits to scroll until the span containing the addressed line arrives', async () => {
@@ -4466,7 +4543,7 @@ describe('addressed line visibility and narrow banner quote (issue 1526)', () =>
     expect(within(deniedBanner).queryByRole('button', { name: 'Show in note' })).toBeNull();
   });
 
-  it('below 1100px, scrolls to a same-note successor followed from inside the drawer when opened from the list', async () => {
+  it('below 1100px, scrolls to a same-note successor followed from inside the drawer for both list and bookmark origins', async () => {
     setViewportWidth(390);
     const user = userEvent.setup();
     const scrolls = spyOptionScrolls();
@@ -4483,5 +4560,41 @@ describe('addressed line visibility and narrow banner quote (issue 1526)', () =>
     await waitFor(() => {
       expect(scrolls).toEqual([{ lineId: LINE_B_ID, arg: { block: 'center' } }]);
     });
+
+    // Bookmark origin: opening the drawer without navigating does not scroll, while following a
+    // same-note successor inside the drawer scrolls to it and returns focus to the listbox.
+    cleanup();
+    scrolls.length = 0;
+    renderApp(makeClient({ read: () => noteWithTerminalB() }), policyHref(LINE_A_ID));
+    const banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(scrolls).toEqual([]);
+
+    const citationBtn = within(banner).getByRole('button', { name: 'Inspect historical citation' });
+    await user.click(citationBtn);
+    await screen.findByRole('dialog', { name: 'Why this line' });
+    expect(scrolls).toEqual([]);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(citationBtn).toHaveFocus();
+
+    await user.click(within(banner).getByRole('button', { name: 'Show in note' }));
+    expect(scrolls).toEqual([{ lineId: LINE_A_ID, arg: { block: 'center' } }]);
+    scrolls.length = 0;
+
+    await user.keyboard('{Enter}');
+    const bookmarkDrawer = await screen.findByRole('dialog', { name: 'Why this line' });
+    expect(scrolls).toEqual([]);
+    await user.click(
+      await within(bookmarkDrawer).findByRole('link', { name: 'Follow applicable successor' }),
+    );
+    await waitFor(() => {
+      expect(scrolls).toEqual([{ lineId: LINE_B_ID, arg: { block: 'center' } }]);
+    });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('listbox')).toHaveFocus();
   });
 });

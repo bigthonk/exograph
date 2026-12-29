@@ -99,7 +99,16 @@ function scrollRowIntoView(number: number): boolean {
   if (!row) return false;
   const mainHeight = document.getElementById('main')?.clientHeight || window.innerHeight;
   const tall = row.offsetHeight > mainHeight / 2;
-  row.scrollIntoView({ block: tall ? 'start' : 'center' });
+  if (tall) {
+    // Apply top margin only for explicit start-aligned scrolling so `block: 'nearest'`
+    // clicks on fully visible rows near the top edge never move them (issue 1518).
+    const before = row.style.scrollMarginTop;
+    row.style.scrollMarginTop = '16px';
+    row.scrollIntoView({ block: 'start' });
+    row.style.scrollMarginTop = before;
+  } else {
+    row.scrollIntoView({ block: 'center' });
+  }
   return true;
 }
 
@@ -304,6 +313,7 @@ function WatchedNote({
   const current: Observation | undefined = focusedProvisional === undefined ? selected : undefined;
   const listRef = useRef<HTMLUListElement>(null);
   const scrolledTo = useRef<string | undefined>(undefined);
+  const drawerLineRef = useRef<string | undefined>(undefined);
   // Only this mounted note can restore its list layout. Back from another note
   // has lost the drawer, so show the returning line's status as for a bookmark.
   const listState = `inspector-list-${useId()}`;
@@ -931,8 +941,8 @@ function WatchedNote({
 
   // Bring an addressed line into view when no banner above the note needs to stay in sight
   // (from 1100px, where the status is in the sticky panel, or below 1100px after following
-  // a link inside the drawer). A line chosen in the list records itself in `scrolledTo`, so
-  // clicking or stepping never jumps the list.
+  // a same-note link inside the drawer). A line chosen in the list records itself in
+  // `scrolledTo`, so clicking or stepping never jumps the list.
   const addressedNumber =
     lineParam !== undefined &&
     !lineAccessDenied &&
@@ -942,16 +952,30 @@ function WatchedNote({
       : undefined;
   const canAutoScroll = wide || !reserveStatus;
   useEffect(() => {
-    if (lineParam === undefined) {
+    if (!effectiveDrawerShown) {
+      drawerLineRef.current = undefined;
+    } else if (drawerLineRef.current === undefined) {
+      drawerLineRef.current = lineParam;
+    }
+    if (lineParam === undefined || hiddenByDateRow !== undefined) {
       scrolledTo.current = undefined;
       return;
     }
-    if (!canAutoScroll || addressedNumber === undefined) return;
-    if (scrolledTo.current === lineParam) return;
+    const navigatedInDrawer =
+      effectiveDrawerShown &&
+      drawerLineRef.current !== undefined &&
+      drawerLineRef.current !== lineParam;
+    if (!canAutoScroll && !navigatedInDrawer) return;
+    if (addressedNumber === undefined) return;
+    if (!navigatedInDrawer && scrolledTo.current === lineParam) return;
     if (scrollRowIntoView(addressedNumber)) {
       scrolledTo.current = lineParam;
+      if (navigatedInDrawer) {
+        drawerLineRef.current = lineParam;
+        drawerOpener.current = listRef.current;
+      }
     }
-  }, [lineParam, canAutoScroll, addressedNumber]);
+  }, [lineParam, hiddenByDateRow, canAutoScroll, effectiveDrawerShown, addressedNumber]);
 
   const setAsOf = (next: string | undefined) => {
     update((params) => {
