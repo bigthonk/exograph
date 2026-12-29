@@ -6,15 +6,24 @@ reads the `import` and `from` statements of the named `.py` files, wherever
 they stand in a file, and looks each module up the way the checkout would: in
 the folder of every named Python file and in every folder one of them puts on
 `sys.path`. The order of those folders is not modelled, so every match has to be
-copied. What it cannot follow is a fault as well. Imports and path changes made
-by other means, such as `importlib`, `site` or `getattr(sys, "path")`, are not seen.
+copied. That can ask for a file or a folder that Python would pass over.
+
+What is not followed is a fault as well: see `added`, `LOADERS`, `UNSEEN` and
+`faults`. Not seen at all: programs that a file starts, and files that are not
+named `.py`.
 """
 import ast
 from collections import Counter
+from functools import cache
+from importlib.util import find_spec
 from pathlib import PurePosixPath
 import sys
 
 ROOT = PurePosixPath(".")
+# Modules that load code by a path or by a name held in a value.
+LOADERS = {"imp", "importlib", "pkgutil", "runpy", "site", "zipimport"}
+# Names that import or run code which no statement shows.
+UNSEEN = {"__import__", "eval", "exec"}
 
 
 class Unfollowed(Exception):
@@ -26,7 +35,7 @@ def place(node, name, assigned, seen=()):
     if isinstance(node, ast.Name):
         if node.id == "__file__":
             return PurePosixPath(name)
-        if isinstance(assigned.get(node.id), ast.AST) and node.id not in seen:
+        if node.id in assigned and node.id not in seen:
             return place(assigned[node.id], name, assigned, (*seen, node.id))
         raise Unfollowed
 
@@ -75,51 +84,97 @@ def place(node, name, assigned, seen=()):
 
 
 def added(tree, name):
-    """Yield the folders a file puts on sys.path, or the line of a use that is not followed."""
-    # A name stored more than once, anywhere in the file, has no one value to follow.
-    stored = Counter(node.id for node in ast.walk(tree)
-                     if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store))
-    assigned = {target.id: node.value for node in tree.body if isinstance(node, ast.Assign)
-                for target in node.targets if isinstance(target, ast.Name) and stored[target.id] == 1}
-    entries = {}
+    """Yield the folders a file puts on sys.path, then the line of each use that is not followed.
+
+    Followed: `sys.path.insert(i, X)`, `sys.path.append(X)` and `sys.path[a:b] = [X, ...]`,
+    where X is written from `__file__`, constant parts and names that the file binds
+    once, at the top. Every other use of `sys.path` is not followed. Neither is `sys`
+    under another name: bound by anything but `import sys`, read as an attribute such
+    as `os.sys`, asked for `sys.__dict__` or another such attribute, named in the
+    string "sys.path", or used as a value. The one value use that is followed is
+    `patch.object(sys, "argv", ...)` and the like: an argument of a call that also
+    names an attribute as a constant other than "path".
+    """
+    bound = Counter()  # every way a file can bind a name, counted per name
+    lines = []
+    owned, passed, entries = set(), set(), {}
     for node in ast.walk(tree):
-        # Another name for sys or for its path would hide every later change.
-        if isinstance(node, ast.Import):
-            if any(alias.name == "sys" and alias.asname not in (None, "sys") for alias in node.names):
-                yield node.lineno
+        if isinstance(node, ast.Name):
+            binds = [] if isinstance(node.ctx, ast.Load) else [node.id]
+        elif isinstance(node, ast.Import):
+            binds = [alias.asname or alias.name.partition(".")[0] for alias in node.names]
+            if any((alias.name == "sys") != (bind == "sys") for alias, bind in zip(node.names, binds)):
+                lines.append(node.lineno)
+            binds = [bind for bind in binds if bind != "sys"]
         elif isinstance(node, ast.ImportFrom):
-            if node.module == "sys" and any(alias.name in ("path", "*") for alias in node.names):
-                yield node.lineno
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-            path = node.func.value
-            if node.func.attr == "insert" and len(node.args) == 2 and not node.keywords:
-                entries[id(path)] = node.args[1:]
-            elif node.func.attr == "append" and len(node.args) == 1 and not node.keywords:
-                entries[id(path)] = node.args
+            binds = [alias.asname or alias.name for alias in node.names]
+            if node.module == "sys" and not node.level and {"path", "*"} & {a.name for a in node.names}:
+                lines.append(node.lineno)
+        elif isinstance(node, ast.alias):
+            binds = []  # counted with its statement above
+        else:
+            # Functions, classes, parameters, `except ... as` and match patterns.
+            binds = [value for value in (getattr(node, field, None) for field in ("name", "arg", "rest"))
+                     if isinstance(value, str)]
+        bound.update(binds)
+        if "sys" in binds:
+            lines.append(node.lineno)
+        if isinstance(node, ast.Attribute):
+            owned.add(id(node.value))
+            if node.attr == "sys" or node.attr.startswith("__") and ast.unparse(node.value) == "sys":
+                lines.append(node.lineno)
+        elif isinstance(node, ast.Constant) and node.value == "sys.path":
+            lines.append(node.lineno)
+        elif isinstance(node, ast.Call):
+            given = [*node.args, *(keyword.value for keyword in node.keywords)]
+            named = {value.value for value in given
+                     if isinstance(value, ast.Constant) and isinstance(value.value, str)}
+            if named and "path" not in named:
+                passed.update(id(value) for value in given)
+            if isinstance(node.func, ast.Attribute) and not node.keywords:
+                if node.func.attr == "insert" and len(node.args) == 2:
+                    entries[id(node.func.value)] = node.args[1:]
+                elif node.func.attr == "append" and len(node.args) == 1:
+                    entries[id(node.func.value)] = node.args
         elif (isinstance(node, ast.Assign) and len(node.targets) == 1
               and isinstance(node.targets[0], ast.Subscript)
               and isinstance(node.targets[0].slice, ast.Slice)
               and isinstance(node.value, (ast.List, ast.Tuple))):
             entries[id(node.targets[0].value)] = node.value.elts
+    assigned = {target.id: node.value for node in tree.body if isinstance(node, ast.Assign)
+                for target in node.targets if isinstance(target, ast.Name) and bound[target.id] == 1}
     for node in ast.walk(tree):
-        if not (isinstance(node, ast.Attribute) and node.attr == "path"
-                and isinstance(node.value, ast.Name) and node.value.id == "sys"):
-            continue
-        try:
-            if id(node) not in entries:
-                raise Unfollowed
-            for entry in entries[id(node)]:
-                yield place(entry, name, assigned)
-        except Unfollowed:
-            yield node.lineno
+        if isinstance(node, ast.Name) and node.id == "sys":
+            if isinstance(node.ctx, ast.Load) and id(node) not in owned | passed:
+                lines.append(node.lineno)
+        elif (isinstance(node, ast.Attribute) and node.attr == "path"
+              and isinstance(node.value, ast.Name) and node.value.id == "sys"):
+            try:
+                if id(node) not in entries:
+                    raise Unfollowed
+                for entry in entries[id(node)]:
+                    yield place(entry, name, assigned)
+            except Unfollowed:
+                lines.append(node.lineno)
+    yield from sorted(set(lines))
+
+
+@cache
+def standard(module):
+    """Whether this Python has the standard module of that name. Some are for other systems."""
+    try:
+        return module in sys.stdlib_module_names and find_spec(module) is not None
+    except (ImportError, ValueError):
+        return False
 
 
 def provided(repo, folder, parts, names):
     """What Python loads below one folder for a dotted module name.
 
     None means the whole name is not there. Otherwise the answer is whether the
-    name starts at a package without __init__.py, and the files to load. For
-    such a package that is its folder: a copy has it when it has a file below.
+    name starts at a package without __init__.py, and what the copy needs: the
+    files to load, and the folder of each package without __init__.py, which a
+    copy has when it has a file below.
     """
     found = []
     loose = False
@@ -136,8 +191,10 @@ def provided(repo, folder, parts, names):
             loose = loose or not index
         else:
             return None
-    # `from package import name` loads a module of that name if there is one. A folder of
-    # that name counts as one, since the package may or may not define the name itself.
+    # `from package import name` loads a module of that name if there is one. Only a
+    # package with __init__.py can define the name itself. It may do so even where a
+    # folder has the name, and then that folder is asked for too.
+    defines = (repo / folder / "__init__.py").is_file()
     for part in names:
         if part == "*":
             raise Unfollowed  # __all__ can name modules of the package
@@ -148,6 +205,8 @@ def provided(repo, folder, parts, names):
         else:
             if (repo / folder / part).is_dir():
                 found.append(folder / part)
+            elif not defines:
+                return None
     return loose, found
 
 
@@ -167,37 +226,48 @@ def faults(repo, names):
     for name, tree in trees.items():
         for entry in added(tree, name):
             if isinstance(entry, int):
-                yield name, f"line {entry} uses sys.path in a way that is not followed"
+                yield name, f"line {entry} uses sys or sys.path in a way that is not followed"
             else:
                 folders.add(entry)
     copied = {PurePosixPath(name) for name in names}
     copied.update(folder for name in names for folder in PurePosixPath(name).parents)
     for name, tree in trees.items():
+        here = PurePosixPath(name).parents
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 wanted = [(alias.name, 0, []) for alias in node.names]
             elif isinstance(node, ast.ImportFrom):
                 wanted = [(node.module or "", node.level, [alias.name for alias in node.names])]
             else:
+                used = node.id if isinstance(node, ast.Name) else getattr(node, "attr", None)
+                if used in UNSEEN and (isinstance(node, ast.Name) or used == "__import__"):
+                    yield name, f"line {node.lineno} uses {used}, which is not followed"
                 continue
             for module, level, members in wanted:
                 shown = "." * level + module
                 parts = module.split(".") if module else []
                 where = folders
                 if level:
-                    here = PurePosixPath(name).parents
-                    where = [here[level - 1]] if level <= len(here) else []
+                    # The parts of a package without __init__.py can lie in several folders.
+                    if not all((repo / folder / "__init__.py").is_file() for folder in here[:level]):
+                        yield name, f"line {node.lineno} imports {shown} from a folder without __init__.py"
+                        continue
+                    where = here[level - 1:level]
+                elif parts[0] in LOADERS:
+                    yield name, f"line {node.lineno} imports {shown}, which can load modules unseen"
+                    continue
                 try:
                     matches = [match for match in (provided(repo, folder, parts, members)
                                                    for folder in where) if match is not None]
                 except Unfollowed:
                     yield name, f"line {node.lineno} imports * from the package {shown}"
                     continue
-                standard = not level and parts[0] in sys.stdlib_module_names
-                # A module or a package with __init__.py comes before every package without one.
-                if standard or not all(loose for loose, _ in matches):
+                # A module comes before every package without __init__.py, wherever on the
+                # path the two are, and a standard module is always on the path. Whether
+                # another module is on the path of this file is not known, so then both count.
+                if not level and standard(parts[0]):
                     matches = [(loose, found) for loose, found in matches if not loose]
-                if not matches and not standard:
+                if not matches and (level or parts[0] not in sys.stdlib_module_names):
                     yield name, f"line {node.lineno} imports {shown}, which no folder of the case has"
                 for hit in sorted({hit for _, found in matches for hit in found}):
                     if hit not in copied:

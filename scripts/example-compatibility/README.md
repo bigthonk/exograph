@@ -91,12 +91,22 @@ A copied Python file can import a module that the list leaves out. Before a
 driver starts, [imports.py](imports.py) reads the `import` and `from` statements
 of the case's `.py` files without running them. It looks each module up in the
 folders of those files and in the folders they put on `sys.path`. A module that
-the checkout has and the list lacks gives `check_fault`. So does what the reader
-cannot follow: an import that is found in none of these folders and is not in
-the standard library, `from package import *`, another name for `sys` or its
-path, and a use of `sys.path` other than adding folders that are written from
-`__file__`. Imports and path changes made in other ways, such as `importlib`,
-`site` or `getattr(sys, "path")`, are not seen.
+the checkout has and the list lacks gives `check_fault`. The order of the folders
+is not modelled, so every match has to be copied. A folder without `__init__.py`
+that has the name of an imported module counts as a match, and the copy then
+needs a file below it.
+
+What the reader cannot follow gives `check_fault` too:
+
+- an import that is found in none of these folders and is not in the standard
+  library, such as an optional package
+- `from package import *`, and a relative import in a folder without `__init__.py`
+- `sys.path` used for anything but adding folders that are written from
+  `__file__`, and `sys` under another name or handed on as a value
+- `importlib`, `runpy`, `pkgutil`, `site`, `zipimport`, `imp`, `__import__`,
+  `exec` and `eval`
+
+It does not see programs that a file starts, or files that are not named `.py`.
 
 ## Reading the JSON
 
