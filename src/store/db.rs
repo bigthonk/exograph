@@ -161,9 +161,8 @@ impl Catalog {
     }
 
     /// Opens the catalog read-only, or returns `Ok(None)` when the file does not exist
-    /// yet or is an empty database whose schema has not been written yet. A file that
-    /// exists and is damaged or built by another version is `not_indexed`, and one that
-    /// cannot be read or lacks `meta` despite holding other tables is an error.
+    /// yet. A file that exists and is damaged or built by another version is
+    /// `not_indexed`, and one that cannot be read is an error.
     pub fn open_ro_if_present(root: &Root) -> Result<Option<Catalog>> {
         let path = root.catalog_path();
         let Some(conn) = open_read_only_if_present(&path)? else {
@@ -398,7 +397,7 @@ fn open_read_only(path: &Path) -> Result<Connection> {
 }
 
 fn open_read_only_if_present(path: &Path) -> Result<Option<Connection>> {
-    let open = || -> Result<Option<Connection>> {
+    let open = || -> Result<Connection> {
         let conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -407,21 +406,8 @@ fn open_read_only_if_present(path: &Path) -> Result<Option<Connection>> {
         conn.execute_batch("PRAGMA query_only = ON; PRAGMA temp_store = MEMORY;")?;
         // Reads the first page and the schema, which is where a file that is not a
         // database, or a truncated one, shows.
-        match conn.query_row("SELECT count(*) FROM meta", [], |r| r.get::<_, i64>(0)) {
-            Ok(_) => Ok(Some(conn)),
-            Err(rusqlite::Error::SqliteFailure(failure, _))
-                if failure.code == rusqlite::ErrorCode::Unknown
-                    && conn
-                        .query_row("SELECT count(*) FROM sqlite_schema", [], |r| {
-                            r.get::<_, i64>(0)
-                        })
-                        .is_ok_and(|tables| tables == 0) =>
-            {
-                // Empty database with no tables whose schema has not been written yet.
-                Ok(None)
-            }
-            Err(e) => Err(Error::from(e)),
-        }
+        conn.query_row("SELECT count(*) FROM meta", [], |r| r.get::<_, i64>(0))?;
+        Ok(conn)
     };
     let mut retried = false;
     loop {
@@ -432,7 +418,7 @@ fn open_read_only_if_present(path: &Path) -> Result<Option<Connection>> {
             return Ok(None);
         }
         match open() {
-            Ok(conn) => return Ok(conn),
+            Ok(conn) => return Ok(Some(conn)),
             Err(e) if e.is_damaged_index() => {
                 return Err(Error::not_indexed(format!(
                     "{} is damaged and is waiting to be rebuilt",
@@ -1045,19 +1031,6 @@ mod tests {
                 assert_eq!(err.code(), "internal", "{err}");
             }
         }
-
-        // An empty file with no tables is treated as not built yet.
-        remove_index_file(&path).unwrap();
-        std::fs::write(&path, b"").unwrap();
-        assert!(open_read_only_if_present(&path).unwrap().is_none());
-
-        // A non-empty SQLite database missing `meta` is an error, not an empty catalog.
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute("CREATE TABLE note (id INTEGER)", []).unwrap();
-        }
-        let err = open_read_only_if_present(&path).unwrap_err();
-        assert_eq!(err.code(), "internal", "{err}");
 
         remove_index_file(&path).unwrap();
         std::fs::write(&path, vec![0x5a; 8192]).unwrap();

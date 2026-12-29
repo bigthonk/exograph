@@ -149,8 +149,7 @@ impl Views {
         }
     }
 
-    /// The catalog, read-only, or `None` when the file does not exist yet or is an
-    /// empty database whose schema has not been written yet.
+    /// The catalog, read-only, or `None` when the file does not exist yet.
     ///
     /// Absence is decided by the open itself rather than by a second existence check
     /// afterwards, so a catalog created in between cannot turn "does not exist yet"
@@ -356,17 +355,29 @@ mod tests {
         let (_tmp, _repo, t) = fixture();
         let lease = t.lease();
         sync_all(&t.root, &lease, &SyncOptions::default()).unwrap();
-        let catalog = Catalog::open_ro(&t.root).unwrap();
+        let first = Catalog::open_ro(&t.root).unwrap();
+        let second = Catalog::open_ro(&t.root).unwrap();
         drop(lease);
 
         // Simulate a catalog that appeared between `stamp()` returning `None` and
-        // `open_ro()` succeeding, then was deleted before the next lookup.
-        let mut views = Views::new();
-        views.catalog = Some((None, catalog.conn));
+        // `open_ro()` succeeding, then was deleted before the next lookup, using
+        // independent caches so both methods are verified on their own.
+        let mut views_optional = Views::new();
+        views_optional.catalog = Some((None, first.conn));
+        let mut views_required = Views::new();
+        views_required.catalog = Some((None, second.conn));
         std::fs::remove_dir_all(t.root.index_dir()).unwrap();
 
-        assert!(views.catalog_if_present(&t.root).unwrap().is_none());
-        assert_eq!(views.catalog(&t.root).unwrap_err().code(), "not_indexed");
+        assert!(
+            views_optional
+                .catalog_if_present(&t.root)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            views_required.catalog(&t.root).unwrap_err().code(),
+            "not_indexed"
+        );
     }
 
     #[test]
