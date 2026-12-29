@@ -38,6 +38,7 @@ class Case:
     programs: tuple = ()
     seconds: int = 60
     # The folders that its files put on sys.path. imports.py looks there and beside each file.
+    # It reports an import that they leave open and a folder here that no import needs.
     folders: tuple = ()
 
 
@@ -198,9 +199,11 @@ def smoke(case, binary, commands):
             dest = home / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, dest)
-        for path, _ in imports.faults(REPO, (case.driver, *case.files), case.folders):
-            # The driver would stop at an import that the copy cannot satisfy.
-            # The list above is out of date. That says nothing about the binary.
+        found, unused = imports.read(REPO, (case.driver, *case.files), case.folders)
+        for path in (*(path for path, _ in found), *unused):
+            # The driver would stop at an import that the copy cannot satisfy, or
+            # the case lists a folder that no import needs. The lists above are
+            # out of date. That says nothing about the binary.
             raise Stop("check_fault", path)
         if case == CODEX:
             code, text = run([sys.executable, "-IBu", home / case.driver, binary],
