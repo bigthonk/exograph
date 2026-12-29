@@ -5,10 +5,12 @@
 import { useId, useMemo, useState } from 'react';
 
 import { Button } from '../../components/Button';
+import { DownstreamRecords } from './DownstreamRecords';
 import { ValueRecords, type WordsOf } from './ValueRecords';
 import { measureValue } from './measure';
-import type { Reason, Value, ValueInput, ValueReport } from './types';
-import { WORDS, reasonText, timeText } from './words';
+import { placeKey } from './records';
+import type { DownstreamBreakdown, Reason, Value, ValueInput, ValueReport } from './types';
+import { WORDS, citationCountText, reasonText, timeText } from './words';
 
 const STATE_WORDS = {
   complete: 'Complete',
@@ -67,10 +69,102 @@ function Reasons({ reasons }: { reasons: readonly Reason[] }) {
   );
 }
 
-function ValueCard({ value, wordsOf }: { value: Value; wordsOf?: WordsOf | undefined }) {
+function BreakdownSummary({
+  breakdown,
+  state,
+}: {
+  breakdown: DownstreamBreakdown;
+  state: 'complete' | 'partial';
+}) {
+  const headingId = useId();
+  const unresolvedCitations = breakdown.unresolved.reduce((sum, g) => sum + g.citations.length, 0);
+  return (
+    <section
+      aria-labelledby={headingId}
+      className="rounded-md border border-line bg-surface-2 p-3 text-sm"
+    >
+      <h4 id={headingId} className="font-medium text-fg">
+        Downstream breakdown
+      </h4>
+      {breakdown.citations === 0 ? (
+        <p className="mt-1 text-fg-muted">
+          {state === 'complete'
+            ? 'None in this window: 0 cross-session citations and 0 distinct downstream decisions.'
+            : 'None found so far: no cross-session citations in the checked visible records.'}
+        </p>
+      ) : (
+        <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
+          <div>
+            <dt className="text-fg-muted">Cross-session citations</dt>
+            <dd className="text-lg font-medium text-fg tabular-nums">{breakdown.citations}</dd>
+          </div>
+          <div>
+            <dt className="text-fg-muted">Distinct downstream decisions</dt>
+            <dd className="text-lg font-medium text-fg tabular-nums">
+              {breakdown.decisions.length}
+              {breakdown.decisionCitations > 0 ? (
+                <span className="ml-1 text-xs font-normal text-fg-muted">
+                  ({citationCountText(breakdown.decisionCitations)})
+                </span>
+              ) : null}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-fg-muted">Non-decision lines</dt>
+            <dd className="text-lg font-medium text-fg tabular-nums">
+              {breakdown.nonDecisions.length}
+              {breakdown.nonDecisionCitations > 0 ? (
+                <span className="ml-1 text-xs font-normal text-fg-muted">
+                  ({citationCountText(breakdown.nonDecisionCitations)})
+                </span>
+              ) : null}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-fg-muted">Unclassified destinations</dt>
+            <dd className="text-lg font-medium text-fg tabular-nums">
+              {breakdown.unclassified.length}
+              {breakdown.unclassifiedCitations > 0 ? (
+                <span className="ml-1 text-xs font-normal text-fg-muted">
+                  ({citationCountText(breakdown.unclassifiedCitations)})
+                </span>
+              ) : null}
+            </dd>
+          </div>
+        </dl>
+      )}
+      {breakdown.unresolved.length > 0 ? (
+        <p className="mt-2 text-xs text-fg-muted">
+          Not settled by the records: {citationCountText(unresolvedCitations)} across{' '}
+          {breakdown.unresolved.length}{' '}
+          {breakdown.unresolved.length === 1 ? 'destination' : 'destinations'} (unresolved citations
+          are excluded from confirmed counts).
+        </p>
+      ) : null}
+      <p className="mt-2 text-xs text-fg-muted">
+        Keyed by visible observation identity. Only lines with exact category <code>decision</code>{' '}
+        count as decisions. A recorded decision line does not show that the decision was executed.
+        {state === 'partial' ? ' Counts cover only the checked visible records.' : ''}
+      </p>
+    </section>
+  );
+}
+
+function ValueCard({
+  value,
+  wordsOf,
+  replaced,
+}: {
+  value: Value;
+  wordsOf?: WordsOf | undefined;
+  replaced?: ReadonlySet<string> | undefined;
+}) {
   const [open, setOpen] = useState(false);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
   const id = useId();
   const words = WORDS[value.id];
+  const breakdown =
+    value.state === 'complete' || value.state === 'partial' ? value.breakdown : undefined;
   return (
     <article
       aria-labelledby={`${id}-title`}
@@ -93,13 +187,16 @@ function ValueCard({ value, wordsOf }: { value: Value; wordsOf?: WordsOf | undef
         </span>
       </div>
       <Figure value={value} />
+      {breakdown && (value.state === 'complete' || value.state === 'partial') ? (
+        <BreakdownSummary breakdown={breakdown} state={value.state} />
+      ) : null}
       <p className="text-sm text-fg-muted">
         {words.counts} {words.limit}
       </p>
       <Reasons reasons={value.reasons} />
       {value.state === 'unavailable' ? null : (
         <>
-          <div>
+          <div className="flex flex-wrap gap-2">
             <Button
               aria-expanded={open}
               aria-controls={`${id}-records`}
@@ -110,10 +207,27 @@ function ValueCard({ value, wordsOf }: { value: Value; wordsOf?: WordsOf | undef
             >
               {open ? 'Hide the records' : 'Show the records'}
             </Button>
+            {breakdown ? (
+              <Button
+                aria-expanded={breakdownOpen}
+                aria-controls={`${id}-breakdown`}
+                aria-label={`${breakdownOpen ? 'Hide' : 'Show'} downstream breakdown: ${words.title}`}
+                onClick={() => {
+                  setBreakdownOpen(!breakdownOpen);
+                }}
+              >
+                {breakdownOpen ? 'Hide downstream breakdown' : 'Show downstream breakdown'}
+              </Button>
+            ) : null}
           </div>
           <div id={`${id}-records`} hidden={!open}>
-            {open ? <ValueRecords value={value} wordsOf={wordsOf} /> : null}
+            {open ? <ValueRecords value={value} wordsOf={wordsOf} replaced={replaced} /> : null}
           </div>
+          {breakdown ? (
+            <div id={`${id}-breakdown`} hidden={!breakdownOpen}>
+              {breakdownOpen ? <DownstreamRecords breakdown={breakdown} wordsOf={wordsOf} /> : null}
+            </div>
+          ) : null}
         </>
       )}
     </article>
@@ -124,10 +238,13 @@ function ValueCard({ value, wordsOf }: { value: Value; wordsOf?: WordsOf | undef
 export function ValueView({
   report,
   wordsOf,
+  replaced,
 }: {
   report: ValueReport;
   /** The words of a line, or the title of a note, when the caller has read them. */
   wordsOf?: WordsOf;
+  /** Keys (`placeKey`) of lines with a visible replacement. */
+  replaced?: ReadonlySet<string>;
 }) {
   const id = useId();
   const { since, until } = report.window;
@@ -143,7 +260,7 @@ export function ValueView({
       </p>
       <div className="mt-4 grid items-start gap-4 lg:grid-cols-2">
         {report.values.map((value) => (
-          <ValueCard key={value.id} value={value} wordsOf={wordsOf} />
+          <ValueCard key={value.id} value={value} wordsOf={wordsOf} replaced={replaced} />
         ))}
       </div>
     </section>
@@ -164,5 +281,25 @@ export function ActivityValue({
     () => measureValue(input, onlyRecallAndCitations),
     [input, onlyRecallAndCitations],
   );
-  return <ValueView report={report} {...(wordsOf ? { wordsOf } : {})} />;
+  const replaced = useMemo(() => {
+    if (input.lines.state !== 'read') return undefined;
+    const readable = new Set(input.readable);
+    const set = new Set<string>();
+    for (const line of input.lines.records) {
+      if (
+        readable.has(line.loc.vault) &&
+        line.superseded_by?.some((by) => readable.has(by.vault))
+      ) {
+        set.add(placeKey(line.loc));
+      }
+    }
+    return set.size > 0 ? set : undefined;
+  }, [input]);
+  return (
+    <ValueView
+      report={report}
+      {...(wordsOf ? { wordsOf } : {})}
+      {...(replaced ? { replaced } : {})}
+    />
+  );
 }
