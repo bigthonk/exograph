@@ -172,8 +172,8 @@ class Bounded(unittest.TestCase):
         unlisted = dict(PAGE, hits=[dict(HIT, loc=dict(LOC, vault="person/zoe"))])
         # Without a vault filter, only the list of the search as given bounds a trial.
         free = {k: v for k, v in SEARCH.items() if k != "vault"}
-        # `shaped` says whether the last answer passes the contract checker by itself, so
-        # that the refusal comes from a check of this comparison. None: not at issue here.
+        # `shaped` says whether the last answer passes the contract checker by itself. If
+        # so, the refusal comes from a check of this example and not from the checker.
         for search, replies, shaped in [
             (SEARCH, [READ, PAGE, changed], True),
             (SEARCH, [READ, PAGE, READ, PAGE, changed], True),
@@ -189,12 +189,12 @@ class Bounded(unittest.TestCase):
             (SEARCH, [READ, PAGE, READ, dict(PAGE, hits=[stale])], True),
             (SEARCH, [READ, PAGE, READ, MORE, dict(PAGE, match="partial", words=2)], True),
             (SEARCH, [READ, PAGE, READ, unlisted], False),
-            (SEARCH, [READ, PAGE, READ, dict(PAGE, unindexed={"notes": True})], None),
+            (SEARCH, [READ, PAGE, READ, dict(PAGE, unindexed={"notes": True})], True),
             (SEARCH, [READ, PAGE, READ,
-                      dict(PAGE, partial=[{"vault": "org", "note": "rules.md"}])], None),
+                      dict(PAGE, partial=[{"repo": "example.test/kit/app"}])], True),
             (SEARCH, [READ, PAGE, READ,
-                      dict(PAGE, skipped=[{"scope": "notes", "filter": "path"}])], None),
-            (SEARCH, [READ, PAGE, READ, dict(PAGE, hits=[dict(HIT, cut=True)])], None),
+                      dict(PAGE, skipped=[{"scope": "notes", "filter": "path"}])], True),
+            (SEARCH, [READ, PAGE, READ, dict(PAGE, hits=[dict(HIT, cut=True)])], True),
             (SEARCH, [READ, PAGE, READ, None], False),
         ]:
             with self.subTest(replies=replies):
@@ -206,10 +206,9 @@ class Bounded(unittest.TestCase):
                 with self.assertRaises(explain.Unavailable):
                     explain.filter_report(server, search, REF, BOTH, checksum)
                 self.assertEqual(server.call.call_count, len(replies))
-                if shaped is not None:
-                    problems = (explain.mcp.check(*sent(server)[-1], True, replies[-1])
-                                if isinstance(replies[-1], dict) else ["no object"])
-                    self.assertEqual(problems == [], shaped, problems)
+                problems = (explain.mcp.check(*sent(server)[-1], True, replies[-1])
+                            if isinstance(replies[-1], dict) else ["no object"])
+                self.assertEqual(problems == [], shaped, problems)
         server = Mock()
         server.call.side_effect = [(True, READ, 0), (False, {"error": {"code": "internal"}}, 0)]
         with self.assertRaises(explain.Unavailable):
@@ -217,13 +216,14 @@ class Bounded(unittest.TestCase):
         self.assertEqual(server.call.call_count, 2)
 
     def test_vault_filter_bounds_the_search_as_given(self):
-        found = dict(PAGE, hits=[HIT])
+        read = ("read", dict(REF, verbosity="detailed"))
         for selector, listed, accepted in [
             (["person/ira"], ["org", "person/ira"], False),
-            (["person/ira"], ["person/ira", "person/zoe"], False),
             (["person/*"], ["org", "person/ira"], False),
-            (["*"], ["org", "person/ira"], False),
+            (["*/*"], ["agent/quill", "org", "person/ira"], False),
             (["agent/*", "person/ira"], ["agent/quill", "org", "person/ira"], False),
+            (["org"], ["org", "person/zoe"], False),
+            (["*"], ["org", "person/ira"], False),
             (["org"], ["org"], True),
             (["*"], ["org"], True),
             (["*/*", "org"], ["agent/quill", "org", "person/ira"], True),
@@ -231,33 +231,25 @@ class Bounded(unittest.TestCase):
             (["team/*", "org"], ["org"], True),
         ]:
             with self.subTest(selector=selector, listed=listed):
-                search = dict(SEARCH, vault=selector)
-                first = dict(MORE, hits=[], vaults=listed)
-                last = dict(PAGE, vaults=listed)
+                # Only the path filter stands between this search and the line.
+                search = dict(scope=["notes"], query="blue", mode="words", limit=1,
+                              vault=selector, path="ochre")
+                first = dict(MORE, vaults=listed)
+                found = dict(PAGE, hits=[HIT], vaults=listed)
                 self.assertEqual(explain.mcp.check("search", search, True, first), [])
                 server = Mock()
-                # Answers that would name the path filter if the first one were trusted.
                 server.call.side_effect = [(True, reply, 0) for reply in [
-                    READ, first, last, READ, last, READ, dict(found, vaults=listed), READ]]
+                    READ, first, dict(PAGE, vaults=listed), READ, found, READ]]
                 if accepted:
+                    # With a list that the filter allows, these answers name the path filter.
                     report = explain.filter_report(server, search, REF, ["path"])
-                    self.assertEqual(report["trials"][0]["result"], "miss")
+                    self.assertEqual(report["assessment"], "path_filter")
+                    self.assertEqual(report["cost"]["calls"], 6)
                     self.assertEqual(server.call.call_count, 6)
                 else:
                     with self.assertRaises(explain.Unavailable):
                         explain.filter_report(server, search, REF, ["path"])
-                    self.assertEqual(sent(server), [("read", dict(REF, verbosity="detailed")),
-                                                    ("search", search)])
-        for pattern, vault, expected in [
-            ("org", "org", True), ("or", "org", False), ("org", "person/org", False),
-            ("person/ira", "person/ira", True), ("person/ira", "person/irate", False),
-            ("person/*", "person/ira", True), ("person/*", "org", False),
-            ("person/*", "agent/quill", False), ("*", "org", True), ("*", "person/ira", False),
-            ("*/*", "person/ira", True), ("*/*", "org", False), ("p*/i*a", "person/ira", True),
-            ("p*/i*a", "person/iris", False), ("person/i.a", "person/ira", False),
-            ("person/ira/", "person/ira", True), ("./org", "org", True),
-        ]:
-            self.assertEqual(bool(filters.selects(pattern, vault)), expected, (pattern, vault))
+                    self.assertEqual(sent(server), [read, ("search", search)])
 
     def test_validity_counts_only_from_the_read_line_itself(self):
         found = dict(PAGE, hits=[HIT])
@@ -338,6 +330,36 @@ class Judged(unittest.TestCase):
         self.assertEqual(found(span), {})
         self.assertEqual(found(span, path="ochre", as_of="2026-10-11", vault=["org"]),
                          dict(as_of="within", path="outside"))
+
+    def test_vault_patterns_match_inside_one_segment_without_retries(self):
+        for pattern, vault, expected in [
+            ("org", "org", True), ("or", "org", False), ("org", "person/org", False),
+            ("person/ira", "person/ira", True), ("person/ira", "person/irate", False),
+            ("person/*", "person/ira", True), ("person/*", "org", False),
+            ("person/*", "agent/quill", False), ("*", "org", True), ("*", "person/ira", False),
+            ("*/*", "person/ira", True), ("*/*", "org", False), ("p*/i*a", "person/ira", True),
+            ("p*/i*a", "person/iris", False), ("person/i.a", "person/ira", False),
+            ("person/ira/", "person/ira", True), ("./org", "org", True),
+            ("person/**", "person/ira", True), ("person/*ira*", "person/ira", True),
+            ("person/*r*r*", "person/ira", False), ("person/i*i", "person/i", False),
+            # Many wildcards must not multiply the work.
+            ("person/" + "*a" * 30, "person/" + "a" * 30, True),
+            ("person/" + "*a" * 30, "person/" + "a" * 29, False),
+            ("person/" + "*a" * 30 + "b", "person/" + "a" * 60, False),
+        ]:
+            self.assertEqual(filters.selects(pattern, vault), expected, (pattern, vault))
+        # Every short pattern and name, against a regular expression with the same meaning.
+        names = ["".join(name) for size in range(7)
+                 for name in itertools.product("ab", repeat=size)]
+        checked = 0
+        for size in range(6):
+            for pattern in map("".join, itertools.product("ab*", repeat=size)):
+                oracle = re.compile(".*".join(map(re.escape, pattern.split("*"))))
+                for name in names:
+                    checked += 1
+                    self.assertEqual(filters.segment_matches(pattern, name),
+                                     bool(oracle.fullmatch(name)), (pattern, name))
+        self.assertEqual(checked, 364 * 127)
 
     def test_every_combination_names_a_filter_only_on_agreeing_evidence(self):
         days = ("no_validity", "before_start", "ended", "within")
@@ -595,7 +617,8 @@ class Workflow(Isolated):
         self.assertEqual(readable, ["agent/quill", "org", "person/ira"])
         for selector in (["org"], ["or"], ["*"], ["*/*"], ["person/*"], ["p*/i*a"], ["person/zoe"],
                          ["person/ira/"], ["./org"], ["team/none"], ["org", "agent/*"],
-                         ["person/i.a"], ["agent/quill", "person/ira"]):
+                         ["person/i.a"], ["agent/quill", "person/ira"], ["*g"], ["o*o"],
+                         ["*/*i*"], ["*/*l*l"], ["*/**"], ["p*r*n/*r*"], ["*e*/*q*"]):
             with self.subTest(selector=selector):
                 search = dict(scope=["notes"], query="refunds", vault=selector)
                 ok, body, _ = session.call("search", search)

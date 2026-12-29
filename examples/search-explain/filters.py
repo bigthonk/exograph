@@ -1,7 +1,5 @@
 """Judge which date or path filter hid a readable line. No I/O and nothing saved."""
 
-import re
-
 import snapshots
 
 NAMES = ("as_of", "path")  # The vault filter is never removed.
@@ -31,13 +29,24 @@ def max_calls(selected, original_pages):
     return 2 + original_pages + len(steps(selected)) * (TRIAL_PAGES + 1)
 
 
+def segment_matches(pattern, name):
+    """`*` stands for any run of characters. Each piece takes its first place: no retries."""
+    first, *later = pattern.split("*")
+    if not later:
+        return pattern == name
+    last = later.pop()
+    at = len(first) if name.startswith(first) else -1
+    for piece in later:
+        found = name.find(piece, at) if at >= 0 else -1
+        at = found + len(piece) if found >= 0 else -1
+    return 0 <= at <= len(name) - len(last) and name.endswith(last)
+
+
 def selects(pattern, vault):
-    """The contract's vault pattern: `*` matches any run inside one path segment."""
+    """The contract's vault pattern: `*` matches inside one path segment."""
     parts = [part for part in pattern.split("/") if part not in ("", ".")]
     names = vault.split("/")
-    return len(parts) == len(names) and all(
-        re.fullmatch(".*".join(map(re.escape, part.split("*"))), name)
-        for part, name in zip(parts, names))
+    return len(parts) == len(names) and all(map(segment_matches, parts, names))
 
 
 def within(search, vaults):
