@@ -14,7 +14,7 @@ import {
   type Standing,
 } from '../../provenance';
 import { plainText } from '../../compose/plain';
-import { daysBetween, span, type Dates, type Side } from '../model';
+import { daysBetween, span, stampedBy, type Dates, type Side } from '../model';
 
 /** What stands behind a line, by what the server could find of it. */
 export type Support =
@@ -127,6 +127,10 @@ export type AsideWhy =
   | 'unsupported'
   | 'undated'
   | 'future'
+  | 'recorded-later'
+  | 'recording-unknown'
+  | 'conditions-unknown'
+  | { different: Condition[] }
   | 'before'
   | 'replaced'
   /** The prediction itself has no date to hold it against. */
@@ -166,7 +170,7 @@ export interface Reflections {
 export interface ReflectionInput {
   /** `read` answers at `detailed`, of any notes, in one or more spans each. */
   reads: readonly ReadResult[];
-  /** The day it is, as `YYYY-MM-DD` (`currentDay`). */
+  /** Inclusive recording cutoff for outcomes, as `YYYY-MM-DD` (`currentDay`). */
   today: string;
 }
 
@@ -269,9 +273,9 @@ function load(reads: readonly ReadResult[], today: string) {
  * The line a pointer means, as the server resolves one: the note by path, by path without
  * `.md`, by title, then by file name; and of several notes with that name, the first in
  * path order that holds the line. A note whose title is not known, since its first line was
- * not read, is meant when it holds the line and no other note fits the name.
+ * not read, is a last resort for older lines. A measurement needs the name too.
  */
-function resolve(notes: readonly Note[], vault: string, name: string, id: string) {
+function resolve(notes: readonly Note[], vault: string, name: string, id: string, outcome?: Entry) {
   const holding = notes.filter((n) => n.vault === vault && n.entries.has(id));
   const bare = (path: string) => path.replace(/\.md$/, '');
   const found =
@@ -279,7 +283,12 @@ function resolve(notes: readonly Note[], vault: string, name: string, id: string
     holding.find((n) => bare(n.path) === name) ??
     holding.find((n) => n.title === name) ??
     holding.find((n) => bare(n.path).split('/').pop() === name) ??
-    holding.find((n) => n.title === undefined);
+    holding.find((n) => {
+      if (n.title !== undefined) return false;
+      if (!outcome) return true;
+      const target = n.entries.get(id);
+      return target && [outcome, target].every((e) => Object.keys(conditionsOf(e)).length === 0);
+    });
   return found?.entries.get(id);
 }
 
@@ -290,7 +299,7 @@ function pointed(notes: readonly Note[], entry: Entry): Entry[] {
     if (part.kind !== 'link') return [];
     const link = /^(.*)#\^([0-9a-f]{12})$/.exec((part.target.split('|')[0] ?? '').trim());
     if (!link?.[2]) return [];
-    return resolve(notes, entry.line.loc.vault, (link[1] ?? '').trim(), link[2]) ?? [];
+    return resolve(notes, entry.line.loc.vault, (link[1] ?? '').trim(), link[2], entry) ?? [];
   });
   return [...new Set(found)];
 }
@@ -339,6 +348,39 @@ function whyWithheld(before: Entry, after: Entry): WithheldWhy | undefined {
 
 // ---- predictions ----
 
+const FIELDS = ['operation', 'scope', 'revision'] as const;
+type Condition = (typeof FIELDS)[number];
+/** Absent when not given. Null when the line gives no single usable value. */
+type Conditions = Partial<Record<Condition, string | null>>;
+
+/** Only explicit fields in the words of this line, never names in links or citations. */
+export function conditionsOf({ raw, shortened }: Entry): Conditions {
+  const fields: Conditions = {};
+  if (!raw?.includes('=')) return fields;
+  for (const part of textParts(parseLine(raw).body)) {
+    if (part.kind !== 'text') continue;
+    for (const word of part.text.split(' ')) {
+      const field = FIELDS.find((key) => word.startsWith(`${key}=`));
+      if (!field) continue;
+      const value = word.slice(field.length + 1).replace(/,$/, '');
+      const valid = /^[\w./:-]+$/.test(value) && !/^unknown$/i.test(value);
+      fields[field] = !shortened && valid && !(field in fields) ? value : null;
+    }
+  }
+  return fields;
+}
+
+function compareConditions(expected: Conditions, measured: Conditions): AsideWhy | undefined {
+  const different = FIELDS.filter(
+    (key) => expected[key] && measured[key] && expected[key] !== measured[key],
+  );
+  if (different.length) return { different };
+  for (const key of FIELDS) {
+    if (expected[key] === null || expected[key] !== measured[key]) return 'conditions-unknown';
+  }
+  return undefined;
+}
+
 const VERDICTS: ReadonlyMap<string, Verdict> = new Map([
   ['fulfilled', 'fulfilled'],
   ['partly fulfilled', 'partly'],
@@ -376,13 +418,25 @@ function isEarly(period: Period, last: string): boolean {
   return (daysBetween(last, span(period.to)?.first) ?? 0) > 1;
 }
 
-function whyAside(entry: Entry, made: { first: string }, today: string): AsideWhy | undefined {
+function whyAside(
+  entry: Entry,
+  made: { first: string },
+  today: string,
+  expected: Conditions | undefined,
+): AsideWhy | undefined {
+  if (!expected) return 'conditions-unknown';
+  const conditions = compareConditions(expected, conditionsOf(entry));
+  if (conditions) return conditions;
   const day = outcomeDay(entry);
   if (entry.line.provenance !== 'stated') return 'not-stated';
   if (unsupported(entry)) return 'unsupported';
   if (!day) return 'undated';
   if (day.first > today) return 'future';
   if (day.last < made.first) return 'before';
+  const stamp = stampedBy(entry.line, today);
+  if (stamp === 'after') return 'recorded-later';
+  // An unread correction can still be listed by its effective date. It gives no verdict.
+  if (stamp !== 'by' && entry.raw !== undefined) return 'recording-unknown';
   return undefined;
 }
 
@@ -493,12 +547,21 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
   const current = (entry: Entry, trail: Entry[] = []): { entry: Entry; trail: Entry[] }[] => {
     if (trail.includes(entry)) return [];
     const way = [...trail, entry];
-    if (entry.standing.state !== 'replaced') return [{ entry, trail: way }];
-    return replacements(entry).flatMap((loc) => {
-      const next = byKey.get(keyOf(loc));
-      // One that is still to come has replaced nothing yet.
-      return next && next.standing.state !== 'later' ? current(next, way) : [];
-    });
+    // A later link cannot count yet. An imprecise or missing stamp on an earlier
+    // line does not prevent a dated correction from supplying its own verdict.
+    if (entry.standing.state !== 'replaced' || stampedBy(entry.line, today) === 'after')
+      return [{ entry, trail: way }];
+    // Validity alone can backdate a correction. Until its stamp, keep the earlier
+    // measurement. An unread replacement still prevents us from assuming it stands.
+    const locs = replacements(entry);
+    if (locs.length === 0) return [];
+    const next = locs
+      .map((loc) => byKey.get(keyOf(loc)))
+      .filter(
+        (by) => !by || (by.standing.state !== 'later' && stampedBy(by.line, today) !== 'after'),
+      );
+    if (next.length === 0) return [{ entry, trail: way }];
+    return next.flatMap((by) => (by ? current(by, way) : []));
   };
 
   /** Whether a line that replaces one of `entries`, at any remove, was not read. */
@@ -532,6 +595,8 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
     const { key } = prediction;
     const made = madeOn(prediction);
     const period = periodOf(prediction);
+    const expected =
+      prediction.shortened || prediction.raw === undefined ? undefined : conditionsOf(prediction);
     const outcomes = new Map<string, Outcome>();
     const unread = hasUnread(told);
     const aside: Aside[] = [];
@@ -540,7 +605,7 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
       const heads = current(first);
       if (heads.length === 0) aside.push({ entry: first, why: 'replaced' });
       for (const { entry, trail } of heads) {
-        const why = made ? whyAside(entry, made, today) : 'no-order';
+        const why = made ? whyAside(entry, made, today, expected) : 'no-order';
         const day = outcomeDay(entry);
         if (why && !aside.some((a) => a.entry === entry)) aside.push({ entry, why });
         if (!made || !day || why) continue;
@@ -556,7 +621,7 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
         const stamp = span(prediction.line.written);
         outcomes.set(entry.key, {
           entry,
-          verdict: verdictOf(entry.raw),
+          verdict: entry.shortened ? null : verdictOf(entry.raw),
           early: isEarly(period, day.last),
           orderUnclear: day.first <= made.last,
           hindsight: stamp !== undefined && stamp.first > day.last,

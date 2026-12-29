@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "id": "inv-original-100",
+  "question": "Does retrying on a fresh checksum after a lost acknowledgement duplicate the decision?",
+  "decision_refs": ["exograph:decision:d1"],
+  "evidence_refs": ["exograph:claim:c1", "exograph:claim:c2"],
+  "hypotheses": [
+    "The retry saves the decision a second time.",
+    "The retry leaves one saved decision."
+  ],
+  "test_id": "retry_after_ack_loss",
+  "outcome_rules": {
+    "duplicate_save": "supported",
+    "single_save": "refuted"
+  },
+  "max_attempts": 2
+}

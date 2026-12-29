@@ -34,6 +34,7 @@ import {
   type ActivityWrite,
 } from './data';
 import { Impact } from './impact/Impact';
+import { ActivitySnapshot } from './value/ActivitySnapshot';
 
 const INPUT =
   'h-9 w-full min-w-0 rounded-md border border-line-control bg-surface-2 px-3 text-md text-fg placeholder:text-fg-subtle';
@@ -395,6 +396,9 @@ function WriteLog() {
   return (
     <>
       <Filters filters={filters} vaults={vaults} onChange={setFilter} />
+      {!list.loading && (
+        <ActivitySnapshot key={JSON.stringify([session, filters])} filters={filters} log={list} />
+      )}
 
       {list.error ? (
         <div className="mb-4">

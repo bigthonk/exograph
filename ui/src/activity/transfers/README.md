@@ -5,16 +5,173 @@ shows it?
 
 `classifyTransfers` answers it from records the viewer already has. It is a pure function: no
 clock, no call, no state. `loadTransferInput` collects those records from the existing API with
-at most 60 calls unless `limits` says otherwise. Nothing here is wired into a page yet.
+at most 60 calls unless `limits` says otherwise. Activity can make up to ten more reads for
+previews and metrics.
+
+## Inspect a handoff in Activity
+
+Open **Activity → Knowledge reuse** and choose an **Evidence type**. Under **Knowledge
+transfers**, use **Show handoff** or, if the map preview is unavailable, **Explain transfer**.
+Enter or Space opens and closes the explanation. Follow the source or destination link to
+inspect the exact line. The explanation uses the records already loaded for this viewer.
+
+Read **Strongest evidence** for that row. A read and a later citation have separate rows.
+Check the source ID and any replacement warning before acting on a line.
+
+| Stage                         | What supports it                                                                                                                                                      |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Delivery                      | The trace establishes that this line reached the receiver. Delivery of the note alone leaves this stage unavailable.                                                  |
+| Explicit citation             | A destination line points to this exact source. A link can endorse, contradict or replace it. The preview's “Cited use” and “Used at” describe the link and its time. |
+| Reported use                  | The receiver explicitly reports applying this line.                                                                                                                   |
+| Independently checked outcome | A separate check of the result records what passed or failed.                                                                                                         |
+
+The live adapter exposes only the first two stages. Neither the wording or category of a line
+nor a successful tool call establishes that the receiver followed the advice. **Unavailable**
+means the records leave the question open. A failed independent check is a recorded result.
+The [synthetic examples](TransferStages.test.tsx) pass a separate report and check for the
+Juniper rollback task directly to the display, keyed to the transfer. They add nothing to the API.
+When the trace alone identifies a receiver without confirming its kind, the row says **Unknown
+receiver** and omits its session. The detector leaves out unverified authors and inaccessible
+lines. Open **What the records can show** for gaps in this reading.
+
+## Inspect a reviewed receipt locally
+
+To compare external evidence from outside the reader session against one visible transfer,
+expand **Show handoff** (or **Explain transfer**) in **Activity → Knowledge reuse** and choose
+**Inspect reviewed receipt**.
+
+1. Check the **Visible source**, **Expected revision** checksum, and **Visible destination**
+   shown for that row.
+2. Enter the **Expected task** you are assessing (exact match, trimmed).
+3. Paste the reviewed receipt JSON object unchanged (`schema: "exograph-review-receipt/1"`)
+   and choose **Inspect receipt**. Never edit a genuine receipt’s checksum to make it match; a
+   checksum difference is a real revision mismatch.
+
+The example below uses a placeholder 64-hex SHA-256 checksum for synthetic testing only;
+replace it only when constructing a synthetic test fixture, never when inspecting a real
+receipt.
+
+```json
+{
+  "schema": "exograph-review-receipt/1",
+  "task": "Rehearse the rollback with the engineer on call",
+  "citation": {
+    "vault": "team/juniper",
+    "note": "decisions/juniper-launch.md",
+    "line_id": "aaaaaaaaaaa2",
+    "checksum": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "destination": {
+      "vault": "team/juniper",
+      "note": "work/log.md",
+      "line_id": "bbbbbbbbbbb1"
+    }
+  },
+  "provenance": {
+    "reviewed_by": "person:alice",
+    "reviewed_at": "2026-12-03T11:00:00Z",
+    "source": "desk-audit",
+    "receipt_id": "rcpt-juniper-01"
+  },
+  "reported_action": {
+    "actor": "agent:second-assistant",
+    "status": "completed",
+    "summary": "Rehearsed the rollback with the engineer on call.",
+    "at": "2026-12-03T10:15:00Z"
+  },
+  "independent_check": {
+    "checker": "person:oncall-reviewer",
+    "criterion": "Staging restore completed within five minutes",
+    "outcome": "failed",
+    "at": "2026-12-03T10:40:00Z",
+    "summary": "Restore aborted on a migration lock timeout."
+  },
+  "contradictory_outcome": {
+    "observer": "person:ops-lead",
+    "at": "2026-12-03T11:30:00Z",
+    "summary": "Staging logs show no restore run."
+  }
+}
+```
+
+### What the local inspector enforces
+
+- **Exact citation revision and task.** The source `vault`, `note`, `line_id`, and `checksum`
+  must match the visible transfer, along with `destination` and `transfer_id` when supplied,
+  and `task` must match the entered expected task. The recorded `read-set` pins a served
+  note revision. A detailed read must also show the exact source line at that checksum.
+  A later append can leave only a newer copy available. In that case the original revision
+  stays unverified, even when the receipt agrees with the served checksum. A current note
+  alone or a blank expected task also leaves the receipt unverified.
+- **Destination.** The optional destination checksum compares the receipt to the currently
+  loaded destination note. An unrelated append can cause a mismatch. This check cannot
+  establish the destination revision at the time of the handoff.
+- **Provenance and separate evidence.** The panel displays `reviewed_by`, `reviewed_at`,
+  `source` (an origin label, never a file path or URL), and optional `receipt_id` as a local
+  import, and keeps **Reported action (self-report)**, **Independent check**, and
+  **Contradictory outcome** in separate sections. Corroborating a receiver’s reported action
+  requires a matching `reported_action` with `status: "completed"` and an independent passing
+  `independent_check`; a passing check without a reported action or alongside an `attempted`,
+  `skipped`, or `declined` action stays distinct from full corroboration.
+- **Unverified until corroborated, and self-attestation rejected.** Arbitrary JSON, duplicate
+  object keys, invalid calendar dates, invisible formatting characters in identities, or
+  unknown fields are rejected. Omit absent evidence objects. An explicit `null` is invalid.
+  A self-report alone stays unverified (**Missing independent
+  check**, distinct from a failing check). If `independent_check.checker` or
+  `provenance.reviewed_by` matches the reporting actor or confirmed transfer receiver
+  (including the actor recorded before alias resolution), the overall verdict stays
+  unverified (**Self-attestation**) regardless of the reported check outcome.
+- **Missing data vs. negative result vs. contradiction.** Omitting `independent_check` or
+  recording `inconclusive` is shown as missing/undetermined data. Recording `outcome: "failed"`
+  is shown as a **Negative result** without fabricating a contradiction when the action itself
+  was genuinely performed. Explicit `contradictory_outcome` entries are shown in their own
+  **Contradictory outcome** section and yield a **Contradicted** verdict.
+- **No live elevation, no uploads, and access boundaries preserved.** Inspection happens
+  purely in browser memory (up to 64 KiB UTF-8) with no network calls, uploads, or storage. It
+  never elevates the row’s **Strongest evidence** stage or changes live transfer counts or
+  metrics. Unauthorized transfers render no transfer metadata and fail closed. Any receipt
+  referencing a vault outside the current viewer’s readable scope is rejected without echoing
+  hidden details. Structured note references cannot contain hidden directories, `sources/`
+  paths, traversal, absolute paths or URLs. Origins and receipt IDs must be plain labels.
+  Changing the viewer, readable vaults, transfer, receiver or revision clears the inspector.
+  Hiding the receipt or closing the row also clears it.
+
+### Limitations of local receipt inspection
+
+- External receipts are not stored by Exograph, not shared across tabs, and not
+  cryptographically signed or verified by the server; corroboration here means only that the
+  pasted JSON matches the visible transfer revision, expected task, and independence rules.
+- Transfers with an opaque trace-only receiver (**Unknown receiver**) or without a recorded
+  revision containing the cited line cannot be corroborated locally. Transfer IDs are never
+  compared for an unknown receiver because they include the receiver’s name.
+- A matching receipt cannot authenticate a checker or verify a claim outside the visible
+  records. Review the original evidence separately. Task names, summaries and criteria are
+  plain text. The inspector does not follow links or discover references embedded in prose.
+- Receipts do not prove that an unrecorded edit happened outside Exograph, and a receipt that
+  matches a superseded source line still carries the live replacement warning.
 
 ```ts
-import { classifyTransfers, explainGap, explainTransfer, loadTransferInput } from './transfers';
+import {
+  classifyTransfers,
+  explainGap,
+  explainTransfer,
+  inspectReceipt,
+  loadTransferInput,
+} from './transfers';
 
 const input = await loadTransferInput(api, { signal });
 const { transfers, gaps } = classifyTransfers(input, { asOf: '2026-12-03' });
 transfers.map(explainTransfer);
 // "second-assistant cited a line by first-assistant at 2026-12-03T10:05:00Z. This agent had …"
 gaps.map(explainGap);
+
+// On explicit inspection, use the selected transfer and the viewer’s loaded records.
+// The expected task comes from the reviewer. Never take expected values from the receipt.
+const inspection = inspectReceipt(pastedJson, {
+  transfer: selectedTransfer,
+  readable: input.readable,
+  expectedTask,
+  expectedRevision: { sourceLine: sourceLineLocation, destinationChecksum },
+});
 ```
 
 `HANDOFF` in [`fixture.ts`](fixture.ts) is a made-up example to build against, and `story()` there

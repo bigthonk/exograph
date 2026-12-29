@@ -9,6 +9,7 @@ answer, a stand-in that keeps one note in memory does.
 
 import copy
 import hashlib
+import io
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -27,6 +29,8 @@ import run  # noqa: E402
 
 CASE, EXPORTS = run.load()
 FIRST, SECOND = EXPORTS["first.json"], EXPORTS["second.json"]
+with open(os.path.join(HERE, "fixture", CASE["identity"]["export"]), encoding="utf-8") as f:
+    DISPATCH = json.load(f)
 DAY = "2026-12-23"
 COMMENT = "example.test/juniper/webhooks/pull-14/review-comment-3001/"
 
@@ -735,7 +739,7 @@ class Key(unittest.TestCase):
         pull["review_comments"][0]["path"] = "docs/how to: retry.md"
         pull["user"] = "théo"
         odd["commits"][0].update(parents=[], files=[], message="One line, no newline")
-        for name, export in (("first.json", FIRST), ("second.json", SECOND), ("odd", odd)):
+        for name, export in (("first.json", FIRST), ("second.json", SECOND), ("dispatch.json", DISPATCH), ("odd", odd)):
             files, current = render.render(export)
             self.assertEqual(sorted(current), sorted(expected.items_of(export)), name)
             for ref, path in current.items():
@@ -899,6 +903,189 @@ class Scripted:
         self.asked.append((tool, args))
         body = self.answers.pop(0)
         return "error" not in body, body, 0
+
+
+class Identity(unittest.TestCase):
+    def setUp(self):
+        self.dispatch = copy.deepcopy(DISPATCH)
+
+    def replay(self, *exports):
+        files = {}
+        for export in exports:
+            vault = "team/" + export["repository"].split("/")[-1]
+            for path, content in render.render(export)[0].items():
+                files[vault, "sources/forge/" + path] = content
+        reads = [{"loc": {"vault": v, "note": n, "checksum": expected.checksum_of(data)},
+                  "text": data.decode(), "truncated": False} for (v, n), data in sorted(files.items())]
+        hits = [{"scope": "notes", "loc": r["loc"]} for r in reversed(reads)]
+        server = Scripted({"hits": hits, "more": False}, *reads)
+        return engineer.Engineer(server).identities(CASE["identity"]["questions"])
+
+    def test_the_printed_citation_keeps_the_repository(self):
+        note = "sources/forge/" + render.render(FIRST)[1]["pull-14/review-comment-3001"]
+        question = {"right": True, "text": "Why?", "calls": 1, "response_bytes": 1, "lines": [], "cites": [note]}
+        with patch("sys.stdout", new_callable=io.StringIO) as printed:
+            run.show({"problems": [], "stages": [{"export": "first.json", "new": [], "lines_written": 0,
+                     "again": "nothing", "questions": [question], "kinds": {}}]})
+        self.assertIn("cites " + note, printed.getvalue())
+
+    def test_the_same_numbers_and_words_do_not_identify_the_project(self):
+        out = self.replay(self.dispatch, FIRST, SECOND)
+        want = expected.identities(CASE, EXPORTS, self.dispatch, "sam")
+        self.assertEqual(out, want)
+        answers = out["answers"]
+        self.assertIn("/dispatch/issue-12/", answers["link"]["origin"]["note"])
+        self.assertTrue(answers["link"]["affects"].endswith("/webhooks/issues/12"))
+        self.assertIn("/dispatch/issue-16/", answers["transfer"]["origin"]["note"])
+        self.assertTrue(answers["transfer"]["affects"].endswith("/webhooks/issues/18"))
+        old = "sources/forge/" + render.render(FIRST)[1]["pull-14/review-comment-3001"]
+        self.assertEqual(answers["copy"]["origin"]["note"], old)
+        for key in ("link", "copy"):
+            joined = run.number_only(answers[key], out["threads"])
+            self.assertCountEqual(joined, run.number_only(answers[key], reversed(out["threads"])))
+            self.assertIn(answers[key], joined)
+            wrong, = [claim for claim in joined if claim != answers[key]]
+            self.assertEqual(wrong["origin"], answers[key]["origin"])
+            self.assertIn("/dispatch/", wrong["affects"])
+            changed = copy.deepcopy(out)
+            changed["answers"][key] = wrong
+            with patch.object(run, "engineer_process", return_value={"identity": changed, "violations": []}):
+                with self.assertRaisesRegex(RuntimeError, "answers.%s.affects" % key):
+                    run.ask_identity(None, None, CASE, EXPORTS, self.dispatch)
+
+    def test_what_wait_did_dispatch_quote_and_what_should_it_use_now(self):
+        answers = self.replay(self.dispatch, FIRST, SECOND)["answers"]
+        before, after, local = [answers[k] for k in ("quoted", "corrected", "overridden")]
+        self.assertEqual(before["upstream"], before["original"])
+        self.assertEqual(before["original"]["seconds"], 45)
+        self.assertEqual(before["original"]["place"], answers["copy"]["origin"])
+        self.assertEqual(after["upstream"]["seconds"], 30)
+        self.assertIn("review-comment-3001/20260303T101200Z-", after["upstream"]["place"]["note"])
+        for answer in (before, after, local):
+            self.assertEqual(answer["quote"], before["quote"])
+            self.assertEqual(answer["original"], before["original"])
+            self.assertIn("/dispatch/pull-14/review-comment-3101/", answer["quote"]["place"]["note"])
+            self.assertEqual(answer["quote"]["seconds"], 45)
+        for answer in (before, after):
+            self.assertEqual(answer["local"], {"status": "unrecorded"})
+        self.assertEqual(local["upstream"], after["upstream"])
+        self.assertEqual(local["local"]["status"], "adopted")
+        self.assertEqual(local["local"]["seconds"], 60)
+        self.assertIn("/dispatch/pull-14/comment-2103/", local["local"]["place"]["note"])
+
+    def test_quote_only_passes_before_the_edit_and_fails_on_the_wait_after_it(self):
+        answers = self.replay(self.dispatch, FIRST, SECOND)["answers"]
+        claim = self.replay(self.dispatch)["answers"]["corrected"]["quote"]
+        control = run.quote_only(claim, answers)
+        self.assertIn("upstream.seconds: expected 30, got 45", control["rejected"])
+        stale = self.replay(self.dispatch, FIRST, SECOND)
+        stale["answers"]["corrected"]["upstream"] = answers["quoted"]["upstream"]
+        with patch.object(run, "engineer_process", return_value={"identity": stale, "violations": []}):
+            with self.assertRaisesRegex(RuntimeError, "answers.corrected.upstream.seconds"):
+                run.ask_identity(None, None, CASE, EXPORTS, self.dispatch)
+        with self.assertRaisesRegex(RuntimeError, "quote-only control"):
+            run.quote_only(claim, stale["answers"])
+
+    def test_no_current_advice_without_both_revisions(self):
+        for exports in ((), (FIRST,), (SECOND,)):
+            answers = self.replay(self.dispatch, *exports)["answers"]
+            for key in ("corrected", "overridden"):
+                answer = answers[key]
+                self.assertEqual(answer["status"], "unavailable")
+                self.assertEqual(answer["quote"]["seconds"], 45)
+                self.assertEqual("original" in answer, exports == (FIRST,))
+                self.assertNotIn("upstream", answer)
+                self.assertNotIn("local", answer)
+        self.assertEqual(self.replay(self.dispatch, FIRST)["answers"]["quoted"]["upstream"]["seconds"], 45)
+
+    def test_a_late_match_or_a_broken_copy_link_cannot_supply_the_original(self):
+        late = copy.deepcopy(FIRST)
+        late["pulls"][0]["review_comments"][0]["edited_at"] = "2026-03-03T09:56:00Z"
+        answer = self.replay(self.dispatch, late, SECOND)["answers"]["corrected"]
+        self.assertEqual(answer, {"status": "unavailable", "quote": answer["quote"]})
+        review = self.dispatch["pulls"][0]["reviews"][0]
+        for changes in ({"edited_at": "2026-03-03T09:56:00Z"}, {"commit_id": "a" * 40},
+                        {"body": "Copied from #14"}):
+            other = copy.deepcopy(self.dispatch)
+            other["pulls"][0]["reviews"] = [dict(review, **changes)]
+            answer = self.replay(other, FIRST, SECOND)["answers"]["corrected"]
+            self.assertNotIn("upstream", answer)
+            self.assertNotIn("original", answer)
+
+    def test_only_the_latest_unambiguous_edit_at_the_cutoff_counts(self):
+        third = copy.deepcopy(SECOND)
+        comment = third["pulls"][0]["review_comments"][0]
+        comment["body"] = comment["body"].replace("30 seconds", "35 seconds")
+        comment["edited_at"] = "2026-03-03T10:12:01Z"
+        answers = self.replay(third, self.dispatch, SECOND, FIRST)["answers"]
+        self.assertEqual(answers["corrected"]["upstream"]["seconds"], 30)
+        self.assertEqual(answers["overridden"]["upstream"]["seconds"], 35)
+        for changes in ({"edited_at": "2026-03-03T10:12:00Z"}, {"user": "someone-else"},
+                        {"review_id": 4099}, {"body": "Withdrawn."}):
+            changed = copy.deepcopy(third)
+            changed["pulls"][0]["review_comments"][0].update(changes)
+            answer = self.replay(self.dispatch, FIRST, SECOND, changed)["answers"]["overridden"]
+            self.assertEqual(answer["status"], "ambiguous")
+            self.assertNotIn("upstream", answer)
+
+    def test_only_an_explicit_local_decision_for_this_copy_counts(self):
+        def local():
+            return self.replay(self.dispatch, FIRST, SECOND)["answers"]["overridden"]["local"]
+
+        comments = self.dispatch["pulls"][0]["comments"]
+        decision = comments.pop()
+        self.assertEqual(local(), {"status": "unrecorded"})
+        for other in (dict(decision, user="someone-else"), dict(decision, body="Keep the wait at 60 seconds."),
+                      dict(decision, body=decision["body"].replace("3101", "3102"))):
+            comments[:] = [other]
+            self.assertEqual(local(), {"status": "unrecorded"})
+        comments[:] = [decision, dict(decision, id=2104, body=decision["body"].replace("60", "90"))]
+        self.assertEqual(local(), {"status": "ambiguous"})
+        comments[:] = [decision]
+        revised = copy.deepcopy(self.dispatch)
+        revised["pulls"][0]["comments"][0].update(body="Withdrawn.", edited_at="2026-03-03T11:30:00Z")
+        answer = self.replay(self.dispatch, revised, FIRST, SECOND)["answers"]["overridden"]
+        self.assertEqual(answer["local"], {"status": "ambiguous"})
+
+    def test_a_visible_copy_does_not_give_access_to_its_origin(self):
+        out = self.replay(self.dispatch)
+        self.assertEqual(out, expected.identities(CASE, EXPORTS, self.dispatch, "lee"))
+        for key in ("copy", "missing", "link", "transfer"):
+            self.assertEqual(out["answers"][key], {"status": "unavailable"})
+        for key in ("shorthand", "unqualified"):
+            self.assertEqual(out["answers"][key], {"status": "ambiguous"})
+
+    def test_a_copy_needs_both_the_qualified_link_and_one_matching_revision(self):
+        def status(*exports):
+            return self.replay(self.dispatch, *exports)["answers"]["copy"]["status"]
+
+        self.assertEqual(status(SECOND), "unavailable")  # Only the corrected wording is visible.
+        other = copy.deepcopy(FIRST)
+        other["pulls"][0]["review_comments"][0]["user"] = "other"
+        self.assertEqual(status(FIRST, other), "ambiguous")
+        review = self.dispatch["pulls"][0]["reviews"][0]
+        review["body"] = "Copied from #14"
+        self.assertEqual(status(FIRST), "ambiguous")
+        review["body"] = "Copied from https://example.test/juniper/dispatch/pull/14#discussion_r3001"
+        self.assertEqual(status(FIRST), "unavailable")
+
+    def test_a_transfer_needs_the_event_and_both_ends(self):
+        broken = copy.deepcopy(SECOND)
+        broken["issues"][1]["body"] = "Transferred from https://example.test/juniper/dispatch/issues/12"
+        self.assertEqual(self.replay(self.dispatch, broken)["answers"]["transfer"], {"status": "unavailable"})
+        self.dispatch["issues"][1]["events"].clear()
+        self.assertEqual(self.replay(self.dispatch, SECOND)["answers"]["transfer"], {"status": "unavailable"})
+
+    def test_a_partial_search_or_a_substituted_read_is_an_error(self):
+        with self.assertRaisesRegex(RuntimeError, "did not give a whole answer"):
+            engineer.Engineer(Scripted({"cut": True})).identities({})
+        note = "sources/forge/" + render.render(FIRST)[1]["issue-12/description"]
+        loc = {"vault": "team/webhooks", "note": note, "checksum": expected.checksum_of(b"")}
+        for wrong in (dict(loc, vault="team/dispatch"), dict(loc, note="other.md"), dict(loc, checksum="")):
+            server = Scripted({"hits": [{"loc": loc, "scope": "notes"}], "more": False},
+                              {"loc": wrong, "text": "", "truncated": False})
+            with self.assertRaisesRegex(RuntimeError, "location or checksum"):
+                engineer.Engineer(server).identities({})
 
 
 class Whole(unittest.TestCase):

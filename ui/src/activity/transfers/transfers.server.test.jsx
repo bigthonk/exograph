@@ -8,10 +8,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
+import { render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createClient } from '../../api/client';
-import { classifyTransfers, loadTransferInput } from '.';
+import {
+  classifyTransfers,
+  inspectReceipt,
+  liveSourceChecksum,
+  loadTransferInput,
+  RECEIPT_SCHEMA,
+} from '.';
+import { TransferStages } from './TransferStages';
 
 // Without a binary named the test is skipped; a binary named but missing is a failure,
 // so a wrong path cannot pass as a skip.
@@ -153,6 +161,15 @@ describe.skipIf(BIN === '')('against a real server', () => {
     );
     await first.close();
 
+    // Capture the exact line before the later append. The current copy alone cannot
+    // establish which lines existed in the served revision.
+    const earlierViewer = await viewer('alice');
+    const before = await earlierViewer.call('read', {
+      vault: VAULT,
+      note: LAUNCH,
+      verbosity: 'detailed',
+    });
+    const sourceLine = before.lines.find((line) => line.loc.line_id === task).loc;
     const second = await connect('second', 'two');
     const { loc } = await second.call('read', { vault: VAULT, note: LAUNCH });
     const [done, other] = await second.write(
@@ -203,6 +220,114 @@ describe.skipIf(BIN === '')('against a real server', () => {
         ['read', 'agent:first', friday, undefined, 'sent', 'none'],
       ].sort(),
     );
+    // Even a "done" line or an explicit correction proves only the link to the source.
+    for (const transfer of transfers) {
+      const { container, unmount } = render(<TransferStages transfer={transfer} />);
+      expect(container).toHaveTextContent(
+        transfer.kind === 'read'
+          ? 'Strongest evidence · Delivery'
+          : 'Strongest evidence · Explicit citation',
+      );
+      expect(container).toHaveTextContent('Reported use Unavailable');
+      expect(container).toHaveTextContent('Independent check Unavailable');
+      unmount();
+    }
+
+    // Local receipt inspection against a real server citation: verify served revision matches
+    // the historical read checksum (before `friday` updated the note), test valid action +
+    // failing check, mismatched revision, self-attestation, and Bob's actual server scope.
+    const citation = transfers.find((t) => t.kind === 'citation' && t.source.line_id === task);
+    expect(citation).toBeDefined();
+    const expectedChecksum = liveSourceChecksum(citation);
+    expect(expectedChecksum).toEqual({ checksum: loc.checksum, basis: 'served-revision' });
+    const latestLaunch = input.reads.find((r) => 'note' in r.loc && r.loc.note === LAUNCH);
+    expect(latestLaunch?.loc.checksum).not.toBe(loc.checksum);
+    const baseReceipt = {
+      schema: RECEIPT_SCHEMA,
+      task: 'Rehearse the rollback',
+      citation: {
+        vault: VAULT,
+        note: LAUNCH,
+        line_id: task,
+        checksum: loc.checksum,
+        destination: { vault: VAULT, note: 'work/log.md', line_id: done },
+      },
+      provenance: {
+        reviewed_by: 'person:alice',
+        reviewed_at: '2026-12-03T11:00:00Z',
+        source: 'desk-audit',
+      },
+      reported_action: {
+        actor: 'agent:second',
+        status: 'completed',
+        summary: 'Rehearsed the rollback.',
+        at: '2026-12-03T10:15:00Z',
+      },
+      independent_check: {
+        checker: 'person:reviewer',
+        criterion: 'Staging restore succeeded',
+        outcome: 'failed',
+        at: '2026-12-03T10:30:00Z',
+      },
+    };
+    expect(sourceLine.checksum).toBe(loc.checksum);
+    const currentLine = latestLaunch.lines.find((line) => line.loc.line_id === task).loc;
+    expect(
+      inspectReceipt(JSON.stringify(baseReceipt), {
+        transfer: citation,
+        readable: input.readable,
+        expectedTask: 'Rehearse the rollback',
+        expectedRevision: { sourceLine: currentLine },
+      }),
+    ).toMatchObject({
+      verdict: 'unverified-missing-context',
+      independentCheck: { state: 'negative' },
+    });
+    const failing = inspectReceipt(JSON.stringify(baseReceipt), {
+      transfer: citation,
+      readable: input.readable,
+      expectedTask: 'Rehearse the rollback',
+      expectedRevision: { sourceLine },
+    });
+    expect(failing.status).toBe('evaluated');
+    expect(failing.verdict).toBe('negative');
+    expect(failing.independentCheck.state).toBe('negative');
+    expect(failing.contradiction).toEqual({ state: 'none' });
+
+    const mismatched = inspectReceipt(
+      JSON.stringify({
+        ...baseReceipt,
+        citation: { ...baseReceipt.citation, checksum: latestLaunch.loc.checksum },
+      }),
+      {
+        transfer: citation,
+        readable: input.readable,
+        expectedTask: 'Rehearse the rollback',
+        expectedRevision: { sourceLine },
+      },
+    );
+    expect(mismatched.status).toBe('evaluated');
+    expect(mismatched.verdict).toBe('mismatch');
+
+    const selfAttested = inspectReceipt(
+      JSON.stringify({
+        ...baseReceipt,
+        independent_check: {
+          ...baseReceipt.independent_check,
+          checker: 'agent:second',
+          outcome: 'passed',
+        },
+      }),
+      {
+        transfer: citation,
+        readable: input.readable,
+        expectedTask: 'Rehearse the rollback',
+        expectedRevision: { sourceLine },
+      },
+    );
+    expect(selfAttested.status).toBe('evaluated');
+    expect(selfAttested.verdict).toBe('self-attested');
+
     expect(input.missing).toEqual([]);
     const [silent, ...others] = gaps.filter((gap) => gap.reason === 'served-not-asked');
     expect(others).toEqual([]);
@@ -219,7 +344,17 @@ describe.skipIf(BIN === '')('against a real server', () => {
       },
     ]);
 
-    const bob = classifyTransfers(await loadTransferInput(await viewer('bob')));
+    const bobInput = await loadTransferInput(await viewer('bob'));
+    expect(bobInput.readable).toContain('org');
+    expect(bobInput.readable).not.toContain(VAULT);
+    const bob = classifyTransfers(bobInput);
     expect(bob).toEqual({ transfers: [], gaps: [] });
+
+    const bobRejected = inspectReceipt(JSON.stringify(baseReceipt), {
+      transfer: citation,
+      readable: bobInput.readable,
+      expectedTask: 'Rehearse the rollback',
+    });
+    expect(bobRejected.status).toBe('rejected');
   }, 60_000);
 });

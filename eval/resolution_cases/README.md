@@ -149,3 +149,58 @@ the call, and recording again mends it.
 Not covered: several projects of one name, text that is not UTF-8, damaged notes, code anchors, and
 notes that change while the client reads. The client's own tests have those. Whether an answer
 reads well is not judged either. CI does not run this.
+
+## Replay arrivals in different orders
+
+After the checks above, use the same portable binary for a separate question. Does the
+proposed answer “the turnstile is open” still hold if an older report arrives last?
+
+```sh
+EXOGRAPH=rattle/rust/target/debug/exograph python3 eval/resolution_cases/arrivals_test.py
+python3 eval/resolution_cases/arrivals.py --binary rattle/rust/target/debug/exograph --out rattle/rust/target/arrivals.json
+```
+
+The tests without `EXOGRAPH` skip the live check. The replay needs the binary. It uses
+only synthetic data, Python's standard library and the unchanged client. It neither
+uses nor updates the recordings. Each order gets a temporary home and a new root with
+the two callers from [the fixture](root/exograph.toml). The runner writes each observation
+and its source, then indexes them with `sync --no-fetch`, even when the line they point
+to has yet to arrive. It asks once all arrivals have been indexed.
+
+Each question in [arrivals.py](arrivals.py) declares two inclusive days in 2026.
+The runner includes only entries written by `recorded` and replays every permutation
+of those entries. The client receives the effective day `on` through `--on`.
+This reconstructs a snapshot from known fixtures. [No tool queries write time](../time_axes/README.md).
+
+| Case | On | Recorded through | What the caller can conclude | Orders |
+|---|---|---|---|---:|
+| empty | Feb 16 | Jan 9 | No matching evidence | 1 |
+| no-authority | Feb 16 | Jan 10 | An inference alone cannot settle it | 1 |
+| as-recorded | Feb 16 | Mar 9 | Open, with Nora's endorsement | 2 |
+| old-approval | Feb 16 | Mar 10 | The correction lacks its own endorsement | 6 |
+| day-before | Feb 15 | Mar 11 | Open, with the correction still to come | 24 |
+| first-day | Feb 16 | Mar 11 | Closed, with Nora's endorsement of the correction | 24 |
+| tie | Feb 16 | Mar 11 | Two stated decisions with identical dates, neither replaces the other | 2 |
+| out-of-reach | Feb 16 | Mar 11 | Omar cannot read the requested vault | 24 |
+
+Only a settled “closed” makes the proposal invalid. An empty search, denied access,
+missing authority and a dispute are all inconclusive, each with its own reason.
+A failed call or malformed reply fails the check. The runner withholds the reply
+and order from the report if a restricted caller sees anything unexpected.
+
+`client` counts matches against the declared states, reasons and lists, including
+each receipt and source lead. `last` counts matches on the state, reason and current
+receipts for a deliberately wrong reader. It sees the same accessible entries and
+picks the last claim whose effective start has passed, ignoring replacements and
+authority. The run fails on any client mismatch or if the control never revives
+the old answer in `first-day`.
+
+Inspect the optional JSON for each order's expected and actual receipts and the
+control's choice. For example, with `approval, correction, confirmation, report`
+on the first day, the control picks `team/quay:projects/entrance.md#^032fa04e8ba0`
+on line 15. The correction is `#^bc1b4e1d94af` on line 13, endorsed by `#^191d9acf5f96`.
+The line IDs stay fixed across orders. The line numbers and whole-note checksum
+depend on the order and are checked against that order's bytes.
+
+The replay measures settled local reads at day precision. It does not test
+concurrent edits, answers mid-import, hosted permissions or a model's interpretation.

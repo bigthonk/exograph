@@ -63,3 +63,53 @@ at each write and recomputes visibility for each stage under
 Every server exits before the next session or config change. Local identities
 assume a trusted machine. Live config reload and the hosted preview are
 outside this evaluation.
+
+## Can the new assignee still review the work?
+
+Run this separate check after building the portable binary above. It uses
+the public [Cedar case](../../examples/decision-policy/cedar.json), an
+isolated home, disposable credentials and a temporary loopback server.
+It needs no external service or model. Set `EXOGRAPH_BINARY` for another
+build. All three tests must pass.
+
+```sh
+python3 -I -B eval/team_turnover/reviewer_test.py -v
+```
+
+Reed files an approval request for Ana in the Desk team vault. Dee's agent
+Reader can initially review Cedar. Then Dee takes the request and inherits
+Reed, one of the agents whose claims are under review.
+
+| Check | Expected result |
+| --- | --- |
+| Dee's open session | `status` adds Reed's vault to the readable list. The current policy routes Reader to `ineligible / participant`. |
+| Stale directory control | Even a fresh verification returns `eligible` with the old directory and digest. Discard this result. |
+| Fresh review | Both Dee and Reader share control with a participant. The original request still credits Reed acting for Ana. |
+| Revocation | The old session and a reconnect are refused. A new credential for the same delegation still finds the conflict. |
+| Reassignment | After Dee withdraws, Eve takes the request. Only the newly pinned proposal passes for Eve. Approval remains required, including after deleting and rebuilding the index. |
+| Reader itself transfers to Ana | Dee's old delegation stops working. Reader's direct credential disagrees with the old directory. The new delegation conflicts under the current one. |
+| Incomplete roster or owner | An authorized caller gets `hold`. Ivy, outside Desk, gets `unavailable` and cannot distinguish the team note from an absent one by the read error code. |
+
+### Use the two checks together
+
+1. Follow the [team handoff](../../examples/team/README.md#who-takes-the-next-decision) with
+   `departure.py` and the authorized grant for the request's line ID.
+   A `Take` line records responsibility. It grants neither independence nor
+   approval. Keep the original author record intact.
+2. Refresh the participant list and the administrator's owner and role
+   directory, including delegated agents. Recheck the evidence within the
+   caller's access. Stop on missing membership or ownership. A saved
+   author record describes the past. A fresh login checks the caller but
+   cannot detect a stale owner entry for **another** participant.
+3. Repeat [reviewer verification](../../examples/decision-policy/README.md#verify-the-reviewer)
+   against the current policy. Discard earlier eligibility after a change.
+   If a different reviewer takes over, review the new choice and retain
+   its proposal digest independently before running `verify.py`. A
+   conflict can stop routing before the digest is checked. Only
+   `eligible` confirms the proposal, and any required human approval
+   still needs its own evidence.
+
+The test supplies both the policy updates and the link between the
+request and Cedar. The clients do not discover hidden participants or
+enforce that link. The scenario covers sequential requests. Changes in
+flight, external directories and deployed services remain untested.

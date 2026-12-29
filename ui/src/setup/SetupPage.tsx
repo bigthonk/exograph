@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router';
 import { useReadySession } from '../app/session-context';
 import { Page } from '../components/Page';
 import { ConnectionTest } from './ConnectionTest';
+import { SharedCheck } from './SharedCheck';
 
 const SELECT = 'min-h-9 max-w-full rounded-md border border-line-control bg-surface-2 px-3 text-md';
 const CODE = 'block rounded-md bg-surface-2 p-3 font-mono text-mono';
@@ -187,7 +188,14 @@ function Registration({ client, os, person }: { client: Client; os: string; pers
         {entry === 'new' || entry === 'matches' ? <Undo client={client} /> : null}
       </section>
       {entry === 'new' || entry === 'matches' ? (
-        <ConnectionTest person={person} agent={agent} />
+        <>
+          <ConnectionTest person={person} agent={agent} />
+          <SharedCheck
+            key={entry}
+            writer={agent}
+            readers={clients.filter((item) => item !== client && support(item, os) !== UNAVAILABLE)}
+          />
+        </>
       ) : null}
     </>
   );

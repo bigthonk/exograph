@@ -72,6 +72,21 @@ def follow(home, step, ok=True, me="alice"):
     return done.stdout + done.stderr
 
 
+def interrupt_installer(home):
+    # The recipe pipes the installer into sh. Make mv a function in that
+    # shell so the installer kills only itself, even if its caller exits.
+    shell = home.stubs / "sh"
+    shell.write_text("""#!/bin/sh
+if [ "$#" -gt 0 ]; then exec /bin/sh "$@"; fi
+{ echo 'mv() { [ "$$" -gt 1 ] && kill -9 "$$"; }'; cat; } | /bin/sh
+""", encoding="utf-8")
+    shell.chmod(0o755)
+    try:
+        return follow(home, 2, ok=False)
+    finally:
+        shell.unlink()
+
+
 # ---- answers ----
 
 def plain(answer):
@@ -347,8 +362,9 @@ class Drill:
     # -- 2. init, again and again --
 
     def init(self, *flags, code=0):
+        # Give the stub a stable way to identify this init, even after reparenting.
         done = subprocess.run(["exograph", "init", *flags], env=self.home.env, cwd=self.home.home,
-                              capture_output=True, text=True, timeout=DEADLINE)
+                              capture_output=True, text=True, timeout=DEADLINE, start_new_session=True)
         require(done.returncode == code, "init", flags, "ended with", done.returncode, "\n" + done.stdout + done.stderr)
         return done.stdout
 
@@ -456,11 +472,7 @@ class Drill:
         """The installer is killed right before it puts the new program in place."""
         self.home.load("backed up")
         start = tree(self.home.home)
-        move = self.home.stubs / "mv"
-        move.write_text("#!/bin/sh\nkill -9 $PPID\n", encoding="utf-8")
-        move.chmod(0o755)
-        follow(self.home, 2, ok=False)
-        move.unlink()
+        interrupt_installer(self.home)
         self.runs("old")
         self.unchanged(start, r"\.local/bin/\.exograph\.\d+")
         left = [p for p in self.home.bin.parent.iterdir() if p != self.home.bin]

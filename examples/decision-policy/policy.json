@@ -1,0 +1,15 @@
+{
+  "version": "ferries-1",
+  "vault": "org",
+  "classes": {
+    "draft": {"role": "editor", "human_only": false},
+    "publication": {"role": "editor", "human_only": true}
+  },
+  "principals": {
+    "agent:reed": {"kind": "ai", "owner": "person:ana", "roles": ["editor"], "aliases": ["reed-alt"]},
+    "agent:wren": {"kind": "ai", "owner": "person:ben", "roles": [], "aliases": []},
+    "agent:lark": {"kind": "ai", "owner": "person:cy", "roles": ["editor"], "aliases": []},
+    "agent:reader": {"kind": "ai", "owner": "person:dee", "roles": ["editor"], "aliases": ["desk"]},
+    "person:dee": {"kind": "human", "owner": "person:dee", "roles": ["editor"], "aliases": []}
+  }
+}

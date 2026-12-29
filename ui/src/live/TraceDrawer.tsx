@@ -2,7 +2,7 @@
 // 320px role=log list when open. Newest at the bottom. Pause stops following; replay
 // redraws recorded events 400ms apart (800ms after a write).
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 
 import { Button } from '../components/Button';
 import { Kbd } from '../components/Kbd';
@@ -15,6 +15,8 @@ import {
   handleLine,
   type AgentTone,
 } from './format';
+import { RequestComparison } from './RequestComparison';
+import { RequestEvidence } from './RequestEvidence';
 import type { LiveEvent } from './types';
 import type { LiveTrace, TraceSession } from './useLiveTrace';
 
@@ -74,36 +76,67 @@ function StepRow({
   tone,
   selected,
   onSelect,
+  inspecting,
+  onInspect,
+  children,
 }: {
   event: LiveEvent;
   tone: AgentTone;
   selected: boolean;
   onSelect: (event: LiveEvent) => void;
+  inspecting: boolean;
+  onInspect: () => void;
+  children: React.ReactNode;
 }) {
   const name = agentName(event);
+  const toolId = useId();
   return (
     <li>
-      <button
-        type="button"
-        onClick={() => {
-          onSelect(event);
-        }}
-        aria-current={selected ? 'true' : undefined}
-        className={`flex w-full min-h-8 items-baseline gap-3 rounded-md px-3 py-2 text-left text-md transition-colors duration-(--duration-fast) ${
-          selected ? 'bg-accent-soft text-accent-soft-fg' : 'text-fg hover:bg-surface-2'
-        }`}
-      >
-        <span aria-hidden="true" className={`mt-1 size-2 shrink-0 rounded-full ${TONE[tone]}`} />
-        <span className="min-w-0 flex-1 truncate">
-          <span className="font-medium">{name}</span>
-          <span className="text-fg-muted"> {eventSummary(event)}</span>
-        </span>
-        <time className="shrink-0 text-xs text-fg-subtle tabular-nums" dateTime={event.t}>
-          {eventTime(event.t)}
-        </time>
-      </button>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => {
+            onSelect(event);
+          }}
+          aria-current={selected ? 'true' : undefined}
+          className={`flex min-h-8 min-w-0 flex-1 items-baseline gap-3 rounded-md px-3 py-2 text-left text-md transition-colors duration-(--duration-fast) ${
+            selected ? 'bg-accent-soft text-accent-soft-fg' : 'text-fg hover:bg-surface-2'
+          }`}
+        >
+          <span aria-hidden="true" className={`mt-1 size-2 shrink-0 rounded-full ${TONE[tone]}`} />
+          <span className="min-w-0 flex-1 truncate">
+            <span className="font-medium">{name}</span>
+            <span className="text-fg-muted"> {eventSummary(event)}</span>
+          </span>
+          <time className="shrink-0 text-xs text-fg-subtle tabular-nums" dateTime={event.t}>
+            {eventTime(event.t)}
+          </time>
+        </button>
+        <button
+          type="button"
+          aria-expanded={inspecting}
+          aria-label={`Inspect request #${String(event.seq)}`}
+          aria-describedby={toolId}
+          className="min-h-8 rounded-md px-2 text-sm font-medium text-fg hover:bg-surface-2 aria-expanded:bg-accent-soft aria-expanded:text-accent-soft-fg"
+          onClick={onInspect}
+        >
+          Inspect
+          <span className="sr-only" id={toolId}>
+            {event.tool}
+          </span>
+        </button>
+      </div>
+      {children}
     </li>
   );
+}
+
+// Object identity survives session changes but never aliases a reused sequence
+// after a reset. Weak membership cannot keep an evicted query alive.
+interface Comparison {
+  viewerKey: string;
+  first: WeakSet<LiveEvent>;
+  second?: WeakSet<LiveEvent>;
 }
 
 export function TraceDrawer({
@@ -128,6 +161,35 @@ export function TraceDrawer({
   const opener = useRef<HTMLElement | null>(null);
   const wasOpen = useRef(false);
   const [selected, setSelected] = useState<string | null>(null);
+  // Keep at most one disclosure, tied to the actual visible call. A reset can
+  // reuse both the session and the sequence number.
+  const [inspected, setInspected] = useState<LiveEvent | null>(null);
+  if (inspected && (!open || !trace.visible.includes(inspected))) setInspected(null);
+
+  const chooser = useRef<HTMLSelectElement>(null);
+  const [comparison, setComparison] = useState<Comparison | 'expired' | null>(null);
+  const picks = comparison === 'expired' ? null : comparison;
+  const first = picks && trace.listed.find((call) => picks.first.has(call));
+  const second = picks?.second && trace.listed.find((call) => picks.second?.has(call));
+  if (comparison && (!open || trace.replaying || (picks && picks.viewerKey !== trace.viewerKey))) {
+    setComparison(null);
+  } else if (picks && (!first || (picks.second && !second))) {
+    setComparison('expired');
+  }
+  useEffect(() => {
+    if (comparison === 'expired' && document.activeElement === document.body)
+      chooser.current?.focus();
+  }, [comparison]);
+
+  function compare(event: LiveEvent) {
+    setInspected(null);
+    if (picks) {
+      setComparison({ ...picks, second: new WeakSet([event]) });
+    } else {
+      setComparison({ viewerKey: trace.viewerKey, first: new WeakSet([event]) });
+      chooser.current?.focus();
+    }
+  }
 
   useEffect(() => {
     const main = document.getElementById('main');
@@ -183,12 +245,13 @@ export function TraceDrawer({
     panel.focus();
   }, [focusRequest]);
 
-  useEffect(() => {
-    if (!open || trace.paused || trace.visible.length === 0) return;
+  const followEnd = useEffectEvent(() => {
     const scroller = scrollerRef.current;
-    if (!scroller) return;
-    scroller.scrollTop = scroller.scrollHeight;
-  }, [open, trace.paused, trace.visible.length, trace.latest?.seq]);
+    if (scroller && !inspected && !second) scroller.scrollTop = scroller.scrollHeight;
+  });
+  useEffect(() => {
+    if (open && !trace.paused && trace.visible.length > 0) followEnd();
+  }, [open, trace.paused, trace.visible.length, trace.latest?.seq, second]);
 
   const latest = trace.latest;
   const labels = sessionLabels(trace.sessions);
@@ -229,7 +292,7 @@ export function TraceDrawer({
             }
           }}
         >
-          <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-3">
+          <div className="flex h-10 shrink-0 items-center gap-2 overflow-x-auto border-b border-line px-3 whitespace-nowrap">
             <h2 id={titleId} className="text-xs font-medium tracking-wide text-fg-muted uppercase">
               Trace
             </h2>
@@ -241,16 +304,26 @@ export function TraceDrawer({
             ) : null}
             {trace.replaying ? <span className="text-xs text-fg-muted">Replaying</span> : null}
             {trace.gap ? (
-              <span className="text-xs text-warning">Some earlier steps were dropped</span>
+              <span className="text-xs text-warning">Some earlier steps may be missing</span>
+            ) : trace.limited ? (
+              <span className="text-xs text-fg-muted">History limit reached</span>
             ) : null}
             <div className="ml-auto flex items-center gap-2">
               {/* Always there, even with no session, so a reset does not take focus out of the drawer. */}
               <label className="flex items-center gap-2 text-xs text-fg-muted">
                 Session
                 <select
-                  className="h-8 max-w-80 min-w-0 rounded-md border border-line-control bg-surface-2 px-2 text-sm text-fg"
+                  ref={chooser}
+                  className="h-8 max-w-[60vw] min-w-0 rounded-md border border-line-control bg-surface-2 px-2 text-sm text-fg sm:max-w-80"
+                  onFocus={({ currentTarget }) => {
+                    // Focus alone can leave the chooser clipped in the scrolling toolbar.
+                    if (typeof currentTarget.scrollIntoView === 'function') {
+                      currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                    }
+                  }}
                   value={trace.sessionChosen && trace.session ? trace.session : ''}
                   onChange={(event) => {
+                    if (second || comparison === 'expired') setComparison(null);
                     trace.setSession(event.target.value || null);
                   }}
                 >
@@ -269,6 +342,7 @@ export function TraceDrawer({
                   className="size-6"
                   checked={trace.showOwn}
                   onChange={(event) => {
+                    setComparison(null);
                     trace.setShowOwn(event.target.checked);
                   }}
                 />
@@ -313,8 +387,40 @@ export function TraceDrawer({
               history.
             </p>
           ) : null}
+          {first ? (
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 text-sm text-fg">
+              <p role="status">
+                {second ? (
+                  'Comparing two sessions'
+                ) : (
+                  <>Selected #{first.seq}. Inspect a request in another session.</>
+                )}
+              </p>
+              <Button
+                variant="ghost"
+                className="shrink-0"
+                onClick={() => {
+                  setComparison(null);
+                  chooser.current?.focus();
+                }}
+              >
+                Clear comparison
+              </Button>
+            </div>
+          ) : comparison === 'expired' ? (
+            <p role="status" className="px-3 py-1 text-sm text-fg-muted">
+              Comparison cleared. A selected request is no longer visible.
+            </p>
+          ) : null}
           <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-            {connecting && trace.visible.length === 0 ? (
+            {first && second ? (
+              <RequestComparison
+                a={first.seq < second.seq ? first : second}
+                b={first.seq < second.seq ? second : first}
+                trace={trace}
+                labels={labels}
+              />
+            ) : connecting && trace.visible.length === 0 ? (
               <LoadingState label="Connecting to live activity" />
             ) : lost && trace.visible.length === 0 ? (
               <LostState
@@ -342,11 +448,25 @@ export function TraceDrawer({
                         event={event}
                         tone={tones.get(agentName(event)) ?? 'ai'}
                         selected={selected === key}
+                        inspecting={inspected === event}
+                        onInspect={() => setInspected(inspected === event ? null : event)}
                         onSelect={(next) => {
                           setSelected(`${next.session}-${String(next.seq)}`);
                           onSelect(next);
                         }}
-                      />
+                      >
+                        {inspected === event ? (
+                          <RequestEvidence event={event} trace={trace}>
+                            {!trace.replaying && first?.session !== event.session ? (
+                              <Button variant="secondary" onClick={() => compare(event)}>
+                                {first
+                                  ? `Compare with #${String(first.seq)}`
+                                  : 'Compare across sessions'}
+                              </Button>
+                            ) : null}
+                          </RequestEvidence>
+                        ) : null}
+                      </StepRow>
                     );
                   })}
                 </ol>
@@ -390,7 +510,7 @@ export function TraceDrawer({
               : connecting
                 ? 'Connecting to live activity'
                 : lost
-                  ? 'Live connection lost'
+                  ? trace.lostMessage
                   : 'No calls yet. Live firing starts when an agent uses this memory.'}
           </span>
           <span className="hidden items-center gap-1 sm:flex">

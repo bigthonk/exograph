@@ -257,13 +257,13 @@ display: block;
 overflow-wrap: anywhere;
 padding-block: clamp(2rem, 5vw, 5rem);
 }
-.pitch, .mission, #benchmarks {
+.pitch, .mission, .why {
 max-width: 48rem;
 }
 .pitch {
 margin-inline: auto;
 }
-section.mission, section#benchmarks {
+section.mission, section.why {
 max-width: calc(48rem + max(10vw, 36px));
 }
 .launch-hero h1 {
@@ -280,10 +280,10 @@ font-size: clamp(1.35rem, 2.4vw, 1.85rem);
 line-height: 1.36;
 margin-block: 1rem;
 }
-.pitch p, .mission p, #benchmarks p {
+.pitch p, .mission p, .why p {
 max-width: 65ch;
 }
-.pitch p:not(.small, .lead), .mission p, #benchmarks > p {
+.pitch p:not(.small, .lead), .mission p, .why > p {
 font-size: clamp(1.0625rem, 1.6vw, 1.25rem);
 line-height: 1.5;
 }
@@ -522,6 +522,10 @@ margin: 4px 0 0;
 }
 
 /* Install */
+
+#agents {
+scroll-margin-top: 1rem;
+}
 
 .sun {
 background: var(--thread);

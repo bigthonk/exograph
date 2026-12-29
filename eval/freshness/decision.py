@@ -50,11 +50,13 @@ def append_args(i, previous):
     return dict(args, observations=[observation])
 
 
-class Decision:
-    def __init__(self, data, ack, previous):
+class Note:
+    """One acknowledged version, including the entire previous history."""
+
+    def __init__(self, data, ack, previous, args):
         self.digest = checksum(data)
         self.text = data.decode()
-        self.note = dict(NOTE, checksum=self.digest)
+        self.note = dict(vault=args["vault"], note=args["note"], checksum=self.digest)
         self.locations = []
         self.quotes = []
         for n, line in enumerate(self.text.splitlines(), 1):
@@ -63,14 +65,20 @@ class Decision:
                 self.locations.append(dict(self.note, lines=[n, n], line_id=line_id))
                 self.quotes.append(line)
         old = previous.quotes if previous else []
-        if (ack["note"] != NOTE["note"] or ack["checksum"] != self.digest
+        if (ack["note"] != self.note["note"] or ack["checksum"] != self.digest
                 or not self.quotes or self.quotes[:-1] != old):
             raise ValueError("acknowledgement or observation history disagrees with the file")
-        obs, = append_args(len(old), previous)["observations"]
+        obs, = args["observations"]
         last = self.locations[-1]
         if (not self.quotes[-1].startswith(f"- [{obs['category']}] {obs['text']} #stated ")
                 or ack["written"] != [dict(line=last["lines"][0], line_id=last["line_id"])]):
             raise ValueError("wrong observation or acknowledged location")
+
+
+class Decision(Note):
+    def __init__(self, data, ack, previous):
+        i = len(previous.quotes) if previous else 0
+        super().__init__(data, ack, previous, append_args(i, previous))
         self.replacements = [self.locations[2]] if len(self.locations) >= 3 else []
 
     def correct(self, tool, body):

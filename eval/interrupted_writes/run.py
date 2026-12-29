@@ -241,6 +241,97 @@ def refused_as_changed(answer):
     return error["code"] == "stale_checksum" or (error["code"], error.get("field")) == ("invalid_argument", "title")
 
 
+# ---- a receipt after a correction, without a retry ----
+
+def complete(body, note):
+    """A whole scoped read of one of our append-only fixtures, including every observation."""
+    if (not body or body.get("vaults") != [VAULT] or body.get("truncated") is not False
+            or body.get("cut") or body.get("next") or not isinstance(body.get("text"), str)):
+        return False
+    loc = {"vault": VAULT, "note": note, "checksum": durable.checksum(body["text"].encode())}
+    expected = [dict(loc, lines=[n, n], line_id=durable.line_id(row))
+                for n, row in enumerate(body["text"].splitlines(), 1) if row.startswith("- [")]
+    return (body.get("loc") == loc and bool(expected) and isinstance(body.get("lines"), list)
+            and [x.get("loc") for x in body["lines"]] == expected)
+
+
+def correction(read, body, old):
+    """One immediate replacement, agreed on in both directions. Never fall back to the old line."""
+    by = old.get("superseded_by")
+    n = old["loc"]["lines"][0]
+    if (not isinstance(by, list) or len(by) != 1 or not isinstance(by[0], dict) or by[0].get("vault") != VAULT
+            or [s.get("by") for s in body.get("superseded", []) if s.get("line") == n] != [by]):
+        return None
+    [ref] = by
+    note = ref.get("note")
+    if note not in (LOG, NEW):
+        return None
+    target = body if note == LOG else read(note)
+    if not complete(target, note):
+        return None
+    matches = [x for x in target["lines"] if x["loc"] == ref]
+    if len(matches) != 1:
+        return None
+    [new] = matches
+    pointer = {"type": "supersedes", "target": "Log", "line_id": old["loc"]["line_id"], "resolved": True}
+    if (new.get("category") != "supersedes" or new.get("pointers") != [pointer]
+            or not mcp.WRITE_ID.fullmatch(new.get("write_id") or "") or new["write_id"] == old["write_id"]
+            or old.get("valid") != {"from": "2026-12-01", "to": "2026-12-02"}
+            or new.get("valid") != {"from": "2026-12-02"}
+            or new.get("superseded_by")
+            or any(s.get("line") == ref["lines"][0] for s in target.get("superseded", []))):
+        return None
+    return dict(ref, write_id=new["write_id"])
+
+
+def receipt(read, prior, request):
+    """The receiver has a scoped read function, the preceding acknowledgement in the same
+    serial session and the call sent next. No access to the lost answer or the vault files."""
+    unknown = {"delivery": "unknown", "action": "withhold"}
+    if (not plain(request) or request.get("vault") != VAULT or request.get("note") != LOG
+            or not prior or prior.get("vault") != VAULT or prior.get("note") != LOG
+            or not prior.get("checksum") or prior["checksum"] != request.get("expected_checksum")
+            or not (prior.get("author") or {}).get("id") or not prior["author"].get("actor")
+            or not re.fullmatch(r"[0-9a-f]{12}\.[1-9][0-9]*", prior.get("write_id") or "")):
+        return unknown
+    try:
+        body = read(LOG)
+    except NotIndexed:
+        return unknown
+    if not complete(body, LOG):
+        return unknown
+    rows = body["lines"]
+    previous = [x for x in rows if x.get("write_id") == prior["write_id"]]
+    if len(previous) != 1 or previous[0].get("author") != prior.get("author"):
+        return unknown
+    at = previous[0]["loc"]
+    n = at["lines"][0]
+    text = body["text"].splitlines(keepends=True)
+    if (prior.get("written") != [{"line": n, "line_id": at["line_id"]}]
+            or durable.checksum("".join(text[:n]).encode()) != prior["checksum"]):
+        return unknown
+    if body["loc"]["checksum"] == prior["checksum"]:
+        return {"delivery": "undelivered", "action": "withhold"}
+    prefix, number = prior["write_id"].split(".")
+    ident = "%s.%d" % (prefix, int(number) + 1)
+    matches = [x for x in rows if x.get("write_id") == ident]
+    if len(matches) != 1:
+        return unknown
+    [old] = matches
+    author = prior["author"]
+    if (old["loc"]["lines"][0] != n + 1 or old.get("author") != author
+            or written(text[n].rstrip("\n"), request["observations"][0], author["actor"]) != author["id"]):
+        return unknown
+    result = {"delivery": "delivered", "original": dict(old["loc"], write_id=ident), "action": "withhold"}
+    try:
+        current = correction(read, body, old)
+    except NotIndexed:
+        return result
+    if current:
+        result.update(action="use correction", current=current)
+    return result
+
+
 # ---- the evaluation ----
 
 def observation(text):
@@ -482,7 +573,7 @@ class Evaluation:
                     continue
                 entries = [e["id"] for e in durable.log(durable.files(root))[0]]
                 problems = self.recover(root, old, request, seen, entries[-1] if last == "note" else None)
-                return problems, dict(counts)
+                return problems, {"stopped after": dict(counts)}
 
     def failed(self, step, folder, request):
         """A step fails because its folder cannot be written, and the server lives on. Its
@@ -654,8 +745,77 @@ class Evaluation:
             problems.append("the line is credited to %r, which is neither write" % credited)
         return problems
 
+    def corrected(self, note, revoke=False):
+        """Drop a reply, then change the decision before the next reader arrives. With
+        no correction note, drop the request itself before forwarding it instead."""
+        root, problems = self.copy(self.base), []
+
+        def append(client, call):
+            ok, answer = client.call("note_append", call)
+            if not ok or answer.get("unresolved"):
+                raise RuntimeError("fixture append failed or did not resolve")
+            return answer
+
+        with self.client(root, PILOT, "2") as writer:
+            prior = append(writer, self.request(root, LOG, "The harbour is open"))
+            request = self.request(root, LOG, WANTED)
+            self.prepare(writer, request)
+            if note:
+                writer.send("note_append", request)
+                writer.leave()
+                writer.server.proc.wait(timeout=self.deadline)
+
+        def citation(path, index):
+            # Only the judge consults files. A log entry off the checksum chain cannot count.
+            expected = durable.expected(root, VAULT, path, BOB["reach"], WORDS)
+            n, line, ident, _ = expected["lines"][index]
+            return dict(vault=VAULT, note=path, checksum=expected["checksum"], lines=[n, n],
+                        line_id=line, write_id=ident)
+
+        def copies():
+            return sum(row.startswith("- [decision] " + WANTED + " #")
+                       for row in durable.files(root)[VAULT + "/" + LOG].decode().splitlines())
+
+        counts = [copies()]
+        want = {"delivery": "undelivered", "action": "withhold"}
+        if note:
+            original = citation(LOG, 2)
+            text = "Berth five takes the ferry instead [[Log#^%s]]" % original["line_id"]
+            call = self.request(root, note, text)
+            call["observations"][0].update(category="supersedes", date="2026-12-02")
+            self.synced(root)
+            with self.client(root, BOB) as editor:
+                change = append(editor, call)
+            current = citation(note, -1)
+            if current["write_id"] != change["write_id"] or current["checksum"] != change["checksum"]:
+                problems.append("the correction does not match its acknowledgement")
+            # Same-note corrections change the checksum of the original citation too.
+            refreshed = citation(LOG, 2)
+            if refreshed != dict(original, checksum=refreshed["checksum"]):
+                problems.append("the correction changed the original write")
+            want = {"delivery": "delivered", "action": "use correction", "original": refreshed, "current": current}
+        if revoke:
+            with open(os.path.join(root, "exograph.toml"), "w") as f:
+                f.write(CONFIG.replace('[people.bob]\nteams = ["dock"]', '[people.bob]\nteams = []'))
+            want = {"delivery": "unknown", "action": "withhold"}
+        before = durable.files(root)
+        for stage, sync in (("recovery", self.synced), ("rebuild", self.rebuild)):
+            sync(root)
+            with self.client(root, BOB) as reader:
+                if revoke and (reader.read(LOG) is not None or reader.read(NEW) is not None):
+                    problems.append("%s: reader can still see a team note" % stage)
+                got = receipt(reader.read, prior, request)
+            if got != want:
+                problems.append("%s: wrong delivery, action or citation" % stage)
+            counts.append(copies())
+            if durable.files(root) != before:
+                problems.append("%s: recovery changed the vault" % stage)
+        if counts != [1 if note else 0] * 3:
+            problems.append("wrong number of copies of the original decision")
+        return problems, {"receipt": got, "copies": counts}
+
     def parts(self):
-        """[(name, what to run)]. What runs returns its problems, or those and a count. What
+        """[(name, what to run)]. What runs returns its problems, or those and measurements. What
         cannot run here is None."""
         out = []
         for what, note in (("append", LOG), ("new note", NEW)):
@@ -670,7 +830,11 @@ class Evaluation:
         for step, folder in (("log entry", month), ("read line", PRIVATE), ("note", os.path.dirname(paths["note"]))):
             out.append(("cannot write: %s" % step, None if os.geteuid() == 0 else     # who can write anywhere
                         lambda a=(step, folder, request): self.failed(*a)))
-        return out + [("client gone, write still waiting", lambda: self.left(request)),
+        return out + [("lost reply, same-note correction", lambda: self.corrected(LOG)),
+                      ("lost reply, cross-note correction", lambda: self.corrected(NEW)),
+                      ("request never forwarded", lambda: self.corrected(None)),
+                      ("lost reply, reader lost access", lambda: self.corrected(NEW, revoke=True)),
+                      ("client gone, write still waiting", lambda: self.left(request)),
                       ("the same call sent twice, both waiting", lambda: self.overlap(request)),
                       ("the same line five times on purpose", self.identical),
                       ("landed, and a new version comes back", lambda: self.came_back(request, "3", {}, "ambiguous")),
@@ -691,7 +855,7 @@ def judge(act):
         result = act()
     except Exception as e:
         result = ["it stopped: %s: %s" % (type(e).__name__, e)]
-    return result if isinstance(result, tuple) else (result, None)
+    return result if isinstance(result, tuple) else (result, {})
 
 
 def main():
@@ -719,14 +883,19 @@ def main():
         except Exception as x:
             parts = [("the root and one finished write", lambda x=x: ["it stopped: %s: %s" % (type(x).__name__, x)])]
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-            for (name, _), (problems, counts) in zip(parts, pool.map(lambda p: judge(p[1]), parts)):
+            for (name, _), (problems, details) in zip(parts, pool.map(lambda p: judge(p[1]), parts)):
                 if problems is None:
                     report.append({"part": name, "problems": [], "not run": "root can write anywhere"})
                     print("skip  %s: root can write anywhere" % name)
                     continue
-                kills.update(counts or {})
-                report.append({"part": name, "problems": problems, **({"stopped after": counts} if counts else {})})
-                print("%-5s %s%s" % ("FAIL" if problems else "ok", name, "  %s" % counts if counts else ""))
+                counts = details.get("stopped after", {})
+                kills.update(counts)
+                report.append({"part": name, "problems": problems, **details})
+                summary = "  %s" % counts if counts else ""
+                if "receipt" in details:
+                    result = details["receipt"]
+                    summary = "  %s, %s, copies %s" % (result["delivery"], result["action"], details["copies"])
+                print("%-5s %s%s" % ("FAIL" if problems else "ok", name, summary))
                 for p in problems:
                     print("      PROBLEM %s" % p)
                 sys.stdout.flush()

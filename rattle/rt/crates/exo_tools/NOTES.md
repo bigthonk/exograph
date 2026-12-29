@@ -143,7 +143,10 @@ crates:
   while the vault files are as it saw them, else an index built in memory, and the
   bytes of every note. `exo_notes_rt`'s `Index` has no `Clone` and
   `Snapshot::bind` takes one by value, so the state keeps the index encoded and each
-  `snapshot` decodes it; the twin binds a borrow.
+  `snapshot` decodes it; the twin binds a borrow. The session reuses settled
+  bytes after an append under the same checks and bound as the
+  [portable reader](../../../rust/crates/exo_tools/NOTES.md#the-index-on-disk).
+  The `same_stamp` tests cover an in-memory refresh, a new stored index and deletion.
 - `drift.rt`: drift of `code://` anchors (`DriftEngine`, with the session's
   `DriftCache`), with the twin's `Target` and `Drift` of the dialect
   `exo_notes::drift` ported here. Symbol spans are cached by the blob's id in bytes,

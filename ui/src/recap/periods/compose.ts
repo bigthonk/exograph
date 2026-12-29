@@ -1,4 +1,5 @@
 import type { NoteLoc, Provenance } from '../../api/generated';
+import { decisionHistory, type Report } from './history';
 import { reviewPeriod, type Coverage, type Period } from './period';
 
 export const themes = {
@@ -66,7 +67,7 @@ function citations(
 
 type Window = NonNullable<ReturnType<typeof reviewPeriod>>;
 
-function highlights(input: ReviewInput, window: Window) {
+function evidenceOf(input: ReviewInput, window: Window) {
   type Highlight = {
     theme: Evidence['theme'];
     summary: string;
@@ -75,16 +76,23 @@ function highlights(input: ReviewInput, window: Window) {
     sources: Citation[];
   };
   const selected = new Map<string, Highlight>();
+  const reports: Report[] = [];
   for (const item of input.evidence) {
     const { theme, origin, summary } = item;
     const existing = selected.get(theme);
-    if (existing && (existing.origin === 'new' || origin === 'import')) continue;
+    const decision = theme === 'view' || theme === 'decision';
+    const skip = existing && (existing.origin === 'new' || origin === 'import');
+    if (skip && !decision) continue;
     const day = window.place(item.at);
     if (!day || !summary.trim()) continue;
     const sources = citations(input.readSource, item.sources, item.conflicts);
-    if (sources) selected.set(theme, { theme, origin, summary, day, sources });
+    if (decision) reports.push({ sources, item });
+    if (!skip && sources) selected.set(theme, { theme, origin, summary, day, sources });
   }
-  return Object.keys(themes).flatMap((theme) => selected.get(theme) ?? []);
+  return {
+    highlights: Object.keys(themes).flatMap((theme) => selected.get(theme) ?? []),
+    history: decisionHistory(reports, window, input.readSource),
+  };
 }
 
 function context(input: ReviewInput, window: Window) {
@@ -127,5 +135,5 @@ function context(input: ReviewInput, window: Window) {
 export function composeReview(input: ReviewInput) {
   const window = reviewPeriod(input);
   if (!window) return null;
-  return { window, highlights: highlights(input, window), metrics: context(input, window) };
+  return { window, ...evidenceOf(input, window), metrics: context(input, window) };
 }

@@ -1,0 +1,24 @@
+{
+  "causes": {
+    "day": {"kind": "fixture", "name": "day-v1"},
+    "clock": {"kind": "assumption", "name": "clocks agree"}
+  },
+  "allowed": {
+    "clean environment": {
+      "cost": 1,
+      "replace": {"day": "day-v2", "clock": "verified UTC reference"},
+      "predict": {
+        "day": {"pay": "pass", "garden": "pass", "pay-ok": "pass", "garden-ok": "pass"},
+        "clock": {"pay": "pass", "garden": "pass", "pay-ok": "pass", "garden-ok": "pass"}
+      }
+    },
+    "day only": {
+      "cost": 2,
+      "replace": {"day": "day-v2"},
+      "predict": {
+        "day": {"pay": "pass", "garden": "pass", "pay-ok": "pass", "garden-ok": "pass"},
+        "clock": {"pay": "fail", "garden": "fail", "pay-ok": "pass", "garden-ok": "pass"}
+      }
+    }
+  }
+}

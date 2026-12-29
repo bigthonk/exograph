@@ -1,5 +1,7 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
 
+import { useReadySession } from '../app/session-context';
+import { draftOwner } from './access';
 import { useOverlay } from '../keyboard/useOverlay';
 import { onCaptureRequest, type CaptureRequest } from './capture-request';
 
@@ -7,6 +9,10 @@ const QuickCapture = lazy(() => import('./QuickCapture'));
 
 /** Where the frame keeps quick capture: nothing until `requestCapture()` asks for it. */
 export function CaptureHost() {
+  return <CallerCapture key={draftOwner(useReadySession())} />;
+}
+
+function CallerCapture() {
   const [request, setRequest] = useState<CaptureRequest | null>(null);
   useEffect(
     () =>

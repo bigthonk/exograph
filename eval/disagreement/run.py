@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,10 +15,19 @@ from fixtures import seed
 HERE = Path(__file__).resolve().parent
 
 
+def environment(home):
+    """Preserve runtime lookup and locale without passing credentials or user config."""
+    keep = ("PATH", "SYSTEMROOT", "LANG", "LC_ALL", "LC_CTYPE", "LD_LIBRARY_PATH",
+            "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH")
+    env = {k: os.environ[k] for k in keep if k in os.environ}
+    return dict(env, HOME=home, TMPDIR=home, TMP=home, TEMP=home)
+
+
 def ask(binary, root, topics):
-    result = subprocess.check_output(
-        [sys.executable, HERE / "reader.py", binary, root],
-        input=json.dumps(list(topics)), text=True, timeout=90)
+    with tempfile.TemporaryDirectory() as home:
+        result = subprocess.check_output(
+            [sys.executable, HERE / "reader.py", binary, root],
+            input=json.dumps(list(topics)), text=True, timeout=90, env=environment(home))
     return json.loads(result)
 
 
@@ -37,12 +47,14 @@ def check(want, got, path):
         raise AssertionError(f"{path}: expected {want!r}, got {got!r}")
 
 
-def evaluate(binary, root):
-    expected = seed(root)
+def evaluate(binary, root, names=None):
+    expected = seed(root, names)
     for phase in ("initial", "rebuilt"):
         if phase == "rebuilt":
             shutil.rmtree(root / "index")
-        sync = subprocess.check_output([binary, "sync", "--root", root, "--no-fetch"], timeout=60)
+        with tempfile.TemporaryDirectory() as home:
+            sync = subprocess.check_output([binary, "sync", "--root", root, "--no-fetch"],
+                                           timeout=60, env=environment(home))
         check(True, json.loads(sync)["ok"], "sync")
         result = ask(binary, root, expected)
         check(expected, result["answers"], phase)

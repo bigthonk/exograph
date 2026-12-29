@@ -391,11 +391,21 @@ impl Files {
     /// [`Files::take_notes`] is to have it: a write between the two then makes them other
     /// files at the next look, and costs one more build.
     pub fn found(root_dir: &Path, look: &Look) -> Files {
+        Files::collect(root_dir, look, false)
+    }
+
+    /// A session about to read all young notes gets their digests from
+    /// take_notes. The placeholder cannot validate a missing note.
+    fn collect(root_dir: &Path, look: &Look, defer_notes: bool) -> Files {
         let since = Instant::now();
         let mut unsettled = Vec::new();
         for file in &look.read {
             if !file.settled {
-                let sum = digest(root_dir, file.name.as_str(), file.len);
+                let sum = if defer_notes && file.is_note {
+                    String::from(UNREAD)
+                } else {
+                    digest(root_dir, file.name.as_str(), file.len)
+                };
                 unsettled.push(Held {
                     name: file.name.clone(),
                     len: file.len,
@@ -643,44 +653,188 @@ pub fn load(root_dir: &Path, config: &Config) -> Result<Loaded> {
         Ok(index) => index,
         Err(e) => return Err(internal(&format!("index the vaults: {}", e.message()))),
     };
+    Ok(Loaded {
+        index,
+        docs: documents_of(&world),
+    })
+}
+
+fn documents_of(world: &World<'_>) -> Docs {
     let mut docs = Vec::new();
     for (vault, path, bytes) in world.documents() {
         docs.push((vault.to_string(), path.to_string(), bytes.to_vec()));
     }
-    Ok(Loaded { index, docs })
+    docs
 }
 
-/// The bytes of every note file, without parsing: what a stored index is bound to.
-fn read_docs(root_dir: &Path, config: &Config) -> Result<Docs> {
+/// Every note read: vault, path and bytes, in vault and path order.
+type Docs = Vec<(String, String, Vec<u8>)>;
+
+/// Keep only the current snapshot. At most 8 MiB of extra metadata (64 bytes
+/// per entry), with no second set of paths or bodies. Later notes are read normally.
+const MAX_STAMPS: usize = 131_072;
+
+#[derive(Default)]
+struct Documents {
+    docs: Docs,
+    stamps: Vec<Option<FileStamp>>,
+    reused: usize,
+}
+
+impl Documents {
+    fn previous(&self, vault: &str, path: &str, stamp: FileStamp) -> Option<&[u8]> {
+        let at = self
+            .docs
+            .binary_search_by(|doc| (doc.0.as_str(), doc.1.as_str()).cmp(&(vault, path)))
+            .ok()?;
+        if self.stamps.get(at) == Some(&Some(stamp)) {
+            return Some(self.docs.get(at)?.2.as_slice());
+        }
+        None
+    }
+
+    /// Open even a hit: losing permission must never leave an old body visible.
+    /// Take identity from that handle, and only remember a read whose times
+    /// were already settled before opening it. A young read cannot age into a hit.
+    fn read(
+        &mut self,
+        old: &Documents,
+        vault: &str,
+        path: &str,
+        abs: &Path,
+        now: i64,
+    ) -> Option<Vec<u8>> {
+        let meta = std::fs::symlink_metadata(abs).ok()?;
+        if !meta.is_file() || meta.len() > exo_notes::build::MAX_NOTE_BYTES {
+            return None;
+        }
+        let file = std::fs::File::open(abs).ok()?;
+        let stamp = FileStamp::of(&file.metadata().ok()?);
+        if stamp != FileStamp::of(&meta) {
+            return None;
+        }
+        let settled = stamp.changed.0 > 0 && stamp.inode != 0 && stamp.is_settled(now);
+        let previous = if settled {
+            old.previous(vault, path, stamp)
+        } else {
+            None
+        };
+        let bytes = match previous {
+            Some(bytes) => {
+                self.reused = self.reused.saturating_add(1);
+                bytes.to_vec()
+            }
+            None => {
+                let limit = stamp.len.saturating_add(1);
+                let mut bytes = Vec::with_capacity(usize::try_from(limit).ok()?);
+                file.take(limit).read_to_end(&mut bytes).ok()?;
+                if bytes.len() as u64 != stamp.len {
+                    return None;
+                }
+                bytes
+            }
+        };
+        if self.stamps.len() < MAX_STAMPS {
+            self.stamps.push(if settled { Some(stamp) } else { None });
+        }
+        Some(bytes)
+    }
+}
+
+/// Bind a stored index or rebuild a World with the same walk, write budget,
+/// records and logs as load_root. On a rebuild leave unreadable inputs and
+/// other exceptional cases to the full loader, which counts them for status.
+fn read_docs(
+    root_dir: &Path,
+    config: &Config,
+    old: &Documents,
+    stored: Option<Index>,
+) -> Option<(Index, Documents)> {
     let write_config = config.write_config();
     let state = RootState::new();
-    let root = match Root::open(root_dir, &write_config, &state) {
-        Ok(root) => root,
-        Err(e) => return Err(internal(&format!("open the root: {e}"))),
-    };
-    let (vaults, _, _) = exo_notes::load::vaults_on_disk(&root);
-    let mut docs = Vec::new();
+    let root = Root::open(root_dir, &write_config, &state).ok()?;
+    let (vaults, _, unlistable) = exo_notes::load::vaults_on_disk(&root);
+    if stored.is_none() && unlistable != 0 {
+        return None;
+    }
+    let mut world = World::new(&write_config);
+    let mut budget = exo_write::writelog::ReadBudget::default();
+    let mut out = Documents::default();
+    let mut last_vault = String::new();
+    let now = clock_seconds();
     for (id, dir) in vaults {
         let name = id.to_string();
+        // Stamps and documents share World order. A racing listing must
+        // never let two copies of one path stand in for a missing note.
+        if name.as_str() <= last_vault.as_str() {
+            return None;
+        }
         let walk = exo_write::fsio::walk_notes(&dir);
-        for file in &walk.files {
-            let small = match std::fs::metadata(&file.abs) {
-                Ok(meta) => meta.len() <= exo_notes::build::MAX_NOTE_BYTES,
-                Err(_) => false,
-            };
-            if !small {
-                continue;
+        if stored.is_none() && walk.unreadable != 0 {
+            return None;
+        }
+        if stored.is_none() {
+            let vault = root.for_vault(&id)?;
+            let internal = exo_write::fsio::internal_dir(&vault, &[], false).ok()?;
+            if let Err(e) = read_dir_entered(&internal) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    return None;
+                }
             }
-            if let Ok(bytes) = std::fs::read(&file.abs) {
-                docs.push((name.clone(), file.rel.clone(), bytes));
+            let log = exo_write::writelog::read_log(&vault, &mut budget).ok()?;
+            let records = exo_write::authors::read_records(&vault).ok()?;
+            let log = exo_notes::build::VaultLog {
+                entries: log.entries,
+                reads: log.reads,
+                records: records.valid,
+                rejected_authors: records.rejected.len() as u64,
+                damaged: log.damaged,
+                unreadable: log.unreadable,
+                skipped: walk.skipped,
+            };
+            world.set_log(&name, log).ok()?;
+        }
+        let mut last_path = "";
+        for file in &walk.files {
+            if file.rel.as_str() <= last_path {
+                return None;
+            }
+            last_path = file.rel.as_str();
+            let bytes = match out.read(old, &name, &file.rel, &file.abs, now) {
+                Some(bytes) => bytes,
+                None => {
+                    // A stored index already counts skipped files. Its complete
+                    // set of indexed notes must still match below.
+                    if stored.is_some() {
+                        continue;
+                    }
+                    return None;
+                }
+            };
+            if stored.is_none() {
+                world.set_note(&name, &file.rel, bytes).ok()?;
+            } else {
+                out.docs.push((name.clone(), file.rel.clone(), bytes));
             }
         }
+        last_vault = name;
     }
-    Ok(docs)
+    let index = match stored {
+        Some(index) => {
+            if !is_index_of(&index, &out.docs) {
+                return None;
+            }
+            index
+        }
+        None => {
+            // Wait until the index builder has released its scratch space.
+            let index = world.index().ok()?;
+            out.docs = documents_of(&world);
+            index
+        }
+    };
+    Some((index, out))
 }
-
-/// Every note read: vault, path and bytes.
-type Docs = Vec<(String, String, Vec<u8>)>;
 
 /// The note of `index` at a path of a vault.
 fn row_of<'i>(index: &'i Index, vault: &str, path: &str) -> Option<&'i exo_notes::rows::NoteRow> {
@@ -731,34 +885,25 @@ fn is_index_of(index: &Index, docs: &Docs) -> bool {
     true
 }
 
-/// The index `sync` wrote and the notes it is of, when it was built from the files
+/// The index `sync` wrote, when it was built from the files
 /// `look` found and is the one its stamp was written for.
-fn from_disk(
-    root_dir: &Path,
-    config: &Config,
-    look: &Look,
-) -> Result<Option<(Files, Index, Docs)>> {
-    let text = std::fs::read_to_string(store::vault_stamp_path(root_dir)).unwrap_or_default();
-    let mut stored = match Stored::parse(&text, look) {
-        Some(stored) => stored,
-        None => return Ok(None),
-    };
-    let bytes = match std::fs::read(store::vault_index_path(root_dir)) {
-        Ok(bytes) => bytes,
-        Err(_) => return Ok(None),
-    };
+fn from_disk(root_dir: &Path, look: &Look) -> Option<(Files, Index)> {
+    if look.stamp.as_str() == INCOMPLETE {
+        return None;
+    }
+    let path = store::vault_stamp_path(root_dir);
+    // An append can add log and author files. A shorter stamp cannot
+    // contain even the prefix we require, so do not read it in full.
+    if std::fs::metadata(&path).ok()?.len() < look.stamp.len() as u64 {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut stored = Stored::parse(&text, look)?;
+    let bytes = std::fs::read(store::vault_index_path(root_dir)).ok()?;
     if !stored.names(&bytes) || !stored.files.are_unchanged(root_dir, look) {
-        return Ok(None);
+        return None;
     }
-    let index = match exo_notes::codec::decode(&bytes) {
-        Ok(index) => index,
-        Err(_) => return Ok(None),
-    };
-    let docs = read_docs(root_dir, config)?;
-    if !is_index_of(&index, &docs) {
-        return Ok(None);
-    }
-    Ok(Some((stored.files, index, docs)))
+    Some((stored.files, exo_notes::codec::decode(&bytes).ok()?))
 }
 
 /// The notes of a session.
@@ -767,7 +912,7 @@ pub struct NotesState {
     /// The files `index` and `docs` describe; `None` before the first use.
     files: Option<Files>,
     index: Option<Index>,
-    docs: Vec<(String, String, Vec<u8>)>,
+    documents: Documents,
     /// True when `index` is the one `sync` wrote; false when it was built in memory
     /// because the files changed since, no sync has run, or the index on disk is not the
     /// one its stamp names.
@@ -775,6 +920,11 @@ pub struct NotesState {
 }
 
 impl NotesState {
+    #[cfg(test)]
+    pub(crate) fn reused(&self) -> usize {
+        self.documents.reused
+    }
+
     pub fn new() -> NotesState {
         NotesState::default()
     }
@@ -787,20 +937,39 @@ impl NotesState {
                 return Ok(());
             }
         }
-        if let Some((files, index, docs)) = from_disk(root_dir, config, &look)? {
-            self.files = Some(files);
-            self.index = Some(index);
-            self.docs = docs;
-            self.from_disk = true;
-            return Ok(());
+        let (mut files, stored) = match from_disk(root_dir, &look) {
+            Some((files, index)) => (files, Some(index)),
+            None => (Files::collect(root_dir, &look, true), None),
+        };
+        let mut from_disk = stored.is_some();
+        let refreshed = if look.stamp == INCOMPLETE {
+            None
+        } else {
+            read_docs(root_dir, config, &self.documents, stored)
+        };
+        let (index, documents) = match refreshed {
+            Some(pair) => pair,
+            None => {
+                // A checksum mismatch also disqualifies the old session bytes.
+                files = Files::found(root_dir, &look);
+                from_disk = false;
+                let loaded = load(root_dir, config)?;
+                (
+                    loaded.index,
+                    Documents {
+                        docs: loaded.docs,
+                        ..Documents::default()
+                    },
+                )
+            }
+        };
+        if !from_disk {
+            files.take_notes(root_dir, &look, &index);
         }
-        let mut files = Files::found(root_dir, &look);
-        let loaded = load(root_dir, config)?;
-        files.take_notes(root_dir, &look, &loaded.index);
         self.files = Some(files);
-        self.index = Some(loaded.index);
-        self.docs = loaded.docs;
-        self.from_disk = false;
+        self.index = Some(index);
+        self.documents = documents;
+        self.from_disk = from_disk;
         Ok(())
     }
 
@@ -823,8 +992,8 @@ impl NotesState {
 
     /// The notes' bytes, as `Snapshot::bind` takes them.
     pub fn documents(&self) -> Vec<(&str, &str, &[u8])> {
-        let mut out = Vec::with_capacity(self.docs.len());
-        for (vault, path, bytes) in &self.docs {
+        let mut out = Vec::with_capacity(self.documents.docs.len());
+        for (vault, path, bytes) in &self.documents.docs {
             out.push((vault.as_str(), path.as_str(), bytes.as_slice()));
         }
         out

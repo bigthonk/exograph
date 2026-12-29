@@ -4,16 +4,8 @@
 
 import { describeAnchor } from '../../provenance';
 import { inScope } from '../../briefing/scope';
-import {
-  byDay,
-  disputes,
-  holds,
-  indexOf,
-  isDated,
-  type Dispute,
-  type Index,
-  type Line,
-} from './records';
+import { byDay, holds, indexOf, isDated, type Index, type Line } from './records';
+import { disputes, type Dispute } from './current';
 import type { History, Measure, NoteRecord, Options, Topic, TopicDepth } from './types';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${String(n)} ${n === 1 ? one : many}`;
@@ -112,11 +104,11 @@ function questions(lines: Line[], found: readonly Dispute[], part: string): Meas
   const doubt =
     unchecked.length === 0
       ? ''
-      : ` ${plural(unchecked.length, 'more objection was', 'more objections were')} replaced, but the lines that would show whether that settled the matter were not read.`;
+      : ` ${plural(unchecked.length, 'more objection was', 'more objections were')} replaced, but the lines that would show whether that settled the matter were missing or could not be dated with certainty.`;
   return {
     value: count === 0 && unchecked.length > 0 ? null : count,
     summary: unchecked.length > 0 ? `${known}, ${String(unchecked.length)} not checked` : known,
-    explanation: `${plural(asked.length, 'question')} that nothing has replaced, and ${plural(open.size, 'objection')} not settled by a stated line that replaced both sides.${doubt} Only what somebody wrote down as a question or an objection is counted.`,
+    explanation: `${plural(asked.length, 'question')} that nothing has replaced, and ${plural(open.size, 'objection')} still open or reopened after a settlement.${doubt} Only what somebody wrote down as a question or an objection is counted.`,
     evidence: [...asked, ...open, ...unchecked].map((line) => line.ref),
   };
 }

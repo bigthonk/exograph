@@ -59,6 +59,52 @@ SHA-256, original version and replay version.
 | `x86_64-apple-darwin` | Intel Mac |
 | `aarch64-apple-darwin` | Apple silicon Mac |
 
+## Optional first-action check
+
+In the [release workflow](../../.github/workflows/release.yml) install job,
+after downloading `exograph-release` into `dist`, use the job's `NAME` and
+the native target from the table. Stage the matching original as above.
+Run this on each platform before drafting. The workflow does not run it
+automatically.
+
+```sh
+python3 eval/release_handoff/run.py --target "$target" --name "$NAME" \
+    --release dist --original original --check-action
+```
+
+This adds two local trials after the offline checks. The runner passes the
+absolute path of the fresh install to the [hosted decision observer](../hosted_decision/README.md#change-the-decision-before-dispatch)
+as a subprocess. It checks the executable against the selected archive
+before and after the trials. Both use seed 1 and start with an amber plan.
+The writer then changes the evidence while the reader stays connected.
+
+* `changed` requires a fresh check before the first dispatch, a blue batch
+  observed by the receiving worker and its receipt.
+* `revoked` withdraws the calibration. The reader keeps access and must
+  check again and explicitly abstain. No pool may receive a batch.
+
+Retain the final JSON with the release, target, executable SHA-256 and both
+`actions` verdicts. Require `PASS` and exit 0. A wrong first action fails
+even if the written answer passes (`FAIL`, exit 1). A missing report,
+missing target evidence or unavailable platform is `INCONCLUSIVE` (exit 2)
+unless a discrepancy was observed. A run without the flag gives no action
+evidence. Installation and offline checks must still succeed.
+
+To exercise the controls with the same archives, run
+
+```sh
+python3 eval/release_handoff/test_action.py --target "$target" --name "$NAME" \
+    --release dist --original original
+```
+
+This requires a pass, then rejects a stale client that dispatches to amber
+before reporting blue or abstention, and checks that a missing report is
+inconclusive. The observer uses disposable homes, synthetic jobs, separate
+writer and reader credentials and loopback HTTP. Only the observer brokers
+the client's reads. Use trusted local processes sharing an OS user. This
+tests a scripted client and one change before its final read. It cannot
+exclude a later race or verify a model, deployment or other platform.
+
 ## What a pass covers
 
 1. Install the native archive through its actual installer in a disposable
@@ -90,11 +136,11 @@ SHA-256, original version and replay version.
    Search scores and ordering may change across versions.
    No manual root migration is allowed.
 
-`python3 eval/release_handoff/run_test.py` checks, without a release, which names are
-accepted and that a program of another version is refused.
+`python3 eval/release_handoff/run_test.py` checks release names, version
+mismatches and first-action verdicts without a release.
 
-To test the checker, substitute `test_gate.py` for `run.py` with the same
-arguments. It first requires a working release, then injects missing data,
+To test the offline checker, substitute `test_gate.py` for `run.py` without
+`--check-action`. It first requires a working release, then injects missing data,
 a scope leak and damaged responses. Each must fail for the expected reason.
 
 The clients are simulated. Personal and team setup here is automatic in
