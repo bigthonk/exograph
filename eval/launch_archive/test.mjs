@@ -15,6 +15,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
+import { checkSource } from './correction.mjs';
 import { inputs, run } from './run.mjs';
 
 const values = inputs();
@@ -27,10 +28,19 @@ const archive = join(dir, basename(values.archive));
 const manifest = join(dir, 'checksums with spaces');
 const forbidden = /exgui_|#token|bearer|https?:|\/home\/|\/Users\/|canary/i;
 
-function check(expected, failure) {
+function check(expected, failure, ...flags) {
   const child = spawnSync(
     process.execPath,
-    [join(alias, 'run.mjs'), '--archive', archive, '--manifest', manifest, '--target', target],
+    [
+      join(alias, 'run.mjs'),
+      '--archive',
+      archive,
+      '--manifest',
+      manifest,
+      '--target',
+      target,
+      ...flags,
+    ],
     {
       encoding: 'utf8',
       timeout: 240000,
@@ -63,6 +73,7 @@ try {
   copyFileSync(values.archive, archive);
   const pass = check(0);
   assert.equal(pass.result, 'PASS');
+  assert(!('correction' in pass));
   assert.equal(pass.target, target);
   assert.equal(typeof pass.default_port, 'boolean');
   assert.equal(pass.unrun.length, 3);
@@ -81,8 +92,45 @@ try {
     assert(Number.isInteger(pass.timings_ms[stage]));
   }
 
+  const corrected = check(0, undefined, '--correction');
+  assert.equal(corrected.result, 'PASS');
+  for (const key of ['target', 'sha', 'archive_sha256', 'binary_sha256']) {
+    assert.equal(corrected[key], pass[key]);
+  }
+  for (const stage of [
+    'decision',
+    'bookmark',
+    'first_stop',
+    'correction',
+    'restart',
+    'reauthenticate',
+    'restarted_ui',
+    'historical_atlas',
+    'historical_line',
+    'original_source_passage',
+    'follow_replacement',
+    'current_source_passage',
+    'restart_stop',
+  ]) {
+    assert(Number.isInteger(corrected.timings_ms[stage]));
+  }
+  const links = corrected.correction;
+  assert.match(links.atlas, /^\/atlas\?vault=person%2Falice&note=ferry\.md&line=[a-f0-9]{12}$/);
+  assert.equal(links.original, links.atlas.replace('/atlas?', '/inspect?'));
+  assert.match(links.current, /^\/inspect\?vault=person%2Falice&note=ferry\.md&line=[a-f0-9]{12}$/);
+  assert.notEqual(links.original, links.current);
+  checkSource(links.original_source, 'sources/first.md');
+  checkSource(links.current_source, 'sources/revised.md');
+  // Try the actual historical link in place of the current one.
+  assert.throws(
+    () => checkSource(links.original_source, 'sources/revised.md'),
+    /wrong source link/,
+  );
+  assert.throws(() => checkSource(null, 'sources/revised.md'), /missing source link/);
+
   writeFileSync(manifest, '0'.repeat(64) + '  ' + basename(archive) + '\n#token=canary\n');
   assert(!check(1, 'checksum').binary_sha256);
+  assert(!check(1, 'checksum', '--correction').binary_sha256);
   // Report both failures, even if cleanup fails after the checksum rejection.
   const both = await run({ archive, manifest, target }, undefined, (home, options) => {
     rmSync(home, options);
@@ -108,7 +156,7 @@ try {
   assert.equal(stale.cleanup, true);
 
   console.log(
-    'PASS: clean install and restart, checksum rejection, stale UI rejection, private evidence and cleanup',
+    'PASS: clean install and restart, corrected decision, stale source rejection, checksum rejection, stale UI rejection, private evidence and cleanup',
   );
 } finally {
   rmSync(dir, { recursive: true, force: true });

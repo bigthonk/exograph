@@ -167,6 +167,11 @@ function WrappedRow({ command, active }: { command: Command; active: boolean }) 
           {command.subtitle}
         </span>
       </span>
+      {command.preview ? (
+        <span className="mt-2 block border-l-2 border-current pl-3 text-sm whitespace-pre-wrap wrap-anywhere">
+          {command.preview}
+        </span>
+      ) : null}
     </>
   );
 }

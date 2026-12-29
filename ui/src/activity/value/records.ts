@@ -114,6 +114,18 @@ export function coverageOf(
   const end = 'until' in feed ? feed.until : feed.at;
   const from = start === undefined ? -Infinity : timeOf(start);
   const to = timeOf(end);
+  // A bounded first page can end before we get to the requested day. Older calls
+  // remain unchecked, so the reading is incomplete and the figure is unknown.
+  if (
+    name === 'calls' &&
+    from !== undefined &&
+    to !== undefined &&
+    from <= to &&
+    from > window.until &&
+    feed.gaps?.includes('more')
+  ) {
+    return { usable: true, reasons: [...reasons, { kind: 'outside', feed: name }] };
+  }
   if (
     from === undefined ||
     to === undefined ||

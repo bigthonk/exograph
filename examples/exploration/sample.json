@@ -1,0 +1,23 @@
+{
+  "complete": true,
+  "readable_refs": ["a1", "b1", "c1", "copy", "d1", "a2", "b2", "a3", "c2"],
+  "policy": {
+    "projects": ["Quill", "Atlas", "Loft"],
+    "topics": ["writes", "search"],
+    "limit": 3,
+    "per_topic": 1,
+    "minutes": 10
+  },
+  "records": [
+    {"ref": "a1", "project": "Quill", "seq": 1, "trigger": "retry_after_ack_loss", "symptom": "duplicate_save"},
+    {"ref": "b1", "project": "Atlas", "seq": 2, "trigger": "retry_after_ack_loss", "symptom": "duplicate_save"},
+    {"ref": "c1", "project": "Loft", "seq": 3, "trigger": "retry_after_ack_loss", "symptom": "duplicate_save"},
+    {"ref": "copy", "repeats": "a1"},
+    {"ref": "d1", "project": "Atlas", "seq": 4, "trigger": "double_click", "symptom": "duplicate_save"},
+    {"ref": "a2", "project": "Quill", "seq": 5, "trigger": "restart", "symptom": "missing_save"},
+    {"ref": "b2", "project": "Atlas", "seq": 6, "trigger": "restart", "symptom": "missing_save"},
+    {"ref": "a3", "project": "Quill", "seq": 7, "trigger": "rename", "symptom": "stale_hit"},
+    {"ref": "c2", "project": "Loft", "seq": 8, "trigger": "rename", "symptom": "stale_hit"}
+  ],
+  "history": []
+}

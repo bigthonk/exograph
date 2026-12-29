@@ -1,0 +1,17 @@
+{
+  "vault": "org",
+  "class": "publication",
+  "scope": "After the day-only replay, may the builder publish the corrected calendar alone or must an independent reviewer approve it?",
+  "complete": true,
+  "participants": ["agent:reed", "agent:wren", "agent:lark"],
+  "attributions": [
+    {"by": "agent:reed"},
+    {"by": "agent:wren", "option": "builder alone"},
+    {"by": "agent:lark", "option": "independent review"}
+  ],
+  "receipt": {
+    "plan_digest": "83b82b48e2a34921461243364b4d98f51ceed385a7c92eb307321ef92d277ad0",
+    "source": "eval/calendar.json#/receipt",
+    "observed": {"pay": "pass", "garden": "pass", "pay-ok": "pass", "garden-ok": "pass"}
+  }
+}

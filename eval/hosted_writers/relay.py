@@ -36,6 +36,8 @@ class Relay:
         self.passed = threading.Event()         # the server has answered the armed request
         self.done = threading.Event()           # the armed fault is over
         self.forwarded = threading.Event()      # a `note_append` was sent on to the server, whole
+        self.received = threading.Event()       # the first write has reached this relay
+        self.wait_for = None                    # optional gate to force a particular race order
         self.lock = threading.Lock()
         self.listener = socket.create_server(("127.0.0.1", 0), backlog=128)
         self.port = self.listener.getsockname()[1]
@@ -83,6 +85,9 @@ class Relay:
                     return
                 fault = None
                 if b'"note_append"' in request:
+                    self.received.set()
+                    if self.wait_for is not None and not self.wait_for.wait(30):
+                        return
                     with self.lock:
                         fault, self.armed = self.armed, None
                         if fault:

@@ -114,11 +114,13 @@ export async function readReplaced(
   {
     budget = READS,
     signal,
-    citations = [],
+    citations,
   }: {
     budget?: number;
     signal?: AbortSignal;
-    citations?: readonly { vault: string; note: string; line: string }[];
+    citations?: (
+      recordOf: Replaced['recordOf'],
+    ) => readonly { vault: string; note: string; line: string }[];
   } = {},
 ): Promise<Replaced> {
   const records = new Map<string, LineRecord>();
@@ -152,10 +154,16 @@ export async function readReplaced(
         if (error instanceof ApiError && error.unauthorized) throw error;
         break;
       }
+      const short = read.cut || read.loc.cut || (read.truncated && !read.next);
+      if (short) gap ??= 'unavailable';
       for (const line of read.lines ?? []) {
         // Identical lines of one note share an id (contract 4.4): the first stands for them.
         const key = keyOf(line.loc);
-        if (!records.has(key)) records.set(key, { line, raw: rawLine(read, line) });
+        if (!records.has(key))
+          records.set(key, {
+            line: short ? { ...line, cut: true } : line,
+            raw: rawLine(read, line),
+          });
       }
       if (!read.truncated && !read.cut && !missing(optional)) return;
       // A next span that does not move on would be read for ever.
@@ -175,14 +183,6 @@ export async function readReplaced(
     }
     const target = shown.get(key) ?? { vault, note, ids: new Set() };
     for (const id of lineIds) target.ids.add(id);
-    shown.set(key, target);
-  }
-  for (const { vault, note, line } of citations) {
-    const key = noteKey(vault, note);
-    const target: Target = shown.get(key) ?? { vault, note, ids: new Set() };
-    if (target.ids.has(line)) continue;
-    target.ids.add(line);
-    (target.optional ??= new Set()).add(line);
     shown.set(key, target);
   }
 
@@ -212,6 +212,21 @@ export async function readReplaced(
     [...shown.values()].map((target) => () => follow(target)),
     IN_FLIGHT,
   );
+  // A saved question can predate Activity. Its citations are known only after reading it.
+  const recordOf: Replaced['recordOf'] = (vault, note, id) => records.get(lineKey(vault, note, id));
+  const cited = new Map<string, Target>();
+  for (const { vault, note, line } of citations?.(recordOf) ?? []) {
+    const key = noteKey(vault, note);
+    if (shown.get(key)?.ids.has(line)) continue;
+    const target: Target = cited.get(key) ?? { vault, note, ids: new Set() };
+    target.ids.add(line);
+    target.optional = target.ids;
+    cited.set(key, target);
+  }
+  await inTurn(
+    [...cited.values()].map((target) => () => follow(target)),
+    IN_FLIGHT,
+  );
   // A shortened record may leave out the line that replaces it.
   if ([...wanted].some((key) => records.get(key)?.line.cut)) gap ??= 'unavailable';
 
@@ -239,11 +254,11 @@ export async function readReplaced(
   };
 
   return {
-    recordOf: (vault, note, lineId) => records.get(lineKey(vault, note, lineId)),
+    recordOf,
     of: (vault, note, lineId, day) => {
-      if (untouched.has(noteKey(vault, note))) return { state: 'stands' };
       const key = lineKey(vault, note, lineId);
       const record = records.get(key);
+      if (!record && untouched.has(noteKey(vault, note))) return { state: 'stands' };
       if (!record) return { state: 'unchecked' };
       const { line, raw } = record;
       const all = line.superseded_by ?? [];

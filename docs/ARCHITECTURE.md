@@ -1,6 +1,28 @@
-# Architecture: the system as built
+# Exograph architecture
 
-This file describes Exograph as the code stands. `docs/CONTRACT.md` and the files in
+## Portable release
+
+[Release CI](../.github/workflows/release.yml) packages the Cargo binary in
+[`rattle/rust/`](../rattle/rust/crates/exograph/cargo/main.rs) with the web UI.
+It reads the root configuration, Markdown vaults and Git mirrors directly.
+After `exograph sync`, look under `index/rattle-v1/` for the indexer lease
+(`sync.lock`), the notes index and its stamp (`vault/index`, `vault/stamp`),
+and each configured repository's state and per-ref indexes under `repos/`.
+See the [on-disk layout](../rattle/rust/crates/exo_tools/NOTES.md#the-index-on-disk)
+and [live activity store](../rattle/rust/crates/exo_cli/src/events/store.rs)
+(`index/events-v1.rattle`).
+
+The release builds its own index beside any existing SQLite files. Stop the
+old server before switching. Notes are readable immediately. Run
+`exograph sync --no-fetch` to index existing mirrors for code queries.
+Leave the old files in place. [Package tests](../packaging/test_install.py)
+also exercise switching back.
+
+## Frozen original
+
+The rest of this guide describes the [original Rust implementation](decisions/2026-12-23-freeze-the-original.md).
+Its module paths, SQL tables and locks are reference material.
+`docs/CONTRACT.md` and the files in
 `docs/contract/` are the specification, cited below as "contract 7.3"; where this file
 and the contract differ, the contract holds. The research behind the design, written
 before the build, is archived in `docs/archive/2026-11-design-research.md`.
@@ -28,7 +50,7 @@ A root is a directory with an `exograph.toml` (contract 1 and 7.2).
 │           └── writes/<YYYY-MM>/<session>.jsonl    the write log, append-only
 ├── credentials/      STATE. One file per credential, holding a hash of its token
 ├── mirrors/          TRUTH, re-fetchable. One bare repository per [[repo]] of the config
-└── index/            DERIVED. `rm -rf index/` is always safe
+└── index/            DERIVED. Original layout shown below
     ├── lease.lock                                  held by the one process that indexes
     ├── catalog-v1.sqlite                           one per root
     └── shards/<repository id>-v1.sqlite            one per repository
@@ -148,7 +170,7 @@ client cannot add to it.
 
 ## The index
 
-Apart from the lease file, everything under `index/` is SQLite, built by
+The original builds its SQLite catalog and shards with
 `src/store/indexer.rs` (contract 0 and 2; the DDL is in `docs/contract/`).
 
 | File | Holds | Built from |

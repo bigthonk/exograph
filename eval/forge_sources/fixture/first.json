@@ -67,7 +67,7 @@
      "path": "retry.py",
      "original_line": 7,
      "diff_hunk": "@@ -4,7 +4,7 @@ ATTEMPTS = 5\n \n \n def retry_delay(attempt):\n-    return 1\n+    return 30 * 2 ** (attempt - 1)",
-     "body": "Doubling will not do. The fifth attempt would come fifteen minutes after the first, and a job waits only five. Keep the wait at 30 seconds: that is two calls a minute, which the gateway allows, and the fifth attempt comes after two minutes."
+     "body": "Doubling will not do. The fifth attempt would come fifteen minutes after the first, and a job waits only five. Keep the wait at 45 seconds: the fifth attempt comes after three minutes."
     }
    ],
    "events": []

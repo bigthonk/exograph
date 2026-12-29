@@ -14,3 +14,18 @@ export function writesAsPerson(session: Pick<Session, 'caller'>): boolean {
 export function canWriteTo(session: Pick<Session, 'caller' | 'vaults'>, vault: string): boolean {
   return writesAsPerson(session) && session.vaults.write.includes(vault);
 }
+
+/** Stable across a refresh of the same caller's permissions. */
+export function draftOwner({ mode, caller }: Session): string {
+  return JSON.stringify([mode, caller.actor, caller.chain, caller.identity_trust, caller.cut]);
+}
+
+export function destinationVisible(session: Session, vault: string): boolean {
+  return (
+    !session.cut &&
+    !session.caller.cut &&
+    !session.vaults.cut &&
+    session.vaults.read.includes(vault) &&
+    canWriteTo(session, vault)
+  );
+}

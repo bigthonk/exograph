@@ -9,6 +9,31 @@ export { classifyTransfers } from './classify';
 export { explainGap, explainTransfer, LIMITS } from './explain';
 export { AccessChanged, LOAD_LIMITS, loadTransferInput, type LoadLimits } from './load';
 export {
+  inspectReceipt,
+  liveSourceChecksum,
+  RECEIPT_SCHEMA,
+  type ContradictionResult,
+  type ContradictoryOutcome,
+  type ExpectedRevision,
+  type ExpectedSourceChecksum,
+  type IndependentCheck,
+  type IndependentCheckOutcome,
+  type IndependentCheckResult,
+  type ReceiptCitation,
+  type ReceiptContext,
+  type ReceiptDestinationCitation,
+  type ReceiptEvaluation,
+  type ReceiptInspectionResult,
+  type ReceiptProvenance,
+  type ReceiptReference,
+  type ReceiptVerdict,
+  type ReportedAction,
+  type ReportedActionStatus,
+  type ReviewedReceipt,
+  type SelfReportResult,
+} from './receipt';
+export { ReceiptInspector, type ReceiptInspectorProps } from './ReceiptInspector';
+export {
   STRENGTHS,
   type Gap,
   type GapReason,

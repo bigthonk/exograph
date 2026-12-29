@@ -1,6 +1,7 @@
 import { ApiError, type ApiClient } from '../api/client';
-import type { NoteLoc, ReadArgs, Session } from '../api/generated';
+import type { NoteLoc, ObsLine, ReadArgs, Session } from '../api/generated';
 import { parseFrontmatter } from '../provenance/frontmatter';
+import { pointerText } from '../provenance/model';
 import { isSource, noteTitle, textByLine } from '../provenance/note';
 import { parseTypedQuery } from '../search/grammar';
 import { isNoteLoc } from '../search/loc';
@@ -13,10 +14,44 @@ export type Citation = {
 };
 
 type Target = Pick<NoteLoc, 'vault' | 'note'>;
-export type Resolution = { found: Target } | { choices: Target[] } | { message: string };
+type Occurrence = {
+  number: number;
+  writeId: string | undefined;
+  provenance: string;
+  preview: string;
+};
+type Repeated = {
+  scope: Target;
+  checksum: string;
+  pointer: string;
+  occurrences: Occurrence[];
+  incomplete: boolean;
+};
+export type Resolution =
+  | { found: Target; checksum: string; preview: string | undefined }
+  | Repeated
+  | { choices: Target[] }
+  | { message: string };
 
 export const unavailable = 'Could not verify this citation. Check access or try again later.';
 const missing = 'No exact match in this note. Check the title and line ID.';
+const maxReads = 25;
+
+// Keep the wiki syntax unchanged. Never copy preview text or let a field
+// introduce a second label on a new line.
+export function occurrenceText(result: Repeated, occurrence: Occurrence): string | undefined {
+  const fields = [
+    result.pointer,
+    'Vault: ' + result.scope.vault,
+    'Note: ' + result.scope.note,
+    'Revision: ' + result.checksum,
+    'Line in this revision: ' + String(occurrence.number),
+    'Write ID: ' + (occurrence.writeId || 'unavailable'),
+    'The pointer alone matches multiple occurrences.',
+  ];
+  if (fields.some((field) => /[\p{Cc}\p{Zl}\p{Zp}]/u.test(field))) return undefined;
+  return fields.join('\n');
+}
 
 // Reserve the contract's vault prefixes even when the session cannot read them.
 // Otherwise team/other/a.md could silently become a path in a different vault.
@@ -75,6 +110,45 @@ function inScope(loc: NoteLoc, citation: Citation, session: Session): boolean {
   );
 }
 
+// Identical observations share an ID, even when the surrounding decisions
+// differ. Show the nearest nonblank line and decision on either side.
+function linePreview(
+  text: Map<number, string>,
+  decisions: Set<number> | undefined,
+  number: number,
+  matches?: ReadonlyMap<number, ObsLine>,
+): string {
+  const raw = text.get(number)?.trim() ?? '';
+  const cited = `Preview · Line ${String(number)} · ${raw}`;
+  if (!decisions) return cited;
+  const rows = [cited];
+  for (const step of [-1, 1]) {
+    let adjacent = true;
+    for (let i = number + step; text.has(i); i += step) {
+      // Keep context on this side of the next copy, even across pages.
+      if (matches?.has(i)) break;
+      const neighbor = text.get(i)?.trim();
+      if (!neighbor) continue;
+      if (adjacent || decisions.has(i))
+        rows.push(`${step < 0 ? 'Above' : 'Below'} · Line ${String(i)} · ${neighbor}`);
+      if (decisions.has(i)) break;
+      adjacent = false;
+    }
+  }
+  return rows.join('\n');
+}
+
+function provenance(row: ObsLine): string {
+  return [
+    row.write_id ? 'Write ID ' + row.write_id : 'Write ID unavailable',
+    row.author.cut ? 'Author unavailable' : row.author.actor || 'Author unknown',
+    row.written,
+    row.provenance ?? 'No provenance tag',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 // read may fall back to a case-insensitive title, even for a path. Check the
 // returned identity and every span instead of accepting the nearest name.
 export async function resolveCitation(
@@ -91,14 +165,26 @@ export async function resolveCitation(
     verbosity: 'detailed',
   };
   let first: NoteLoc | undefined;
-  let titleText = note.endsWith('.md') ? null : new Map<number, string>();
-  let matched = !line;
+  const text = new Map<number, string>();
+  const decisions = new Set<number>();
+  const matches = new Map<number, ObsLine>();
+  let titleVerified = note.endsWith('.md');
+  let earliest: number | undefined;
+  let lastDecision = 0;
   try {
     // Bound the work one paste can trigger, even on a file of short lines.
-    for (let span = 0; span < 25; span++) {
+    for (let span = 0; span < maxReads; span++) {
       const read = await api.call('read', args, { signal });
       const { loc, next } = read;
-      if (signal.aborted || read.cut || !isNoteLoc(loc) || !inScope(loc, citation, session))
+      if (
+        signal.aborted ||
+        read.cut ||
+        typeof read.truncated !== 'boolean' ||
+        (!read.truncated && next) ||
+        !isNoteLoc(loc) ||
+        !loc.checksum ||
+        !inScope(loc, citation, session)
+      )
         return { message: unavailable };
       // A whole note normally omits its range. Each requested span, including
       // the last, must account for the lines promised by the previous response.
@@ -122,36 +208,92 @@ export async function resolveCitation(
       // Sources contain plain text only. A detailed read omits lines for them
       // because no observation ID can refer to a line of source text.
       if (line && isSource(loc.note)) return { message: missing };
-      if (titleText) {
-        for (const [n, text] of textByLine(read)) titleText.set(n, text);
+      const page = textByLine(read);
+      if (range && page.size !== range[1] - range[0] + 1) return { message: unavailable };
+      for (const [n, raw] of page) text.set(n, raw);
+      if (!titleVerified) {
         // A heading or closed frontmatter can establish the title early. The
         // filename fallback is safe only once the whole note has been read.
         const front =
-          titleText
+          text
             .get(1)
             ?.replace(/^\uFEFF+/, '')
             .trimEnd() === '---';
-        if (!read.truncated || !front || parseFrontmatter([...titleText.values()]).lines) {
-          const title = noteTitle(titleText, read.truncated ? '' : loc.note);
+        if (!read.truncated || !front || parseFrontmatter([...text.values()]).lines) {
+          const title = noteTitle(text, read.truncated ? '' : loc.note);
           if (title && title !== note) return { message: missing };
-          if (title === note) titleText = null;
+          titleVerified = title === note;
         }
       }
+      if (line || citation.choice) {
+        if (!read.lines && !isSource(loc.note)) return { message: unavailable };
+        for (const row of read.lines ?? []) {
+          if (
+            row.cut ||
+            row.loc.cut ||
+            !row.loc.line_id ||
+            row.loc.vault !== loc.vault ||
+            row.loc.note !== loc.note ||
+            row.loc.checksum !== loc.checksum
+          )
+            return { message: unavailable };
+          const target = !line || row.loc.line_id === line;
+          const decision = row.category === 'decision' || row.category === 'supersedes';
+          const at = row.loc.lines;
+          // An unrelated decision without a position can't supply context.
+          if (!target && (!decision || (!at && !citation.choice))) continue;
+          if (!at || at[0] !== at[1] || !Number.isSafeInteger(at[0]) || !page.get(at[0])?.trim())
+            return { message: unavailable };
+          if (target) {
+            if (matches.has(at[0])) return { message: unavailable };
+            matches.set(at[0], row);
+            earliest = Math.min(earliest ?? at[0], at[0]);
+          }
+          if (decision) {
+            decisions.add(at[0]);
+            lastDecision = Math.max(lastDecision, at[0]);
+          }
+        }
+      }
+      // A line ID describes content. Even after a decision below it, a
+      // later page can hold a second write. Only note previews may stop early.
+      const lookingAhead =
+        read.truncated &&
+        (line !== undefined ||
+          (citation.choice !== undefined &&
+            !isSource(loc.note) &&
+            (earliest === undefined || lastDecision <= earliest)));
       if (
-        line &&
-        (!read.lines ||
-          read.lines.some(
-            (row) =>
-              row.cut ||
-              row.loc.cut ||
-              row.loc.vault !== loc.vault ||
-              row.loc.note !== loc.note ||
-              row.loc.checksum !== loc.checksum,
-          ))
-      )
-        return { message: unavailable };
-      if (read.lines?.some((row) => row.loc.line_id === line)) matched = true;
-      if (matched && !titleText) return { found };
+        titleVerified &&
+        (!line || matches.size > 0) &&
+        (!lookingAhead || span + 1 === maxReads)
+      ) {
+        if (line && (matches.size > 1 || read.truncated)) {
+          const occurrences = [...matches]
+            .sort(([a], [b]) => a - b)
+            .map(([number, row]) => ({
+              number,
+              writeId: row.write_id,
+              provenance: provenance(row),
+              preview: linePreview(text, decisions, number, matches),
+            }));
+          return {
+            scope: found,
+            checksum: loc.checksum,
+            pointer: pointerText(note, line),
+            occurrences,
+            incomplete: read.truncated,
+          };
+        }
+        let preview = citation.choice ? `Preview · ${note}` : undefined;
+        if (earliest !== undefined) {
+          preview = linePreview(text, citation.choice ? decisions : undefined, earliest);
+          const row = matches.get(earliest);
+          if (line && row) preview += '\n' + provenance(row);
+        }
+        if (lookingAhead && preview) preview += '\nMore context may follow. Preview limit reached.';
+        return { found, checksum: loc.checksum, preview };
+      }
       if (!read.truncated || !next) return { message: missing };
       args = { ...args, ...found, lines: next };
     }

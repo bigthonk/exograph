@@ -1,0 +1,52 @@
+{
+  "explore-c6594bc137e06ed4cb49ab5a83be90ce1f51b145e3d30bc32a025f676123adfb": {
+    "display": {
+      "operation": "display-v1",
+      "replace": {"writer-v1": "instrumented-writer-v1"},
+      "premises": {"fixture": "empty-v1", "client": "v1"},
+      "authorization": "lab-A",
+      "cost": 1,
+      "predict": {
+        "The retry saves the same decision twice.": "two rows",
+        "Only the display duplicates it. Storage contains one decision.": "two rows"
+      }
+    },
+    "count": {
+      "operation": "storage-v1",
+      "replace": {"writer-v1": "instrumented-writer-v1"},
+      "premises": {"fixture": "empty-v1", "client": "v1"},
+      "authorization": "lab-A",
+      "cost": 2,
+      "predict": {
+        "The retry saves the same decision twice.": "duplicate_save",
+        "Only the display duplicates it. Storage contains one decision.": "single_save"
+      }
+    }
+  },
+  "explore-cf773a10c581b98a183acfd95d0b88dea91864133cf6313dc7b56ae367a1ee7d": {
+    "persist": {
+      "operation": "storage-v1",
+      "replace": {"writer-v1": "instrumented-writer-v1"},
+      "premises": {"fixture": "empty-v1", "client": "v1"},
+      "authorization": "lab-A",
+      "cost": 2,
+      "predict": {
+        "Restart loses an acknowledged write.": "missing_save",
+        "The client has a stale view. The ID survives restart.": "present_save"
+      }
+    }
+  },
+  "explore-62b1b16618744780ac779b32d3584e124a626ffbe600bf3444860e15e9b0299a": {
+    "index": {
+      "operation": "index-v1",
+      "replace": {"writer-v1": "instrumented-writer-v1"},
+      "premises": {"fixture": "empty-v1", "client": "v1"},
+      "authorization": "lab-A",
+      "cost": 3,
+      "predict": {
+        "Rename leaves a stale index entry.": "stale_hit",
+        "Only the client caches the hit. The index has dropped the old title.": "no_hit"
+      }
+    }
+  }
+}

@@ -74,18 +74,53 @@ test('going back to #markdown shows it again', async t => {
   await expect(lines(page)).toBeVisible();
 });
 
-test('the footer scrolls to the benchmark table and Back reopens it', async t => {
-  const page = await visit(t, home);
-  const caption = page.locator('#benchmarks caption');
-  await page.getByRole('link', { name: 'Benchmarks' }).click();
-  await expect(caption).toBeInViewport({ ratio: 1 });
-  await page.getByRole('link', { name: 'Install Exograph' }).click();
-  await page.locator('#benchmarks').evaluate(details => { details.open = false; });
-  await expect(caption).toBeHidden();
-  await page.goBack();
-  await expect(caption).toBeVisible();
-  await expect(caption).toBeInViewport({ ratio: 1 });
-});
+for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+  for (const reducedMotion of ['no-preference', 'reduce']) {
+    test(`the footer shows the benchmark table and Back reopens it at ${viewport.width}px (${reducedMotion})`, async t => {
+      const page = await visit(t, home, { viewport, reducedMotion });
+      const details = page.locator('#benchmarks');
+      const caption = details.locator('caption');
+      try {
+        await page.getByRole('link', { name: 'Benchmarks' }).click();
+        await expect(caption).toBeInViewport({ ratio: 1 });
+        await page.getByRole('link', { name: 'Install Exograph' }).click();
+        await details.evaluate(el => { el.open = false; });
+        await expect(caption).toBeHidden();
+        // Listen before Back to catch instant scrolling too. Only an unchanged
+        // position can count as settled without a scrollend.
+        await page.evaluate(() => {
+          window.backScroll = { start: scrollY, end: null };
+          document.addEventListener('scrollend', () => { window.backScroll.end = scrollY; });
+        });
+        await page.goBack();
+        assert.equal(new URL(page.url()).hash, '#benchmarks');
+        await expect(caption).toBeVisible();
+        // A smooth scroll can pass through the caption on its way elsewhere.
+        await page.waitForFunction(() => (window.backScroll.end ?? window.backScroll.start) === scrollY &&
+          Math.abs(document.querySelector('#benchmarks').getBoundingClientRect().top) < 1);
+        await expect(caption).toBeInViewport({ ratio: 1 });
+
+        // One page down from the Install link would leave the caption below us.
+        await page.keyboard.press('PageDown');
+        await page.waitForFunction(() => window.backScroll.end === scrollY &&
+          document.querySelector('#benchmarks caption').getBoundingClientRect().bottom < 0);
+        await page.keyboard.press('End');
+        await expect(page.getByRole('link', { name: 'Benchmarks' })).toBeInViewport({ ratio: 1 });
+      } catch (error) {
+        t.diagnostic(JSON.stringify(await page.evaluate(() => {
+          const el = document.querySelector('#benchmarks');
+          return {
+            hash: location.hash, scrollY, innerWidth, innerHeight, open: el?.open,
+            backScroll: window.backScroll ?? null,
+            details: el?.getBoundingClientRect() ?? null,
+            caption: el?.querySelector('caption')?.getBoundingClientRect() ?? null,
+          };
+        }).catch(() => null)));
+        throw error;
+      }
+    });
+  }
+}
 
 test('opening the comparison in a new tab leaves the original tab alone', async t => {
   const page = await visit(t, home + '#benchmarks', { reducedMotion: 'reduce' });

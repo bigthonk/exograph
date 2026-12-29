@@ -17,6 +17,11 @@ BINARY = Path(os.environ.get(
     "EXOGRAPH", HERE.parents[1] / "rattle/rust/target/debug/exograph")).resolve()
 
 
+def retries(report):
+    return [json.loads(row.removeprefix("Tested "))
+            for row in report.splitlines() if row.startswith("Tested ")]
+
+
 class Incomplete(unittest.TestCase):
     ref = dict(vault="org", note="rules.md", lines=[1, 1])
     search = dict(query="blue", mode="words", scope=["notes"])
@@ -64,6 +69,72 @@ class Incomplete(unittest.TestCase):
             explain.explain(server, self.search, self.ref)
         self.assertEqual([call.args[0] for call in server.call.call_args_list],
                          ["read", "search", "read"])
+
+    def test_refinement_budget_and_filters(self):
+        search = dict(self.search, query="blue-green?", vault=["org"], path="rules.md",
+                      limit=1, as_of="2026-11-01")
+        read = dict(self.read, text="Blue green boat")
+        title = dict(loc={k: v for k, v in self.loc.items() if k != "lines"},
+                     scope="notes", score=1)
+        more = dict(self.page, hits=[title], more=True, cursor="next")
+        server = Mock()
+        pages = [more] * 9 + [self.page] + [more] * 4
+        server.call.side_effect = [(True, b, 0) for b in [read, *pages, read]]
+        report = explain.explain(server, search, self.ref, refine=True)
+        self.assertEqual(server.call.call_count, 16)
+        self.assertEqual([row["result"] for row in retries(report)], ["unknown", "unknown"])
+        self.assertEqual([row["rank"] for row in retries(report)], [None, None])
+        calls = server.call.call_args_list[1:-1]
+        for start, count, query in [(0, 10, "blue-green?"), (10, 2, "blue green"),
+                                    (12, 2, "Blue green boat")]:
+            for i in range(count):
+                args = dict(search, query=query)
+                if i:
+                    args["cursor"] = "next"
+                self.assertEqual(calls[start + i].args, ("search", args))
+
+    def test_no_extra_search_by_default_or_on_full_hit(self):
+        hit = dict(loc=self.loc, scope="notes", score=1)
+        search = dict(self.search, query="blue?")
+        for refine, page in [(False, self.page), (True, dict(self.page, hits=[hit]))]:
+            server = Mock()
+            server.call.side_effect = [(True, b, 0) for b in [self.read, page, self.read]]
+            report = explain.explain(server, search, self.ref, refine=refine)
+            self.assertFalse(retries(report))
+            self.assertEqual(server.call.call_count, 3)
+
+    def test_refinement_requires_stable_scope_revision_and_complete_answers(self):
+        stale = dict(self.loc, checksum="sha256:" + "b" * 64)
+        hit = dict(loc=self.loc, scope="notes", score=1)
+        search = dict(self.search, query="blue?")
+        for pages in [
+            [None],
+            [dict(self.page, vaults=["org", "person/ira"])],
+            [dict(self.page, hits=[dict(hit, loc=stale)])],
+            [dict(self.page, hits=[hit], unindexed={"notes": True})],
+            [dict(self.page, hits=[hit]), dict(self.read, loc=stale)],
+        ]:
+            with self.subTest(pages=pages):
+                server = Mock()
+                server.call.side_effect = [(True, b, 0) for b in [self.read, self.page, *pages]]
+                with self.assertRaises(explain.Unavailable):
+                    explain.explain(server, search, self.ref, refine=True)
+
+    def test_first_hit_is_ambiguous_with_more_hits_on_this_or_the_next_page(self):
+        hit = dict(loc=self.loc, scope="notes", score=1)
+        other = dict(hit, loc=dict(self.loc, lines=[2, 2]))
+        for page in [dict(self.page, hits=[hit], more=True, cursor="next"),
+                     dict(self.page, hits=[hit, other])]:
+            with self.subTest(page=page):
+                server = Mock()
+                server.call.side_effect = [(True, b, 0) for b in
+                                           [self.read, self.page, page, self.read]]
+                report = explain.explain(server, dict(self.search, query="blue?"), self.ref,
+                                         refine=True, checksum=self.loc["checksum"])
+                row, = retries(report)
+                self.assertEqual(row["rank"], 1)
+                self.assertEqual(row["hits_seen"], len(page["hits"]))
+                self.assertTrue(row["ambiguous"])
 
 
 class Workflow(unittest.TestCase):
@@ -120,6 +191,60 @@ class Workflow(unittest.TestCase):
         shutil.rmtree(self.root / "index")
         self.sync()
         self.assertEqual(result, self.run_cli("image receipt refunds", 12))
+
+    def test_punctuation_near_duplicates_and_rebuild(self):
+        args = ("Photo-proof?", 12, "--mode", "literal", "--limit", "1")
+        self.assertFalse(retries(self.run_cli(*args)))
+        report = self.run_cli(*args, "--refine")
+        self.assertIn("did not return this line", report)
+        short, long = retries(report)
+        self.assertEqual(short["search"], dict(scope=["notes"], query="Photo proof",
+                                               mode="literal", limit=1))
+        self.assertTrue(short["ambiguous"])
+        self.assertEqual(short["result"], "hit")
+        self.assertEqual(short["rank"], 2)
+        self.assertEqual(short["page"], 2)
+        self.assertEqual(long["search"]["query"], "Photo proof is mandatory")
+        self.assertEqual(long["rank"], 1)
+        self.assertFalse(long["ambiguous"])
+        shutil.rmtree(self.root / "index")
+        self.sync()
+        self.assertEqual(report, self.run_cli(*args, "--refine"))
+
+    def test_refinement_never_promotes_lookalikes(self):
+        for options in [("--as-of", "2026-10-12"), ("--path", "ochre"),
+                        ("--search-vault", "person/ira")]:
+            with self.subTest(options=options):
+                report = self.run_cli("Dune-permits?", 14, "--mode", "literal",
+                                      "--refine", *options)
+                short, long = retries(report)
+                self.assertEqual(short["search"]["query"], "Dune permits")
+                self.assertEqual(short["hits_seen"], 0 if "--search-vault" in options else 1)
+                for row in (short, long):
+                    self.assertIsNone(row["rank"])
+                    self.assertEqual(row["result"], "miss")
+                self.assertNotIn("Try this wording", report)
+
+    def test_refinement_access_and_revision(self):
+        def denied(note):
+            return self.run_cli("holiday?", 12, "--refine", vault="person/zoe",
+                                note=note, status=1)
+
+        hidden = denied("cobalt/quiet.md")
+        self.assertEqual(hidden, denied("cobalt/missing.md"))
+        self.assertEqual(hidden, self.run_cli("Photo-proof?", 12, "--refine", "--checksum",
+                                             "sha256:" + "0" * 64, status=1))
+        self.assertNotIn("holiday", hidden)
+        self.assertFalse(retries(hidden))
+
+    def test_delegated_partial_retry(self):
+        reader = ("--as", "agent:quill", "--for", "person:ira", "--for", "agent:pen")
+        report = self.run_cli("BTA approval?", 13, "--refine", reader=reader)
+        partial, full = retries(report)
+        self.assertTrue(partial["partial_match"])
+        self.assertEqual(partial["rank"], 2)
+        self.assertFalse(full["partial_match"])
+        self.assertEqual(full["rank"], 1)
 
     def test_abbreviation_in_fallback(self):
         result = self.run_cli("BTA approval", 13)

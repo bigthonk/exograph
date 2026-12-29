@@ -1,0 +1,28 @@
+{
+  "vault": "org",
+  "scope": "Cedar timetable for 2026-11-04",
+  "class": "draft",
+  "complete": true,
+  "participants": ["agent:reed", "agent:wren", "agent:lark"],
+  "reviewer": "agent:reader",
+  "observations": {
+    "sources/radio.md@m5": "Cedar leaves at 13:00.",
+    "sources/radio.md@m6": "Cedar leaves at 14:00.",
+    "sources/radio.md@m7": "Checked the Cedar departure."
+  },
+  "claims": {
+    "c81d4842b021": {
+      "by": "agent:reed", "option": "13:00", "text": "Use the 13:00 report.",
+      "sources": ["sources/radio.md@m5"], "depends_on": []
+    },
+    "b0313a728666": {
+      "by": "agent:wren", "option": "14:00", "text": "Use the 14:00 report.",
+      "sources": ["sources/radio.md@m6"], "depends_on": []
+    },
+    "f7af39c184b7": {
+      "by": "agent:lark", "option": "13:00", "text": "I endorse Reed's report.",
+      "sources": ["sources/radio.md@m7"], "depends_on": ["c81d4842b021"]
+    }
+  },
+  "corrections": {}
+}

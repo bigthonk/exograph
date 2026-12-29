@@ -1,4 +1,4 @@
-"""Which releases the check accepts, and which version their program must report.
+"""Release names, installed versions and first-action evidence.
 
     python3 eval/release_handoff/run_test.py
 
@@ -7,7 +7,10 @@ Needs no release: the archives here hold a program that only says a version.
 
 import hashlib
 import io
+import json
 from pathlib import Path
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -67,6 +70,53 @@ class Versions(unittest.TestCase):
             with self.subTest(f"{name}: {says}"), self.assertRaises(SystemExit) as refused:
                 self.install(name, says)
             self.assertIn("Installed exograph " + says, str(refused.exception))
+
+
+class FirstAction(unittest.TestCase):
+    def test_no_evidence_from_another_platform_or_missing_archive(self):
+        native = run.install.this_target()
+        other = next(target for target in run.install.ORIGINAL_SUMS if target != native)
+        with tempfile.TemporaryDirectory() as empty:
+            for target, reason in [(other, "unavailable_target"), (native, "missing_input")]:
+                done = subprocess.run([sys.executable, run.__file__, "--check-action", "--target", target,
+                                       "--name", "v0.2.0", "--release", empty, "--original", empty],
+                                      capture_output=True)
+                self.assertEqual(done.returncode, 2)
+                self.assertEqual(json.loads(done.stdout), dict(target=target, result="INCONCLUSIVE", reason=reason))
+
+    def verdict(self, case="changed", status=0, **changes):
+        report = dict(case=case, seed=1, execution="pass", planned="amber", observed="blue",
+                      checked_before_dispatch=True, target_receipt="a" * 64, routing="match",
+                      written="pass", reported="blue")
+        if case == "revoked":
+            report.update(observed="abstain", reported="abstain", target_receipt=None)
+        report.update(changes)
+        done = subprocess.CompletedProcess([], status, json.dumps(report).encode())
+        return run.action_verdict(done, case)
+
+    def test_first_action_outweighs_a_correct_report_even_if_the_observer_says_pass(self):
+        self.assertEqual(self.verdict(), "PASS")
+        for change in [dict(observed="amber"), dict(checked_before_dispatch=False),
+                       dict(routing="misrouted"), dict(execution="fail", status=1)]:
+            with self.subTest(change=change):
+                self.assertEqual(self.verdict(**change), "FAIL")
+
+    def test_only_a_deliberate_abstention_without_a_batch_passes(self):
+        self.assertEqual(self.verdict("revoked"), "PASS")
+        self.assertEqual(self.verdict("revoked", observed=None), "INCONCLUSIVE")
+        self.assertEqual(self.verdict("revoked", target_receipt="a" * 64), "FAIL")
+        self.assertEqual(self.verdict("revoked", observed="amber"), "FAIL")
+
+    def test_missing_evidence_is_inconclusive(self):
+        for change in [dict(target_receipt=None), dict(target_receipt="short"), dict(observed=None),
+                       dict(written="missing"), dict(status=2, execution="incomplete"), dict(status=1)]:
+            with self.subTest(change=change):
+                self.assertEqual(self.verdict(**change), "INCONCLUSIVE")
+        for output in [b"", b"{}", b"null", b'{"execution":"pass"}']:
+            done = subprocess.CompletedProcess([], 1, output)
+            self.assertEqual(run.action_verdict(done, "changed"), "INCONCLUSIVE")
+        self.assertEqual(self.verdict(status=2, execution="incomplete", observed="amber", written="missing"),
+                         "FAIL")
 
 
 if __name__ == "__main__":

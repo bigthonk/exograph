@@ -4,7 +4,7 @@
     python3 examples/hosted-seed/apply.py manifest.json --url https://memory.example.org/mcp --token env:SEED_TOKEN
     python3 examples/hosted-seed/apply.py manifest.json --url ... --token ... --approve sha256:<digest>
 
-It never opens the memory the lines came from: all it has is the manifest. The lines are written
+With --bind it rechecks the local plan before contacting the host. The lines are written
 by `note_append`, so the credential's identity stands on each of them as its author, and who
 wrote it first is said in its text. Lines that are there already are left alone, so running it
 again after a failure finishes the rest.
@@ -12,11 +12,13 @@ again after a failure finishes the rest.
 Exits 0 when all is written (or, without --approve, could be), 1 when it stopped, 2 when the
 input could not be used. Python 3.11 or later, standard library only.
 """
+import json
 import os
 import re
 import sys
 
 import manifest
+import plan
 from manifest import Refused
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -166,12 +168,64 @@ class Hosted:
             say("  wrote %d line%s to %s (write %s)" % (len(batch), "" if len(batch) == 1 else "s", note["note"], body["write_id"]))
 
 
+def difference(old, fresh):
+    """Name the first changed selection, without quoting new words or a linked note."""
+    if old["source"] != fresh["source"]:
+        return "the local root, caller, access or selection changed"
+    for path, lines in fresh["lines"].items():
+        before = old["lines"][path]
+        for ident in sorted(before.keys() | lines.keys()):
+            if ident not in before:
+                return "%s gained line %s" % (path, ident)
+            if ident not in lines:
+                return "%s lost a selected line" % path
+            if before[ident] != lines[ident]:
+                reason = ("linked reviews changed" if before[ident]["reviews"] != lines[ident]["reviews"]
+                          else "findings changed")
+                return "%s line %s: %s" % (path, ident, reason)
+    return "the planned transfer changed"
+
+
+def check_source(args, found):
+    """The approval covers both the exact manifest and the local evidence for it."""
+    if not all((args.bind, args.selection, args.root, args.who)):
+        raise Refused("source-bound apply needs --bind, --selection, --root and --as")
+    with open(args.bind, "rb") as f:
+        private = f.read()
+    digest = manifest.digest(private)
+    if args.approve is not None and args.approve != digest:
+        raise Refused("this private record is not the one approved")
+    try:
+        old = json.loads(private)
+    except (ValueError, RecursionError) as error:
+        raise Refused("the private record is not JSON") from error
+    if not isinstance(old, dict) or old.get("manifest") != found:
+        raise Refused("the private record does not name this manifest")
+    try:
+        args.binary = args.binary or plan.BINARY
+        _, fresh = plan.prepare(args)
+        if private != manifest.spell(fresh):
+            raise Refused(difference(old, fresh))
+    except Refused as why:
+        raise Stopped("%s. Restore access or plan again and obtain new approval. Earlier writes remain." % why) from why
+    except (plan.ExportError, RuntimeError, OSError, KeyError, TypeError, ValueError, AttributeError) as error:
+        raise Stopped("Local evidence is missing, inaccessible or incomplete. Restore access or plan again "
+                      "and obtain new approval. Earlier writes remain.") from error
+    return digest
+
+
 def main(argv=None):
     parser = smoke.Parser(description=__doc__.splitlines()[0])
     parser.add_argument("manifest", help="the file that plan.py wrote")
     parser.add_argument("--url", required=True, help="the service: https, or http on this machine")
     parser.add_argument("--token", required=True, metavar="REFERENCE", help="env:NAME or file:PATH, never the token")
-    parser.add_argument("--approve", metavar="DIGEST", help="write; the digest names the manifest you looked at")
+    parser.add_argument("--approve", metavar="DIGEST", help="write the approved manifest, using the private record digest with --bind")
+    parser.add_argument("--bind", metavar="FILE", help="recheck the private record from plan.py before sending")
+    parser.add_argument("--selection", help="the original TOML selection for --bind")
+    parser.add_argument("--root", help="the private root to recheck")
+    parser.add_argument("--as", dest="who", help="the identity that planned the transfer")
+    parser.add_argument("--for", dest="principal", help="whom an agent reads for")
+    parser.add_argument("--binary", help="local Exograph build for --bind")
     parser.add_argument("--ca-file", help="a PEM file of the authorities to trust instead of the system's")
     parser.add_argument("--timeout", type=seconds, default=30, metavar="SECONDS", help="for one request")
 
@@ -185,7 +239,10 @@ def main(argv=None):
         with open(args.manifest, "rb") as f:
             data = f.read()
         value, found = manifest.load(data), manifest.digest(data)
-        if args.approve is not None and args.approve != found:
+        if any(arg is not None for arg in (args.bind, args.selection, args.root, args.who, args.principal, args.binary)):
+            found = check_source(args, found)
+            say("The local plan still matches the private record.")
+        elif args.approve is not None and args.approve != found:
             raise Refused("this manifest is not the one that was approved. Its digest is %s" % found)
         client = Client("Seed", endpoint(args.url, args.ca_file), smoke.token(args.token, "--token"), args.timeout)
         hosted = Hosted(client, value["to"])
