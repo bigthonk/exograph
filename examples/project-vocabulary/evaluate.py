@@ -120,6 +120,7 @@ def ask(server, method, question, project):
         # Use vocabulary.find so the baseline skips same-note context just like the lookup.
         answer = find(search, question)
         found = answer["candidates"]
+        # Format this context-free result the way recall.py prints its answer.
         printed = len(json.dumps(answer, indent=2, ensure_ascii=False).encode()) + 1
     else:
         answer = lookup(search, question)

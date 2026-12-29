@@ -83,6 +83,8 @@ class Portable(unittest.TestCase):
         self.assertNotIn("replaces", old)
         self.assertFalse(self.ask("Sable", "slate")["candidates"])
         expected = self.ask("Lark blue badges", "slate")
+        search = recall.Search(self.server, "slate")
+        self.assertEqual(recall.find(search, "Lark blue badges", include_context=False), expected)
         with patch.object(recall, "PAGE", 1):
             search = recall.Search(self.server, "slate")
             self.assertEqual(recall.find(search, "Lark blue badges"), expected)

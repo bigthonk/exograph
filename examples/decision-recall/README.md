@@ -130,7 +130,8 @@ The [development cases](cases.tsv) are independent of
 broken chains and excludes importing #874 from the timer. The scores,
 bytes and call counts were identical to the first run. Replays at
 `c681cd635` and `2699e58e9` after checking dates before forks and alias
-selection also preserved these results.
+selection also preserved these results. Both gates passed with the same
+scores, bytes and call counts at `a0d77afa9` with context on by default.
 To run the comparison with the
 unmodified [#874 finder](https://github.com/bigthonk/exograph/pull/874)
 from a clone with that history, use the portable binary above and a fresh
@@ -222,8 +223,8 @@ rename recall from 1/6 to 2/6, level with strict words. Only one rename was
 first. All six exact and six acronym hits stayed first. Wrong first hits
 stayed at four and unavailable false positives at zero. Synonyms stayed
 at 0/6. A pinned line counts even as same-note context. Rerunning the
-[same questions without that context](../project-vocabulary/#the-questions-of-874)
+[same questions without that context](../project-vocabulary/README.md#the-questions-of-874)
 brings top-five rename recall back to 1/6. The aggregate scores do not tell
-us why the other four renames missed. The scan still costs two calls and 13,421
+us why four renames missed even with context. The scan still costs two calls and 13,421
 bytes per question, the same as #874 and considerably more than strict
 words. These results support an opt-in trial only.

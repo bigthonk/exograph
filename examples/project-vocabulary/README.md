@@ -123,7 +123,8 @@ lookup, scored on `candidates` followed by `assisted`.
 "By term" counts the lines found in the first five only because of a term. The rest of
 R@5 is unaided. "Wrong 1st" is a first line other than the expected one. "FP" is any
 line for a question that has no answer. "Read" is the mean size of the answers from the
-server in bytes, and "Printed" that of what the finder or the lookup prints. Times are
+server in bytes. "Printed" measures the context-free finder result formatted as in
+`recall.py`, or the lookup's own output, in bytes. Times are
 from one run of a debug build on Linux and will differ.
 
 The run stops if the lookup's `candidates` are not exactly those of the finder, if a
@@ -212,7 +213,7 @@ in the same calls:
 | unavailable | finder | - | - | - | 0 | 0 | 4 | 13421 | 2.0 | 71 | 7.6 |
 | unavailable | assisted | - | - | 0 | 0 | 0 | 4 | 13421 | 2.0 | 210 | 7.9 |
 
-With same-note context, the [default finder](../decision-recall/#holdout) gets 2/6
+With same-note context, the [default finder](../decision-recall/README.md#holdout) gets 2/6
 renames in the first five. Without it, the finder and assisted lookup each get 1/6.
 
 All 12 misses in the first five have no recorded term: 6 synonyms, 5 renames and 1
