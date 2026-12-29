@@ -76,10 +76,16 @@ python3 -IB examples/direct-replay-result/consume.py \
 
 5. Optionally pass `--disagreement <packet.json> --policy <policy.json>` (the
    [disagreement-gaps](../disagreement-gaps/) format, such as `south.json`) to
-   run `derive.derive()` in the same two-pass reader, bind the derived
+   run `derive.derive()` in the same two-pass reader, reconcile its observed
+   revisions against the main graph and request pins, bind the derived
    measurement to the consumed request's question, decision, and actions, and
-   include the verified participant positions under
-   `retained_disagreement.positions`.
+   include the supplied participant claims (with verified observation
+   references and checked decision bindings) under
+   `retained_disagreement.positions`. As in
+   [disagreement-gaps](../disagreement-gaps/README.md#reading-the-result), this
+   checks quoted `[report]` lines, policy routing, and forecast consistency; it
+   cannot authenticate that a named participant authored or endorsed the
+   supplied `claims.*.text` strings.
 6. Inspect the JSON output before proposing any human action:
    - **`measurement`**: recomputed classification (`decisive_support`,
      `decisive_refutation`, `open_observation`, or `missing_data`), exact
@@ -94,13 +100,16 @@ python3 -IB examples/direct-replay-result/consume.py \
      (with `implied_actions` computed via `priority.rank()` while preserving
      other live premises), the pinned original failed and control receipts, any
      live vault `[contradiction]` lines (`live_disputes`), and optional
-     verified participant positions.
+     supplied participant claims with verified observation references.
    - **`other_missing_premises`**: remaining unmeasured `measurable: ` checks
      (such as missing width).
-   - **`outstanding_approvals`** and **`approval_coverage`**: remaining
-     human-review / Safety decisions (such as `"Did Safety clear South berth?"`)
-     with `requires_human_approval: true` and `cleared_by_measurement: false`,
-     plus explicit disclosure of which decisions were inspected via `--choice`.
+   - **`outstanding_human_reviews`** and **`approval_coverage`**: all remaining
+     open non-`measurable: ` questions across the selected choices (such as
+     `"Did Safety clear South berth?"`), preserved regardless of whether
+     current action labels differ, with `requires_human_review: true`,
+     `cleared_by_measurement: false`, and `affects_selected_decision` showing
+     whether the question can still change a selected choice, plus explicit
+     disclosure of which decisions were inspected via `--choice`.
    - **`authorization`**: confirms that a verified depth measurement is not
      permission to change a decision or authorize sailing. Any note write or
      operational clearance remains a separate human-approved step.
@@ -163,8 +172,8 @@ python3 -IB examples/direct-replay-result/consume.py \
 - **Exit `0`**: complete two-pass vault verification (`status: "settled"` or
   `status: "open"`).
 - **Exit `1`**: incomplete coverage or rejected input (`status: "stale"` for
-  drifted note checksums, effective decision supersession, or a live dated
-  answer that became effective without changing note bytes; `status: "mismatch"`
+  drifted note checksums, effective decision supersession, or any effective
+  dated answer on the pinned question—even if disputed; `status: "mismatch"`
   when claimed outcome disagrees with recomputed readings; `status: "invalid_result"`
   or `"invalid_request"` for malformed/tampered inputs or a missing Factory
   receipt; or opaque `status: "incomplete"` / `reason: "unavailable"` when the

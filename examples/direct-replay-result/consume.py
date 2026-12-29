@@ -3,6 +3,7 @@
 import argparse
 from datetime import date
 from hashlib import sha256
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -16,10 +17,24 @@ sys.path[:0] = [
     str(EXAMPLES / "gap-priority"),
     str(EXAMPLES / "decision-watch"),
     str(EXAMPLES / "decision-record"),
+    str(EXAMPLES / "decision-policy"),
 ]
+import evaluate  # noqa: E402
 import priority  # noqa: E402
 import record  # noqa: E402
 from watch import parse, readable_vaults, relations, require, valid_note_path  # noqa: E402
+
+
+def _load_derive():
+    spec = importlib.util.spec_from_file_location(
+        "disagreement_gaps_derive", EXAMPLES / "disagreement-gaps/derive.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+derive = _load_derive()
 
 MAX_JSON_BYTES = 64 * 1024
 MAX_REFS = 32
@@ -278,13 +293,14 @@ def parse_request_artifact(raw):
         cause = parsed["cause"]
         if (
             type(cause) is not dict or cause.keys() != CAUSE_FIELDS
-            or cause["kind"] not in CAUSE_KINDS or not _label(cause["name"])
+            or type(cause["kind"]) is not str or cause["kind"] not in CAUSE_KINDS
+            or not _label(cause["name"])
         ):
             raise ConsumerFailure("invalid_request", "invalid_hypotheses")
         predict = parsed["predict"]
         if (
             type(predict) is not dict or set(predict.keys()) != expected_runs
-            or not all(v in ("pass", "fail") for v in predict.values())
+            or not all(type(v) is str and v in ("pass", "fail") for v in predict.values())
             or any(predict[c] != "pass" for c in controls)
         ):
             raise ConsumerFailure("invalid_request", "invalid_predictions")
@@ -437,7 +453,7 @@ def parse_result_envelope(raw, parsed_request):
         raise ConsumerFailure("invalid_result", "request_id_mismatch")
     if data["attempt_id"] != f"{req_id}:1":
         raise ConsumerFailure("invalid_result", "attempt_id_mismatch")
-    if data["outcome"] not in OUTCOMES:
+    if type(data["outcome"]) is not str or data["outcome"] not in OUTCOMES:
         raise ConsumerFailure("invalid_result", "invalid_outcome")
     if not _valid_limitations(data["limitations"]):
         raise ConsumerFailure("invalid_result", "invalid_limitations")
@@ -462,9 +478,9 @@ def parse_factory_receipt(raw):
 
     if type(data) is not dict or data.keys() != FACTORY_RECEIPT_FIELDS:
         raise ConsumerFailure("invalid_result", "invalid_factory_receipt")
-    if data["status"] != "exported":
+    if type(data["status"]) is not str or data["status"] != "exported":
         raise ConsumerFailure("invalid_result", "factory_receipt_not_exported")
-    if not HEX_32.fullmatch(str(data["result_ref"])) or type(data["result_ref"]) is not str:
+    if type(data["result_ref"]) is not str or not HEX_32.fullmatch(data["result_ref"]):
         raise ConsumerFailure("invalid_result", "invalid_factory_receipt")
     for field in ("sha256", "approval_sha256"):
         if type(data[field]) is not str or not SHA256_HEX.fullmatch(data[field]):
@@ -590,7 +606,7 @@ def resolve_and_classify(parsed_request, evidence_dir, result_raw=None, receipt_
         if run not in obs or obs[run] is None:
             normalized_readings[run] = None
             missing_runs.append(run)
-        elif obs[run] in ("pass", "fail"):
+        elif type(obs[run]) is str and obs[run] in ("pass", "fail"):
             normalized_readings[run] = obs[run]
         else:
             raise ConsumerFailure("invalid_result", "invalid_observation")
@@ -797,17 +813,23 @@ def _verify_live_pins(reader, parsed_request, today):
     }
 
 
-def _evaluate_disagreement(reader, vault, disagreement_packet, policy, parsed_request, decisions):
-    """Verify a disagreement-gaps packet with derive.derive() and bind it to this replay."""
-    sys.path.insert(0, str(EXAMPLES / "disagreement-gaps"))
-    sys.path.insert(0, str(EXAMPLES / "decision-policy"))
-    import derive  # noqa: E402
-
+def _evaluate_disagreement(reader, vault, disagreement_packet, policy, parsed_request, decisions, graph_locations):
+    """Verify a disagreement-gaps packet with derive.derive(), reconcile revisions, and bind it."""
     require(isinstance(disagreement_packet, dict) and isinstance(disagreement_packet.get("case"), dict))
+    require(isinstance(policy, dict))
     require(disagreement_packet["case"].get("vault") == vault)
-    derived, _ = derive.derive(reader, policy, disagreement_packet)
+    derived, derived_revisions = derive.derive(reader, policy, disagreement_packet)
     question_ref = parsed_request["question_pin"]["ref"]
     pinned_decisions = {d["ref"] for d in parsed_request["decisions"]}
+
+    # Reconcile every revision observed by derive.derive() against the main graph and request pins.
+    pinned_note_checksums = {d["note"]: d["checksum"] for d in parsed_request["decisions"]}
+    pinned_note_checksums[parsed_request["question_pin"]["note"]] = parsed_request["question_pin"]["checksum"]
+    for key, loc in derived_revisions.items():
+        if key in graph_locations:
+            require(graph_locations[key] == loc)
+        if loc["vault"] == vault and loc["note"] in pinned_note_checksums:
+            require(loc["checksum"] == pinned_note_checksums[loc["note"]])
 
     matched = [
         item for item in (derived["candidates"] + derived["blocked"])
@@ -821,7 +843,7 @@ def _evaluate_disagreement(reader, vault, disagreement_packet, policy, parsed_re
     ]
     require(len(matched) >= 1)
     case = derived["case"]
-    return {
+    positions = {
         "scope": case["scope"],
         "participants": list(case["participants"]),
         "claims": case["claims"],
@@ -831,6 +853,7 @@ def _evaluate_disagreement(reader, vault, disagreement_packet, policy, parsed_re
             for src, loc in sorted(derived["locations"].items())
         },
     }
+    return positions, derived_revisions, derived["locations"]
 
 
 def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement_packet=None, policy=None):
@@ -880,9 +903,9 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
     before = priority.rank(graph.checks, decisions)
 
     live_q = graph.checks[question_ref]
-    # A pre-existing dated answer that became effective without changing note bytes
-    # makes the pinned question stale; never overwrite a live yes/no answer.
-    if live_q["state"] in ("yes", "no"):
+    # Any effective dated answer (undisputed or disputed) makes the pinned question stale;
+    # never overwrite or bypass a live effective answer.
+    if live_q["state"] in ("yes", "no") or live_q["history"]:
         require(vault in readable_vaults(reader))
         return ("stale", [qpin["pin"]])
 
@@ -912,9 +935,11 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
     }
 
     disagreement_positions = None
+    derived_revisions = None
+    derived_locations = None
     if disagreement_packet is not None:
-        disagreement_positions = _evaluate_disagreement(
-            reader, vault, disagreement_packet, policy, parsed_request, decisions
+        disagreement_positions, derived_revisions, derived_locations = _evaluate_disagreement(
+            reader, vault, disagreement_packet, policy, parsed_request, decisions, graph.locations
         )
 
     require(vault in readable_vaults(reader))
@@ -987,10 +1012,10 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
     if disagreement_positions is not None:
         retained_disagreement["positions"] = disagreement_positions
 
-    # Separate remaining measurable missing premises from outstanding human/Safety approvals.
+    # Separate remaining measurable missing premises from all open non-measurable questions
+    # (human-review items such as Safety clearance, preserved regardless of action impact).
     other_missing_premises = []
-    outstanding_approvals = []
-    unaffected_open_questions = []
+    outstanding_human_reviews = []
     for item in after["ranked"]:
         if item["ref"] == question_ref:
             continue
@@ -1006,19 +1031,20 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
         }
         if is_measurable:
             other_missing_premises.append(entry)
-        elif item["affected"] > 0:
-            entry["requires_human_approval"] = True
-            entry["cleared_by_measurement"] = False
-            outstanding_approvals.append(entry)
         else:
-            unaffected_open_questions.append(entry)
+            entry["requires_human_review"] = True
+            entry["cleared_by_measurement"] = False
+            entry["affects_selected_decision"] = bool(item["affected"] > 0)
+            outstanding_human_reviews.append(entry)
 
     additional_decisions = sorted(set(decisions) - set(pinned_decision_refs))
+    affecting_human_reviews = sum(1 for item in outstanding_human_reviews if item["affects_selected_decision"])
     approval_coverage = {
         "status": "selected_choices_checked" if additional_decisions else "measurement_decisions_only",
         "inspected_decisions": sorted(decisions),
         "additional_decisions_inspected": additional_decisions,
-        "outstanding_approval_count": len(outstanding_approvals),
+        "outstanding_human_review_count": len(outstanding_human_reviews),
+        "affecting_human_review_count": affecting_human_reviews,
         "uninspected_external_approvals_possible": True,
         "scope_note": (
             "Inspected selected choices only; uninspected operational or Safety approvals may still apply."
@@ -1055,13 +1081,12 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
         "recommendations": recommendations,
         "retained_disagreement": retained_disagreement,
         "other_missing_premises": other_missing_premises,
-        "outstanding_approvals": outstanding_approvals,
+        "outstanding_human_reviews": outstanding_human_reviews,
         "approval_coverage": approval_coverage,
-        "unaffected_open_questions": unaffected_open_questions,
         "choices": choices_summary,
         "authorization": authorization_boundary(),
     }
-    return ("ok", report, graph.locations)
+    return ("ok", report, graph.locations, derived_revisions, derived_locations)
 
 
 def consume(
@@ -1140,13 +1165,15 @@ def main():
         disagreement_packet = None
         policy = None
         if args.disagreement is not None:
-            sys.path.insert(0, str(EXAMPLES / "decision-policy"))
-            import evaluate  # noqa: E402
             disagreement_packet = parse_json_bytes(
                 read_safe_file(args.disagreement, limit=MAX_JSON_BYTES)
             )
-            policy = evaluate.load(args.policy, "policy")
-    except (OSError, ValueError, json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+            policy = parse_json_bytes(
+                read_safe_file(args.policy, limit=MAX_JSON_BYTES)
+            )
+            if type(policy) is not dict:
+                raise ValueError("policy must be a JSON object")
+    except (evaluate.Hold, OSError, ValueError, json.JSONDecodeError, UnicodeDecodeError, RecursionError):
         print(json.dumps({
             "coverage": "incomplete",
             "status": "invalid_result",
@@ -1180,7 +1207,7 @@ def main():
         body.update(err.extra)
         print(json.dumps(body, sort_keys=True, indent=2))
         return 1
-    except (record.Stop, OSError, subprocess.SubprocessError, ValueError, LookupError,
+    except (record.Stop, evaluate.Hold, OSError, subprocess.SubprocessError, ValueError, LookupError,
             TypeError, AttributeError, RecursionError):
         print(json.dumps({
             "coverage": "incomplete",
