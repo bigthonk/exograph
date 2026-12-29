@@ -8,6 +8,7 @@ import { Button } from '../../components/Button';
 import { LINK, identityName, inspectLineHref } from '../../provenance';
 import { explainTransfer, type LineRef, type Transfer } from '../transfers';
 import { receiverName } from '../transfers/explain';
+import { ReceiptInspector } from '../transfers/ReceiptInspector';
 import { TransferStages } from '../transfers/TransferStages';
 import { placeKey, type ImpactReport } from './report';
 
@@ -172,6 +173,18 @@ export function TransferRow({ transfer, report }: { transfer: Transfer; report: 
             }}
           />
         </>
+      )}
+      {open && (
+        <ReceiptInspector
+          transfer={transfer}
+          readable={report.readable}
+          expectedRevision={{
+            sourceLine: report.records.get(placeKey(transfer.source))?.loc,
+            destinationChecksum:
+              transfer.destination &&
+              report.records.get(placeKey(transfer.destination))?.loc?.checksum,
+          }}
+        />
       )}
     </li>
   );
