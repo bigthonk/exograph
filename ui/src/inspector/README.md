@@ -1,9 +1,11 @@
 # Inspector current-state check
 
 Opening a bookmarked `/inspect` permalink to an observation line retains the archived
-line's historical context while showing a prominent **Line status** banner above the
-note so a reader sees what kind of line it is, its provenance, and whether it still holds
-before relying on it.
+line's historical context while showing its kind, provenance and standing in **Line status**.
+From `1100px` the banner comes first in **Why this line** beside the note. Below that
+width a bookmark opens with the banner above the note. When you choose another line,
+its status appears in the drawer so the list stays in place while the check runs.
+Click a line to open the drawer, or use the arrow keys and press Enter.
 
 ## Workflow
 

@@ -123,10 +123,7 @@ async function statusIs(page: Page, state: string, what: string) {
 async function expectStatus(page: Page, holder: Locator, state: string, what: string) {
   await statusIs(page, state, what);
   const status = holder.getByRole('region', { name: 'Line status' });
-  await expect(status, `${what}: where the status is`).toHaveAttribute(
-    'data-current-state',
-    state,
-  );
+  await expect(status, `${what}: where the status is`).toHaveAttribute('data-current-state', state);
   await expectInSight(status.locator('[data-status-badge]'), `${what}: the status badge`);
 }
 
@@ -236,6 +233,8 @@ test.describe('choosing a line leaves it where it is', () => {
         const status = panel(page).getByRole('region', { name: 'Line status' });
         await expect(status.getByRole('link', { name: 'Follow branch 1' })).toBeVisible();
         await expect(status.getByRole('link', { name: 'Follow branch 2' })).toBeVisible();
+        await status.getByRole('button', { name: 'Inspect historical citation' }).click();
+        await expect(panel(page).getByRole('heading', { name: 'Evidence' })).toBeFocused();
         const row = line(page, TUESDAY);
         const before = await topOf(row);
         const stop = await watchTop(row);
@@ -379,6 +378,17 @@ test.describe('choosing a line leaves it where it is', () => {
             0,
         );
         expect(above, `${what}: the status comes before the note`).toBe(true);
+        // After scrolling past the bookmark, choosing a different line and closing its
+        // drawer should still leave that line in view.
+        const row = line(page, TUESDAY);
+        await row.evaluate((el) => {
+          el.scrollIntoView({ block: 'center' });
+        });
+        await row.click();
+        await expectStatus(page, drawer(page), 'current', what);
+        await page.keyboard.press('Escape');
+        await expect(drawer(page)).toHaveCount(0);
+        await expectInSight(row, what);
       });
     }
   });

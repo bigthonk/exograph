@@ -621,11 +621,15 @@ function WatchedNote({
   // the note, which is in sight wherever the note is scrolled to. Below, the panel is a
   // drawer: it holds the status of a line chosen here, and a line the address opened has
   // it above the note, where it is read without opening anything. So does a line this
-  // session is refused, whose drawer closes.
+  // session is refused, whose drawer closes, or one hidden by the date filter, which
+  // has no row to open its drawer.
   const statusAboveNote =
     !wide &&
     inspectedRow !== undefined &&
-    (lineAccessDenied || noteRefused || !chosenHere.has(inspectedRow.line.loc.line_id));
+    (lineAccessDenied ||
+      noteRefused ||
+      hiddenByDateRow !== undefined ||
+      !chosenHere.has(inspectedRow.line.loc.line_id));
   const effectiveRequest: ComposeRequest | undefined = request && !composeOff ? request : undefined;
   // Clear rejected compose URL params so navigating away from a denied line does not
   // activate a stale compose=replace/new on the next readable selection.
@@ -686,6 +690,13 @@ function WatchedNote({
 
   // Focusing the historical citation (Evidence section) from the current-state banner.
   const asideRef = useRef<HTMLElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
+  // After reading Evidence, the next line's status should still be in sight. Scroll
+  // only the panel, leaving the note and the marked line where they are.
+  useLayoutEffect(() => {
+    const panel = asideRef.current ?? drawerRef.current;
+    if (panel) panel.scrollTop = 0;
+  }, [inspectedKey]);
   const focusCitationInDrawer = useRef(false);
   const focusEvidenceIn = useCallback((container: ParentNode | null) => {
     if (!container) return false;
@@ -713,8 +724,7 @@ function WatchedNote({
       }
     } else if (effectiveDrawerShown) {
       // Asked from the drawer itself: it is open, and Evidence is in it now or a frame on.
-      const inDrawer = () =>
-        focusEvidenceIn(document.querySelector('[role="dialog"][aria-label="Why this line"]'));
+      const inDrawer = () => focusEvidenceIn(drawerRef.current);
       if (!inDrawer()) window.requestAnimationFrame(inDrawer);
     } else {
       focusCitationInDrawer.current = true;
@@ -725,8 +735,7 @@ function WatchedNote({
     if (!effectiveDrawerShown || !focusCitationInDrawer.current) return;
     focusCitationInDrawer.current = false;
     const frame = window.requestAnimationFrame(() => {
-      const dialog = document.querySelector('[role="dialog"][aria-label="Why this line"]');
-      focusEvidenceIn(dialog);
+      focusEvidenceIn(drawerRef.current);
     });
     return () => {
       window.cancelAnimationFrame(frame);
@@ -737,9 +746,7 @@ function WatchedNote({
   // it had, so that Escape and Tab still reach it: the page behind is inert.
   useEffect(() => {
     if (!effectiveDrawerShown) return;
-    const dialog = document.querySelector<HTMLElement>(
-      '[role="dialog"][aria-label="Why this line"]',
-    );
+    const dialog = drawerRef.current;
     if (dialog && !dialog.contains(document.activeElement)) dialog.focus();
   }, [effectiveDrawerShown, lineParam]);
   const listedIds = new Set(allObservations.map((o) => o.line.loc.line_id));
@@ -1333,10 +1340,8 @@ function WatchedNote({
                 : 'min-[1100px]:max-h-[calc(100dvh-248px)]'
             }`}
           >
-            {/* The status is first, and is not held back: it says at once that it checks. */}
-            {status}
-            {/* A key marks the line at once; its lineage follows when it stays. */}
-            <AtRest about={currentKey} onShown={setRestedKey}>
+            {/* A key marks the line and shows its status at once. Its lineage follows at rest. */}
+            <AtRest about={currentKey} onShown={setRestedKey} status={status}>
               {lineage}
             </AtRest>
           </aside>
@@ -1346,7 +1351,7 @@ function WatchedNote({
       {bar}
 
       {effectiveDrawerShown ? (
-        <LineageDrawer onClose={closeDrawer} returnFocus={drawerOpener}>
+        <LineageDrawer panel={drawerRef} onClose={closeDrawer} returnFocus={drawerOpener}>
           {statusAboveNote ? null : status}
           {lineage}
         </LineageDrawer>

@@ -3745,7 +3745,7 @@ describe('where the status of a line is shown (issue 1518)', () => {
     expect(aboveNote()).toBe(above);
     const replaced = await status('replaced');
     expect(panel).toContainElement(replaced);
-    expect(panel.firstElementChild).toBe(replaced);
+    expect(panel.firstElementChild?.firstElementChild).toBe(replaced);
     expect(before(note(), replaced)).toBe(true);
     expect(aboveNote()).toBe(above);
     expect(await within(panel).findByRole('heading', { name: 'Evidence' })).toBeInTheDocument();
@@ -3781,7 +3781,7 @@ describe('where the status of a line is shown (issue 1518)', () => {
     renderApp(makeClient({}), `${NOTE_HREF}&line=${LINE_A_ID}`);
     const replaced = await status('replaced');
     const panel = screen.getByRole('complementary', { name: 'Why this line' });
-    expect(panel.firstElementChild).toBe(replaced);
+    expect(panel.firstElementChild?.firstElementChild).toBe(replaced);
     expect(replaced).toHaveTextContent('Keep audit logs for 365 days');
     const above = aboveNote();
     expect(above).not.toContain('Line status');
@@ -3813,9 +3813,7 @@ describe('where the status of a line is shown (issue 1518)', () => {
     expect(aboveNote()).toBe(above);
 
     // Its citation is in the drawer that is open: the button leads there, and stays.
-    await user.click(
-      within(replaced).getByRole('button', { name: 'Inspect historical citation' }),
-    );
+    await user.click(within(replaced).getByRole('button', { name: 'Inspect historical citation' }));
     await waitFor(() => {
       expect(within(drawer).getByRole('heading', { name: 'Evidence' })).toHaveFocus();
     });
@@ -3988,6 +3986,27 @@ describe('where the status of a line is shown (issue 1518)', () => {
     );
   });
 
+  it('keeps the status reachable when the date hides a line chosen in the drawer', async () => {
+    setViewportWidth(390);
+    const user = userEvent.setup();
+    const router = renderApp(makeClient({}), NOTE_HREF);
+    await screen.findByRole('listbox');
+    await user.click(option(A_TEXT));
+    expect(await screen.findByRole('dialog')).toContainElement(await status('replaced'));
+    await user.keyboard('{Escape}');
+    await act(async () => {
+      await router.navigate(policyHref(LINE_A_ID, '2026-11-20'));
+    });
+    expect(screen.queryByRole('option', { name: new RegExp(A_TEXT) })).toBeNull();
+    const archived = await status('replaced');
+    expect(before(archived, note())).toBe(true);
+    await user.click(within(archived).getByRole('button', { name: 'Inspect historical citation' }));
+    const drawer = await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(within(drawer).getByRole('heading', { name: 'Evidence' })).toHaveFocus();
+    });
+  });
+
   it('below 1100px, says above the note that a line chosen here was refused, since its drawer closes', async () => {
     setViewportWidth(390);
     const user = userEvent.setup();
@@ -4007,7 +4026,7 @@ describe('where the status of a line is shown (issue 1518)', () => {
       expect(screen.queryByRole('dialog')).toBeNull();
     });
     expect(refused).toHaveTextContent(
-      'Access to this decision is unavailable under your current permissions.',
+      'Access to this line is unavailable under your current permissions.',
     );
     expect(before(refused, note())).toBe(true);
     expect(document.body.innerHTML).not.toContain(A_TEXT);

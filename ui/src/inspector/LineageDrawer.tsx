@@ -34,16 +34,17 @@ const FOCUSABLE =
   'a[href], summary, button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function LineageDrawer({
+  panel,
   onClose,
   returnFocus,
   children,
 }: {
+  panel: RefObject<HTMLDivElement | null>;
   onClose: () => void;
   /** What gets the focus back on close: the line list, or the button that opened it. */
   returnFocus: RefObject<HTMLElement | null>;
   children: ReactNode;
 }) {
-  const panel = useRef<HTMLDivElement>(null);
   // The frame's keys (g chords, /, ?) go quiet behind it, as the view's own do.
   useOverlay(true);
   const [host] = useState(() => document.createElement('div'));
@@ -70,7 +71,7 @@ export function LineageDrawer({
       // higher than the window would be moved by taking the focus (issue 1518).
       if (back?.isConnected) back.focus({ preventScroll: true });
     };
-  }, [returnFocus]);
+  }, [panel, returnFocus]);
 
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
