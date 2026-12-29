@@ -298,6 +298,12 @@ describe('a refused read of a span of the open note', () => {
       expect(screen.getByRole('region', { name: 'Line status' })).toHaveTextContent(
         'Access to this line is unavailable under your current permissions.',
       );
+      expect(
+        screen.getByRole('region', { name: 'Line status' }).querySelector('[data-provenance]'),
+      ).toBeNull();
+      expect(screen.getByRole('region', { name: 'Line status' })).not.toHaveTextContent(
+        /\[(?:decision|supersedes|fact)\]/,
+      );
     },
   );
 
@@ -435,6 +441,12 @@ describe('a refused read of the whole open note', () => {
       });
       expect(screen.getByRole('region', { name: 'Line status' })).toHaveTextContent(
         'Access to this line is unavailable under your current permissions.',
+      );
+      expect(
+        screen.getByRole('region', { name: 'Line status' }).querySelector('[data-provenance]'),
+      ).toBeNull();
+      expect(screen.getByRole('region', { name: 'Line status' })).not.toHaveTextContent(
+        /\[(?:decision|supersedes|fact)\]/,
       );
       expect(html()).toContain('Your current access does not include this note.');
 
@@ -681,6 +693,12 @@ describe('a refused read of the open note by its title', () => {
       });
       expect(screen.getByRole('region', { name: 'Line status' })).toHaveTextContent(
         'Access to this line is unavailable under your current permissions.',
+      );
+      expect(
+        screen.getByRole('region', { name: 'Line status' }).querySelector('[data-provenance]'),
+      ).toBeNull();
+      expect(screen.getByRole('region', { name: 'Line status' })).not.toHaveTextContent(
+        /\[(?:decision|supersedes|fact)\]/,
       );
       expect(html()).toContain('Your current access does not include this note.');
     },

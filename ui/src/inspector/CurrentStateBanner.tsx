@@ -12,13 +12,14 @@ import type { NoteLoc, ObsLine } from '../api/generated';
 import { useRetryAfter } from '../api/useRetryAfter';
 import { Button } from '../components/Button';
 import { CategoryTag, LineText, ProvenanceChip, inspectLineHref, parseLine } from '../provenance';
-import type {
-  ApplicableSuccessor,
-  CitationSummary,
-  CurrentState,
-  CurrentStateEvaluation,
-  ReadableLineRef,
-  UpcomingChange,
+import {
+  lineLocKey,
+  type ApplicableSuccessor,
+  type CitationSummary,
+  type CurrentState,
+  type CurrentStateEvaluation,
+  type ReadableLineRef,
+  type UpcomingChange,
 } from './current-state';
 import type { CurrentStateQuery } from './useCurrentState';
 
@@ -93,8 +94,8 @@ function badgeLabelFor(
   line: Pick<ObsLine, 'category' | 'provenance'>,
 ): string {
   if (state !== 'current') return STATE_LABEL[state];
-  if (isUnconfirmedProvenance(line.provenance)) return 'Not replaced';
   if (line.category === 'question') return 'Open';
+  if (isUnconfirmedProvenance(line.provenance)) return 'Not replaced';
   return STATE_LABEL.current;
 }
 
@@ -167,16 +168,22 @@ function headlineFor(
   const subject = lineSubject(line);
   switch (evaluation.state) {
     case 'current': {
+      if (subject === 'question') {
+        if (isUnconfirmedProvenance(line.provenance)) {
+          const open = evaluation.historical
+            ? `This question was open on ${evaluation.day}; nothing had replaced it.`
+            : 'This question is open; nothing has replaced it.';
+          return `${open} ${unconfirmedNote(line)}`;
+        }
+        return evaluation.historical
+          ? `This question was open on ${evaluation.day}. Nothing had replaced it.`
+          : 'This question is open. Nothing has replaced it.';
+      }
       if (isUnconfirmedProvenance(line.provenance)) {
         const replaced = evaluation.historical
           ? `Nothing had replaced this ${subject} on ${evaluation.day}.`
           : `Nothing has replaced this ${subject}.`;
         return `${replaced} ${unconfirmedNote(line)}`;
-      }
-      if (subject === 'question') {
-        return evaluation.historical
-          ? `This question was open on ${evaluation.day}. Nothing had replaced it.`
-          : 'This question is open. Nothing has replaced it.';
       }
       return evaluation.historical
         ? `This ${subject} was current on ${evaluation.day}.`
@@ -229,6 +236,7 @@ function SuccessorItem({
   index,
   total,
   ambiguous,
+  verifiedReadable,
   asOf,
   currentNote,
   currentVault,
@@ -237,6 +245,7 @@ function SuccessorItem({
   index: number;
   total: number;
   ambiguous: boolean;
+  verifiedReadable: boolean;
   asOf: string | undefined;
   currentNote: string;
   currentVault: string;
@@ -258,7 +267,7 @@ function SuccessorItem({
         >
           {badgeLabelFor(successor.state, successor)}
         </span>
-        {isUnconfirmedProvenance(successor.provenance) ? (
+        {verifiedReadable && isUnconfirmedProvenance(successor.provenance) ? (
           <ProvenanceChip provenance={successor.provenance} />
         ) : null}
         {successor.validFrom ? (
@@ -625,6 +634,7 @@ export function CurrentStateBanner({
                 index={index}
                 total={evaluation.successors.length}
                 ambiguous={evaluation.ambiguous}
+                verifiedReadable={evaluation.verifiedReadableKeys.has(lineLocKey(successor.loc))}
                 asOf={asOf}
                 currentNote={line.loc.note}
                 currentVault={line.loc.vault}

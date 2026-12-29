@@ -2113,6 +2113,8 @@ describe('Inspector current state after the adjudication of #970', () => {
         'Access to this line is unavailable under your current permissions.',
       );
     });
+    expect(banner.querySelector('[data-provenance]')).toBeNull();
+    expect(banner).not.toHaveTextContent('[idea]');
     expect(document.body.innerHTML).not.toContain('bucket beta');
 
     // Its kind and its number are in no count of the note.
@@ -2916,5 +2918,354 @@ describe('Inspector current state after the adjudication of #970', () => {
     );
     expect(withdrawnBanner).not.toHaveTextContent(/decision/i);
     expect(withdrawnBanner).toHaveTextContent('Historical citation: owner statement.');
+  });
+
+  it('keeps Open badge and open-question headline for questions with hunch, inferred, or null provenance (issue #1517)', async () => {
+    const Q_NOTE = 'questions/open.md';
+    const AI_AGENT: ObsLine['author'] = {
+      id: '5e6f7a8b',
+      actor: 'agent:claude-code',
+      chain: ['person:alice', 'agent:claude-code'],
+      owners: { 'agent:claude-code': 'person:alice' },
+      kind: 'ai',
+      identity_trust: 'local',
+      origin: 'record',
+    };
+    const Q_HUNCH = 'a1a1a1a1a1a1';
+    const Q_INFERRED = 'b2b2b2b2b2b2';
+    const Q_UNTAGGED = 'c3c3c3c3c3c3';
+    const note: ReadResult = {
+      loc: { vault: VAULT, note: Q_NOTE, checksum: CHECKSUM },
+      text: [
+        '---',
+        'title: Open questions',
+        'type: note',
+        '---',
+        '# Open questions',
+        '',
+        '## Observations',
+        '- [question] Should we rotate keys monthly? #hunch (by:claude-code 2026-12-01) (2026-12-01)',
+        '- [question] Does staging share the same queue? #inferred (by:claude-code 2026-12-01) (2026-12-01)',
+        '- [question] Who owns the legacy cron? (by:ada@1a2b3c4d 2026-12-01) (2026-12-01)',
+        '',
+      ].join('\n'),
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: noteLoc(8, Q_HUNCH, VAULT, Q_NOTE),
+          category: 'question',
+          provenance: 'hunch',
+          author: AI_AGENT,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+        }),
+        obsLine({
+          loc: noteLoc(9, Q_INFERRED, VAULT, Q_NOTE),
+          category: 'question',
+          provenance: 'inferred',
+          author: AI_AGENT,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+        }),
+        obsLine({
+          loc: noteLoc(10, Q_UNTAGGED, VAULT, Q_NOTE),
+          category: 'question',
+          provenance: null,
+          author: ADA,
+          written: '2026-12-01',
+          date: '2026-12-01',
+          valid: { from: '2026-12-01' },
+        }),
+      ],
+    };
+
+    const href = (id: string, asOf?: string) => {
+      const params = new URLSearchParams({ vault: VAULT, note: Q_NOTE, line: id });
+      if (asOf) params.set('as_of', asOf);
+      return `/inspect?${params.toString()}`;
+    };
+
+    const router = renderApp(makeClient({ read: () => note }), href(Q_HUNCH));
+    const waitBanner = async () => {
+      const b = await screen.findByRole('region', { name: 'Line status' });
+      await waitFor(() => {
+        expect(b).toHaveAttribute('data-current-state', 'current');
+      });
+      return b;
+    };
+
+    let banner = await waitBanner();
+    expect(banner).toHaveClass('bg-surface-2');
+    expect(within(banner).getByText('Open')).toBeInTheDocument();
+    expect(within(banner).getByText('hunch')).toBeInTheDocument();
+    expect(banner).toHaveTextContent(
+      "This question is open; nothing has replaced it. It is an AI assistant's guess.",
+    );
+
+    await act(async () => {
+      await router.navigate(href(Q_INFERRED));
+    });
+    banner = await waitBanner();
+    expect(within(banner).getByText('Open')).toBeInTheDocument();
+    expect(within(banner).getByText('inferred')).toBeInTheDocument();
+    expect(banner).toHaveTextContent(
+      'This question is open; nothing has replaced it. An AI assistant inferred it; it was not stated.',
+    );
+
+    await act(async () => {
+      await router.navigate(href(Q_UNTAGGED, '2026-12-05'));
+    });
+    banner = await waitBanner();
+    expect(within(banner).getByText('Open')).toBeInTheDocument();
+    expect(within(banner).getByText('no provenance tag')).toBeInTheDocument();
+    expect(banner).toHaveTextContent(
+      'This question was open on 2026-12-05; nothing had replaced it. It has no provenance tag.',
+    );
+  });
+
+  it('shows provenance on verified unconfirmed successors, withholds it on unverified successors, and reflects successor conflict direction (issue #1517)', async () => {
+    const SUCC_NOTE = 'decisions/succ-variants.md';
+    const TARGET_NOTE = 'decisions/target.md';
+    const COUNTER_NOTE = 'decisions/counter.md';
+    const ROOT_ID = 'd1d1d1d1d1d1';
+    const HUNCH_SUCC_ID = 'd2d2d2d2d2d2';
+    const STATED_SUCC_ID = 'd3d3d3d3d3d3';
+    const CUT_SUCC_ID = 'd4d4d4d4d4d4';
+    const CONTRA_SUCC_ID = 'd5d5d5d5d5d5';
+    const TARGET_ID = 'd6d6d6d6d6d6';
+    const COUNTER_ID = 'd7d7d7d7d7d7';
+
+    const locRoot = noteLoc(8, ROOT_ID, VAULT, SUCC_NOTE);
+    const locHunch = noteLoc(9, HUNCH_SUCC_ID, VAULT, SUCC_NOTE);
+    const locStated = noteLoc(10, STATED_SUCC_ID, VAULT, SUCC_NOTE);
+    const locCut = noteLoc(11, CUT_SUCC_ID, VAULT, SUCC_NOTE);
+    const locContra = noteLoc(12, CONTRA_SUCC_ID, VAULT, SUCC_NOTE);
+    const locTarget = noteLoc(8, TARGET_ID, VAULT, TARGET_NOTE);
+    const locCounter = noteLoc(8, COUNTER_ID, VAULT, COUNTER_NOTE);
+
+    const makeNote = (
+      supersededBy: NonNullable<ObsLine['superseded_by']>,
+      cutSucc = false,
+    ): ReadResult => ({
+      loc: { vault: VAULT, note: SUCC_NOTE, checksum: CHECKSUM },
+      text: [
+        '---',
+        'title: Successor variants',
+        'type: decision',
+        '---',
+        '# Successor variants',
+        '',
+        '## Observations',
+        '- [decision] Keep logs for 30 days #stated (by:ada@1a2b3c4d 2026-11-01) (2026-11-01)',
+        `- [supersedes] Keep logs for 45 days [[Successor variants#^${ROOT_ID}]] #hunch (by:ada@1a2b3c4d 2026-11-15) (2026-11-15)`,
+        `- [supersedes] Keep logs for 90 days [[Successor variants#^${ROOT_ID}]] #stated (by:ada@1a2b3c4d 2026-11-16) (2026-11-16)`,
+        `- [supersedes] Keep logs for 120 days [[Successor variants#^${ROOT_ID}]] #hunch (by:ada@1a2b3c4d 2026-11-17) (2026-11-17)`,
+        `- [contradiction] Keep logs for 15 days [[Target#^${TARGET_ID}]] [[Successor variants#^${ROOT_ID}]] #stated (by:ada@1a2b3c4d 2026-11-18) (2026-11-18)`,
+        '',
+      ].join('\n'),
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: locRoot,
+          category: 'decision',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-01',
+          date: '2026-11-01',
+          valid: { from: '2026-11-01', to: '2026-11-15' },
+          superseded_by: supersededBy,
+        }),
+        obsLine({
+          loc: locHunch,
+          category: 'supersedes',
+          provenance: 'hunch',
+          author: ADA,
+          written: '2026-11-15',
+          date: '2026-11-15',
+          valid: { from: '2026-11-15' },
+          pointers: [
+            { type: 'supersedes', target: 'Successor variants', line_id: ROOT_ID, resolved: true },
+          ],
+        }),
+        obsLine({
+          loc: locStated,
+          category: 'supersedes',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-16',
+          date: '2026-11-16',
+          valid: { from: '2026-11-16' },
+          pointers: [
+            { type: 'supersedes', target: 'Successor variants', line_id: ROOT_ID, resolved: true },
+          ],
+        }),
+        obsLine({
+          loc: locCut,
+          category: 'supersedes',
+          provenance: 'hunch',
+          author: ADA,
+          written: '2026-11-17',
+          date: '2026-11-17',
+          valid: { from: '2026-11-17' },
+          ...(cutSucc ? { cut: true } : {}),
+          pointers: [
+            { type: 'supersedes', target: 'Successor variants', line_id: ROOT_ID, resolved: true },
+          ],
+        }),
+        obsLine({
+          loc: locContra,
+          category: 'contradiction',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-18',
+          date: '2026-11-18',
+          valid: { from: '2026-11-18' },
+          pointers: [
+            { type: 'contradicts', target: 'Target', line_id: TARGET_ID, resolved: true },
+            { type: 'supersedes', target: 'Successor variants', line_id: ROOT_ID, resolved: true },
+          ],
+        }),
+      ],
+    });
+
+    const targetRead: ReadResult = {
+      loc: { vault: VAULT, note: TARGET_NOTE, checksum: CHECKSUM },
+      text: '# Target\n\n- [decision] Target rule #stated (2026-11-01)\n',
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: locTarget,
+          category: 'decision',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-01',
+          date: '2026-11-01',
+          valid: { from: '2026-11-01' },
+        }),
+      ],
+    };
+
+    const counterRead: ReadResult = {
+      loc: { vault: VAULT, note: COUNTER_NOTE, checksum: CHECKSUM },
+      text: `# Counter\n\n- [contradiction] Counter rule [[Successor variants#^${CONTRA_SUCC_ID}]] #stated (2026-11-19)\n`,
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: locCounter,
+          category: 'contradiction',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-11-19',
+          date: '2026-11-19',
+          valid: { from: '2026-11-19' },
+          pointers: [
+            {
+              type: 'contradicts',
+              target: 'Successor variants',
+              line_id: CONTRA_SUCC_ID,
+              resolved: true,
+            },
+          ],
+        }),
+      ],
+    };
+
+    const href = `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(SUCC_NOTE)}&line=${ROOT_ID}`;
+
+    // 1. Single verified unconfirmed (#hunch) successor shows its hunch chip in Applicable successor.
+    renderApp(makeClient({ read: () => makeNote([locHunch]) }), href);
+    let banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(banner).toHaveTextContent('Applicable successor');
+    expect(within(banner).getByText('hunch')).toBeInTheDocument();
+    cleanup();
+
+    // 2. Branched successors: verified hunch branch gets neutral "Not replaced" + hunch chip (not green "Current");
+    //    unverified branch (cut record / truncated links) withholds its provenance chip.
+    renderApp(
+      makeClient({
+        read: () => makeNote([locHunch, locStated, locCut], true),
+        links: (args) =>
+          args['direction'] === 'in' && args['line_id'] === CUT_SUCC_ID
+            ? { more: false, cut: true, edges: [] }
+            : { more: false, edges: [] },
+      }),
+      href,
+    );
+    banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    const branches = within(banner).getByRole('list', { name: 'Successor branches' });
+    const branchItems = within(branches).getAllByRole('listitem');
+    expect(branchItems).toHaveLength(3);
+    const hunchBranch = branchItems.find((li) => li.textContent.includes('45 days'));
+    if (!hunchBranch) throw new Error('expected hunch branch');
+    expect(within(hunchBranch).getByText('Not replaced')).toBeInTheDocument();
+    expect(within(hunchBranch).queryByText('Current')).toBeNull();
+    expect(within(hunchBranch).getByText('hunch')).toBeInTheDocument();
+
+    const cutBranch = branchItems.find((li) => li.textContent.includes('120 days'));
+    if (!cutBranch) throw new Error('expected cut branch');
+    expect(within(cutBranch).getByText('Unverifiable')).toBeInTheDocument();
+    expect(cutBranch.querySelector('[data-provenance]')).toBeNull();
+    cleanup();
+
+    // 3. Disputed terminal successor with outgoing conflict shows "This successor challenges:".
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === 'Target' || args['note'] === TARGET_NOTE) return targetRead;
+          return makeNote([locContra]);
+        },
+        links: () => ({ more: false, edges: [] }),
+      }),
+      href,
+    );
+    banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(banner).toHaveTextContent('This successor challenges:');
+    expect(banner).not.toHaveTextContent('This successor is also disputed by:');
+    cleanup();
+
+    // 4. Disputed terminal successor with both outgoing and incoming conflicts shows "This successor is disputed with:".
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === 'Target' || args['note'] === TARGET_NOTE) return targetRead;
+          if (args['note'] === COUNTER_NOTE) return counterRead;
+          return makeNote([locContra]);
+        },
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === CONTRA_SUCC_ID) {
+            return {
+              more: false,
+              edges: [
+                {
+                  kind: 'relation',
+                  name: 'contradicts',
+                  from: locCounter,
+                  to: locContra,
+                  depth: 1,
+                },
+              ],
+            };
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      href,
+    );
+    banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(banner).toHaveTextContent('This successor is disputed with:');
   });
 });
