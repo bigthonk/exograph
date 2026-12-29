@@ -41,7 +41,8 @@
   <div class="plan">
     <p class="small">Aim for five minutes, including <a href="#atlas">Atlas</a> with release 0.2.0.
       Allow extra time to download or build. No assistant handy?
-      <a href="../demo/index.html">Try the simulated replay</a>.</p>
+      Run <code>exograph demo</code> offline with release 0.2.0 or
+      <a href="../demo/index.html">try the simulated replay</a> without installing.</p>
     <div class="dates" aria-label="Kestrel launch moved from Thursday 3 to Friday 4 June 2027" role="group">
       <span>Thu 03</span><span aria-hidden="true">→</span><strong>Fri 04</strong>
     </div>
@@ -49,7 +50,7 @@
 
   <section id="install">
     <h2><span>01</span> Choose one build</h2>
-    <p>Start on a clean Mac or Linux machine with Git, curl and a working Claude Code CLI.
+    <p>Start on a clean Mac or Linux machine with Git and curl. For steps 2–5 you’ll also need a working Claude Code CLI.
       Use a Bash or Zsh terminal in an empty workspace. Keep this shell open for every command.</p>
     <p><strong>Public release · 0.2.0</strong> supports all five steps, Atlas included.
       This downloads and runs the <a href="https://github.com/bigthonk/exograph/releases/latest/download/install.sh">release installer</a>.
@@ -71,6 +72,8 @@
     </details>
     <p>Confirm the program runs. Stop on any error and see <a href="#help">Help</a>.</p>
     <pre><code>"$exo" --version</code></pre>
+    <p>For the offline demo alone, run <code>"$exo" demo</code> and stop here.
+      The simulated assistants use a temporary memory and need no account.</p>
   </section>
 
   <section id="connect">
