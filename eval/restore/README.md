@@ -164,3 +164,26 @@ Configure Git credentials separately before resuming fetches.
    (including ID, chain, owners and trust), write ID, checksums, evidence
    targets and pinned text before resuming writes. If anything differs, keep
    the backup intact and repeat into another empty directory.
+
+## Compare diverged restored copies
+
+If two restored copies from the same stopped backup have accepted separate
+edits (for example, one received a `[supersedes]` correction while another
+received an `[endorsed]` approval or a competing correction), compare both
+copies against that common snapshot before choosing which edits to retain:
+
+```sh
+python3 -IB eval/restore/branch_compare.py \
+  --binary rattle/rust/target/debug/exograph \
+  --as person:alice \
+  --base "$BASE" --left "$LEFT" --right "$RIGHT" \
+  --vault org --note timing.md
+```
+
+See [BRANCH_COMPARE.md](BRANCH_COMPARE.md) for the full workflow, output
+schema, exit codes, access-boundary guarantees and limitations, and run its
+colocated tests with:
+
+```sh
+python3 -IB eval/restore/branch_compare_test.py --binary rattle/rust/target/debug/exograph -v
+```
