@@ -657,6 +657,8 @@ pub struct Walk {
     /// Directories that could not be listed, entries whose kind could not be told, and
     /// notes and directories whose name no note path holds ([`exo_vault::path`]).
     pub unreadable: u64,
+    /// The subset of `unreadable` excluded by the vault path grammar.
+    pub invalid_names: u64,
 }
 
 /// Every `*.md` file under `vault`, in path order, outside directories whose name
@@ -768,6 +770,7 @@ fn walk_from(start: PathBuf, prefix: String, mut left: usize) -> Walk {
                 if is_folder_name(&name) {
                     pending.push((entry.path(), format!("{prefix}{name}/")));
                 } else {
+                    walk.invalid_names += 1;
                     walk.unreadable += 1;
                 }
             } else if kind.is_file() && name.ends_with(".md") {
@@ -777,6 +780,7 @@ fn walk_from(start: PathBuf, prefix: String, mut left: usize) -> Walk {
                         abs: entry.path(),
                     });
                 } else {
+                    walk.invalid_names += 1;
                     walk.unreadable += 1;
                 }
             }

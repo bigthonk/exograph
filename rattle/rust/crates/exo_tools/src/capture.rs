@@ -29,6 +29,7 @@ const GAP: &str = "gap";
 const HEAD: &str = "head.json";
 const NEXT: &str = "next.json";
 const IO: &str = "revision case gap: private storage unavailable";
+const VAULT: &str = "revision case gap: vault scan failed";
 const INVALID: &str = "revision case gap: invalid project policy";
 const MISSING: &str = "revision case gap: missing or damaged boundary";
 const EXTERNAL: &str = "revision case gap: external change or missed write";
@@ -56,7 +57,7 @@ struct Policy {
 }
 
 fn policy(root: &Root<'_>) -> Result<Option<Policy>> {
-    let Some(bytes) = read(&root.dir().join(POLICY), 4096)? else {
+    let Some(bytes) = read(&root.dir().join(POLICY), 4096).map_err(|_| INVALID)? else {
         return Ok(None);
     };
     let v = parse_bytes(&bytes).map_err(|_| INVALID)?;
@@ -130,13 +131,15 @@ fn notes(root: &Root<'_>) -> Result<Notes> {
     if walk.truncated {
         return Err(LIMIT);
     }
-    if walk.unreadable != 0 || walk.internal_link {
-        return Err(MISSING);
+    if walk.unreadable != walk.invalid_names || walk.internal_link {
+        return Err(VAULT);
     }
     let mut notes = Notes::new();
     let mut left = MAX_BYTES;
     for file in walk.files {
-        let bytes = read(&file.abs, left)?.ok_or(MISSING)?;
+        let bytes = read(&file.abs, left)
+            .map_err(|reason| if reason == LIMIT { LIMIT } else { VAULT })?
+            .ok_or(VAULT)?;
         left = left.checked_sub(bytes.len() as u64).ok_or(LIMIT)?;
         notes.insert(file.rel, bytes);
     }
@@ -265,6 +268,11 @@ fn expire(dir: &Path, now: i64, seconds: Option<i64>) -> Result<()> {
                 retained.push(pin_ref(id, at, expires, size));
             }
         }
+        if file == NEXT && retained.is_empty() {
+            // No unexpired case depends on the unverified write any more.
+            // Let sweep remove it even if the journal stays over budget.
+            continue;
+        }
         if *pins != retained {
             *pins = retained;
             save(&path, &to_vec(v.as_ref().ok_or(MISSING)?))?;
@@ -314,15 +322,20 @@ fn recover(
     let mut order = 0;
     let old = load(root, &head)?;
     if let Some(v) = &old {
+        let previous = v["pins"].as_array().ok_or(MISSING)?;
         let versions = if v["head"].as_str() == Some(&current) {
             order = v["order"].as_u64().ok_or(MISSING)?;
             None
         } else {
-            let versions = graph::versions(root, files)?;
+            let versions = if previous.is_empty() {
+                None
+            } else {
+                Some(graph::versions(root, files)?)
+            };
             gap(root, EXTERNAL);
-            Some(versions)
+            versions
         };
-        for pin in v["pins"].as_array().ok_or(MISSING)? {
+        for pin in previous {
             let id = pin["id"].as_str().filter(|s| pin_name(s)).ok_or(MISSING)?;
             let (at, expires, size) = lifetime(pin, Some(seconds))?;
             if now >= expires {
@@ -484,7 +497,7 @@ impl Observer for Capture {
 
 // Maintenance cannot race a writer or block the indexer waiting on one.
 // It never creates an event from today's files.
-pub(super) fn maintain(dir: &Path, config: &exo_config::Config) -> Result<()> {
+pub(super) fn maintain(dir: &Path, config: &exo_config::Config, foreground: bool) -> Result<()> {
     if fs::symlink_metadata(dir.join(POLICY))
         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     {
@@ -506,6 +519,9 @@ pub(super) fn maintain(dir: &Path, config: &exo_config::Config) -> Result<()> {
     let config = config.write_config();
     let root = Root::open(dir, &config, &state).map_err(|_| IO)?;
     let Ok(_lock) = WriteLock::acquire_within(&root, Duration::ZERO) else {
+        if foreground {
+            return Err("revision case gap: maintenance skipped, write lock unavailable");
+        }
         return Ok(());
     };
     let policy = policy(&root);

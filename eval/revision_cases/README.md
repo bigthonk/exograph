@@ -53,13 +53,16 @@ python3 eval/revision_cases/capture.py --binary rattle/rust/target/release/exogr
 It checks the actual scoped graph, revisions, dates and evidence across two
 commits and an index rebuild. It also exercises competing writers, duplicate
 occurrences, retries, scan limits, gaps and the on-disk states on either
-side of the note rename. The measurement accepts 1 through 126 calls.
+side of the note rename. On a non-root account the test also makes a note
+unreadable, then forces a write to fail between logging and note replacement.
+The measurement accepts 1 through 126 calls.
 It times corrections and ordinary stdio appends on a growing hall fixture,
 excluding process startup, and sums retained file lengths immediately after
 the corrections. At 126 calls it probes one more correction at capacity.
 Five subsequent syncs include startup and index maintenance. The separate
-`--limits` run exercises the event, batch size and retained byte limits with
-larger synthetic notes. Reader pagination and verdicts remain outside this check.
+`--limits` run exercises the event, parsing, batch size and retained byte
+limits with larger synthetic notes. It checks recovery with the journal
+at and over both scan limits. Reader pagination and verdicts remain outside this check.
 
 ## Live baseline on main
 

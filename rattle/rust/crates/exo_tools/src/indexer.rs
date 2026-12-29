@@ -409,7 +409,7 @@ impl<L: Lister> Indexer<L> {
             }
             (self.log)("took the indexer lease; this process indexes now");
         }
-        let error = crate::capture::maintain(&self.root_dir, &self.config).err();
+        let error = crate::capture::maintain(&self.root_dir, &self.config, false).err();
         if self.capture_error != error {
             self.capture_error = error;
             if let Some(reason) = error {

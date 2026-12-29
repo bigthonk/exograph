@@ -4,6 +4,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import fcntl
 from hashlib import sha256
 import json
 import os
@@ -313,16 +314,61 @@ def entry_caps(binary, root, revisions):
     assert all(w["write"] != entry["id"] for w in before["writes"])
 
 
+def permissions(binary, root, revisions):
+    store = root / STORE
+    vault = root / "vaults/org"
+    pair = batches(root)
+    with (root / ".lock").open("r+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        maintenance(binary, root, b"maintenance skipped")
+    if os.geteuid() == 0:
+        return
+    note = vault / "music.md"
+    mode = note.stat().st_mode
+    try:
+        note.chmod(0)
+        maintenance(binary, root, b"vault scan failed")
+        assert "vault scan failed" in (store / "gap").read_text()
+    finally:
+        note.chmod(mode)
+    # The journal and store stay writable, the note directory does not.
+    # Confirm a real staged failure and that recovery cannot publish it.
+    mode = vault.stat().st_mode
+    old = (vault / "capacity.md").read_bytes()
+    logs = vault / ".exograph/writes"
+    size = sum(p.stat().st_size for p in logs.glob("*/*.jsonl"))
+    try:
+        vault.chmod(0o500)
+        with probe.client(binary, root, "alex") as writer:
+            ok, failure, _ = writer.call("note_append", correction(revisions))
+            assert not ok and failure["error"]["code"] == "internal"
+    finally:
+        vault.chmod(mode)
+    assert sum(p.stat().st_size for p in logs.glob("*/*.jsonl")) > size
+    assert (vault / "capacity.md").read_bytes() == old
+    probe.sync(binary, root)
+    assert "interrupted" in (store / "gap").read_text()
+    assert not (store / "next.json").exists() and batches(root) == pair
+
+
 def gaps(binary, root, revisions):
     store = root / STORE
     policy = root / POLICY
     config = policy.read_bytes()
     vault = root / "vaults/org"
     pair = batches(root)
+    permissions(binary, root, revisions)
     policy.write_text("")
     maintenance(binary, root, b"invalid")
+    policy.write_bytes(config + b" " * 4096)
+    maintenance(binary, root, b"invalid")
+    policy.unlink()
+    policy.symlink_to("exograph.toml")
+    maintenance(binary, root, b"invalid")
+    policy.unlink()
     policy.write_bytes(config)
     (vault / "ignored.md").symlink_to("capacity.md")
+    (vault / "invalid\\name.md").write_text("- [decision] excluded\n")
     (vault / "sources/import.md").write_text("# Import\n")
     (vault / "hand.md").write_text("# Hand\n\n## Observations\n\n- [private bracket prose] detail\n")
     maintenance(binary, root, b"external")
@@ -351,6 +397,7 @@ def gaps(binary, root, revisions):
     before = captured[-1]["before"]
     hand, = [o for o in before["lines"] if before["notes"][o["note"]]["path"] == "hand.md"]
     assert hand["category"] is None
+    assert not any("invalid" in n["path"] for n in before["notes"])
     assert "missing" in (store / "gap").read_text()
     revisions["hall-2"] = result["written"][0]["line_id"], result["checksum"]
     with (writes / "large").open("wb") as f:
@@ -366,6 +413,40 @@ def gaps(binary, root, revisions):
     assert not batches(root) and not any(len(p.name) == 64 for p in store.iterdir())
 
 
+def journal_limits(binary, root):
+    store = root / STORE
+    vault = root / "vaults/org/.exograph"
+    pad = vault / "writes/pad"
+    pad.mkdir()
+    fill = pad / "bytes"
+    fill.touch()
+    entries = [p for folder in ("authors", "writes") for p in (vault / folder).rglob("*")]
+    for i in range(8192 - len(entries)):
+        (pad / str(i)).touch()
+    slack = (16 << 20) - sum(p.stat().st_size for p in entries if p.is_file())
+    head = store / "head.json"
+    pending = store / "next.json"
+    original = batches(root)
+    shutil.copy(head, pending)
+    with fill.open("wb") as f:
+        f.truncate(slack + 1)
+    maintenance(binary, root, b"capture limit")
+    assert pending.exists()
+    with fill.open("wb") as f:
+        f.truncate(slack)
+    # Exactly 8192 entries and 16 MiB. The pending commit can be verified.
+    probe.sync(binary, root)
+    assert not pending.exists() and batches(root) == original
+    shutil.copy(head, pending)
+    (pad / "extra").touch()
+    maintenance(binary, root, b"capture limit")
+    assert pending.exists()
+    (root / POLICY).write_text(json.dumps(dict(project="fair", scope="org", retention_seconds=1)))
+    time.sleep(1.05)
+    maintenance(binary, root, b"capture limit")
+    assert not pending.exists() and not batches(root)
+
+
 def large_cases(binary, root, revisions):
     # Exercise the larger store limits separately from the fast Cargo test.
     vault = root / "vaults/org"
@@ -373,10 +454,12 @@ def large_cases(binary, root, revisions):
     crowd = vault / "crowd.md"
     source = (vault / "capacity.md").read_text()
     prior, = [line for line in source.splitlines() if line.startswith("- [supersedes]")]
-    for count in (4097, 80000, 48000):
+    for count in (4097, 80000, 100001, 48000):
         # One pointer would produce too many events. Then a single event
         # with a large graph exceeds the batch limit. Finally fill the store.
         line = prior if count == 4097 else "- [decision] vote"
+        if count == 100001:
+            line = "plain"
         crowd.write_text("---\ntitle: Crowd\n---\n" + (line + "\n") * count)
         maintenance(binary, root, b"external")
         base = len(batches(root))
@@ -385,8 +468,8 @@ def large_cases(binary, root, revisions):
                 request = correction(revisions)
                 if count == 4097:
                     request["observations"][0]["text"] = f"Revise [[Crowd#^{revisions['hall-2'][0]}]]."
-                result = probe.call(writer, "note_append", **request)
-                assert not result.get("unresolved")
+                ok, result, seconds = writer.call("note_append", request)
+                assert ok and not result.get("unresolved")
                 revisions["hall-2"] = result["written"][0]["line_id"], result["checksum"]
                 if "limit" in (store / "gap").read_text():
                     break
@@ -402,7 +485,8 @@ def large_cases(binary, root, revisions):
         probe.sync(binary, root)
         elapsed = (time.monotonic() - start) * 1000
         assert json.loads((store / "head.json").read_bytes())["pins"] == pins
-        print(f"lines={count} pins={len(pins)} retained={total} bytes sync={elapsed:.2f} ms")
+        print(f"lines={count} pins={len(pins)} retained={total} bytes "
+              f"last correction={seconds * 1000:.2f} ms sync={elapsed:.2f} ms")
 
 
 def measure(binary, root, revisions, enabled, count):
@@ -474,6 +558,9 @@ def main():
             if args.limits:
                 if enabled:
                     large_cases(binary, root, revisions)
+                    journal = Path(work) / "journal"
+                    replay(binary, journal, True)
+                    journal_limits(binary, journal)
             elif args.measure:
                 measure(binary, root, revisions, enabled, args.measure)
             elif enabled:

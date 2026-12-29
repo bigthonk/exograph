@@ -11,7 +11,7 @@ A client reader and review history are separate work.
 
 As the project administrator, use a private root. Stop writers, including
 local clients. Put a regular file named `revision-cases.json` beside
-`exograph.toml`. For example, to keep seven days of cases for one project,
+`exograph.toml`. Use at most 4096 bytes. For example, to keep seven days of cases for one project,
 use the following file.
 
 ```json
@@ -42,8 +42,10 @@ The service owns `ROOT/.revision-cases/` (0700, files 0600). Access belongs
 to the root administrator. A vault grant alone gives no case access. Stop
 writers and run the sync command before inspecting the store. Capture
 diagnostics go to standard error. Sync can exit successfully even when
-capture fails. If it reports a gap, investigate it and run sync again.
-Treat an unverifiable store as unavailable. Inspect only unexpired pins
+capture fails. If the write lock is unavailable, sync reports that it
+skipped maintenance. Stop remaining writers and retry. If sync reports
+a gap, investigate it and run sync again. Treat an unverifiable store as
+unavailable. Inspect only unexpired pins
 listed in `head.json` matching the project and scope. Each pin's `id` is the
 SHA-256 hex digest and filename of an immutable JSON batch.
 Verify the digest before use. A missing or damaged pin means a gap. Never
@@ -62,8 +64,11 @@ Look for `revision case gap` on service standard error and in the private
 `gap` file. The file holds only the last reason and stays until purge. Its
 presence means the history may be incomplete, even with no pins. It can
 also indicate a failed attempt that never reached commit. When
-storage itself fails, only standard error may be available. Check permissions
-and space, stop writers and sync again. Missing targets, capture limits and
+storage itself fails, only standard error may be available. For a vault
+scan failure check read access to the scoped vault and notes. For a private
+storage error check permissions and space in the store. Invalid policy
+includes links, oversized files and files the service cannot read. After
+fixing a problem, stop writers and sync again. Missing targets, capture limits and
 failed publication leave the normal append result intact. A pending commit
 can recover only with its exact write log identity and expected vault state.
 
@@ -107,12 +112,18 @@ category syntax and keeps the occurrence and its revision.
 
 Each scoped append and maintenance pass scans at most 4096 vault entries
 and 8 MiB of notes. Non-note entries count towards the traversal limit.
-The ordinary vault exclusions apply, including symlinks. Maintenance also
-checks the retained digests under the write lock on each pass. Corrections, crash recovery
+The scan leaves out symlinks, non-UTF-8 names and names with a backslash.
+A link in place of the vault’s own `.exograph` prevents a trustworthy scan.
+Maintenance also checks retained digests under the write lock on each pass.
+To limit memory before parsing a correction, the service allows 100,000
+combined file starts, newline bytes and `[[` pairs in each of the old and
+planned vault states. Corrections, crash recovery
 and external change checks may scan up to 8192 entries and 16 MiB under
 the write logs and authors. Plan for this limit before enabling capture.
 The log is append-only. Once it exceeds the limit, new cases stop even
 after all cases expire. Do not truncate the journal to free space.
+If the journal cannot be checked, an unpublished batch remains unavailable
+until it can be verified or its pins expire.
 
 Each batch holds at most 4096 events and 8 MiB. The store retains up to
 128 batches and 32 MiB of batch data. At capacity a new batch is skipped

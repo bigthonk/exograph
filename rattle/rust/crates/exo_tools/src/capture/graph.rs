@@ -301,6 +301,27 @@ fn events(
     Ok(out)
 }
 
+// Dense input can expand far beyond the file size when parsed into two
+// graphs. Charge each line and potential link before constructing either.
+fn check_rows(files: &Notes, note: &str, plan: &Plan) -> Result<()> {
+    let mut left = 100_000usize;
+    for (path, bytes) in files {
+        if path != note {
+            left = left.checked_sub(rows(bytes)).ok_or(LIMIT)?;
+        }
+    }
+    let existing = files.get(note).map_or(0, |bytes| rows(bytes));
+    if existing.max(rows(&plan.content)) > left {
+        return Err(LIMIT);
+    }
+    Ok(())
+}
+
+fn rows(bytes: &[u8]) -> usize {
+    1 + bytes.iter().filter(|b| **b == b'\n').count()
+        + bytes.windows(2).filter(|w| *w == b"[[").count()
+}
+
 pub(super) fn batch(
     root: &Root<'_>,
     files: &Notes,
@@ -310,6 +331,7 @@ pub(super) fn batch(
     order: u64,
     now: i64,
 ) -> Result<Option<Vec<u8>>> {
+    check_rows(files, note, plan)?;
     let mut log = scoped_log(root)?;
     let records = read_records(root).map_err(|_| MISSING)?;
     // A refusal after logging can leave an abandoned entry whose session
