@@ -39,7 +39,7 @@ import { ComposerHost } from './ComposerHost';
 import { REASON_NOT_A_PERSON, writeGate, type WriteGate } from './gate';
 import { optionId, provisionalId, type ProvisionalRow } from './ids';
 import { LineList } from './LineList';
-import { LineageDrawer } from './LineageDrawer';
+import { CorrectionComparison, LineageDrawer } from './LineageDrawer';
 import { NoteText, type Match } from './NoteText';
 import { Resume } from './Resume';
 import { complete } from './resume-draft';
@@ -164,6 +164,15 @@ export function NoteInspector({
   const [target] = useState({ note: notePath, vault });
   const query = useNote(target);
   const note = useMemo(() => buildNote(query.reads), [query.reads]);
+  // Never reuse a reading after a refusal, even while another refresh is in
+  // flight. A successful read supplies a new snapshot.
+  const [unavailable, setUnavailable] = useState<typeof query.reads>();
+  const failure = query.refreshError ?? query.error;
+  const denied =
+    failure && failure.code !== 'network' && failure.status !== 429 && failure.status < 500;
+  if (unavailable !== query.reads && (denied || unavailable)) {
+    setUnavailable(denied ? query.reads : undefined);
+  }
   const allRows = useMemo(() => note?.rows ?? [], [note]);
   // At a past date, the lines valid on it; relations are current (spec 8.1).
   const rows = useMemo(
@@ -668,32 +677,44 @@ export function NoteInspector({
           startOf={startOf}
           viewer={session.caller.actor}
           actions={
-            gate.open || !gate.hidden ? (
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap gap-2">
-                  <ActionButton
-                    gate={gate}
-                    variant="primary"
-                    label={replacementAction(current.line.provenance)}
-                    shortcut="c"
-                    reasonId={`${reasonId}-line`}
-                    onClick={() => {
-                      openComposer('replace');
-                    }}
-                  />
-                  <ActionButton
-                    gate={gate}
-                    label="Endorse"
-                    shortcut="e"
-                    reasonId={`${reasonId}-line`}
-                    onClick={() => {
-                      openComposer('endorse');
-                    }}
-                  />
+            <>
+              {gate.open || !gate.hidden ? (
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    <ActionButton
+                      gate={gate}
+                      variant="primary"
+                      label={replacementAction(current.line.provenance)}
+                      shortcut="c"
+                      reasonId={`${reasonId}-line`}
+                      onClick={() => {
+                        openComposer('replace');
+                      }}
+                    />
+                    <ActionButton
+                      gate={gate}
+                      label="Endorse"
+                      shortcut="e"
+                      reasonId={`${reasonId}-line`}
+                      onClick={() => {
+                        openComposer('endorse');
+                      }}
+                    />
+                  </div>
+                  <GateReason gate={gate} id={`${reasonId}-line`} />
                 </div>
-                <GateReason gate={gate} id={`${reasonId}-line`} />
-              </div>
-            ) : null
+              ) : null}
+              {note.vault && session.vaults.read.includes(note.vault) ? (
+                <CorrectionComparison
+                  selected={current}
+                  visible={observations}
+                  asOf={asOf}
+                  ready={complete(note, query.reads)}
+                  unavailable={unavailable === query.reads}
+                  stale={!!failure}
+                />
+              ) : null}
+            </>
           }
         />
       ) : focusedProvisional ? (

@@ -171,3 +171,52 @@ fails the run.
 - No time is judged. The figures describe one machine and very small repositories, and say
   nothing about large ones, long histories, many clients or many notes
   (`docs/EVAL.md` has eight real repositories).
+
+## Which decisions need review after a shared correction?
+
+After the scale run, use the same binary for the impact question. This companion
+builds fresh copies of the same mirrors in a temporary home. It needs no saved root.
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+python3 -B eval/repo_scale/impact.py --binary rattle/rust/target/debug/exograph --sizes 8 32
+python3 -B eval/repo_scale/impact_test.py
+```
+
+The default size is 8. Add 100 to `--sizes` for the larger run. Each successful size
+prints one JSON line for `person:alex`. A failed check exits nonzero. A size without
+a line has no verified result.
+
+The first correction changes `quote_003`. Start at its repository and ask `links`
+for incoming `package` and `anchor` edges together, one hop at a time. Check the
+changed quote anchor against the corrected head. Visit each consumer once, in
+breadth-first order, even if another path or a cycle leads back to it. In this
+fixture a service's rounding decision cites its own quote function. Use that
+anchor to identify the note by vault and path. A citation to a limit or to
+`settle` alone doesn't qualify. Hop zero includes the corrected service itself.
+
+The independent check starts with `corpus.depends_on` and repeatedly adds services
+that require an affected package. It checks the incoming edges, visible decisions
+and shortest hop counts. This variant adds three controls to the original corpus.
+
+- The manifest of 4 also requires 5, which already requires 4. Service 5 is two
+  hops from the correction. The direct check misses it.
+- Service 2 consumes earlier packages. Its readable decision must stay out.
+- Service 6's decision lives in Sam's private vault. The owner must find it, and
+  Alex's report must be identical when the note is absent. Both readers must get
+  their own results again after deleting and rebuilding the index. Vault access
+  governs decisions. All configured repositories remain visible to both callers.
+
+Each of `direct`, `limited` and `walk` reports candidates with hop counts, calls,
+budget, missed and spurious counts, and coverage (fraction of expected visible
+decisions found). Each page of up to six links costs one tool call. Setup, sync,
+the unrelated note check and independent replays are outside each walk's budget.
+The direct control stops at one hop (`depth`), the short run after two calls
+(`budget`). Both are incomplete even if a partial list happens to cover every
+expected note. The full run must empty the queue (`frontier_empty`) within 200
+calls and agree exactly with the independent check. Missing correction evidence,
+tool errors and partial answers fail the run. An empty page for a leaf can be valid.
+
+These are review candidates for a fixed synthetic graph. Package dependencies
+approximate impact. They cannot show that a decision changed, that a fix shipped,
+or that every real caller or private decision was found. No notes are updated.
