@@ -51,6 +51,9 @@ example uses the [Harbor fixture](../../../../eval/briefing/README.md).
   evidence are incomplete. A skipped note can hold the only review or a
   renewal. Use **Read every note** under **Coverage** for skipped notes.
   For missing dates or broken citations, check the record with its author.
+  An approval or withdrawal with no `src:` citation, no `code://` anchor and
+  no unsourced marker gives no evidence, and Review lists it as a defect. A
+  marker such as `(unsourced - owner fiat, chat)` is the owner's word and counts.
   For a period that starts on or before activation, an empty or reversed
   range needs checking unless a visible withdrawal explains the cancellation.
   A later start already misses activation, even if that approval is cancelled.
@@ -63,6 +66,25 @@ mention or a planned review says nothing about coverage. A complete reading
 with no visible pointer gives no assessment. The preview checks the start day alone.
 It cannot tell which people must approve, enforce a quorum or see reviews
 outside the selected project. It makes no additional requests or writes.
+
+**Dismiss** in Review also writes an `[endorsed]` line, starting with
+`Dismissed`. It sets a finding about the line aside and approves nothing, so
+the preview leaves out every endorsement whose text starts with that word.
+
+A pointer counts only when its name is sure to mean the scheduled note. The
+server looks a name up in the whole vault: a path first, then a title, then a
+file name, and of several notes the first in path order that holds the line.
+The preview knows the names of the selected project alone.
+
+- A path always counts: `[[decisions/harbor-shipping#^ec366db4bb10]]`.
+- A title counts when no note outside the project can take it. The vault's
+  top must hold no notes, no earlier folder may hold any, and the note must
+  sort before `sources/`. In Harbor, `decisions/` comes before `ops/` and
+  `sources/`, so `[[Harbor shipping#^ec366db4bb10]]` counts. After a copy to
+  `Harbor shipping.md` at the top of the vault it gives **Approval coverage
+  unknown**, because the server means the copy.
+- A file name, a name followed by a heading and a name two notes of the
+  project share give unknown coverage. Write the path instead.
 
 Run `npm test -- src/briefing/upcoming` from `ui/` for the calendar, approval
 and access cases.

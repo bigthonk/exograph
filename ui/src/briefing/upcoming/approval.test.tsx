@@ -2,14 +2,14 @@ import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { ApiError } from '../../api/client';
+import { ApiError, type ApiClient } from '../../api/client';
 import type { ObsLine } from '../../api/generated';
 import { quietCanvas, renderApp } from '../../atlas/test-helpers';
 import { readSeen, viewerOf } from '../../recap/morning/seen';
 import { compare } from '../effective-changes/compare';
 import { loadProject } from '../load';
 import { STORAGE_KEY, resetMemory } from '../memory';
-import { briefingHref } from '../scope';
+import { briefingHref, topFolder } from '../scope';
 import {
   HARBOR,
   LINE,
@@ -54,8 +54,23 @@ function fixture() {
     return line;
   }
   const approval = append('aaaaaaaaaaaa', { from: '2026-03-10', to: start });
+  /** Replaces the text of a line already appended. */
+  function rewrite(line: ObsLine, raw: string) {
+    const number = line.loc.lines?.[0];
+    if (number === undefined) throw new Error('Missing line number');
+    const text = reviews.text.split('\n');
+    text[number - 1] = raw;
+    reviews.text = text.join('\n');
+  }
+  /** Top folders of the vault outside the project, as the server's folder index counts them. */
+  const elsewhere: Array<{ path: string; notes: number }> = [];
   const api = harborClient({
     override: ({ route, args }) => {
+      if (route === 'graph' && (args as { folder?: string }).folder === PROJECT.folder) {
+        const graph = structuredClone(HARBOR.folders[PROJECT.vault]?.[PROJECT.folder]?.[0]);
+        graph?.vaults[0]?.folder_index?.push(...elsewhere);
+        return graph;
+      }
       if (route === 'read' && (args as { note: string }).note === REFUNDS) return reviews;
       if (route === 'review' && !(args as { kind?: string }).kind)
         return { total: 0, items: [], more: false };
@@ -64,8 +79,12 @@ function fixture() {
     },
   });
   const open = () => renderApp(api, briefingHref(PROJECT, TODAY));
-  return { approval, append, api, open, reviews };
+  return { approval, append, api, elsewhere, open, reviews, rewrite };
 }
+
+const byPath = (line: ObsLine) => {
+  line.pointers = line.pointers.map((p) => ({ ...p, target: 'decisions/harbor-shipping' }));
+};
 
 beforeEach(() => {
   quietCanvas();
@@ -161,7 +180,12 @@ it('matches the note before a heading if the full target is absent', async () =>
   const { approval, open } = fixture();
   approval.pointers = approval.pointers.map((p) => ({ ...p, target: 'Harbor shipping#Quay' }));
   open();
-  expect(await preview()).toHaveTextContent('Approval gap');
+  // The review is still found. Whether no note outside the folder has the whole name
+  // for its title is not in the reading, so the name is not verified.
+  const panel = await preview();
+  expect(panel).toHaveTextContent('Approval coverage unknown');
+  expect(panel).not.toHaveTextContent('Approval gap');
+  expect(within(panel).getByRole('link', { name: /aaaaaaaaaaaa/ })).toBeVisible();
 });
 
 it('withholds a gap when a shortened reading could hide a renewal', async () => {
@@ -327,4 +351,268 @@ it('removes the warning when the decision starts at local midnight', async () =>
   });
   expect(await preview()).not.toHaveTextContent(/Approval gap|Quay/);
   expect(screen.getByRole('region', { name: 'Effective changes' })).toHaveTextContent('Quay');
+});
+
+// What the review routes append for the decision: an `[endorsed]` line that points at it
+// and has no period of its own, so it is valid from its day. `review/dismiss` starts the
+// text with Dismissed, `review/accept` with Accepted.
+const reviewed = (verb: string) =>
+  `- [endorsed] ${verb} [[Harbor shipping#^${LINE.scheduled}]] #stated (by:alice@8f5c015b ${TODAY}) (unsourced - owner fiat, review inbox) (${TODAY})`;
+
+function dismissal(line: ObsLine, rewrite: (line: ObsLine, raw: string) => void) {
+  rewrite(line, reviewed('Dismissed'));
+  line.valid = { from: TODAY };
+  line.written = TODAY;
+  line.date = TODAY;
+  line.sources = [];
+  line.unsourced = 'review inbox';
+}
+
+it('takes no approval from a dismissal written by review/dismiss', async () => {
+  const { approval, api, rewrite, open } = fixture();
+  dismissal(approval, rewrite);
+  open();
+  const panel = await preview();
+  expect(panel).toHaveTextContent('Starts on 2026-04-01');
+  expect(panel).not.toHaveTextContent(/approval|aaaaaaaaaaaa/i);
+  // The same record as `review/accept` writes it does count.
+  rewrite(approval, reviewed('Accepted'));
+  const project = await loadProject(api, PROJECT);
+  const { upcoming } = compare(project, TODAY, TODAY);
+  expect([...approvalChecks(project, upcoming, TODAY).values()]).toMatchObject([
+    { status: 'covered' },
+  ]);
+});
+
+it('keeps the gap of an expiring approval when the decision is also dismissed', async () => {
+  const { append, rewrite, open } = fixture();
+  dismissal(append('bbbbbbbbbbbb', { from: TODAY }), rewrite);
+  open();
+  const panel = await preview();
+  expect(panel).toHaveTextContent('ends on 2026-04-01, the start day');
+  expect(panel).not.toHaveTextContent(/Recorded approval|bbbbbbbbbbbb/);
+});
+
+it('withholds a renewal by title that a copy at the vault top would take', async () => {
+  // The decision copied to `Harbor shipping.md` at the top of the vault: the server
+  // resolves the title to that path first. The folder's reading has only its count.
+  const { approval, append, elsewhere, open } = fixture();
+  elsewhere.push({ path: '', notes: 1 });
+  byPath(approval);
+  append('bbbbbbbbbbbb', { from: start });
+  open();
+  const panel = await preview();
+  expect(panel).toHaveTextContent('Approval coverage unknown');
+  expect(panel).not.toHaveTextContent(/Recorded approval|Approval gap/);
+  expect(within(panel).getByRole('link', { name: /bbbbbbbbbbbb/ })).toBeVisible();
+});
+
+it('keeps the gap of an approval by path beside that copy, and a renewal by path', async () => {
+  const { approval, append, elsewhere, api, open } = fixture();
+  elsewhere.push({ path: '', notes: 1 });
+  byPath(approval);
+  open();
+  expect(await preview()).toHaveTextContent('ends on 2026-04-01, the start day');
+  const renewal = append('bbbbbbbbbbbb', { from: start });
+  renewal.pointers = renewal.pointers.map((p) => ({ ...p, target: SHIPPING }));
+  const project = await loadProject(api, PROJECT);
+  const { upcoming } = compare(project, TODAY, TODAY);
+  expect([...approvalChecks(project, upcoming, TODAY).values()]).toMatchObject([
+    { status: 'covered', approval: { line: 'bbbbbbbbbbbb' } },
+  ]);
+});
+
+it.each([
+  ['a note at the vault top', [{ path: '', notes: 1 }], 'unknown'],
+  ['a folder that sorts before the note', [{ path: 'archive', notes: 1 }], 'unknown'],
+  ['a folder whose name the note path continues', [{ path: 'dec', notes: 1 }], 'unknown'],
+  ['an empty folder that sorts before', [{ path: 'archive', notes: 0 }], 'gap'],
+  ['a folder that sorts after', [{ path: 'zebra', notes: 4 }], 'gap'],
+  ['a folder index the server did not send', null, 'unknown'],
+] as const)('verifies a title against %s', async (_, outside, status) => {
+  const { api } = fixture();
+  const project = structuredClone(await loadProject(api, PROJECT));
+  project.folders = outside && [...(project.folders ?? []), ...outside];
+  const { upcoming } = compare(project, TODAY, TODAY);
+  expect([...approvalChecks(project, upcoming, TODAY).values()]).toMatchObject([{ status }]);
+});
+
+it.each([
+  ['its path', SHIPPING, 'gap'],
+  ['its path without .md', 'decisions/harbor-shipping', 'gap'],
+  ['its title', 'Harbor shipping', 'gap'],
+  // A title anywhere in the vault comes before a file name, and is not in the reading.
+  ['its file name', 'harbor-shipping', 'unknown'],
+] as const)('verifies a pointer that names the note by %s', async (_, target, status) => {
+  const { approval, api } = fixture();
+  approval.pointers = approval.pointers.map((p) => ({ ...p, target }));
+  const project = await loadProject(api, PROJECT);
+  const { upcoming } = compare(project, TODAY, TODAY);
+  expect([...approvalChecks(project, upcoming, TODAY).values()]).toMatchObject([{ status }]);
+});
+
+it('verifies a path, and no title, when the listing stopped early', async () => {
+  const { approval, api } = fixture();
+  const project = structuredClone(await loadProject(api, PROJECT));
+  project.gaps.push({ kind: 'cut', what: 'drift' });
+  const { upcoming } = compare(project, TODAY, TODAY);
+  const statuses = () => [...approvalChecks(project, upcoming, TODAY).values()];
+  expect(statuses()).toMatchObject([{ status: 'gap' }]);
+  // A shortened listing can lack the note a name means, and counts of the folder index.
+  // Every gap of the reading withholds a gap of approval, so look at an approval that covers.
+  const read = project.notes.flatMap((n) => n.lines).find((l) => l.loc.line_id === 'aaaaaaaaaaaa');
+  if (!read) throw new Error('Missing approval');
+  read.valid = { from: TODAY };
+  project.gaps = [{ kind: 'cut', what: 'listing' }];
+  expect(statuses()).toMatchObject([{ status: 'unknown' }]);
+  read.pointers = approval.pointers.map((p) => ({ ...p, target: SHIPPING }));
+  expect(statuses()).toMatchObject([{ status: 'covered' }]);
+});
+
+/** The loaded project with its notes at other paths, and its folder under another name. */
+async function relocated(api: ApiClient, folder: string, moved: (path: string) => string) {
+  const project = structuredClone(await loadProject(api, PROJECT));
+  project.scope = { ...project.scope, folder };
+  project.folders = (project.folders ?? []).map((f) =>
+    f.path === PROJECT.folder ? { ...f, path: topFolder(folder + '/') } : f,
+  );
+  for (const note of project.listed) note.path = moved(note.path);
+  for (const note of project.notes) {
+    note.path = moved(note.path);
+    for (const line of note.lines) {
+      line.loc.note = moved(line.loc.note);
+      for (const by of line.superseded_by ?? []) by.note = moved(by.note);
+    }
+  }
+  const { upcoming } = compare(project, TODAY, TODAY);
+  const read = project.notes.flatMap((n) => n.lines).find((l) => l.loc.line_id === 'aaaaaaaaaaaa');
+  if (!read) throw new Error('Missing approval');
+  const point = (target: string) => {
+    read.pointers = read.pointers.map((p) => ({ ...p, target }));
+  };
+  const statuses = () => [...approvalChecks(project, upcoming, TODAY).values()];
+  return { project, point, statuses };
+}
+
+it('does not verify a title in a folder that source notes sort before', async () => {
+  // Source notes are in no listing and no count. Under `sources/` they come before a
+  // note of `work/`, so one of them with this title and line would be the one meant.
+  const { project, point, statuses } = await relocated(fixture().api, 'work', (path) =>
+    path.replace(/^decisions\//, 'work/'),
+  );
+  project.folders = [{ path: 'work', notes: 2 }];
+  expect(statuses()).toMatchObject([{ status: 'unknown', approval: { line: 'aaaaaaaaaaaa' } }]);
+  point('work/harbor-shipping');
+  expect(statuses()).toMatchObject([
+    { status: 'gap', approval: { note: 'work/harbor-refunds.md' } },
+  ]);
+});
+
+it('does not verify a title while its top folder holds notes outside the project', async () => {
+  const { project, statuses } = await relocated(fixture().api, 'decisions/2026', (path) =>
+    path.replace(/^decisions\//, 'decisions/2026/'),
+  );
+  expect(statuses()).toMatchObject([{ status: 'gap' }]);
+  project.folders = [{ path: 'decisions', notes: 3 }];
+  expect(statuses()).toMatchObject([{ status: 'unknown' }]);
+});
+
+it('counts a note at the vault top as one that can sort before any folder', async () => {
+  // `!now/` sorts before `/`, and a title can hold a slash: the top's notes are still
+  // not behind it. `!first.md` would come before every note of the folder.
+  const { project, point, statuses } = await relocated(fixture().api, '!now', (path) =>
+    path.replace(/^decisions\//, '!now/'),
+  );
+  for (const note of [...project.listed, ...project.notes])
+    if (note.title === 'Harbor shipping') note.title = 'Quay/plan';
+  point('Quay/plan');
+  expect(statuses()).toMatchObject([{ status: 'gap' }]);
+  project.folders = [...(project.folders ?? []), { path: '', notes: 1 }];
+  expect(statuses()).toMatchObject([{ status: 'unknown' }]);
+});
+
+it('orders folders as the server does, by code point', async () => {
+  // U+FB01 sorts before U+1F600, though its UTF-16 unit is the greater one.
+  const { project, statuses } = await relocated(fixture().api, 'a\u{1f600}', (path) =>
+    path.replace(/^decisions\//, 'a\u{1f600}/'),
+  );
+  expect(statuses()).toMatchObject([{ status: 'gap' }]);
+  project.folders = [...(project.folders ?? []), { path: 'a\ufb01', notes: 1 }];
+  expect(statuses()).toMatchObject([{ status: 'unknown' }]);
+});
+
+it('verifies a path without .md that itself ends in .md only when the listing is whole', async () => {
+  const { project, point, statuses } = await relocated(fixture().api, PROJECT.folder, (path) =>
+    path === SHIPPING ? SHIPPING + '.md' : path,
+  );
+  point(SHIPPING);
+  expect(statuses()).toMatchObject([{ status: 'gap' }]);
+  // A note at the path as written would come first, and may be what the listing lacks.
+  // Any gap of the reading withholds a gap of approval, so look at an approval that covers.
+  project.gaps.push({ kind: 'listing', listed: 2, total: 3 });
+  point(SHIPPING + '.md');
+  project.notes
+    .flatMap((n) => n.lines)
+    .forEach((l) => {
+      if (l.loc.line_id === 'aaaaaaaaaaaa') l.valid = { from: TODAY };
+    });
+  expect(statuses()).toMatchObject([{ status: 'covered' }]);
+  point(SHIPPING);
+  expect(statuses()).toMatchObject([{ status: 'unknown' }]);
+});
+
+it('does not verify a name that two notes of the project share', async () => {
+  const { api } = fixture();
+  const project = structuredClone(await loadProject(api, PROJECT));
+  const refunds = project.listed.find((n) => n.path === REFUNDS);
+  if (!refunds) throw new Error('Missing Harbor note');
+  // Earlier in path order and titled alike: the reading must not rest on which one holds the line.
+  refunds.title = 'Harbor shipping';
+  const { upcoming } = compare(project, TODAY, TODAY);
+  expect([...approvalChecks(project, upcoming, TODAY).values()]).toMatchObject([
+    { status: 'unknown', approval: { line: 'aaaaaaaaaaaa' } },
+  ]);
+});
+
+it.each(['approval', 'withdrawal'] as const)(
+  'cannot tell when the %s gives no evidence, and keeps owner fiat apart',
+  async (which) => {
+    const { approval, append, api, open } = fixture();
+    const withdrawal = append('bbbbbbbbbbbb', { from: '2026-03-28' }, approval);
+    const record = which === 'approval' ? approval : withdrawal;
+    // No src: citation, no code:// anchor and no unsourced marker: Review lists the line
+    // as a defect for its missing evidence.
+    record.sources = [];
+    expect(record.anchors).toEqual([]);
+    expect(record.unsourced).toBeUndefined();
+    open();
+    const panel = await preview();
+    expect(panel).toHaveTextContent('Approval coverage unknown');
+    expect(panel).not.toHaveTextContent(/Approval gap|Recorded approval|Confirmation needed/);
+    expect(within(panel).getByRole('link', { name: /aaaaaaaaaaaa/ })).toBeVisible();
+    if (which === 'withdrawal')
+      expect(within(panel).getByRole('link', { name: /bbbbbbbbbbbb/ })).toBeVisible();
+    // The person said there is no source: that is evidence of its own kind.
+    record.unsourced = 'chat';
+    const project = await loadProject(api, PROJECT);
+    const { upcoming } = compare(project, TODAY, TODAY);
+    expect([...approvalChecks(project, upcoming, TODAY).values()]).toMatchObject([
+      { status: 'gap', end: '2026-03-28', withdrawal: { line: 'bbbbbbbbbbbb' } },
+    ]);
+  },
+);
+
+it('cannot tell from an approval ending at activation that gives no evidence', async () => {
+  const { approval, api, open } = fixture();
+  approval.sources = [];
+  open();
+  const panel = await preview();
+  expect(panel).toHaveTextContent('Approval coverage unknown');
+  expect(panel).not.toHaveTextContent('Approval gap');
+  approval.anchors = [{ anchor: 'code://demo', line: 1, basis: 'lines', drift: 'none' }];
+  const project = await loadProject(api, PROJECT);
+  const { upcoming } = compare(project, TODAY, TODAY);
+  expect([...approvalChecks(project, upcoming, TODAY).values()]).toMatchObject([
+    { status: 'gap', end: start },
+  ]);
 });

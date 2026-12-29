@@ -1,7 +1,7 @@
 import type { ObsLine } from '../../api/generated';
 import type { Change } from '../effective-changes/compare';
 import type { Loaded } from '../load';
-import { inScope } from '../scope';
+import { inScope, topFolder } from '../scope';
 import { isDay } from '../time';
 
 interface Source {
@@ -30,7 +30,31 @@ function dated({ record }: Entry) {
     : undefined;
 }
 
-const missingSource = ({ record }: Entry) => record.sources.some((s) => !s.resolved || s.cut);
+// A citation that leads nowhere, or none of the three kinds of evidence: no `src:`
+// citation, no `code://` anchor and no unsourced marker. Review lists such a line as a
+// defect. A person's unsourced marker says there is no source, and is evidence.
+const missingSource = ({ record }: Entry) =>
+  record.sources.some((s) => !s.resolved || s.cut) ||
+  (record.sources.length === 0 && record.anchors.length === 0 && record.unsourced === undefined);
+
+// `review/dismiss` appends an `[endorsed]` line whose text starts with Dismissed: a
+// person set a review finding about the line aside. That settles the finding. It does
+// not approve the decision.
+const dismisses = (raw: string) => /^\s*- \[[^\]]*\]\s+Dismissed/.test(raw);
+
+/** Path order as the server keeps it: by code point. */
+function before(a: string, b: string) {
+  const x = Array.from(a);
+  const y = Array.from(b);
+  for (let i = 0; i < x.length && i < y.length; i += 1) {
+    const d = (x[i]?.codePointAt(0) ?? 0) - (y[i]?.codePointAt(0) ?? 0);
+    if (d !== 0) return d < 0;
+  }
+  return x.length < y.length;
+}
+
+/** Source notes are in no listing and in no count of the folder index. */
+const SOURCES = 'sources';
 
 function confirmed({ record }: Entry, today: string) {
   return (
@@ -115,6 +139,7 @@ export function approvalChecks(project: Loaded, changes: Change[], today: string
   if (!starts.size) return checks;
   const { scope } = project;
   const index = new Map<string, Entry>();
+  const approvals: Entry[] = [];
   const paths = new Set<string>();
   const titles = new Map<string, string[]>();
   const stems = new Map<string, string[]>();
@@ -123,22 +148,58 @@ export function approvalChecks(project: Loaded, changes: Change[], today: string
     if (known) known.push(path);
     else names.set(name, [path]);
   }
-  function named(name: string) {
-    if (paths.has(name)) return [name];
-    if (paths.has(name + '.md')) return [name + '.md'];
-    return titles.get(name) ?? stems.get(name) ?? [];
-  }
-  function candidates(target: string) {
-    const name = target.trim().replace(/^\.\//, '').replace(/^\//, '');
-    const exact = named(name);
-    const heading = name.indexOf('#');
-    return exact.length || heading <= 0 ? exact : named(name.slice(0, heading).trim());
-  }
   for (const { vault, path, title } of project.listed) {
     if (!inScope(scope, vault, path)) continue;
     paths.add(path);
     add(titles, title, path);
     add(stems, path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, ''), path);
+  }
+
+  // The server resolves a name over the whole vault, in this order: a path, a path
+  // without `.md`, a title, a file name; then of the notes so named the first in path
+  // order that holds the line. This reading has the names of the project's notes alone.
+  // Of the rest it has a count for each top folder ('' is the vault's top), and that
+  // only when the listing is whole.
+  const whole = !project.gaps.some(
+    (g) => g.kind === 'listing' || (g.kind === 'cut' && g.what === 'listing'),
+  );
+  const outside =
+    whole && project.folders ? new Map(project.folders.map((f) => [f.path, f.notes])) : null;
+  for (const path of paths) {
+    const top = topFolder(path);
+    outside?.set(top, (outside.get(top) ?? 0) - 1);
+  }
+  const mayHold = (top: string) => top === SOURCES || !outside || (outside.get(top) ?? 0) > 0;
+  /** Whether the server means the project's note `path` by `name`, found in this `way`. */
+  function verified(name: string, way: 'path' | 'short' | 'title' | 'file', path: string) {
+    if (way === 'path') return true;
+    // Every note's file ends in `.md`, and a note at the path as written comes first.
+    if (way === 'short') return !name.endsWith('.md') || !mayHold(topFolder(name));
+    // A title anywhere in the vault comes before a file name, and is not in the reading.
+    if (way === 'file') return false;
+    // A note outside the reading takes the name when it is at this path, or when it has
+    // the title and the line and sorts before `path`.
+    if (mayHold(topFolder(name))) return false;
+    return [SOURCES, ...(outside?.keys() ?? [])].every(
+      (top) => !mayHold(top) || (top !== '' && before(path, top + '/')),
+    );
+  }
+  function named(name: string) {
+    if (paths.has(name)) return { paths: [name], way: 'path' as const };
+    if (paths.has(name + '.md')) return { paths: [name + '.md'], way: 'short' as const };
+    const titled = titles.get(name);
+    if (titled) return { paths: titled, way: 'title' as const };
+    return { paths: stems.get(name) ?? [], way: 'file' as const };
+  }
+  function candidates(target: string) {
+    const name = target.trim().replace(/^\.\//, '').replace(/^\//, '');
+    const exact = named(name);
+    const heading = name.indexOf('#');
+    if (exact.paths.length || heading <= 0)
+      return { paths: exact.paths, sure: (path: string) => verified(name, exact.way, path) };
+    // The name is tried again without its heading only when no note of the vault has
+    // the whole of it for a path, a title or a file name. Titles outside are not read.
+    return { paths: named(name.slice(0, heading).trim()).paths, sure: () => false };
   }
   // An unread note can hold a renewal even when it holds no decisions.
   let incomplete = project.gaps.some(
@@ -149,30 +210,28 @@ export function approvalChecks(project: Loaded, changes: Change[], today: string
     for (const record of note.lines) {
       const { loc } = record;
       if (loc.vault !== scope.vault || loc.note !== note.path) continue;
-      if (!loc.line_id || !loc.lines || !note.text.get(loc.lines[0]) || record.cut || loc.cut) {
+      const raw = loc.lines && note.text.get(loc.lines[0]);
+      if (!loc.line_id || !raw || record.cut || loc.cut) {
         if (record.category === 'endorsed') incomplete = true;
         continue;
       }
-      index.set(key(note.path, loc.line_id), {
-        note: note.path,
-        title: note.title,
-        line: loc.line_id,
-        record,
-      });
+      const entry = { note: note.path, title: note.title, line: loc.line_id, record };
+      index.set(key(note.path, loc.line_id), entry);
+      if (record.category === 'endorsed' && !dismisses(raw)) approvals.push(entry);
     }
   }
 
-  // Pointer targets are vault-local. An id alone can also occur in a copy.
-  for (const approval of index.values()) {
-    if (approval.record.category !== 'endorsed') continue;
+  // Pointer targets are vault-local. An id alone can also occur in a copy, and so can a
+  // name: a pointer counts for a start only when the name is verified to mean its note.
+  for (const approval of approvals) {
     for (const p of approval.record.pointers) {
       if (p.type !== 'endorses') continue;
-      const matches = candidates(p.target).filter((path) => index.has(key(path, p.line_id)));
-      for (const path of matches) {
-        const change = starts.get(key(path, p.line_id));
+      const names = candidates(p.target);
+      for (const path of names.paths) {
+        const change = index.has(key(path, p.line_id)) && starts.get(key(path, p.line_id));
         if (!change) continue;
         const result: Check =
-          !p.resolved || p.cut || matches.length > 1
+          !p.resolved || p.cut || names.paths.length > 1 || !names.sure(path)
             ? { status: 'unknown', approval }
             : checkPeriod(approval, index, today, change.day);
         checks.set(change, combine(checks.get(change), result));
