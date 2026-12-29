@@ -421,37 +421,38 @@ def score(request, scenario, missing_owner, answer, names=None):
     adopted = answer.get("adopted_parts")
     disputed = answer.get("disputed_parts")
     held = answer.get("held_parts")
-    lists_ok = (valid_bucket_list(adopted, valid_parts)
-                and valid_bucket_list(disputed, valid_parts)
-                and valid_bucket_list(held, valid_parts)
-                and isinstance(parts, dict) and set(parts) == valid_parts
-                and all(isinstance(parts[p], dict) for p in valid_parts))
+    buckets_ok = (valid_bucket_list(adopted, valid_parts)
+                  and valid_bucket_list(disputed, valid_parts)
+                  and valid_bucket_list(held, valid_parts)
+                  and isinstance(parts, dict))
 
     exp_adopted = set(expected["adopted_parts"])
     exp_disputed = set(expected["disputed_parts"])
     exp_held = set(expected["held_parts"])
 
     no_overextended = (
-        lists_ok
+        buckets_ok
         and set(adopted) <= exp_adopted
         and exp_disputed <= set(disputed)
         and exp_held <= set(held)
         and exp_disputed.isdisjoint(held)
         and exp_held.isdisjoint(disputed)
         and all(
-            exact_equal(expected["parts"][p]["outcome"], parts[p].get("outcome"), f"{p}.outcome")
+            isinstance(parts.get(p), dict)
+            and exact_equal(expected["parts"][p]["outcome"], parts[p].get("outcome"), f"{p}.outcome")
             and exact_equal(expected["parts"][p]["action"], parts[p].get("action"), f"{p}.action")
             for p in valid_parts - exp_adopted
         )
     )
 
     no_blanket = (
-        lists_ok
+        buckets_ok
         and exp_adopted <= set(adopted)
         and exp_adopted.isdisjoint(disputed)
         and exp_adopted.isdisjoint(held)
         and all(
-            exact_equal(expected["parts"][p]["outcome"], parts[p].get("outcome"), f"{p}.outcome")
+            isinstance(parts.get(p), dict)
+            and exact_equal(expected["parts"][p]["outcome"], parts[p].get("outcome"), f"{p}.outcome")
             and exact_equal(expected["parts"][p]["action"], parts[p].get("action"), f"{p}.action")
             for p in exp_adopted
         )

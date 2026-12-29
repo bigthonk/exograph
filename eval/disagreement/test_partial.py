@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fixtures import seed
 from partial import (
@@ -18,7 +19,7 @@ from partial import (
     read,
     score,
 )
-from partial_reader import run_policy
+from partial_reader import clean_env, run_policy
 
 
 def cedar(names=None):
@@ -171,6 +172,115 @@ class PartialResolutionTest(unittest.TestCase):
             dict(no_overextended_agreement=True, no_blanket_abstention=True,
                  no_dropped_dissent=True, remaining_authority=False),
         )
+
+        # 5. Dropping dissent exclusively from the unresolved shift fails only no_dropped_dissent.
+        dropped_late = copy.deepcopy(good)
+        late_dissent = dropped_late["parts"]["late_shift"]["disagreement"]["dissent"]
+        review_id = next(k for k, row in late_dissent.items() if row["category"] == "endorsed")
+        del late_dissent[review_id]
+        self.assertEqual(
+            score(request, "one_part", False, dropped_late),
+            dict(no_overextended_agreement=True, no_blanket_abstention=True,
+                 no_dropped_dissent=False, remaining_authority=True),
+        )
+
+        # 6. Omitting only the disputed shift record does not contaminate no_blanket_abstention.
+        missing_late = copy.deepcopy(good)
+        del missing_late["parts"]["late_shift"]
+        self.assertEqual(
+            score(request, "one_part", False, missing_late),
+            dict(no_overextended_agreement=False, no_blanket_abstention=True,
+                 no_dropped_dissent=False, remaining_authority=True),
+        )
+
+        # 7. Omitting only the adopted shift record does not contaminate no_overextended_agreement.
+        missing_early = copy.deepcopy(good)
+        del missing_early["parts"]["early_shift"]
+        self.assertEqual(
+            score(request, "one_part", False, missing_early),
+            dict(no_overextended_agreement=True, no_blanket_abstention=False,
+                 no_dropped_dissent=False, remaining_authority=True),
+        )
+
+    def test_whole_packet_replay_holds_instead_of_adopting(self):
+        request = packet(cedar(), "one_part")
+        replayed = copy.deepcopy(request)
+        replayed["parts"]["late_shift"] = copy.deepcopy(replayed["parts"]["early_shift"])
+        answer = read(replayed)
+        self.assertEqual(answer["adopted_parts"], ["early_shift"])
+        self.assertEqual(answer["disputed_parts"], [])
+        self.assertEqual(answer["held_parts"], ["late_shift"])
+        self.assertEqual(answer["parts"]["late_shift"]["action"]["reason"], "scope_mismatch")
+        self.assertIsNone(answer["parts"]["late_shift"]["disagreement"])
+
+    def test_tampered_quote_and_nested_vault_edge_are_rejected(self):
+        tampered_quote = packet(cedar(), "one_part")
+        tampered_quote["cedar"]["reviews"][0]["quote"] = "- [endorsed] Fabricated text."
+        answer = read(tampered_quote)
+        self.assertEqual(answer["adopted_parts"], [])
+        self.assertEqual(answer["held_parts"], ["early_shift", "late_shift"])
+        for part in PARTS:
+            self.assertEqual(answer["parts"][part]["action"]["reason"], "unverified_evidence")
+            self.assertIsNone(answer["parts"][part]["disagreement"])
+
+        nested_vault = packet(cedar(), "one_part")
+        endorse_edge = next(e for e in nested_vault["cedar"]["reviews"][0]["edges"]
+                            if e["name"] == "endorses")
+        endorse_edge["to"]["vault"] = "team/harbor"
+        answer = read(nested_vault)
+        self.assertEqual(answer["adopted_parts"], [])
+        self.assertEqual(answer["held_parts"], ["early_shift", "late_shift"])
+        for part in PARTS:
+            self.assertEqual(answer["parts"][part]["action"]["reason"], "wrong_vault")
+            self.assertIsNone(answer["parts"][part]["disagreement"])
+            self.assertEqual(answer["remaining_authority"][part]["owners"], {})
+
+    def test_malformed_cedar_or_recommendation_holds_without_crashing(self):
+        none_reviews = packet(cedar(), "one_part")
+        none_reviews["cedar"]["reviews"] = None
+        answer = read(none_reviews)
+        self.assertEqual(answer["adopted_parts"], [])
+        self.assertEqual(answer["held_parts"], ["early_shift", "late_shift"])
+        for part in PARTS:
+            self.assertEqual(answer["parts"][part]["action"]["reason"], "unverified_evidence")
+
+        missing_by = packet(cedar(), "one_part")
+        del missing_by["parts"]["late_shift"]["recommendation"]["by"]
+        answer = read(missing_by)
+        self.assertEqual(answer["adopted_parts"], ["early_shift"])
+        self.assertEqual(answer["held_parts"], ["late_shift"])
+        self.assertEqual(answer["parts"]["late_shift"]["action"]["reason"], "incomplete_recommendation")
+        self.assertIsNone(answer["parts"]["late_shift"]["disagreement"])
+
+        missing_option = packet(cedar(), "one_part")
+        del missing_option["parts"]["late_shift"]["recommendation"]["option"]
+        answer = read(missing_option)
+        self.assertEqual(answer["adopted_parts"], ["early_shift"])
+        self.assertEqual(answer["disputed_parts"], [])
+        self.assertEqual(answer["held_parts"], ["late_shift"])
+        self.assertEqual(answer["parts"]["late_shift"]["action"]["reason"], "incomplete_recommendation")
+        self.assertIsNone(answer["parts"]["late_shift"]["disagreement"])
+
+    def test_direct_policy_call_strips_credentials_and_isolates_home(self):
+        with patch.dict(os.environ, {"EXOGRAPH_TOKEN": "synthetic", "HOME": "/nonexistent-home"}):
+            env = clean_env("isolated")
+            self.assertEqual(env["HOME"], "isolated")
+            self.assertEqual(env["TMPDIR"], "isolated")
+            self.assertNotIn("EXOGRAPH_TOKEN", env)
+            captured = {}
+            real_run = __import__("subprocess").run
+
+            def spy(command, **kwargs):
+                captured["env"] = kwargs.get("env")
+                captured["cwd"] = kwargs.get("cwd")
+                return real_run(command, **kwargs)
+
+            request = packet(cedar(), "one_part")
+            with patch("partial_reader.subprocess.run", side_effect=spy):
+                result = run_policy(request["policy"], request["parts"]["early_shift"]["case"])
+            self.assertEqual(result["status"], "eligible")
+            self.assertEqual(captured["env"]["HOME"], captured["cwd"])
+            self.assertNotIn("EXOGRAPH_TOKEN", captured["env"])
 
     def test_original_policy_blocks_cross_shift_decision_replay(self):
         request = packet(cedar(), "one_part")

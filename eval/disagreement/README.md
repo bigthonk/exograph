@@ -165,8 +165,11 @@ and identical 14:00 recommendations, while keeping the original
 For each scenario and both original and renamed authors, the runner also
 removes the late-shift reviewer's owner mapping (`owner: null`). Because the
 shared policy directory requires complete ownership mappings, all 14
-missing-owner runs return `hold` (`unknown_owner`) on both shifts instead of
-misreporting missing data as adoption, withdrawal or ineligibility.
+missing-owner runs hold both shifts instead of misreporting missing data as
+adoption, withdrawal or ineligibility: 12 return `unknown_owner` on both
+shifts, while the two `wrong_vault_remainder` runs return `unknown_owner`
+for `early_shift` and `wrong_vault` for `late_shift` because the vault
+boundary check runs before policy routing and withholds out-of-vault data.
 
 Before running the fresh readers, the runner seeds a restricted team vault
 (`team/harbor`, member `person:ana` only) with a synthetic late-shift note

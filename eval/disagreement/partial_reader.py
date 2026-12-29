@@ -1,7 +1,9 @@
 """Read a two-part Cedar staffing packet in a fresh process, without the scoring key."""
 
 import copy
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -10,6 +12,19 @@ import tempfile
 
 POLICY = Path(__file__).resolve().parents[2] / "examples/decision-policy/evaluate.py"
 SHA256 = re.compile(r"[0-9a-f]{64}")
+
+SHIFT_CONTRACTS = {
+    "early_shift": ("Cedar early shift staffing draft for 2026-11-04", "draft"),
+    "late_shift": ("Cedar late shift staffing publication for 2026-11-04", "publication"),
+}
+
+
+def clean_env(home):
+    """Preserve runtime lookup and locale without passing credentials or user config."""
+    keep = ("PATH", "SYSTEMROOT", "LANG", "LC_ALL", "LC_CTYPE", "LD_LIBRARY_PATH",
+            "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH")
+    env = {k: os.environ[k] for k in keep if k in os.environ}
+    return dict(env, HOME=home, TMPDIR=home, TMP=home, TEMP=home)
 
 
 def run_policy(policy, case, decision=None):
@@ -22,7 +37,8 @@ def run_policy(policy, case, decision=None):
             path = Path(directory) / field
             path.write_text(json.dumps(data), encoding="utf-8")
             command.extend(["--" + field, path])
-        run = subprocess.run(command, capture_output=True, text=True, timeout=10)
+        run = subprocess.run(command, cwd=directory, env=clean_env(directory),
+                             capture_output=True, text=True, timeout=10)
     result = json.loads(run.stdout)
     if run.returncode != int(result["status"] not in ("eligible", "adopted")):
         raise RuntimeError("policy command failed")
@@ -53,21 +69,40 @@ def verify_cedar(cedar, policy, case):
         return None, "wrong_vault"
     if not isinstance(cedar, dict) or cedar.get("status") != "disputed":
         return None, "unverified_evidence"
-    rows = cedar.get("current", []) + cedar.get("reviews", [])
+    current = cedar.get("current")
+    reviews = cedar.get("reviews")
     claims = case.get("claims")
     observations = case.get("observations")
-    if (not isinstance(rows, list) or not isinstance(claims, dict)
-            or not isinstance(observations, dict)):
+    if (not isinstance(current, list) or not isinstance(reviews, list)
+            or not isinstance(claims, dict) or not isinstance(observations, dict)):
         return None, "unverified_evidence"
+    rows = current + reviews
     by_id = {}
     try:
         for row in rows:
+            if not isinstance(row, dict):
+                return None, "unverified_evidence"
             loc = row["loc"]
             src = row["source"]
+            edges = row["edges"]
+            if not isinstance(loc, dict) or not isinstance(src, dict) or not isinstance(edges, list):
+                return None, "unverified_evidence"
             if loc.get("vault") != vault or src.get("vault") != vault:
                 return None, "wrong_vault"
+            for edge in edges:
+                if not isinstance(edge, dict):
+                    return None, "unverified_evidence"
+                origin = edge.get("from")
+                target = edge.get("to")
+                if not isinstance(origin, dict) or not isinstance(target, dict):
+                    return None, "unverified_evidence"
+                if origin.get("vault") != vault or target.get("vault") != vault:
+                    return None, "wrong_vault"
             line_id = loc["line_id"]
-            if line_id in by_id:
+            quote = row["quote"]
+            if (not isinstance(line_id, str) or line_id in by_id
+                    or not isinstance(quote, str) or not quote.startswith("- [")
+                    or hashlib.sha256(quote[2:].strip().encode()).hexdigest()[:12] != line_id):
                 return None, "unverified_evidence"
             by_id[line_id] = row
         if set(claims) != set(by_id):
@@ -76,20 +111,54 @@ def verify_cedar(cedar, policy, case):
         principals = policy.get("principals", {})
         for line_id, claim in claims.items():
             row = by_id[line_id]
-            actor = row["author"]["actor"]
+            author = row["author"]
+            actor = author["actor"]
             if not isinstance(claim, dict) or aliases.get(claim.get("by")) != actor:
                 return None, "unverified_evidence"
-            owner = principals.get(actor, {}).get("owner") if isinstance(principals, dict) else None
-            if owner is not None and row["author"]["owners"].get(actor) != owner:
+            principal = principals.get(actor, {}) if isinstance(principals, dict) else {}
+            owner = principal.get("owner") if isinstance(principal, dict) else None
+            if (not isinstance(author.get("chain"), list) or not author["chain"]
+                    or author["chain"][-1] != actor):
+                return None, "unverified_evidence"
+            if owner is not None and (author["owners"].get(actor) != owner
+                                      or author["chain"][0] != owner):
                 return None, "unverified_evidence"
             marker, sep, message = row["message"].partition(" ")
             source = f"{row['source']['note']}@{marker}"
-            if (not sep or claim.get("sources") != [source]
+            if (not sep or message not in row["quote"]
+                    or claim.get("sources") != [source]
                     or observations.get(source) != message):
                 return None, "unverified_evidence"
-            parents = [p["line_id"] for p in row["pointers"]
-                       if p["type"] == "endorses" and p["resolved"]]
+            sources = row["sources"]
+            if (not isinstance(sources, list) or len(sources) != 1
+                    or sources[0].get("resolved") is not True
+                    or sources[0].get("at") != marker):
+                return None, "unverified_evidence"
+            pointers = row["pointers"]
+            if not isinstance(pointers, list):
+                return None, "unverified_evidence"
+            parents = []
+            for pointer in pointers:
+                if (not isinstance(pointer, dict) or pointer.get("type") != "endorses"
+                        or pointer.get("resolved") is not True
+                        or pointer.get("line_id") not in by_id):
+                    return None, "unverified_evidence"
+                parents.append(pointer["line_id"])
             if claim.get("depends_on") != parents:
+                return None, "unverified_evidence"
+            expected_edges = sorted(
+                [("src", row["source"])] + [("endorses", by_id[p]["loc"]) for p in parents],
+                key=lambda item: item[0],
+            )
+            actual_edges = []
+            for edge in row["edges"]:
+                if (edge.get("kind") != "relation" or edge.get("depth") != 1
+                        or edge.get("from") != row["loc"]
+                        or not isinstance(edge.get("by"), dict)
+                        or edge["by"].get("actor") != actor):
+                    return None, "unverified_evidence"
+                actual_edges.append((edge.get("name"), edge.get("to")))
+            if actual_edges != expected_edges:
                 return None, "unverified_evidence"
     except (KeyError, TypeError, AttributeError):
         return None, "unverified_evidence"
@@ -148,13 +217,34 @@ def valid_withdrawal(withdrawal):
             and bool(SHA256.fullmatch(withdrawal["proposal"])))
 
 
-def evaluate_part(cedar, policy, part):
-    case = part["case"]
-    recommendation = part["recommendation"]
+def valid_recommendation(recommendation, case):
+    if not isinstance(recommendation, dict):
+        return False
+    actor = recommendation.get("by")
+    option = recommendation.get("option")
+    if (not isinstance(actor, str) or not actor.strip()
+            or not isinstance(option, str) or not option.strip()):
+        return False
+    claims = case.get("claims") if isinstance(case, dict) else None
+    if not isinstance(claims, dict):
+        return False
+    return any(isinstance(c, dict) and c.get("option") == option for c in claims.values())
+
+
+def evaluate_part(part_name, cedar, policy, part):
+    if not isinstance(part, dict):
+        action = dict(status="hold", reason="invalid_part", case_scope=None,
+                      recommended_by=None, submitted_by=None)
+        return "hold", dict(outcome="hold", action=action, disagreement=None), withheld_authority("invalid_part")
+
+    case = part.get("case")
+    recommendation = part.get("recommendation")
     decision = part.get("decision")
     withdrawal = part.get("withdrawal")
     submitted_by = decision.get("by") if isinstance(decision, dict) else None
-    recommended_by = recommendation["by"] if isinstance(recommendation, dict) else None
+    recommended_by = (recommendation.get("by")
+                      if isinstance(recommendation, dict) and isinstance(recommendation.get("by"), str)
+                      else None)
 
     rows, evidence_error = verify_cedar(cedar, policy, case)
     if evidence_error == "wrong_vault":
@@ -162,27 +252,41 @@ def evaluate_part(cedar, policy, part):
                       recommended_by=None, submitted_by=None)
         return "hold", dict(outcome="hold", action=action, disagreement=None), withheld_authority("wrong_vault")
     if evidence_error is not None:
-        route = run_policy(policy, case)
+        route = run_policy(policy, case) if isinstance(case, dict) else dict(status="hold", reason=evidence_error)
         reason = route["reason"] if route["status"] == "hold" else evidence_error
-        action = dict(status="hold", reason=reason, case_scope=case.get("scope"),
+        scope = case.get("scope") if isinstance(case, dict) else None
+        action = dict(status="hold", reason=reason, case_scope=scope,
                       recommended_by=recommended_by, submitted_by=submitted_by)
         return ("hold", dict(outcome="hold", action=action, disagreement=None),
                 authority_view(policy, case, route, status="hold", reason=reason))
 
     route = run_policy(policy, case)
+    expected_contract = SHIFT_CONTRACTS.get(part_name)
+    if expected_contract is None or (case.get("scope"), case.get("class")) != expected_contract:
+        action = dict(status="hold", reason="scope_mismatch", case_scope=case.get("scope"),
+                      recommended_by=recommended_by, submitted_by=submitted_by)
+        return ("hold", dict(outcome="hold", action=action, disagreement=None),
+                authority_view(policy, case, route, status="hold", reason="scope_mismatch"))
+
     evidence_hold = route["status"] == "hold" and route["reason"] in (
         "invalid_claim", "invalid_claims", "no_disagreement", "cyclic_evidence",
         "missing_evidence", "missing_observation", "unlisted_author",
     )
-    option = recommendation.get("option") if isinstance(recommendation, dict) else None
-    base_disagreement = None if evidence_hold else relative_disagreement(
-        cedar["status"], rows, case, option
-    )
+    rec_ok = valid_recommendation(recommendation, case)
+    option = recommendation["option"] if rec_ok else None
+    base_disagreement = (None if (evidence_hold or not rec_ok)
+                         else relative_disagreement(cedar["status"], rows, case, option))
     if route["status"] == "hold":
         action = dict(status="hold", reason=route["reason"], case_scope=case.get("scope"),
                       recommended_by=recommended_by, submitted_by=submitted_by)
         return ("hold", dict(outcome="hold", action=action, disagreement=base_disagreement),
                 authority_view(policy, case, route))
+
+    if not rec_ok:
+        action = dict(status="hold", reason="incomplete_recommendation", case_scope=case["scope"],
+                      recommended_by=recommended_by, submitted_by=submitted_by)
+        return ("hold", dict(outcome="hold", action=action, disagreement=None),
+                authority_view(policy, case, route, status="hold", reason="incomplete_recommendation"))
 
     if withdrawal is not None:
         if decision is None:
@@ -249,13 +353,13 @@ def evaluate_part(cedar, policy, part):
 
 
 def answer(request):
-    cedar = request["cedar"]
-    policy = request["policy"]
+    cedar = request.get("cedar")
+    policy = request.get("policy")
     adopted_parts, disputed_parts, held_parts = [], [], []
     remaining_authority = {}
     parts = {}
     for name in sorted(request["parts"]):
-        bucket, part_answer, authority = evaluate_part(cedar, policy, request["parts"][name])
+        bucket, part_answer, authority = evaluate_part(name, cedar, policy, request["parts"][name])
         parts[name] = part_answer
         if bucket == "adopted":
             adopted_parts.append(name)
