@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createElement } from 'react';
 import { Route, Routes, useLocation, useNavigate } from 'react-router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
 import type { ListPage } from '../components/usePagedList';
@@ -18,8 +18,53 @@ import {
   type ActivityWrite,
 } from './data';
 
-const NOW = new Date();
-const at = (minutesAgo: number) => new Date(NOW.getTime() - minutesAgo * 60_000).toISOString();
+// The clock of this file. The write log reads the time once, when it mounts, and names a
+// write's day ("Today", "Yesterday", else the date) by the reader's own calendar. So no
+// time here comes from the machine's clock: the fixture counts back from NOW, and a test
+// that reads a day label sets the reader's zone and clock first, then counts its writes
+// back from the same instant:
+//
+//   const now = setClock('America/Los_Angeles', '2026-12-22T00:03:11');
+//   expect(await daysOf(writesAt(now, 5, 16))).toEqual(['Yesterday', null]);
+//
+// It runs with the rest of the unit tests (`npm test`, or `npx vitest run
+// src/activity/ActivityPage.test.tsx` in `ui/`), whatever the hour and the zone of the run.
+//
+// Limits. `setClock` stops `Date` only, so timers, waits and clicks run as in a browser;
+// the zone is Node's `TZ`, which a browser does not have. A test that does not call it
+// runs on the machine's clock, where the fixture is days or years old: such a test must
+// not read a day label. The hour and the date are worded by the machine's locale, so they
+// are compared loosely or not at all. Days that a zone makes 23 or 25 hours long are not
+// tried. Every test opens the page afresh: none leaves it open over midnight.
+const NOW = new Date('2026-12-21T12:00:00Z');
+const at = (minutesAgo: number, now: Date = NOW) =>
+  new Date(now.getTime() - minutesAgo * 60_000).toISOString();
+
+const zone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
+const offset = () => new Date(NOW.getTime()).getTimezoneOffset();
+const MACHINE = { zone: zone(), offset: offset() };
+
+/**
+ * Puts the reader in `readerZone` and stops the clock at `time`: an instant, or a wall time
+ * there (`2026-12-22T00:03:11`, no `Z`). `afterEach` below gives both back.
+ */
+function setClock(readerZone: string, time: Date | string): Date {
+  vi.stubEnv('TZ', readerZone);
+  // A zone the runtime does not know would leave the test in another one, unnoticed.
+  expect(zone()).toBe(readerZone);
+  const now = new Date(time);
+  if (Number.isNaN(now.getTime())) throw new Error(`not a time: ${String(time)}`);
+  vi.useFakeTimers({ toFake: ['Date'], now });
+  return now;
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  // The next test, here or in another file, has the machine's clock and zone again.
+  expect(vi.isFakeTimers()).toBe(false);
+  expect({ zone: zone(), offset: offset() }).toEqual(MACHINE);
+});
 
 const WRITES: ActivityWrite[] = [
   {
@@ -59,6 +104,18 @@ const WRITES: ActivityWrite[] = [
     ],
   },
 ];
+
+/** The fixture's writes, newest first, each made so many minutes before `now`. */
+function writesAt(now: Date, ...minutesAgo: number[]): ActivityWrite[] {
+  return minutesAgo.map(
+    (minutes, i) =>
+      ({
+        ...WRITES[i % WRITES.length],
+        write_id: `w-at-${String(i)}`,
+        t: at(minutes, now),
+      }) as ActivityWrite,
+  );
+}
 
 type Fetch = (
   filters: ActivityFilters,
@@ -116,8 +173,33 @@ function rows() {
   return within(screen.getByRole('list', { name: 'Agent writes' })).getAllByRole('article');
 }
 
+/**
+ * Opens the write log on `writes` and gives the day label of each row, in order: its
+ * text, or `null` for a row that has none of its own. All of them are on the page by
+ * then, each beside its own time, so a `null` is a row without a label and never a row
+ * or a time that did not come.
+ */
+async function daysOf(writes: readonly ActivityWrite[]): Promise<Array<string | null>> {
+  renderActivity(() => ({ items: [...writes], more: false }));
+  const list = await screen.findByRole('list', { name: 'Agent writes' });
+  const days = rows().map((row, i) => {
+    const time = row.closest('li')?.querySelector('time');
+    if (!time) throw new Error(`row ${String(i)} shows no time`);
+    expect(time).toHaveAttribute('datetime', writes[i]?.t);
+    return time.previousElementSibling?.textContent ?? null;
+  });
+  expect(days).toHaveLength(writes.length);
+  // No day label is anywhere else in the list.
+  for (const day of ['Today', 'Yesterday']) {
+    expect(within(list).queryAllByText(day)).toHaveLength(days.filter((d) => d === day).length);
+  }
+  return days;
+}
+
 describe('agent activity', () => {
   it('lists each write with its time, agent, chain, vault, note, and every line with category and provenance', async () => {
+    // An ordinary day: the page opens at the instant the fixture counts back from.
+    setClock('UTC', NOW);
     const { asks } = renderActivity();
     const list = await screen.findByRole('list', { name: 'Agent writes' });
     expect(asks[0]).toEqual({ filters: {}, page: {} });
@@ -126,6 +208,7 @@ describe('agent activity', () => {
 
     expect(within(list).getByText('Today')).toBeInTheDocument();
     expect(within(list).getAllByText('Today')).toHaveLength(1);
+    expect(within(list).queryByText('Yesterday')).not.toBeInTheDocument();
     expect(list.querySelector(`time[datetime="${WRITES[0]?.t ?? ''}"]`)).not.toBeNull();
     // The author chip names the kind, the agent and the person it acted for.
     expect(within(first).getByText('AI')).toBeInTheDocument();
@@ -269,6 +352,70 @@ describe('agent activity', () => {
     });
     expect(asks.at(-1)?.page).toEqual({ cursor: 'next' });
     expect(screen.getByText('3 writes')).toBeInTheDocument();
+  });
+});
+
+// The run that failed in CI started its tests at 00:03:11 UTC, and the write made five
+// minutes earlier, at 23:58:11, was listed under Yesterday: the page was right. Each zone
+// below has its own midnight; the last column is the day its reader sees on that write
+// at that same instant, which is midnight only in UTC.
+describe.each([
+  { zone: 'UTC', atUtcMidnight: 'Yesterday' },
+  // 16:03 on the 21st there.
+  { zone: 'America/Los_Angeles', atUtcMidnight: 'Today' },
+  // 13:03 on the 22nd there.
+  { zone: 'Pacific/Auckland', atUtcMidnight: 'Today' },
+])('the day of a write, for a reader in $zone', ({ zone, atUtcMidnight }) => {
+  it('is Today at noon, for writes of the last minutes', async () => {
+    const now = setClock(zone, '2026-12-21T12:00:00');
+    expect(await daysOf(writesAt(now, 5, 16))).toEqual(['Today', null]);
+  });
+
+  it('is still Today two minutes before midnight', async () => {
+    const now = setClock(zone, '2026-12-21T23:58:11');
+    expect(await daysOf(writesAt(now, 5, 16))).toEqual(['Today', null]);
+  });
+
+  it('is Yesterday three minutes after midnight, for the same two writes', async () => {
+    const now = setClock(zone, '2026-12-22T00:03:11');
+    const writes = writesAt(now, 5, 16);
+    // The newer one was made at 23:58 on the 21st, by the reader's clock.
+    const made = new Date(writes[0]?.t ?? '');
+    expect([made.getDate(), made.getHours(), made.getMinutes()]).toEqual([21, 23, 58]);
+    expect(await daysOf(writes)).toEqual(['Yesterday', null]);
+  });
+
+  it('changes at midnight itself', async () => {
+    const now = setClock(zone, '2026-12-22T00:00:00');
+    // 00:00 is today, and 23:59 was yesterday.
+    expect(await daysOf(writesAt(now, 0, 1))).toEqual(['Today', 'Yesterday']);
+  });
+
+  it('is Today, Yesterday and then the date, down one list', async () => {
+    const now = setClock(zone, '2026-12-22T00:03:11');
+    // 00:01 and 00:00 today; 23:58 and 23:47 yesterday; 23:58 the day before.
+    const days = await daysOf(writesAt(now, 2, 3, 5, 16, 24 * 60 + 5));
+    expect(days).toEqual(['Today', null, 'Yesterday', null, expect.stringMatching(/\b20\b/)]);
+  });
+
+  it('follows the reader’s midnight, not the one of UTC', async () => {
+    const now = setClock(zone, '2026-12-22T00:03:11Z');
+    expect(await daysOf(writesAt(now, 5, 16))).toEqual([atUtcMidnight, null]);
+  });
+});
+
+describe('the day of a write whose time cannot be read', () => {
+  it('is not given, and the rows around it keep theirs', async () => {
+    const now = setClock('UTC', '2026-12-22T00:03:11');
+    const [today, unread, yesterday] = writesAt(now, 2, 3, 5);
+    if (!today || !unread || !yesterday) throw new Error('fixture');
+    const days = await daysOf([today, { ...unread, t: 'not a time' }, yesterday]);
+    expect(days).toEqual(['Today', null, 'Yesterday']);
+    // Unlike a row under the label of the one above, it shows what the server sent.
+    const times = rows().map((row) => row.closest('li')?.querySelector('time')?.textContent);
+    expect(times[1]).toBe('not a time');
+    expect(times[0]).not.toBe(today.t);
+    expect(times[2]).not.toBe(yesterday.t);
   });
 });
 
