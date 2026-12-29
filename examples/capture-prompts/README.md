@@ -246,9 +246,14 @@ assistant proposal increments `saved` by 1 while decision count stays 0).
   reported chain, pins the resolved executable and root with `replay.binding`,
   and binds confirmation to the displayed preview, but cannot prove who typed
   at the terminal or verify live model behavior.
-- **Same-vault pointers.** Exograph resolves `[[Title#^<line-id>]]` pointers
-  only within one vault (`docs/CONTRACT.md` section 4.4), so proposals, their
-  cited sources and their adoptions live in the same private vault.
+- **Same-vault pointers and cross-note races.** Exograph resolves
+  `[[Title#^<line-id>]]` pointers only within one vault (`docs/CONTRACT.md`
+  section 4.4), so proposals, their cited sources and their adoptions live in
+  the same private vault. `note_append` pins `expected_checksum` on the
+  destination note only, not on a separate `sources/` file; the script checks
+  the bound source again immediately before `note_append` and again during
+  read-back verification, stopping without retry if a concurrent source edit
+  occurred between those calls.
 - **Scope.** The prototype handles private single-sentence entries without wiki
   links or `@effective` tokens in the sentence body. Renames, paraphrases
   across different topic keys, shared-vault approvals and notes too large to
