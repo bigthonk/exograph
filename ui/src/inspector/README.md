@@ -2,9 +2,11 @@
 
 Opening a bookmarked `/inspect` permalink to an observation line retains the archived
 line's historical context while showing its kind, provenance and standing in **Line status**.
-From `1100px` the banner comes first in **Why this line** beside the note. Below that
-width the full warning opens above the note and scrolls with the page. Moving between
-lines keeps that space steady. Opening a note without a line leaves that space
+From `1100px` the banner comes first in **Why this line** beside the note, and opening a
+line by address scrolls it into view in the list. Below that width the full warning
+opens above the note and scrolls with the page. It quotes the addressed line and offers
+**Show in note** to jump to it. Stepping through the list keeps the measured height
+of that space steady. Opening a note without a line leaves that space
 for the note itself. In either layout below `1100px`, click a line or use the arrow
 keys and press Enter to see its status in the drawer.
 
@@ -40,6 +42,9 @@ keys and press Enter to see its status in the drawer.
      incomplete checks exist, readable branches are shown with neutral links
      (**Follow branch N** / **Inspect readable branch** / **Inspect successor**) without
      picking a winner.
+   - **Show in note**: shown in the banner above the note below `1100px` when the
+     addressed line is visible in the note list; scrolls directly to the line and focuses
+     the list.
    - **Retry verification**: shown when a transient server/network error occurred,
      honoring any server-requested `Retry-After` delay before re-sending.
 

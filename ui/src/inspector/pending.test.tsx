@@ -375,4 +375,143 @@ describe('after an append', () => {
     await tick(3);
     expect(reads()).toBeGreaterThanOrEqual(retried + 2);
   });
+
+  it('does not scroll back to the previously selected line when an appended line finishes indexing', async () => {
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    const scrolls: Array<{ lineId: string | null; arg: unknown }> = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+      this: Element,
+      arg?: boolean | ScrollIntoViewOptions,
+    ) {
+      if (this.getAttribute('role') === 'option') {
+        scrolls.push({ lineId: this.getAttribute('data-line-id'), arg });
+      }
+    });
+    try {
+      const { router } = setup(2);
+      await screen.findByRole('listbox', { name: 'Lines of Refund window' });
+      scrolls.length = 0;
+
+      await user.click(screen.getByRole('button', { name: /^Supersede/ }));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Append' }));
+      await screen.findByText('Appended (indexing…)');
+      // Provisional row scrolled with nearest (no data-line-id on provisional option).
+      scrolls.length = 0;
+
+      await tick(2);
+      expect(new URLSearchParams(router.state.location.search).get('line')).toBe('eeeeeeeeeeee');
+      expect(scrolls).toEqual([{ lineId: 'eeeeeeeeeeee', arg: { block: 'center' } }]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('selecting another row while a provisional row is active does not center the old line', async () => {
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    const scrolls: Array<{ lineId: string | null; arg: unknown }> = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+      this: Element,
+      arg?: boolean | ScrollIntoViewOptions,
+    ) {
+      if (this.getAttribute('role') === 'option') {
+        scrolls.push({ lineId: this.getAttribute('data-line-id'), arg });
+      }
+    });
+    try {
+      const { router } = setup(100);
+      await screen.findByRole('listbox', { name: 'Lines of Refund window' });
+      scrolls.length = 0;
+
+      await user.click(screen.getByRole('button', { name: /^Supersede/ }));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Append' }));
+      await screen.findByText('Appended (indexing…)');
+      scrolls.length = 0;
+
+      // Click an existing row (line 8, d7e2abc9b87a) while the provisional row holds focus.
+      // Only nearest-scroll for the clicked row may run (never center-scroll back to 7eb7bae91f7a).
+      await user.click(screen.getByRole('option', { name: /30 days/ }));
+      expect(new URLSearchParams(router.state.location.search).get('line')).toBe('d7e2abc9b87a');
+      expect(scrolls).toEqual([{ lineId: 'd7e2abc9b87a', arg: { block: 'nearest' } }]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('staged indexing where the appended line is selected before superseded_by lands does not block Back scrolling', async () => {
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    const scrolls: Array<{ lineId: string | null; arg: unknown }> = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+      this: Element,
+      arg?: boolean | ScrollIntoViewOptions,
+    ) {
+      if (this.getAttribute('role') === 'option') {
+        scrolls.push({ lineId: this.getAttribute('data-line-id'), arg });
+      }
+    });
+    const PARTIAL: ReadResult = {
+      ...INDEXED,
+      // Appended line is listed, but superseded_by on the replaced line has not landed yet.
+      lines: [
+        ...LINES,
+        obsLine({
+          loc: noteLoc(15, 'eeeeeeeeeeee'),
+          category: 'supersedes',
+          unsourced: 'standup',
+          date: '2026-12-21',
+          valid: { from: '2026-12-21' },
+        }),
+      ],
+    };
+    let stage: 'initial' | 'partial' | 'full' = 'initial';
+    const client = scriptedClient((tool, args) => {
+      if (tool === 'links') return { more: false, edges: [] };
+      if (args['lines']) return NOTE_READ;
+      if (stage === 'partial') return PARTIAL;
+      if (stage === 'full') return INDEXED;
+      return NOTE_READ;
+    });
+    const withSession = Object.assign(client, { session: () => Promise.resolve(SESSION_ADA) });
+    const router = createMemoryRouter(ROUTES, {
+      initialEntries: [
+        `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(NOTE)}&line=7eb7bae91f7a`,
+      ],
+    });
+    try {
+      render(
+        <ThemeProvider>
+          <SessionProvider client={withSession}>
+            <RouterProvider router={router} />
+          </SessionProvider>
+        </ThemeProvider>,
+      );
+      await screen.findByRole('listbox', { name: 'Lines of Refund window' });
+      scrolls.length = 0;
+
+      // Append a replacement; first reload sees PARTIAL (appended row listed, superseded_by missing).
+      stage = 'partial';
+      await user.click(screen.getByRole('button', { name: /^Supersede/ }));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Append' }));
+      const appendedRow = await screen.findByRole('option', {
+        name: /Refunds go through the new path/,
+      });
+      // Manually select the appended row so the URL already names `eeeeeeeeeeee`.
+      await user.click(appendedRow);
+      expect(new URLSearchParams(router.state.location.search).get('line')).toBe('eeeeeeeeeeee');
+      scrolls.length = 0;
+
+      // Deliver full snapshot with superseded_by; naming completes without latching the guard.
+      stage = 'full';
+      await tick(1);
+      expect(scrolls).toEqual([]);
+
+      // Browser Back returns to the replaced line and scrolls it into view.
+      await act(async () => {
+        await router.navigate(-1);
+      });
+      expect(new URLSearchParams(router.state.location.search).get('line')).toBe('7eb7bae91f7a');
+      expect(scrolls).toEqual([{ lineId: '7eb7bae91f7a', arg: { block: 'center' } }]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 });

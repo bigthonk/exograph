@@ -95,6 +95,24 @@ function isNoteLoc(loc: Loc): loc is NoteLoc {
   return 'note' in loc;
 }
 
+function scrollRowIntoView(number: number): boolean {
+  const row = document.getElementById(optionId(number));
+  if (!row) return false;
+  const mainHeight = document.getElementById('main')?.clientHeight || window.innerHeight;
+  const tall = row.offsetHeight > mainHeight / 2;
+  if (tall) {
+    // Apply top margin only for explicit start-aligned scrolling so `block: 'nearest'`
+    // clicks on fully visible rows near the top edge never move them (issue 1518).
+    const before = row.style.scrollMarginTop;
+    row.style.scrollMarginTop = '16px';
+    row.scrollIntoView({ block: 'start' });
+    row.style.scrollMarginTop = before;
+  } else {
+    row.scrollIntoView({ block: 'center' });
+  }
+  return true;
+}
+
 // ---- the action bar ----
 
 function ActionButton({
@@ -295,6 +313,13 @@ function WatchedNote({
   const focusedProvisional = asOf ? undefined : activeProvisional;
   const current: Observation | undefined = focusedProvisional === undefined ? selected : undefined;
   const listRef = useRef<HTMLUListElement>(null);
+  const scrolledTo = useRef<string | undefined>(undefined);
+  const drawerLineRef = useRef<string | undefined>(undefined);
+  const pendingDrawerLine = useRef<string | undefined>(undefined);
+  // Ignore the old address only until the router commits a navigation. Another
+  // link can win the race, so the requested line might never be rendered.
+  const pendingFromKey = useRef<string | undefined>(undefined);
+  const lastLocationKey = useRef<string | undefined>(undefined);
   // Only this mounted note can restore its list layout. Back from another note
   // has lost the drawer, so show the returning line's status as for a bookmark.
   const listState = `inspector-list-${useId()}`;
@@ -470,13 +495,16 @@ function WatchedNote({
   }, [noticeDue, askedAgain]);
 
   const clearSelection = useCallback(() => {
+    scrolledTo.current = undefined;
+    pendingDrawerLine.current = undefined;
+    pendingFromKey.current = lineParam !== undefined ? location.key : undefined;
     setSelectedNumber(undefined);
     setActiveProvisional(undefined);
     setDrawer('closed');
     update((next) => {
       next.delete('line');
     });
-  }, [update]);
+  }, [update, lineParam, location.key]);
 
   const closeComposer = useCallback(() => {
     update((next) => {
@@ -651,6 +679,10 @@ function WatchedNote({
       const row = observations.find((o) => o.number === number);
       if (!row) return;
       showStatus();
+      const nextLine = row.line.loc.line_id;
+      scrolledTo.current = nextLine ? `${nextLine}\0${asOf ?? ''}` : undefined;
+      pendingDrawerLine.current = undefined;
+      pendingFromKey.current = nextLine !== lineParam ? location.key : undefined;
       setSelectedNumber(number);
       setActiveProvisional(undefined);
       const height = bookmarkRef.current?.getBoundingClientRect().height;
@@ -665,8 +697,19 @@ function WatchedNote({
       );
       document.getElementById(optionId(number))?.scrollIntoView({ block: 'nearest' });
     },
-    [observations, update, reserveStatus, showStatus, listState],
+    [observations, update, reserveStatus, showStatus, asOf, lineParam, listState, location.key],
   );
+
+  const showLineInNote = () => {
+    if (!current || lineAccessDenied || noteRefused) return;
+    pendingDrawerLine.current = undefined;
+    if (scrollRowIntoView(current.number)) {
+      scrolledTo.current = current.line.loc.line_id
+        ? `${current.line.loc.line_id}\0${asOf ?? ''}`
+        : undefined;
+    }
+    listRef.current?.focus({ preventScroll: true });
+  };
 
   const effectiveRequest: ComposeRequest | undefined = request && !composeOff ? request : undefined;
   // Clear rejected compose URL params so navigating away from a denied line does not
@@ -797,6 +840,9 @@ function WatchedNote({
   useEffect(() => {
     if (!lineToName || named.current === lineToName) return;
     named.current = lineToName;
+    if (lineParam !== lineToName) {
+      pendingFromKey.current = location.key;
+    }
     update(
       (next) => {
         next.set('line', lineToName);
@@ -805,7 +851,7 @@ function WatchedNote({
       // A write handed over by the standalone composer opens a fresh address.
       handedOnce?.written[0]?.line_id === lineToName ? null : listState,
     );
-  }, [lineToName, handedOnce, update, listState]);
+  }, [lineToName, handedOnce, update, lineParam, listState, location.key]);
 
   // While waiting, re-read a second after each read settles, never over one in flight,
   // for at most 15 seconds (spec 8.4, 12); and never before a 429 or 503's Retry-After.
@@ -919,6 +965,77 @@ function WatchedNote({
       main.style.scrollPaddingBottom = before;
     };
   }, []);
+
+  // Bring an addressed line into view when no banner above the note needs to stay in sight
+  // (from 1100px, where the status is in the sticky panel, or below 1100px after following
+  // a same-note link inside the drawer). A line chosen in the list records itself in
+  // `scrolledTo`, so clicking or stepping never jumps the list.
+  const addressedNumber =
+    lineParam !== undefined &&
+    !lineAccessDenied &&
+    !noteRefused &&
+    current?.line.loc.line_id === lineParam
+      ? current.number
+      : undefined;
+  const canAutoScroll = wide || !reserveStatus;
+  const scrollKey = lineParam === undefined ? undefined : `${lineParam}\0${asOf ?? ''}`;
+  useEffect(() => {
+    if (!effectiveDrawerShown) {
+      drawerLineRef.current = undefined;
+      if (pendingDrawerLine.current !== undefined && pendingDrawerLine.current !== lineParam) {
+        pendingDrawerLine.current = undefined;
+      }
+    } else if (drawerLineRef.current === undefined) {
+      drawerLineRef.current = lineParam;
+    } else if (lineParam !== undefined && drawerLineRef.current !== lineParam) {
+      pendingDrawerLine.current = lineParam;
+      drawerLineRef.current = lineParam;
+    }
+    if (pendingFromKey.current === location.key) return;
+    pendingFromKey.current = undefined;
+    const prevLocationKey = lastLocationKey.current;
+    lastLocationKey.current = location.key;
+    if (
+      prevLocationKey !== undefined &&
+      prevLocationKey !== location.key &&
+      !wide &&
+      reserveStatus &&
+      !effectiveDrawerShown &&
+      navigation === NavigationType.Pop &&
+      lineParam !== undefined &&
+      pendingDrawerLine.current !== lineParam
+    ) {
+      // History restores the warning, so the row needs locating again if we widen.
+      scrolledTo.current = undefined;
+      bookmarkRef.current?.scrollIntoView({ block: 'nearest' });
+    }
+    if (scrollKey === undefined || addressedNumber === undefined) {
+      scrolledTo.current = undefined;
+      return;
+    }
+    const fromDrawerNavigation = pendingDrawerLine.current === lineParam;
+    if (!canAutoScroll && !fromDrawerNavigation) return;
+    if (!fromDrawerNavigation && scrolledTo.current === scrollKey) return;
+    if (scrollRowIntoView(addressedNumber)) {
+      scrolledTo.current = scrollKey;
+      if (fromDrawerNavigation) {
+        pendingDrawerLine.current = undefined;
+        if (effectiveDrawerShown) {
+          drawerOpener.current = listRef.current;
+        }
+      }
+    }
+  }, [
+    lineParam,
+    scrollKey,
+    canAutoScroll,
+    wide,
+    reserveStatus,
+    effectiveDrawerShown,
+    navigation,
+    location.key,
+    addressedNumber,
+  ]);
 
   const setAsOf = (next: string | undefined) => {
     update(
@@ -1086,6 +1203,22 @@ function WatchedNote({
         onInspectCitation={inspectCitation}
       />
     ) : null;
+  const bookmarkStatus =
+    !wide && missing && lineParam ? (
+      <MissingLineBanner lineId={lineParam} asOf={asOf} complete={whole} />
+    ) : inspectedRow ? (
+      <CurrentStateBanner
+        line={inspectedRow.line}
+        raw={lineAccessDenied || noteRefused ? undefined : inspectedRow.raw}
+        asOf={asOf}
+        hiddenByDate={hiddenByDateRow !== undefined}
+        accessDenied={lineAccessDenied || noteRefused}
+        query={currentState}
+        onInspectCitation={inspectCitation}
+        quoteLine
+        onShowInNote={current && !lineAccessDenied && !noteRefused ? showLineInNote : undefined}
+      />
+    ) : null;
 
   return (
     <div className="flex flex-col">
@@ -1118,7 +1251,7 @@ function WatchedNote({
           style={{ height: stickyRefusal ? undefined : bookmarkStep?.height }}
           className={`overflow-y-auto ${stickyRefusal ? 'sticky top-1 z-10 max-h-[40dvh]' : ''}`}
         >
-          {status}
+          {bookmarkStatus}
         </div>
       ) : null}
 
