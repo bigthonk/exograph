@@ -185,7 +185,11 @@ def observe_queue(token, this_run):
     with ThreadPoolExecutor(max_workers=8) as pool:
         jobs = list(pool.map(lambda i: fetch(f"runs/{i}/jobs?per_page=50", token, end)["jobs"], sample))
     by_id = dict(zip(sample, jobs))
-    return [{"jobs": by_id[sample[i % len(sample)]], "trusted": found[ids[i]]}
+    # Repeat a sampled run together with its own trust flag. Pairing a sampled
+    # job list with a different run's trust can hide a busy self-hosted pool
+    # or count a hosted-only run as local load.
+    return [{"jobs": by_id[sample[i % len(sample)]],
+             "trusted": found[sample[i % len(sample)]]}
             for i in range(len(ids))]
 
 

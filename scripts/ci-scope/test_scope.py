@@ -346,9 +346,12 @@ class Placement(unittest.TestCase):
         self.assertEqual(set(decided), set(placement.ROUTES["full"]))
         # Untrusted runs (forks, workflow_dispatch, other actors) still run CI scope
         # and CI placement on hosted runners, but never claim self-hosted slots.
-        untrusted = self.choose([{"trusted": False,
-                                  "jobs": busy + [self.job("CI scope", "in_progress")]}] * 3)
-        self.assertEqual(set(untrusted), set(placement.ROUTES["full"]))
+        idle_untrusted = [{"trusted": False,
+                           "jobs": [self.job("CI placement", "in_progress")]}] * 3
+        self.assertEqual(set(self.choose(idle_untrusted)), set(self.choose([])))
+        idle_trusted = [{"trusted": True,
+                         "jobs": [self.job("CI placement", "in_progress")]}] * 3
+        self.assertLess(len(self.choose(idle_trusted)), len(self.choose([])))
         self.assertTrue(placement.trusted_run({
             "event": "push", "head_branch": "main",
             "actor": {"login": "bigthonk"}, "triggering_actor": {"login": "bigthonk"},
