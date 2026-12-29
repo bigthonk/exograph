@@ -2,6 +2,7 @@
 
 import copy
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -240,9 +241,28 @@ class DispatchHistoryTest(unittest.TestCase):
         feb10_still_16 = self.compare_with(
             self.current_root, pkt_feb10_closed, digest_feb10_closed, effective="2026-02-10"
         )
-        self.assertEqual(feb10_still_16["status"], "unchanged")
-        self.assertEqual(feb10_still_16["difference"]["kind"], "unchanged")
-        self.assertEqual(feb10_still_16["difference"]["changes"], [])
+        # Control 5: capture Feb 10 AFTER €80 closes €50 on Feb 16, then supersede €80 effective
+        # Feb 15 (before €80 ever started, voiding €80 and reopening €50's interval).
+        # Must report same_choice_validity_changed / validity_reopened (NOT later_superseded).
+        self.current_note.write_text(base_text + LATE + "\n", encoding="utf-8")
+        pkt_reopen, digest_reopen = self.capture(
+            self.current_root, out_name="feb10-reopen.json", effective="2026-02-10"
+        )
+        void_late = (
+            "- [supersedes] @effective:2026-02-15 The Harbor refund limit is 60 euros; "
+            f"replaces [[Harbor refunds#^{LATE_ID}]] #stated (by:alice 2026-03-12) "
+            "src:[[Harbor call 2026-02-13]] @m1 (2026-02-13)"
+        )
+        self.add_line(self.current_note, void_late)
+        reopened = self.compare_with(
+            self.current_root, pkt_reopen, digest_reopen, effective="2026-02-10"
+        )
+        self.assertEqual(reopened["status"], "unchanged")
+        self.assertEqual(reopened["difference"]["kind"], "same_choice_validity_changed")
+        self.assertEqual(reopened["difference"]["changes"][0]["relation"], "validity_reopened")
+        self.assertEqual(reopened["difference"]["changes"][0]["previous_to"], "2026-02-16")
+        self.assertIsNone(reopened["difference"]["changes"][0]["new_to"])
+        self.assertEqual(reopened["difference"]["changes"][0]["superseded_by"], [])
 
     def test_missing_and_unbound_capture_are_unknown_without_timestamp_inference(self):
         self.add_line(self.current_note, LATE)
@@ -452,6 +472,80 @@ class DispatchHistoryTest(unittest.TestCase):
         res_stripped = self.compare_with(self.dispatch_root, stripped_path, stripped_digest)
         self.assertEqual(res_stripped["dispatch"]["state"], "unknown")
         self.assertEqual(res_stripped["dispatch"]["reason"], "invalid_packet")
+
+        # Consistently altered valid.from (2026-03-01) across EVERY structured response + dropped
+        # dated search hit while preserving raw note text/checksum -> rejected by authoritative
+        # server cross-check as invalid_packet (must NOT become none/not_yet or added_after_dispatch).
+        altered_valid = copy.deepcopy(raw)
+        for row in altered_valid["responses"]:
+            if row["tool"] == "read":
+                for obs in row["body"].get("lines") or []:
+                    if obs["loc"]["line_id"] == FIRST_ID:
+                        obs["valid"] = {"from": "2026-03-01"}
+            elif row["tool"] == "search":
+                if row["args"].get("as_of") == DAY:
+                    row["body"]["hits"] = []
+                else:
+                    for hit in row["body"].get("hits") or []:
+                        if hit.get("line", {}).get("loc", {}).get("line_id") == FIRST_ID:
+                            hit["line"]["valid"] = {"from": "2026-03-01"}
+        altered_valid, altered_valid_digest = _rehash(altered_valid)
+        altered_valid_path = self.home / "altered-valid.json"
+        altered_valid_path.write_text(json.dumps(altered_valid), encoding="utf-8")
+        res_altered_valid = self.compare_with(
+            self.dispatch_root, altered_valid_path, altered_valid_digest
+        )
+        self.assertEqual(res_altered_valid["dispatch"]["state"], "unknown")
+        self.assertEqual(res_altered_valid["dispatch"]["reason"], "invalid_packet")
+
+        # Consistently altered written date across every response -> invalid_packet.
+        altered_written = copy.deepcopy(raw)
+        for row in altered_written["responses"]:
+            if row["tool"] == "read":
+                for obs in row["body"].get("lines") or []:
+                    if obs["loc"]["line_id"] == FIRST_ID:
+                        obs["written"] = "2026-02-09"
+            elif row["tool"] == "search":
+                for hit in row["body"].get("hits") or []:
+                    if hit.get("line", {}).get("loc", {}).get("line_id") == FIRST_ID:
+                        hit["line"]["written"] = "2026-02-09"
+        altered_written, altered_written_digest = _rehash(altered_written)
+        altered_written_path = self.home / "altered-written.json"
+        altered_written_path.write_text(json.dumps(altered_written), encoding="utf-8")
+        res_altered_written = self.compare_with(
+            self.dispatch_root, altered_written_path, altered_written_digest
+        )
+        self.assertEqual(res_altered_written["dispatch"]["reason"], "invalid_packet")
+
+        # Unicode U+00A0 nonbreaking space before `- [decision]`: stripping metadata and search
+        # hits while keeping raw note text/checksum is still rejected by the authoritative server.
+        nbsp_root = shutil.copytree(AXES / "root", self.home / "nbsp-root")
+        nbsp_note = nbsp_root / "vaults" / CASE["vault"] / CASE["note"]
+        nbsp_note.write_text(
+            nbsp_note.read_text(encoding="utf-8").replace("- [decision] The Harbor refund", "\u00a0- [decision] The Harbor refund", 1),
+            encoding="utf-8",
+        )
+        nbsp_pkt_path, _ = self.capture(nbsp_root, out_name="nbsp.json")
+        nbsp_raw = json.loads(nbsp_pkt_path.read_text(encoding="utf-8"))
+        nbsp_forged = copy.deepcopy(nbsp_raw)
+        nbsp_kept = []
+        for row in nbsp_forged["responses"]:
+            if row["tool"] == "read" and row["args"].get("note") == CASE["note"] and "max_lines" in row["args"]:
+                cloned = copy.deepcopy(row)
+                cloned["body"]["lines"] = [
+                    obs for obs in cloned["body"]["lines"] if "refund" not in cloned["body"]["text"].splitlines()[obs["loc"]["lines"][0] - 1]
+                ]
+                nbsp_kept.append(cloned)
+            elif row["tool"] == "search" and row["args"].get("query") == "refund limit":
+                cloned = copy.deepcopy(row)
+                cloned["body"]["hits"] = []
+                nbsp_kept.append(cloned)
+        nbsp_forged["responses"] = nbsp_kept
+        nbsp_forged, nbsp_forged_digest = _rehash(nbsp_forged)
+        nbsp_forged_path = self.home / "nbsp-forged.json"
+        nbsp_forged_path.write_text(json.dumps(nbsp_forged), encoding="utf-8")
+        res_nbsp = self.compare_with(nbsp_root, nbsp_forged_path, nbsp_forged_digest)
+        self.assertEqual(res_nbsp["dispatch"]["reason"], "invalid_packet")
 
         # Substring/plural matching consistency: note says "refund limits", query is "refund limit".
         # Stripping search hits while keeping observation metadata must still fail as invalid_packet.
@@ -739,12 +833,75 @@ class DispatchHistoryTest(unittest.TestCase):
         self.assertEqual(report["current"]["state"], "current")
         self.assertIn("50 euros", report["dispatch"]["choices"][0]["quote"])
 
-    def test_live_skipped_search_raises_incomplete(self):
-        # Live searches returning `skipped` must never produce a false negative result.
+        # Stripping the endorsement from whole-note read.lines of decisions/reviews.md while
+        # keeping its raw text and checksum intact must fail as invalid_packet.
+        endorsed_raw = json.loads(pkt_path.read_text(encoding="utf-8"))
+        forged_reviews = copy.deepcopy(endorsed_raw)
+        for row in forged_reviews["responses"]:
+            if (
+                row["tool"] == "read"
+                and row["args"].get("note") == "decisions/reviews.md"
+                and "max_lines" in row["args"]
+            ):
+                row["body"]["lines"] = []
+        forged_reviews, forged_reviews_digest = _rehash(forged_reviews)
+        forged_reviews_path = self.home / "forged-reviews.json"
+        forged_reviews_path.write_text(json.dumps(forged_reviews), encoding="utf-8")
+        res_forged = self.compare_with(self.current_root, forged_reviews_path, forged_reviews_digest)
+        self.assertEqual(res_forged["dispatch"]["state"], "unknown")
+        self.assertEqual(res_forged["dispatch"]["reason"], "invalid_packet")
+
+    def test_title_only_match_captures_and_compares_as_leads_only(self):
+        # A note titled "Mariner" containing only an observation about "Swift courier" (no "Mariner"
+        # anywhere in the observation text or source link) must capture and compare cleanly as
+        # leads_only, NOT be rejected.
+        title_root = shutil.copytree(AXES / "root", self.home / "title-root")
+        note = title_root / "vaults" / CASE["vault"] / "decisions/mariner-title.md"
+        note.write_text(
+            "---\ntitle: Mariner\ntype: decision\nderived: true\nauthor: alice\ncreated: 2026-02-02\n---\n"
+            "# Mariner\n\n## Observations\n\n"
+            "- [decision] The courier is Swift #stated (by:alice 2026-02-02) src:[[Harbor sync 2026-02-02]] @m2 (2026-02-02)\n",
+            encoding="utf-8",
+        )
+        pkt_path, digest = self.capture(
+            title_root, out_name="title-only.json", note="decisions/mariner-title.md", query="Mariner"
+        )
+        report = self.compare_with(
+            title_root, pkt_path, digest, note="decisions/mariner-title.md", query="Mariner"
+        )
+        self.assertEqual(report["dispatch"]["state"], "unknown")
+        self.assertEqual(report["dispatch"]["reason"], "leads_only")
+        self.assertEqual(report["current"]["state"], "unknown")
+        self.assertEqual(report["current"]["reason"], "leads_only")
+
+    def test_live_skipped_or_contradictory_empty_search_raises_incomplete(self):
+        # Live searches returning `skipped`, OR returning empty hits despite the full note
+        # containing a matching observation, must raise Incomplete rather than a false negative.
         note_text = self.dispatch_note.read_text(encoding="utf-8")
         checksum = "sha256:" + hashlib.sha256(note_text.encode("utf-8")).hexdigest()
+        first_row_num = next(
+            idx for idx, row in enumerate(note_text.splitlines(), 1) if "50 euros" in row
+        )
+        obs_entry = {
+            "loc": {
+                "vault": CASE["vault"], "note": CASE["note"], "checksum": checksum,
+                "lines": [first_row_num, first_row_num], "line_id": FIRST_ID,
+            },
+            "category": "decision", "provenance": "stated",
+            "author": {
+                "id": "01234567", "kind": "unknown", "actor": "person:alice",
+                "chain": ["person:alice"], "owners": {}, "identity_trust": "local",
+                "origin": "implicit",
+            },
+            "written": "2026-02-02", "date": "2026-02-02",
+            "valid": {"from": "2026-02-02"},
+            "sources": [], "pointers": [], "anchors": [],
+        }
 
-        class SkippedClient:
+        class MockClient:
+            def __init__(self, search_body):
+                self.search_body = search_body
+
             def call(self, tool, args):
                 if tool == "read":
                     return True, {
@@ -753,19 +910,22 @@ class DispatchHistoryTest(unittest.TestCase):
                         "text": note_text,
                         "truncated": False,
                         "vaults": [CASE["vault"]],
-                        "lines": [],
+                        "lines": [obs_entry],
                     }
                 if tool == "search":
-                    return True, {
-                        "hits": [],
-                        "more": False,
-                        "skipped": [{"scope": "notes", "filter": "as_of"}],
-                        "vaults": [CASE["vault"]],
-                    }
+                    return True, copy.deepcopy(self.search_body)
                 raise AssertionError(f"unexpected tool {tool}")
 
         with self.assertRaises(dh.Incomplete):
-            dh._resolve_scoped(SkippedClient(), CASE["vault"], CASE["note"], DAY, "refund limit")
+            dh._resolve_scoped(
+                MockClient({"hits": [], "more": False, "skipped": [{"scope": "notes", "filter": "as_of"}], "vaults": [CASE["vault"]]}),
+                CASE["vault"], CASE["note"], DAY, "refund limit",
+            )
+        with self.assertRaises(dh.Incomplete):
+            dh._resolve_scoped(
+                MockClient({"hits": [], "more": False, "vaults": [CASE["vault"]]}),
+                CASE["vault"], CASE["note"], DAY, "refund limit",
+            )
 
     def test_capture_refuses_out_inside_root_including_via_symlink_and_enforces_size_limit(self):
         # Direct path inside dispatch_root is refused (exit 2) and leaves dispatch_root unchanged.
@@ -816,6 +976,28 @@ class DispatchHistoryTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "outside --root"):
                     pkt.validate_out_path(other_dir / "dispatch.json", self.dispatch_root)
 
+        # Output containment must fail closed when root directory enumeration cannot complete:
+        # 1) depth > 64, 2) directory count > limit, 3) unreadable subdirectory inside root.
+        deep_root = shutil.copytree(AXES / "root", self.home / "deep-root")
+        cursor = deep_root / "extra"
+        for idx in range(66):
+            cursor = cursor / f"d{idx}"
+        cursor.mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "depth limit"):
+            pkt.validate_out_path(self.home / "out-deep.json", deep_root)
+
+        with patch.object(pkt, "_MAX_ROOT_DIRS", 2):
+            with self.assertRaisesRegex(ValueError, "count limit"):
+                pkt.validate_out_path(self.home / "out-count.json", self.dispatch_root)
+
+        unreadable_root = shutil.copytree(AXES / "root", self.home / "unreadable-root")
+        locked = unreadable_root / "locked"
+        locked.mkdir()
+        locked.chmod(0o000)
+        self.addCleanup(lambda: locked.chmod(0o700))
+        with self.assertRaisesRegex(ValueError, "cannot open|cannot enumerate"):
+            pkt.validate_out_path(self.home / "out-locked.json", unreadable_root)
+
         # Capture-to-replay parity exercised through capture_packet itself: a live server returning
         # a hit-level cut=True causes capture_packet to fail cleanly (incomplete_packet).
         real_serve = dh.serve_scratch
@@ -841,19 +1023,24 @@ class DispatchHistoryTest(unittest.TestCase):
                 )
         self.assertEqual(cut_ctx.exception.reason, "incomplete_packet")
 
-        # Serialized packet size limit (2 MiB) exercised through capture_packet and CLI:
-        # fails cleanly (exit 1) and creates no output file.
+        # Serialized packet size limit exercised through main() CLI: exits 1 and creates no file.
         oversized_out = self.home / "oversized-never-created.json"
-        with patch.object(pkt, "MAX_PACKET_BYTES", 64):
-            with self.assertRaises(pkt.PacketError) as size_ctx:
-                dh.capture_packet(
-                    str(BINARY), self.dispatch_root, "person:alice", [],
-                    CASE["vault"], CASE["note"], DAY, "refund limit"
-                )
-        self.assertEqual(size_ctx.exception.reason, "packet_too_large")
+        cli_argv = [
+            "dispatch_history.py", "capture",
+            "--binary", str(BINARY), "--root", str(self.dispatch_root), "--as", "person:alice",
+            "--vault", CASE["vault"], "--note", CASE["note"], "--effective", DAY,
+            "--out", str(oversized_out), "refund limit",
+        ]
+        from contextlib import redirect_stderr
+        err_buf = io.StringIO()
+        with patch.object(pkt, "MAX_PACKET_BYTES", 64), patch.object(sys, "argv", cli_argv), redirect_stderr(err_buf):
+            with self.assertRaises(SystemExit) as exit_ctx:
+                dh.main()
+        self.assertEqual(exit_ctx.exception.code, 1)
+        self.assertIn("packet_too_large", err_buf.getvalue())
         self.assertFalse(oversized_out.exists())
 
-        # Stdout capture writes raw UTF-8 bytes regardless of ambient PYTHONIOENCODING=latin-1.
+        # Both capture and compare write raw UTF-8 bytes to stdout regardless of PYTHONIOENCODING=latin-1.
         utf8_root = shutil.copytree(AXES / "root", self.home / "utf8-root")
         utf8_note = utf8_root / "vaults" / CASE["vault"] / CASE["note"]
         utf8_note.write_text(
@@ -861,17 +1048,29 @@ class DispatchHistoryTest(unittest.TestCase):
             encoding="utf-8",
         )
         env = {"HOME": str(self.home), "PATH": os.defpath, "PYTHONIOENCODING": "latin-1"}
-        done = subprocess.run(
+        done_cap = subprocess.run(
             [sys.executable, "-B", str(SCRIPT), "capture",
              "--binary", str(BINARY), "--root", str(utf8_root), "--as", "person:alice",
              "--vault", CASE["vault"], "--note", CASE["note"], "--effective", DAY, "refund limit"],
             env=env, cwd=self.home, capture_output=True, timeout=60,
         )
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done_cap.returncode, 0, done_cap.stderr)
         stdout_pkt = self.home / "from-stdout.json"
-        stdout_pkt.write_bytes(done.stdout)
+        stdout_pkt.write_bytes(done_cap.stdout)
         parsed = json.loads(pkt.read_packet_file(stdout_pkt))
         self.assertIn("Café €", json.dumps(parsed, ensure_ascii=False))
+
+        done_cmp = subprocess.run(
+            [sys.executable, "-B", str(SCRIPT), "compare",
+             "--binary", str(BINARY), "--root", str(utf8_root), "--as", "person:alice",
+             "--vault", CASE["vault"], "--note", CASE["note"], "--effective", DAY,
+             "--packet", str(stdout_pkt), "--expected-digest", parsed["digest"], "refund limit"],
+            env=env, cwd=self.home, capture_output=True, timeout=60,
+        )
+        self.assertEqual(done_cmp.returncode, 0, done_cmp.stderr)
+        cmp_parsed = json.loads(done_cmp.stdout.decode("utf-8"))
+        self.assertEqual(cmp_parsed["status"], "unchanged")
+        self.assertIn("Café €", cmp_parsed["dispatch"]["choices"][0]["quote"])
 
     def test_known_feb_20_gap_and_preserved_capture_contrast(self):
         # Derive effective day, query, and expected line IDs directly from eval/time_axes/case.json.

@@ -110,7 +110,10 @@ EXOGRAPH=rattle/rust/target/debug/exograph \
    - When `status` is `unchanged` and `difference.kind` is `same_choice_later_superseded`
      (for example Harbor on `2026-02-10` after a correction starting `2026-02-16`), the
      choice on that effective day did not change, while `difference.changes` cites the
-     later superseder that now closes its validity range.
+     later superseder that now closes its validity range. When a previously closing
+     replacement is itself voided or extended so the interval reopens or shifts without a
+     new closer, `difference.kind` is `same_choice_validity_changed` (`validity_reopened`
+     or `validity_extended`).
 
 ## Reading the output: negative results vs missing data
 

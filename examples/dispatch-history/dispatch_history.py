@@ -173,76 +173,32 @@ class StrictClient:
         return ok, body
 
 
-def _fence_of(line):
-    """Match exo_vault::parse::fence_of for backtick/tilde code fences."""
-    trimmed = line.lstrip(" \t")
-    if len(trimmed) < 3 or trimmed[0] not in ("`", "~"):
-        return None
-    ch = trimmed[0]
-    length = 0
-    while length < len(trimmed) and trimmed[length] == ch:
-        length += 1
-    if length < 3:
-        return None
-    rest = trimmed[length:]
-    if ch == "`" and "`" in rest:
-        return None
-    return ch, length, bool(rest.strip())
-
-
-def _is_observation_line(line):
-    """Match exo_vault::parse::observation_head for Markdown observation lines."""
-    rest = line.lstrip(" \t")
-    if not rest.startswith("- ["):
-        return False
-    close = rest.find("]", 3)
-    if close == -1:
-        return False
-    category = rest[3:close]
-    if not category.strip() or category in ("x", "X", "-"):
-        return False
-    after = rest[close + 1:]
-    return after.startswith(" ") and bool(after.strip())
-
-
-def _raw_observation_numbers(rows):
-    """Return line numbers of every observation line outside YAML frontmatter and code fences."""
-    ordered = [rows[n] for n in sorted(rows)]
-    nums = sorted(rows)
-    front_end = 0
-    if ordered and ordered[0].lstrip("\ufeff").rstrip() == "---":
-        for idx in range(1, len(ordered)):
-            if ordered[idx].rstrip() in ("---", "..."):
-                front_end = idx + 1
-                break
-    open_fence = None
-    out = []
-    for idx, (num, line) in enumerate(zip(nums, ordered)):
-        if idx < front_end:
-            continue
-        fence = _fence_of(line)
-        if open_fence is None:
-            if fence is not None:
-                open_fence = (fence[0], fence[1])
-                continue
-            if _is_observation_line(line):
-                out.append(num)
-        else:
-            if fence is not None and fence[0] == open_fence[0] and fence[1] >= open_fence[1] and not fence[2]:
-                open_fence = None
-    return out
-
-
 def _materialize_referenced_notes(answer):
     """Ensure every observation line in the resolution has its full note cached for access checks."""
     for line in sorted(answer.reader.lines.values(), key=lambda x: x.key):
         answer.reader.places(line)
-    if answer.reader.full:
+
+
+def _check_direct_observation_search_agreement(answer, vault, note, query):
+    """Verify live or replayed searches did not drop an observation whose own words match all query words."""
+    note_key = resolver.note_of({"vault": vault, "note": note})
+    whole = answer.reader.notes.get(note_key)
+    if whole is None:
         raise Incomplete
+    rows, found = whole
+    seed_keys = {seed.key for seed in answer.seeds}
+    query_words = [resolver.fold(w) for w in resolver.words_of(query)]
+    for num, obs in found.items():
+        # Check ONLY the observation line's own tokens (never title words) so title-only
+        # matches never trigger false rejections.
+        row_words = {resolver.fold(w) for w in resolver.words_of(rows.get(num, ""))}
+        if all(word in row_words for word in query_words):
+            if resolver.key_of(obs["loc"]) not in seed_keys:
+                raise Incomplete
 
 
 def _resolve_scoped(client, vault, note, effective, query, note_checksum=None):
-    """Run current_answer.Answer on one exact note and ensure the note itself is read whole."""
+    """Run current_answer.Answer on one exact note and ensure all referenced notes are read whole."""
     reader = resolver.Reader(StrictClient(client))
     loc = {"vault": vault, "note": note}
     where = {"vault": [vault], "path": resolver.within(loc)}
@@ -259,14 +215,17 @@ def _resolve_scoped(client, vault, note, effective, query, note_checksum=None):
         raise Incomplete
 
     answer = resolver.Answer(reader, query, where, effective, resolver.note_of(loc))
+    # Materialize referenced cross-notes INSIDE the convergence loop so check_whole/check_ends
+    # verify every materialized note before convergence completes.
     while True:
         asked = len(reader.asked)
         raw = answer.result()
+        _materialize_referenced_notes(answer)
         if len(reader.asked) == asked:
             break
-    _materialize_referenced_notes(answer)
     if reader.full or raw["reason"] in ("incomplete", "damaged_text", "no_vault", "no_such_project"):
         raise Incomplete
+    _check_direct_observation_search_agreement(answer, vault, note, query)
     return raw, answer
 
 
@@ -287,10 +246,40 @@ def _verify_root_unchanged(root: Path, vault, original_config, original_files):
         raise Incomplete
 
 
-def _verify_packet_consistency(packet, dispatch_answer, vault, note, query):
-    """Verify cross-response observation metadata (including date/written) and that
-    search responses did not omit matching observations present in the full-note read."""
-    # 1. Every read and search response naming the same observation must agree on all fields.
+def _extract_preserved_note_texts(packet, dispatch_answer, vault):
+    """Reconstruct exact preserved Markdown bytes for every note materialized by dispatch_answer."""
+    replay = PacketReplay(packet["responses"])
+    preserved = {}
+    for note_key, whole in dispatch_answer.reader.notes.items():
+        if whole is None:
+            raise PacketError("incomplete_packet", "referenced note was not read whole")
+        prefix = vault + ":"
+        if not note_key.startswith(prefix):
+            raise PacketError("invalid_packet", "referenced note outside vault")
+        note_rel = note_key[len(prefix):]
+        checksum = dispatch_answer.reader.checksums.get(note_key)
+        if not checksum:
+            raise PacketError("invalid_packet", "missing note checksum")
+        text, size, extra = "", resolver.NOTE_LINES, {}
+        for _ in range(resolver.MAX_PAGES):
+            _, body = replay.call(
+                "read",
+                {"vault": vault, "note": note_rel, "verbosity": "detailed", **extra, "max_lines": size},
+            )
+            text += body["text"]
+            if not body["truncated"]:
+                break
+            extra = {"lines": body["next"]}
+        else:
+            raise PacketError("incomplete_packet", "note read exceeded page limit")
+        if "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest() != checksum:
+            raise PacketError("invalid_packet", "preserved note text checksum mismatch")
+        preserved[note_rel] = text
+    return preserved
+
+
+def _verify_packet_consistency(packet):
+    """Verify every read and search response naming the same observation agrees on all fields."""
     observed = {}
     for row in packet["responses"]:
         tool, body = row["tool"], row["body"]
@@ -308,53 +297,113 @@ def _verify_packet_consistency(packet, dispatch_answer, vault, note, query):
             elif existing != obs:
                 raise PacketError("invalid_packet", "inconsistent observation metadata across responses")
 
-    # 2. Full-note observation metadata must cover every raw observation line in the note,
-    # and search results must agree with those observations under both substring (Reader.matches)
-    # and whole-word (Contract 3.1) matching so forged empty searches cannot fake a negative.
-    note_key = resolver.note_of({"vault": vault, "note": note})
-    whole = dispatch_answer.reader.notes.get(note_key)
-    if whole is None:
-        raise PacketError("incomplete_packet", "target note was not read whole")
-    rows, found = whole
-    for num in _raw_observation_numbers(rows):
-        if num not in found or found[num]["loc"]["line_id"] != resolver.line_id(rows[num]):
-            raise PacketError("invalid_packet", "full-note read omits or mismatches observation metadata")
 
-    seed_keys = {seed.key for seed in dispatch_answer.seeds}
-    lead_keys = {
-        resolver.key_of(hit["loc"])
-        for hit in dispatch_answer.leads
-        if isinstance(hit, dict) and isinstance(hit.get("loc"), dict) and "line_id" in hit["loc"]
+def _obs_core_tuple(obs, *, include_closure=False):
+    valid = obs.get("valid")
+    author = obs.get("author") or {}
+    base = (
+        obs["loc"]["lines"][0],
+        obs["loc"]["line_id"],
+        obs.get("category"),
+        obs.get("provenance"),
+        author.get("actor"),
+        obs.get("date"),
+        obs.get("written"),
+        obs.get("unsourced"),
+        valid.get("from") if isinstance(valid, dict) else None,
+        tuple((p["type"], p["target"], p["line_id"]) for p in obs.get("pointers") or []),
+        tuple(a["anchor"] for a in obs.get("anchors") or []),
+    )
+    if not include_closure:
+        return base
+    sup = tuple(sorted(loc["line_id"] for loc in obs.get("superseded_by") or []))
+    return (*base, valid.get("to") if isinstance(valid, dict) else None, sup)
+
+
+def _search_hit_signature(body):
+    return (
+        body.get("match"),
+        tuple(
+            sorted(
+                (
+                    hit["loc"].get("note"),
+                    tuple(hit["loc"].get("lines") or ()),
+                    hit["loc"].get("line_id"),
+                    hit.get("matched"),
+                )
+                for hit in body.get("hits") or []
+            )
+        ),
+    )
+
+
+def _verify_packet_against_server(
+    binary, scratch: Path, actor, chain, vault, settings, current_files, packet, dispatch_answer
+):
+    """Cross-check packet metadata and search hits against the authoritative Exograph binary
+    indexed solely over the packet's own preserved Markdown note bytes."""
+    preserved_notes = _extract_preserved_note_texts(packet, dispatch_answer, vault)
+    verify_files = {
+        rel: text for rel, text in current_files.items() if rel.startswith(".exograph/authors/")
     }
-    query_words = [resolver.fold(w) for w in resolver.words_of(query)]
-    stem = note.rsplit("/", 1)[-1].removesuffix(".md")
-    full_text = "\n".join(rows[n] for n in sorted(rows))
-    title = resolver.title_in(full_text, True, stem) or ""
-    folded_title = resolver.fold(title)
-    title_words = {resolver.fold(w) for w in resolver.words_of(title)}
-    for num, obs in found.items():
-        row_text = rows.get(num, "")
-        obs_key = resolver.key_of(obs["loc"])
-        folded_combined = resolver.fold(row_text) + " " + folded_title
-        row_words = {resolver.fold(w) for w in resolver.words_of(row_text)} | title_words
-        if all(word in row_words for word in query_words):
-            if obs_key not in seed_keys:
-                raise PacketError("invalid_packet", "search responses omit matching observation in note")
-        elif all(word in folded_combined for word in query_words):
-            if obs_key not in seed_keys and obs_key not in lead_keys:
-                raise PacketError("invalid_packet", "search responses omit matching observation in note")
+    verify_files.update(preserved_notes)
+
+    try:
+        with serve_scratch(
+            binary, scratch / "verify_packet", actor, chain, vault, settings, verify_files
+        ) as (client, _, server):
+            verify_reader = resolver.Reader(StrictClient(client))
+            resolved_line_keys = set(dispatch_answer.reader.lines)
+
+            # 1. Verify every materialized note's parsed observations match the authoritative server.
+            for note_rel, text in preserved_notes.items():
+                note_key = resolver.note_of({"vault": vault, "note": note_rel})
+                checksum = "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+                auth_whole = verify_reader.whole({"vault": vault, "note": note_rel, "checksum": checksum})
+                if auth_whole is None:
+                    raise PacketError("incomplete_packet", "preserved note could not be verified")
+                _, auth_found = auth_whole
+                _, pkt_found = dispatch_answer.reader.notes[note_key]
+                if set(auth_found) != set(pkt_found):
+                    raise PacketError("invalid_packet", "packet observation lines disagree with note text")
+                for num in auth_found:
+                    obs_key = resolver.key_of(auth_found[num]["loc"])
+                    in_closure = obs_key in resolved_line_keys
+                    if _obs_core_tuple(auth_found[num], include_closure=in_closure) != _obs_core_tuple(
+                        pkt_found[num], include_closure=in_closure
+                    ):
+                        raise PacketError(
+                            "invalid_packet", "packet observation metadata disagrees with note text"
+                        )
+
+            # 2. Verify every path-scoped search response agrees with the authoritative server.
+            for row in packet["responses"]:
+                if row["tool"] != "search" or "path" not in row["args"]:
+                    continue
+                ok, auth_body = client.call("search", row["args"])
+                if not ok or any(k in auth_body for k in ("skipped", "unindexed", "partial")):
+                    raise PacketError("incomplete_packet", "authoritative search verification failed")
+                if _search_hit_signature(auth_body) != _search_hit_signature(row["body"]):
+                    raise PacketError("invalid_packet", "packet search hits disagree with note text")
+
+            if server.violations:
+                raise PacketError("incomplete_packet", "server shape violation during packet verification")
+    except PacketError:
+        raise
+    except (Incomplete, Unavailable, ServerUnavailable, OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
+        raise PacketError("invalid_packet", "packet failed authoritative verification") from error
 
 
 def _replay_verified_packet(packet, scope):
     """Validate and replay a packet strictly, ensuring zero unused or inconsistent responses."""
     validate_packet_data(packet, scope, expected_digest=packet["digest"])
+    _verify_packet_consistency(packet)
     replay = PacketReplay(packet["responses"])
     raw, answer = _resolve_scoped(
         replay, scope["vault"], scope["note"], scope["effective"], scope["query"]
     )
     if replay.unused_keys():
         raise PacketError("invalid_packet", "packet contains unused responses")
-    _verify_packet_consistency(packet, answer, scope["vault"], scope["note"], scope["query"])
     return raw, answer
 
 
@@ -505,11 +554,10 @@ def _describe_difference(dispatch_reading, current_reading, current_answer):
         # Choice(s) for this effective day did not change (independent of presentation order).
         # Check if a later superseder now closes an unchanged choice after this effective day.
         later_annotations = []
+        has_later_supersession = False
         for choice_id in sorted(d_by_id):
             orig = d_by_id[choice_id]
             curr = c_by_id[choice_id]
-            # Only report same_choice_later_superseded when the choice's effective end
-            # actually changed, and cite only confirmed replacements that set that new end.
             if curr["to"] != orig["to"]:
                 closing_replacers = []
                 if current_answer is not None and curr["to"] is not None:
@@ -523,16 +571,46 @@ def _describe_difference(dispatch_reading, current_reading, current_answer):
                         ):
                             rec = _enrich_and_trim(current_answer.receipt(rline), rline)
                             closing_replacers.append(_citation_brief(rec))
-                later_annotations.append(
-                    {
-                        "relation": "later_superseded",
-                        "original": _citation_brief(orig),
-                        "current": _citation_brief(curr),
-                        "new_to": curr["to"],
-                        "superseded_by": closing_replacers,
-                    }
-                )
-        kind = "same_choice_later_superseded" if later_annotations else "unchanged"
+                if (
+                    curr["to"] is not None
+                    and closing_replacers
+                    and (orig["to"] is None or curr["to"] < orig["to"])
+                ):
+                    has_later_supersession = True
+                    later_annotations.append(
+                        {
+                            "relation": "later_superseded",
+                            "original": _citation_brief(orig),
+                            "current": _citation_brief(curr),
+                            "previous_to": orig["to"],
+                            "new_to": curr["to"],
+                            "superseded_by": closing_replacers,
+                        }
+                    )
+                else:
+                    relation = (
+                        "validity_reopened"
+                        if curr["to"] is None
+                        else "validity_extended"
+                        if orig["to"] is not None and curr["to"] > orig["to"]
+                        else "validity_changed"
+                    )
+                    later_annotations.append(
+                        {
+                            "relation": relation,
+                            "original": _citation_brief(orig),
+                            "current": _citation_brief(curr),
+                            "previous_to": orig["to"],
+                            "new_to": curr["to"],
+                            "superseded_by": closing_replacers,
+                        }
+                    )
+        if not later_annotations:
+            kind = "unchanged"
+        elif has_later_supersession and all(c["relation"] == "later_superseded" for c in later_annotations):
+            kind = "same_choice_later_superseded"
+        else:
+            kind = "same_choice_validity_changed"
         return (
             "unchanged",
             {
@@ -700,6 +778,9 @@ def compare_history(
                             packet_path, scope, expected_digest=expected_digest
                         )
                         dispatch_raw, dispatch_answer = _replay_verified_packet(packet, scope)
+                        _verify_packet_against_server(
+                            binary, scratch, actor, chain, vault, settings, files, packet, dispatch_answer
+                        )
                         if not _all_dispatch_lines_currently_readable(
                             dispatch_answer, current_answer.reader, files, vault
                         ):
@@ -878,7 +959,9 @@ def main():
         packet_path=args.packet,
         expected_digest=args.expected_digest,
     )
-    print(json.dumps(report, indent=2, ensure_ascii=False))
+    payload = (json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    sys.stdout.buffer.write(payload)
+    sys.stdout.buffer.flush()
 
 
 if __name__ == "__main__":

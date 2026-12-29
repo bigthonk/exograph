@@ -157,33 +157,48 @@ def _stat_id(path: Path):
     return (info.st_dev, info.st_ino)
 
 
+_MAX_ROOT_DIRS = 1000
+_MAX_ROOT_DEPTH = 64
+
+
 def _root_dir_ids(root: Path):
-    """Collect (st_dev, st_ino) of root and every non-symlink subdirectory under root."""
-    ids = set()
-    root_id = _stat_id(root)
-    if root_id is None:
-        return ids
-    ids.add(root_id)
+    """Collect (st_dev, st_ino) of root and every non-symlink subdirectory under root.
+
+    Fails closed (raises ValueError) if root exists and cannot be enumerated completely
+    within depth/directory bounds or encounters filesystem errors.
+    """
+    try:
+        root_info = os.stat(root)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise ValueError(f"cannot inspect --root for output containment: {error}") from error
+    if not stat.S_ISDIR(root_info.st_mode):
+        raise ValueError("--root is not a directory")
+
+    ids = {(root_info.st_dev, root_info.st_ino)}
 
     def walk(fd, depth):
-        if depth > 64 or len(ids) >= 1000:
-            return
+        if depth >= _MAX_ROOT_DEPTH:
+            raise ValueError("cannot verify --out is outside --root: directory depth limit exceeded")
         try:
             names = os.listdir(fd)
-        except OSError:
-            return
+        except OSError as error:
+            raise ValueError(f"cannot enumerate --root subdirectories: {error}") from error
         for name in names:
             try:
                 info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-            except OSError:
-                continue
-            if not stat.S_ISDIR(info.st_mode):
+            except OSError as error:
+                raise ValueError(f"cannot inspect --root entry {name!r}: {error}") from error
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
                 continue
             ids.add((info.st_dev, info.st_ino))
+            if len(ids) > _MAX_ROOT_DIRS:
+                raise ValueError("cannot verify --out is outside --root: directory count limit exceeded")
             try:
                 child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-            except OSError:
-                continue
+            except OSError as error:
+                raise ValueError(f"cannot open --root subdirectory {name!r}: {error}") from error
             try:
                 walk(child, depth + 1)
             finally:
@@ -191,8 +206,8 @@ def _root_dir_ids(root: Path):
 
     try:
         root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except OSError:
-        return ids
+    except OSError as error:
+        raise ValueError(f"cannot open --root safely: {error}") from error
     try:
         walk(root_fd, 0)
     finally:
@@ -217,7 +232,10 @@ def validate_out_path(path: Path, root: Path):
         # Check (st_dev, st_ino) on parent and every ancestor against root and all its
         # subdirectories to catch case-insensitive aliases and descendant bind mounts.
         for ancestor in (resolved_parent, *resolved_parent.parents):
-            if _stat_id(ancestor) in root_ids:
+            ancestor_id = _stat_id(ancestor)
+            if ancestor_id is None:
+                raise ValueError(f"cannot inspect output ancestor {ancestor}")
+            if ancestor_id in root_ids:
                 raise ValueError("output path must be outside --root")
     if path.name in ("", ".", ".."):
         raise ValueError("output path must name a file")
