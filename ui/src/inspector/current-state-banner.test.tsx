@@ -1618,3 +1618,822 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     expect(drawer).toHaveTextContent('Incoming replacement checks could not be completed');
   });
 });
+
+// The adjudicator's remaining points for #970. Text shown after access was refused comes
+// first (B1, B2, B4, B5, S4), then what the panel and a narrow page say (S5, S6, S7).
+describe('Inspector current state after the adjudication of #970', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-15T12:00:00Z') });
+    setViewportWidth(1280);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const A_TEXT = 'Keep audit logs for 30 days';
+  const B_TEXT = 'Keep audit logs for 90 days';
+  const C_TEXT = 'Keep audit logs for 365 days';
+  const NONE = { more: false, edges: [] };
+
+  function lineParam(router: ReturnType<typeof renderApp>) {
+    return new URLSearchParams(router.state.location.search).get('line');
+  }
+  function hrefs() {
+    return Array.from(document.querySelectorAll('a')).map((a) => a.getAttribute('href') ?? '');
+  }
+  async function settle(ms = 30) {
+    await act(async () => {
+      await new Promise((r) => window.setTimeout(r, ms));
+    });
+  }
+  /** The two-hop note with B as the last replacement of A: nothing replaces B. */
+  function noteWithTerminalB(): ReadResult {
+    const base = makeTwoHopNote();
+    return {
+      ...base,
+      lines: (base.lines ?? []).map((l) =>
+        l.loc.line_id === LINE_B_ID
+          ? { ...l, superseded_by: [], valid: { from: '2026-11-15' } }
+          : l,
+      ),
+    };
+  }
+
+  it('hides a line refused mid-check at once, while a sibling request never answers, and after Escape (B1)', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(
+      makeClient({
+        read: () => makeTwoHopNote({ branched: true }),
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === LINE_B_ID) {
+            return new ApiError(403, 'refused', 'Forbidden');
+          }
+          // The sibling branch: its answer never comes, so the check of A never ends.
+          if (args['direction'] === 'in' && args['line_id'] === LINE_B2_ID) {
+            return new Promise(() => undefined);
+          }
+          return NONE;
+        },
+      }),
+      policyHref(LINE_A_ID),
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(document.body.innerHTML).not.toContain(B_TEXT);
+    });
+    // Hidden while the check is still held open by the sibling.
+    expect(banner).toHaveAttribute('data-current-state', 'loading');
+    expect(document.body.innerHTML).toContain(A_TEXT);
+    expect(hrefs().filter((h) => h.includes(LINE_B_ID))).toEqual([]);
+
+    // Escape calls the check off. What it had been refused stays refused.
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(lineParam(router)).toBeNull();
+    });
+    await settle();
+    expect(document.body.innerHTML).not.toContain(B_TEXT);
+    expect(hrefs().filter((h) => h.includes(LINE_B_ID))).toEqual([]);
+
+    // j steps from A to the sibling: the refused line is not a stop.
+    await user.keyboard('j');
+    await waitFor(() => {
+      expect(lineParam(router)).toBe(LINE_A_ID);
+    });
+    await user.keyboard('j');
+    await waitFor(() => {
+      expect(lineParam(router)).toBe(LINE_B2_ID);
+    });
+    expect(document.body.innerHTML).not.toContain(B_TEXT);
+  });
+
+  it('keeps a refused successor out of its predecessor’s banner when its links answer cleanly later (B2)', async () => {
+    const user = userEvent.setup();
+    let refuseB = true;
+    let askedAfter = 0;
+    const router = renderApp(
+      makeClient({
+        read: () => noteWithTerminalB(),
+        links: (args) => {
+          if (args['line_id'] === LINE_B_ID) {
+            if (refuseB) return new ApiError(403, 'refused', 'Forbidden');
+            askedAfter += 1;
+          }
+          return NONE;
+        },
+      }),
+      policyHref(LINE_B_ID),
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(banner).toHaveTextContent(
+        'Access to this decision is unavailable under your current permissions.',
+      );
+    });
+    expect(document.body.innerHTML).not.toContain(B_TEXT);
+
+    // From here on the server answers for B without complaint.
+    refuseB = false;
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(lineParam(router)).toBeNull();
+    });
+    await user.keyboard('j');
+    await waitFor(() => {
+      expect(lineParam(router)).toBe(LINE_A_ID);
+    });
+
+    // A was replaced, by a line this session was refused: no text of it, no way to it.
+    const next = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(next).toHaveAttribute('data-current-state', 'replaced');
+    });
+    await settle();
+    expect(next).toHaveTextContent('A successor cannot be viewed with your current access');
+    expect(screen.queryByRole('link', { name: 'Follow applicable successor' })).toBeNull();
+    expect(document.body.innerHTML).not.toContain(B_TEXT);
+    expect(hrefs().filter((h) => h.includes(LINE_B_ID))).toEqual([]);
+    // Nor was the refused line asked about again.
+    expect(askedAfter).toBe(0);
+  });
+
+  it('holds a page-one mention until its line is checked, and withholds it when page two calls that line a replacement that then reads 404 (B4)', async () => {
+    const X_NOTE = 'decisions/restricted-x.md';
+    const X_ID = 'abababababab';
+    const locX = noteLoc(9, X_ID, VAULT, X_NOTE);
+    const mention: Link = {
+      kind: 'relation',
+      name: 'mentions',
+      from: locX,
+      to: LOC_DISPUTED,
+      depth: 1,
+      text: '- [note] Secret mention text #stated (2026-11-20)',
+    };
+    const supersedes: Link = {
+      kind: 'relation',
+      name: 'supersedes',
+      from: locX,
+      to: LOC_DISPUTED,
+      depth: 1,
+      text: '- [supersedes] Secret replacement text #stated (2026-11-20)',
+    };
+    let releasePageTwo!: (v: { more: boolean; edges: Link[] }) => void;
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === X_NOTE) return new ApiError(404, 'not_found', 'Not found');
+          return makeTwoHopNote();
+        },
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === LINE_DISPUTED_ID) {
+            if (args['cursor'] === 'p2') {
+              return new Promise<{ more: boolean; edges: Link[] }>((resolve) => {
+                releasePageTwo = resolve;
+              });
+            }
+            return { more: true, cursor: 'p2', edges: [mention] };
+          }
+          return NONE;
+        },
+      }),
+      policyHref(LINE_DISPUTED_ID),
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const panel = await screen.findByRole('complementary', { name: 'Why this line' });
+    // Page one is in, page two is not: the check is still running.
+    await waitFor(() => {
+      expect(releasePageTwo).toBeTypeOf('function');
+    });
+    await settle();
+    expect(banner).toHaveAttribute('data-current-state', 'loading');
+    const citedBy = within(panel).getByRole('region', { name: 'Cited by' });
+    expect(document.body.innerHTML).not.toContain('Secret mention text');
+    expect(document.body.innerHTML).not.toContain('restricted-x');
+    expect(document.body.innerHTML).not.toContain(X_ID);
+    // Held, not counted out: nothing says yet that no line points here.
+    expect(citedBy).not.toHaveTextContent('No line you can read points at this one.');
+
+    act(() => {
+      releasePageTwo({ more: false, edges: [supersedes] });
+    });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
+    });
+    await settle();
+    expect(document.body.innerHTML).not.toContain('Secret mention text');
+    expect(document.body.innerHTML).not.toContain('Secret replacement text');
+    expect(document.body.innerHTML).not.toContain('restricted-x');
+    expect(document.body.innerHTML).not.toContain(X_ID);
+  });
+
+  it('shows a held mention once the check finds its line is no replacement (B4)', async () => {
+    const Y_NOTE = 'decisions/minutes.md';
+    const mention: Link = {
+      kind: 'relation',
+      name: 'mentions',
+      from: noteLoc(9, 'cdcdcdcdcdcd', VAULT, Y_NOTE),
+      to: LOC_DISPUTED,
+      depth: 1,
+      text: '- [note] Minutes mention the export #stated (2026-11-20)',
+    };
+    let releasePageTwo!: (v: { more: boolean; edges: Link[] }) => void;
+    renderApp(
+      makeClient({
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === LINE_DISPUTED_ID) {
+            if (args['cursor'] === 'p2') {
+              return new Promise<{ more: boolean; edges: Link[] }>((resolve) => {
+                releasePageTwo = resolve;
+              });
+            }
+            return { more: true, cursor: 'p2', edges: [mention] };
+          }
+          return NONE;
+        },
+      }),
+      policyHref(LINE_DISPUTED_ID),
+    );
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const panel = await screen.findByRole('complementary', { name: 'Why this line' });
+    await waitFor(() => {
+      expect(releasePageTwo).toBeTypeOf('function');
+    });
+    await settle();
+    expect(panel).not.toHaveTextContent('Minutes mention the export');
+
+    act(() => {
+      releasePageTwo(NONE);
+    });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'current');
+    });
+    const citedBy = within(panel).getByRole('region', { name: 'Cited by' });
+    await waitFor(() => {
+      expect(citedBy).toHaveTextContent('Minutes mention the export');
+    });
+  });
+
+  it('withholds the mention of the forty-first successor, which the check’s budget never reads (B4)', async () => {
+    const xNote = (n: number) => `decisions/x-${String(n).padStart(2, '0')}.md`;
+    const xId = (n: number) => `e${String(n).padStart(11, '0')}`;
+    const xLoc = (n: number) => noteLoc(9, xId(n), VAULT, xNote(n));
+    const replaces = (n: number): Link => ({
+      kind: 'relation',
+      name: 'supersedes',
+      from: xLoc(n),
+      to: LOC_DISPUTED,
+      depth: 1,
+      text: `- [supersedes] Successor ${String(n)} #stated (2026-12-01)`,
+    });
+    const range = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_unused, i) => from + i);
+    const mention41: Link = {
+      kind: 'relation',
+      name: 'mentions',
+      from: xLoc(41),
+      to: LOC_DISPUTED,
+      depth: 1,
+      text: '- [note] Budget secret mention #stated (2026-12-01)',
+    };
+    const read: string[] = [];
+    renderApp(
+      makeClient({
+        read: (args) => {
+          const note = String(args['note']);
+          const n = /^decisions\/x-(\d\d)\.md$/.exec(note)?.[1];
+          if (n === undefined) return makeTwoHopNote();
+          read.push(note);
+          return {
+            loc: { vault: VAULT, note, checksum: CHECKSUM },
+            text: `- [supersedes] Successor ${String(Number(n))} #stated (2026-12-01)\n`,
+            truncated: false,
+            lines: [
+              obsLine({
+                loc: noteLoc(1, xId(Number(n)), VAULT, note),
+                category: 'supersedes',
+                valid: { from: '2026-12-01' },
+              }),
+            ],
+          } satisfies ReadResult;
+        },
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === LINE_DISPUTED_ID) {
+            // The mention arrives on page one; the edge that makes its line a successor,
+            // the forty-first, on page two.
+            return args['cursor'] === 'p2'
+              ? { more: false, edges: range(21, 41).map(replaces) }
+              : { more: true, cursor: 'p2', edges: [...range(1, 20).map(replaces), mention41] };
+          }
+          return NONE;
+        },
+      }),
+      policyHref(LINE_DISPUTED_ID),
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(
+      () => {
+        expect(banner).toHaveAttribute('data-current-state', 'replaced');
+      },
+      { timeout: 5000 },
+    );
+    await settle();
+    expect(banner).toHaveTextContent('The replacement chain exceeded the maximum depth inspected.');
+    // Forty were read; the forty-first was not, and nothing of it is shown.
+    expect(read).toHaveLength(40);
+    expect(read).not.toContain(xNote(41));
+    const panel = screen.getByRole('complementary', { name: 'Why this line' });
+    expect(within(panel).getByRole('region', { name: 'Cited by' })).toHaveTextContent(
+      'Successor 20',
+    );
+    expect(document.body.innerHTML).not.toContain('Budget secret mention');
+    expect(document.body.innerHTML).not.toContain('x-41');
+    expect(document.body.innerHTML).not.toContain(xId(41));
+  });
+
+  it('at 390px, withdraws text, citations and compose when the drawer is refused after the status check only failed (B5)', async () => {
+    setViewportWidth(390);
+    const user = userEvent.setup();
+    let asked = 0;
+    const router = renderApp(
+      makeClient({
+        links: (args) => {
+          if (args['line_id'] === LINE_A_ID) {
+            asked += 1;
+            // The status check's own request fails; everything asked after it is refused.
+            return asked === 1
+              ? new ApiError(503, 'internal', 'Busy')
+              : new ApiError(403, 'refused', 'Forbidden');
+          }
+          return NONE;
+        },
+      }),
+      policyHref(LINE_A_ID),
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(banner).toHaveTextContent('Incoming links could not be read from the server.');
+    // A failed check is not a refusal: the line and its citation are still shown.
+    expect(document.body.innerHTML).toContain(A_TEXT);
+    expect(banner).toHaveTextContent('Historical citation: 1 source.');
+    expect(within(banner).getByRole('button', { name: 'Retry verification' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Why this line' }));
+
+    // The drawer's requests are refused: the drawer closes and the line is withdrawn.
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveTextContent(
+        'Access to this decision is unavailable under your current permissions.',
+      );
+    });
+    expect(asked).toBeGreaterThan(1);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(document.body.innerHTML).not.toContain(A_TEXT);
+    expect(document.body.innerHTML).not.toContain('Historical citation');
+    expect(document.body.innerHTML).not.toContain('Compliance review');
+    expect(screen.queryByRole('button', { name: 'Inspect historical citation' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Why this line' })).toBeNull();
+
+    // No composer for it, by key or by address.
+    await user.keyboard('c');
+    await user.keyboard('e');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(new URLSearchParams(router.state.location.search).get('compose')).toBeNull();
+    await act(async () => {
+      await router.navigate(`${policyHref(LINE_A_ID)}&compose=replace`);
+    });
+    await waitFor(() => {
+      expect(new URLSearchParams(router.state.location.search).get('compose')).toBeNull();
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.body.innerHTML).not.toContain(A_TEXT);
+  });
+
+  it('withdraws a successor’s preview and Follow when the panel’s later read of it is refused (B5)', async () => {
+    const base = makeTwoHopNote();
+    const lines = base.lines?.map((l) =>
+      l.loc.line_id === LINE_DISPUTED_ID ? { ...l, superseded_by: [LOC_C] } : l,
+    );
+    let successorReads = 0;
+    let followShown = false;
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === POLICY_V3_NOTE) {
+            successorReads += 1;
+            // The check reads it; by the time the panel reads it again, access is gone.
+            return successorReads === 1
+              ? makeV3Note()
+              : new ApiError(403, 'refused', 'Access revoked');
+          }
+          return { ...base, lines };
+        },
+      }),
+      policyHref(LINE_DISPUTED_ID),
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      followShown ||=
+        within(banner).queryByRole('link', { name: 'Follow applicable successor' }) !== null;
+      expect(successorReads).toBeGreaterThan(1);
+    });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
+    });
+    await settle();
+    expect(banner).toHaveTextContent(
+      'A linked replacement cannot be viewed with your current access.',
+    );
+    expect(screen.queryByRole('link', { name: 'Follow applicable successor' })).toBeNull();
+    expect(document.body.innerHTML).not.toContain(C_TEXT);
+    expect(document.body.innerHTML).not.toContain(POLICY_V3_NOTE);
+    expect(hrefs().filter((h) => h.includes(LINE_C_ID))).toEqual([]);
+  });
+
+  it('leaves a refused hunch written tomorrow out of the counts and the slider, and keeps Now on today (S4)', async () => {
+    const HUNCH_ID = 'abcabcabcabc';
+    const ENDING_ID = 'efefefefefef';
+    const base = makeTwoHopNote();
+    const text = base.text.split('\n');
+    // Written tomorrow by the server's clock, about a day no other line names.
+    text[12] =
+      '- [idea] Archive might move to bucket beta #hunch (by:ada@1a2b3c4d 2026-12-16) (2026-12-10)';
+    // Ends tomorrow by its own dates: current today, withdrawn tomorrow.
+    text[13] =
+      '- [decision] @effective[2026-10-01,2026-12-16) Hold the quarterly export #stated (by:ada@1a2b3c4d 2026-10-01) src:[[Compliance review]] (2026-10-01)';
+    text[14] = '';
+    const note: ReadResult = {
+      ...base,
+      text: text.join('\n'),
+      lines: [
+        ...(base.lines ?? []),
+        obsLine({
+          loc: noteLoc(13, HUNCH_ID, VAULT, POLICY_NOTE),
+          category: 'idea',
+          provenance: 'hunch',
+          author: ADA,
+          written: '2026-12-16',
+          date: '2026-12-10',
+          valid: { from: '2026-12-10' },
+        }),
+        obsLine({
+          loc: noteLoc(14, ENDING_ID, VAULT, POLICY_NOTE),
+          category: 'decision',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-10-01',
+          date: '2026-10-01',
+          valid: { from: '2026-10-01', to: '2026-12-16' },
+          sources: [{ target: 'Compliance review', resolved: true }],
+        }),
+      ],
+    };
+    const router = renderApp(
+      makeClient({
+        read: () => note,
+        links: (args) =>
+          args['line_id'] === HUNCH_ID ? new ApiError(403, 'refused', 'Forbidden') : NONE,
+      }),
+      policyHref(HUNCH_ID),
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(banner).toHaveTextContent(
+        'Access to this decision is unavailable under your current permissions.',
+      );
+    });
+    expect(document.body.innerHTML).not.toContain('bucket beta');
+
+    // Its kind and its number are in no count of the note.
+    const header = screen.getByRole('heading', { name: 'Retention policy' }).closest('header');
+    expect(header).not.toBeNull();
+    expect(header).toHaveTextContent('5 lines');
+    expect(header).toHaveTextContent('5 stated');
+    expect(header).not.toHaveTextContent('hunch');
+    // Its day, 2026-12-10, is a tick of no other line: six days are left, and Now.
+    const slider = screen.getByRole('slider', { name: 'View the brain as of' });
+    expect(slider).toHaveAttribute('max', '6');
+    expect(slider).toHaveValue('6');
+
+    // Now is today, 2026-12-15: the line that ends tomorrow is still current.
+    await act(async () => {
+      await router.navigate(policyHref(ENDING_ID));
+    });
+    const ending = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(ending).toHaveAttribute('data-current-state', 'current');
+    });
+    expect(ending).toHaveTextContent('This decision is current.');
+  });
+
+  it('keeps what a line replaced and adds a replacement only its incoming links name, with no “no end” for the line (S5)', async () => {
+    const base = noteWithTerminalB();
+    const linked: Link = {
+      kind: 'relation',
+      name: 'supersedes',
+      from: LOC_C,
+      to: LOC_B,
+      depth: 1,
+      text: `- [supersedes] ${C_TEXT} #stated (2026-12-01)`,
+    };
+    renderApp(
+      makeClient({
+        read: (args) => (args['note'] === POLICY_V3_NOTE ? makeV3Note() : base),
+        links: (args) =>
+          args['direction'] === 'in' && args['line_id'] === LINE_B_ID
+            ? { more: false, edges: [linked] }
+            : NONE,
+      }),
+      policyHref(LINE_B_ID),
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    const panel = screen.getByRole('complementary', { name: 'Why this line' });
+    const replacement = within(panel).getByRole('region', { name: 'Replacement' });
+    const chain = await within(replacement).findByRole('list', { name: /Replacement chain/ });
+    // A, which this line replaced, is still listed; C, which replaced it, is added.
+    await waitFor(() => {
+      expect(within(chain).getByRole('link', { name: new RegExp(C_TEXT) })).toHaveAttribute(
+        'href',
+        expect.stringContaining(LINE_C_ID),
+      );
+    });
+    expect(within(chain).getByRole('link', { name: new RegExp(A_TEXT) })).toHaveAttribute(
+      'href',
+      expect.stringContaining(LINE_A_ID),
+    );
+    const own = within(chain)
+      .getAllByRole('listitem')
+      .find((item) => item.textContent.includes('this line'));
+    expect(own).toBeDefined();
+    expect(own).toHaveTextContent('until a newer line replaces it');
+    expect(own).not.toHaveTextContent('with no end');
+    expect(within(panel).getByRole('region', { name: 'Time' })).not.toHaveTextContent(
+      'with no end',
+    );
+    expect(panel).not.toHaveTextContent('Nothing replaced this line');
+    expect(panel).toHaveTextContent('Replaced on 2026-12-01.');
+  });
+
+  it('follows replacements that only incoming links name down the chain, one after another (S5)', async () => {
+    const V4_NOTE = 'decisions/retention-v4.md';
+    const LINE_D_ID = '888888888888';
+    const D_TEXT = 'Keep audit logs for 400 days';
+    const locD = noteLoc(8, LINE_D_ID, VAULT, V4_NOTE);
+    const base = noteWithTerminalB();
+    const edge = (from: typeof LOC_C, to: typeof LOC_C, text: string): Link => ({
+      kind: 'relation',
+      name: 'supersedes',
+      from,
+      to,
+      depth: 1,
+      text: `- [supersedes] ${text} #stated (2026-12-01)`,
+    });
+    const v4: ReadResult = {
+      loc: { vault: VAULT, note: V4_NOTE, checksum: CHECKSUM },
+      text: POLICY_V3_TEXT.replace(C_TEXT, D_TEXT).replace(LINE_B_ID, LINE_C_ID),
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: locD,
+          category: 'supersedes',
+          provenance: 'stated',
+          author: ADA,
+          written: '2026-12-10',
+          date: '2026-12-10',
+          valid: { from: '2026-12-10' },
+          sources: [{ target: 'Compliance review', resolved: true }],
+        }),
+      ],
+    };
+    renderApp(
+      makeClient({
+        read: (args) =>
+          args['note'] === V4_NOTE ? v4 : args['note'] === POLICY_V3_NOTE ? makeV3Note() : base,
+        links: (args) => {
+          if (args['direction'] !== 'in') return NONE;
+          // Neither B's record nor C's names its replacement: only these links do.
+          if (args['line_id'] === LINE_B_ID)
+            return { more: false, edges: [edge(LOC_C, LOC_B, C_TEXT)] };
+          if (args['line_id'] === LINE_C_ID)
+            return { more: false, edges: [edge(locD, LOC_C, D_TEXT)] };
+          return NONE;
+        },
+      }),
+      policyHref(LINE_B_ID),
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(banner).toHaveTextContent('After 2 replacements');
+    expect(banner).toHaveTextContent(D_TEXT);
+    const panel = screen.getByRole('complementary', { name: 'Why this line' });
+    const replacement = within(panel).getByRole('region', { name: 'Replacement' });
+    const chain = await within(replacement).findByRole('list', { name: /Replacement chain/ });
+    await waitFor(() => {
+      expect(within(chain).getByRole('link', { name: new RegExp(D_TEXT) })).toHaveAttribute(
+        'href',
+        expect.stringContaining(LINE_D_ID),
+      );
+    });
+    const rows = within(chain).getAllByRole('listitem');
+    expect(
+      rows.map((row) => [A_TEXT, B_TEXT, C_TEXT, D_TEXT].find((t) => row.textContent.includes(t))),
+    ).toEqual([A_TEXT, B_TEXT, C_TEXT, D_TEXT]);
+    // C is not called open-ended: D replaced it. D, the last, is.
+    expect(rows[1]).not.toHaveTextContent('with no end');
+    expect(rows[2]).not.toHaveTextContent('with no end');
+    expect(rows[3]).toHaveTextContent('with no end');
+  });
+
+  it('does not say “Nothing replaced this line” while the incoming links are still being checked (S5)', async () => {
+    let release!: (v: { more: boolean; edges: Link[] }) => void;
+    renderApp(
+      makeClient({
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === LINE_DISPUTED_ID) {
+            return new Promise<{ more: boolean; edges: Link[] }>((resolve) => {
+              release = resolve;
+            });
+          }
+          return NONE;
+        },
+      }),
+      policyHref(LINE_DISPUTED_ID),
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    const panel = await screen.findByRole('complementary', { name: 'Why this line' });
+    await waitFor(() => {
+      expect(release).toBeTypeOf('function');
+    });
+    await settle();
+    expect(banner).toHaveAttribute('data-current-state', 'loading');
+    expect(within(panel).getByRole('region', { name: 'Replacement' })).toBeInTheDocument();
+    expect(panel).not.toHaveTextContent('Nothing replaced this line');
+
+    // Checked, and nothing found: now it is a result, and said.
+    act(() => {
+      release(NONE);
+    });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'current');
+    });
+    await waitFor(() => {
+      expect(within(panel).getByRole('region', { name: 'Replacement' })).toHaveTextContent(
+        'Nothing replaced this line, and it replaces nothing.',
+      );
+    });
+  });
+
+  it.each([
+    ['its record is cut', { cutRecord: true, links: NONE }],
+    ['its links are cut', { cutRecord: false, links: { more: false, cut: true, edges: [] } }],
+    [
+      'its links name a line with no id',
+      {
+        cutRecord: false,
+        links: {
+          more: false,
+          edges: [
+            {
+              kind: 'relation',
+              name: 'supersedes',
+              from: { vault: VAULT, note: 'decisions/unnamed.md', checksum: CHECKSUM },
+              to: LOC_C,
+              depth: 1,
+            },
+          ],
+        },
+      },
+    ],
+  ])(
+    'does not preview a scheduled replacement in the panel when %s (S6)',
+    async (_what, { cutRecord, links }) => {
+      const base = makeTwoHopNote();
+      const lines = base.lines?.map((l) =>
+        l.loc.line_id === LINE_DISPUTED_ID ? { ...l, superseded_by: [LOC_C] } : l,
+      );
+      const future = makeV3Note('2027-01-01');
+      renderApp(
+        makeClient({
+          read: (args) => {
+            if (args['note'] !== POLICY_V3_NOTE) return { ...base, lines };
+            return cutRecord
+              ? { ...future, lines: future.lines?.map((l) => ({ ...l, cut: true })) }
+              : future;
+          },
+          links: (args) =>
+            args['direction'] === 'in' && args['line_id'] === LINE_C_ID ? links : NONE,
+        }),
+        policyHref(LINE_DISPUTED_ID),
+      );
+
+      const banner = await screen.findByRole('region', { name: 'Decision status' });
+      await waitFor(() => {
+        expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
+      });
+      await settle();
+      expect(banner).toHaveTextContent(
+        'A scheduled replacement record was incomplete and could not be verified.',
+      );
+      const panel = screen.getByRole('complementary', { name: 'Why this line' });
+      expect(within(panel).getByRole('region', { name: 'Replacement' })).toHaveTextContent(
+        'A replacement is recorded, but its details could not be verified.',
+      );
+      expect(document.body.innerHTML).not.toContain(C_TEXT);
+      expect(hrefs().filter((h) => h.includes(LINE_C_ID))).toEqual([]);
+      expect(screen.queryByRole('link', { name: /Preview scheduled replacement/ })).toBeNull();
+    },
+  );
+
+  it('at 390px, says a bookmarked line is unavailable in a note read to its end, and only “not found so far” while the note is still being read (S7)', async () => {
+    setViewportWidth(390);
+    const MISSING = 'ffffffffffff';
+    const base = makeTwoHopNote();
+    let releaseRest!: (v: ReadResult) => void;
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['lines'] === undefined) {
+            return {
+              ...base,
+              loc: { vault: VAULT, note: POLICY_NOTE, checksum: CHECKSUM, lines: [1, 13] },
+              truncated: true,
+              next: [14, 400],
+            };
+          }
+          return new Promise<ReadResult>((resolve) => {
+            releaseRest = resolve;
+          });
+        },
+      }),
+      policyHref(MISSING),
+    );
+
+    // The first span is read and the line is not in it; the rest is on its way.
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(releaseRest).toBeTypeOf('function');
+    });
+    expect(banner).toBeVisible();
+    expect(banner).toHaveAttribute('data-bookmark', 'incomplete');
+    expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
+    expect(banner).toHaveTextContent(
+      'The bookmarked line is not in what is read of this note so far.',
+    );
+    expect(banner).toHaveTextContent(MISSING);
+    expect(banner).not.toHaveTextContent('unavailable');
+    expect(within(banner).queryByText('Current')).toBeNull();
+
+    // Read to its end without it: unavailable, which is not the same as never there.
+    act(() => {
+      releaseRest({
+        loc: { vault: VAULT, note: POLICY_NOTE, checksum: CHECKSUM, lines: [14, 14] },
+        text: '',
+        truncated: false,
+        lines: [],
+      });
+    });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-bookmark', 'unavailable');
+    });
+    expect(banner).toBeVisible();
+    expect(banner).toHaveTextContent(
+      'The bookmarked line is unavailable, so its status cannot be verified.',
+    );
+    expect(banner).toHaveTextContent(`Line ${MISSING} is not in this note.`);
+    expect(banner).toHaveTextContent(
+      'It may have been removed, or it may be outside your current access.',
+    );
+    expect(banner).not.toHaveTextContent('so far');
+    // No drawer is offered for a line that is not listed, and none is open.
+    expect(screen.queryByRole('button', { name: 'Why this line' })).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('from 1100px, leaves the missing bookmark to the panel, which is beside the note (S7)', async () => {
+    renderApp(makeClient({}), policyHref('ffffffffffff'));
+    const panel = await screen.findByRole('complementary', { name: 'Why this line' });
+    await waitFor(() => {
+      expect(panel).toHaveTextContent('Line ffffffffffff is not in this note.');
+    });
+    expect(screen.queryByRole('region', { name: 'Decision status' })).toBeNull();
+  });
+});

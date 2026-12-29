@@ -374,6 +374,7 @@ async function fetchNodeByLoc(
   loc: NoteLoc,
   knownLines: KnownLineMap,
   readable: ReadonlySet<string>,
+  isDenied: (key: string) => boolean,
   readCache: Map<string, Promise<ReadResult>>,
   signal: AbortSignal,
 ): Promise<ResolvedNode> {
@@ -381,6 +382,9 @@ async function fetchNodeByLoc(
     return { status: 'hidden' };
   }
   const key = lineLocKey(loc);
+  // A line refused earlier in this session stays refused: neither the text the open note
+  // already holds nor a later clean answer brings it back.
+  if (isDenied(key)) return { status: 'hidden' };
   const known = knownLines.get(key);
   if (known && !isRecordCut(known.line)) {
     return { status: 'loaded', loc: known.line.loc, line: known.line, raw: known.raw };
@@ -410,6 +414,7 @@ async function fetchNodeByLoc(
     }
     if (!found) return { status: 'hidden' };
     if (!readable.has(found.line.loc.vault)) return { status: 'hidden' };
+    if (isDenied(lineLocKey(found.line.loc))) return { status: 'hidden' };
     return { status: 'loaded', loc: found.line.loc, line: found.line, raw: found.raw };
   } catch (error) {
     if (isAborted(signal)) throw error;
@@ -430,6 +435,7 @@ async function fetchNodeByPointer(
   openNotePath: string,
   knownLines: KnownLineMap,
   readable: ReadonlySet<string>,
+  isDenied: (key: string) => boolean,
   readCache: Map<string, Promise<ReadResult>>,
   signal: AbortSignal,
 ): Promise<ResolvedNode> {
@@ -438,7 +444,9 @@ async function fetchNodeByPointer(
   // open note's vault and path; title pointers always resolve via the server so duplicate
   // titles across notes return `ambiguous` or resolve to the right note.
   if (vault === openNoteVault && barePath(target) === barePath(openNotePath)) {
-    const known = knownLines.get(lineLocKey({ vault, note: openNotePath, line_id: lineId }));
+    const knownKey = lineLocKey({ vault, note: openNotePath, line_id: lineId });
+    if (isDenied(knownKey)) return { status: 'hidden' };
+    const known = knownLines.get(knownKey);
     if (known && !isRecordCut(known.line)) {
       return { status: 'loaded', loc: known.line.loc, line: known.line, raw: known.raw };
     }
@@ -453,6 +461,7 @@ async function fetchNodeByPointer(
     );
     if (!found) return { status: 'hidden' };
     if (!readable.has(found.line.loc.vault)) return { status: 'hidden' };
+    if (isDenied(lineLocKey(found.line.loc))) return { status: 'hidden' };
     return { status: 'loaded', loc: found.line.loc, line: found.line, raw: found.raw };
   } catch (error) {
     if (isAborted(signal)) throw error;
@@ -485,6 +494,10 @@ async function resolveCurrentStateGraph(
   readable: ReadonlySet<string>,
   visitId: number,
   signal: AbortSignal,
+  /** Lines refused earlier in this session and note revision (read live, not copied). */
+  alreadyDenied: (key: string) => boolean = () => false,
+  /** Told of each refusal the moment it is seen, before the walk ends or is called off. */
+  onDenied: (key: string) => void = () => undefined,
 ): Promise<LoadedGraph | undefined> {
   const readCache = new Map<string, Promise<ReadResult>>();
   // Per-run links cache for non-root nodes so external notes' incoming links are always
@@ -497,11 +510,18 @@ async function resolveCurrentStateGraph(
   const blockedKeys = new Set<string>();
   const rootKey = lineLocKey(root.loc);
   let walkTruncated = false;
+  const isDenied = (key: string) => deniedKeys.has(key) || alreadyDenied(key);
+  // A refusal is told at once: a sibling request that never answers, or a walk called off
+  // by a new selection, must not keep a refused line on the page.
+  const deny = (key: string) => {
+    deniedKeys.add(key);
+    blockedKeys.add(key);
+    onDenied(key);
+  };
 
   // Defense in depth: never issue lookups when caller lacks read access to the root vault.
   if (!readable.has(root.loc.vault)) {
-    deniedKeys.add(rootKey);
-    blockedKeys.add(rootKey);
+    deny(rootKey);
     return {
       key: runKey,
       incoming: { complete: false, accessDenied: true, supersedes: [], contradicts: [] },
@@ -517,8 +537,7 @@ async function resolveCurrentStateGraph(
   const incoming = await fetchIncomingLinks(api, linksCache, root.loc, signal, visitId);
   if (isAborted(signal)) return undefined;
   if (incoming.accessDenied) {
-    deniedKeys.add(rootKey);
-    blockedKeys.add(rootKey);
+    deny(rootKey);
     return {
       key: runKey,
       incoming,
@@ -539,15 +558,17 @@ async function resolveCurrentStateGraph(
     if (existing) return existing;
     if (inspected >= MAX_CHAIN_NODES) {
       walkTruncated = true;
+      // Past the budget the line is not read, so nothing says it may be shown: its other
+      // relations to the selected line (a mention, say) are withheld with it.
+      blockedKeys.add(key);
       return undefined;
     }
     inspected += 1;
-    const node = await fetchNodeByLoc(api, loc, knownLines, readable, readCache, signal);
+    const node = await fetchNodeByLoc(api, loc, knownLines, readable, isDenied, readCache, signal);
     if (isAborted(signal)) return undefined;
     nodes.set(key, node);
     if (node.status === 'hidden') {
-      deniedKeys.add(key);
-      blockedKeys.add(key);
+      deny(key);
     } else if (node.status === 'error' || node.status === 'ambiguous') {
       blockedKeys.add(key);
     }
@@ -567,8 +588,7 @@ async function resolveCurrentStateGraph(
     if (cIncoming.accessDenied) {
       const hidden: ResolvedNode = { status: 'hidden' };
       nodes.set(key, hidden);
-      deniedKeys.add(key);
-      blockedKeys.add(key);
+      deny(key);
       return hidden;
     }
     if (cIncoming.error) {
@@ -591,8 +611,7 @@ async function resolveCurrentStateGraph(
         if (isAborted(signal)) return undefined;
         if (replIncoming.accessDenied) {
           nodes.set(replKey, { status: 'hidden' });
-          deniedKeys.add(replKey);
-          blockedKeys.add(replKey);
+          deny(replKey);
         } else {
           if (replIncoming.error) blockedKeys.add(replKey);
           nodes.set(replKey, { ...replNode, incoming: replIncoming });
@@ -630,6 +649,7 @@ async function resolveCurrentStateGraph(
         root.loc.note,
         knownLines,
         readable,
+        isDenied,
         readCache,
         signal,
       );
@@ -649,8 +669,7 @@ async function resolveCurrentStateGraph(
               entry.line.loc.vault === from.loc.vault &&
               entry.line.loc.line_id === pointer.line_id
             ) {
-              deniedKeys.add(k);
-              blockedKeys.add(k);
+              deny(k);
             }
           }
         }
@@ -687,8 +706,7 @@ async function resolveCurrentStateGraph(
       if (isAborted(signal)) return undefined;
       if (nodeIncoming.accessDenied) {
         nodes.set(key, { status: 'hidden' });
-        deniedKeys.add(key);
-        blockedKeys.add(key);
+        deny(key);
         continue;
       }
       if (nodeIncoming.error) {
@@ -723,6 +741,42 @@ async function resolveCurrentStateGraph(
   };
 }
 
+const HIDDEN_NODE: ResolvedNode = { status: 'hidden' };
+
+function hideDenied(
+  nodes: Map<string, ResolvedNode>,
+  denied: ReadonlySet<string>,
+  byOwnKey: boolean,
+): Map<string, ResolvedNode> {
+  let next: Map<string, ResolvedNode> | undefined;
+  for (const [key, node] of nodes) {
+    const refused =
+      (byOwnKey && denied.has(key)) ||
+      (node.status === 'loaded' && denied.has(lineLocKey(node.loc)));
+    if (!refused || node.status === 'hidden') continue;
+    next ??= new Map(nodes);
+    next.set(key, HIDDEN_NODE);
+  }
+  return next ?? nodes;
+}
+
+/** A loaded graph as it stands once every line in `denied` is hidden in it. */
+function withoutDenied(
+  graph: LoadedGraph,
+  rootKey: string,
+  denied: ReadonlySet<string>,
+): Pick<LoadedGraph, 'incoming' | 'nodes' | 'outgoingContradictions'> {
+  if (denied.size === 0) return graph;
+  return {
+    incoming: denied.has(rootKey)
+      ? { complete: false, accessDenied: true, supersedes: [], contradicts: [] }
+      : graph.incoming,
+    nodes: hideDenied(graph.nodes, denied, true),
+    // Keyed by pointer, not by line: only the line a pointer led to says which it is.
+    outgoingContradictions: hideDenied(graph.outgoingContradictions, denied, false),
+  };
+}
+
 interface CurrentStateWithMeta {
   query: CurrentStateQuery;
   deniedKeys: ReadonlySet<string>;
@@ -744,6 +798,8 @@ function useCurrentStateWithMeta({
   revisionKey,
   visitId = 0,
   enabled = true,
+  deniedLineKeys = EMPTY_STRING_SET,
+  onDenied,
 }: {
   api: ApiClient;
   linksCache: LinksCache;
@@ -757,6 +813,10 @@ function useCurrentStateWithMeta({
   revisionKey: string;
   visitId?: number;
   enabled?: boolean;
+  /** Lines refused earlier in this session and note revision: never read or shown again. */
+  deniedLineKeys?: ReadonlySet<string>;
+  /** Called with a line the moment the walk is refused it (403/404), before the walk ends. */
+  onDenied?: ((key: string) => void) | undefined;
 }): CurrentStateWithMeta {
   const [attempt, setAttempt] = useState(0);
   const vaultsKey = readableVaults.join('\n');
@@ -774,6 +834,12 @@ function useCurrentStateWithMeta({
     : null;
 
   const [loaded, setLoaded] = useState<LoadedGraph | null>(null);
+
+  // What a running walk asks about a line is the answer of now, not of when it started.
+  const deniedRef = useRef(deniedLineKeys);
+  useLayoutEffect(() => {
+    deniedRef.current = deniedLineKeys;
+  }, [deniedLineKeys]);
 
   const retry = useCallback(() => {
     linksCache.clear();
@@ -797,6 +863,8 @@ function useCurrentStateWithMeta({
       readable,
       visitId,
       signal,
+      (key) => deniedRef.current.has(key),
+      (key) => onDenied?.(key),
     ).then(
       (graph) => {
         if (!isAborted(signal) && graph) setLoaded(graph);
@@ -823,8 +891,8 @@ function useCurrentStateWithMeta({
     return () => {
       controller.abort();
     };
-    // `readableVaults` is captured via `vaultsKey` inside `targetKey`; `knownLines` tracks
-    // `revisionKey`.
+    // `readableVaults` is captured via `vaultsKey` inside `targetKey`; `knownLines` and
+    // `onDenied` track `revisionKey`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, linksCache, enabled, line, targetKey, loaded?.key]);
 
@@ -832,18 +900,21 @@ function useCurrentStateWithMeta({
     if (!line || targetKey === null || !enabled || loaded === null || loaded.key !== targetKey) {
       return undefined;
     }
+    // A refusal that came after the walk loaded a line (from a later walk, or from a
+    // request of the panel) withdraws that line from this evaluation too.
+    const graph = withoutDenied(loaded, lineLocKey(line.loc), deniedLineKeys);
     return evaluateCurrentState({
       line,
       raw,
       day,
       asOf,
       readableVaults,
-      incoming: loaded.incoming,
-      nodes: loaded.nodes,
-      outgoingContradictions: loaded.outgoingContradictions,
+      incoming: graph.incoming,
+      nodes: graph.nodes,
+      outgoingContradictions: graph.outgoingContradictions,
       walkTruncated: loaded.walkTruncated,
     });
-  }, [line, raw, day, asOf, readableVaults, targetKey, enabled, loaded]);
+  }, [line, raw, day, asOf, readableVaults, targetKey, enabled, loaded, deniedLineKeys]);
 
   if (!line || targetKey === null) {
     return {
@@ -979,6 +1050,144 @@ export function filterSafeObsLine(
 }
 
 /**
+ * The lines a refused request was about: the one line it named, or for a request about a
+ * whole note, every line of that note among `candidates` (the lines read or verified so
+ * far). A note named by title, not by path, matches none: nothing is withdrawn on a guess.
+ */
+export function refusedKeys(
+  target: { vault?: string | undefined; note?: string | undefined; line_id?: string | undefined },
+  candidates: Iterable<string>,
+): string[] {
+  const { vault, note, line_id: lineId } = target;
+  if (!note) return [];
+  if (vault && lineId) return [lineLocKey({ vault, note, line_id: lineId })];
+  const path = barePath(note);
+  const keys = new Set<string>();
+  for (const key of candidates) {
+    const [keyVault, keyNote, keyLine] = key.split('\n');
+    if (keyNote === undefined || barePath(keyNote) !== path) continue;
+    if (vault && keyVault !== vault) continue;
+    if (lineId && keyLine !== lineId) continue;
+    keys.add(key);
+  }
+  return [...keys];
+}
+
+/** What a `read` answer is held to before the panel sees it. */
+export interface ReadFilter {
+  readableVaults: readonly string[];
+  knownLines: KnownLineMap;
+  /** The verified readable lines, once verification is done. */
+  verifiedKeys: ReadonlySet<string> | undefined;
+  deniedKeys: ReadonlySet<string>;
+  /**
+   * The verified replacements of each line (`CurrentStateEvaluation.verifiedSuccessors`).
+   * Those that only an incoming link names are added to the line's `superseded_by`, so a
+   * chain read through this answer goes on through them and does not end one line early.
+   */
+  verifiedSuccessors?: ReadonlyMap<string, readonly NoteLoc[]> | undefined;
+}
+
+/** The first line number of a read's text: 1 unless the answer is of a span. */
+function firstTextLine(res: ReadResult): number {
+  return isNoteEnd(res.loc) ? (res.loc.lines?.[0] ?? 1) : 1;
+}
+
+/**
+ * A `read` answer without what this session may not see: the records of refused lines
+ * and their text, and any replacement not verified readable. A refused line's text is
+ * emptied in place, so every other line keeps its number. The text is numbered from the
+ * span the answer covers (`loc.lines`, or line 1 for a whole note), which is not where
+ * its first observation happens to be. What the check verified and the record lacks, a
+ * replacement that only an incoming link names, is added.
+ */
+export function redactRead(res: ReadResult, filter: ReadFilter): ReadResult {
+  const {
+    readableVaults,
+    knownLines: known,
+    verifiedKeys,
+    deniedKeys,
+    verifiedSuccessors,
+  } = filter;
+  const readableSet = new Set(readableVaults);
+  const deniedIds = vaultLineIdsOf(deniedKeys);
+  if (!res.lines || res.lines.length === 0) return res;
+  const removedLineNums = new Set<number>();
+  const sanitizedLines: ObsLine[] = [];
+  let changed = false;
+  for (const obs of res.lines) {
+    const obsKey = lineLocKey(obs.loc);
+    if (!readableSet.has(obs.loc.vault) || deniedKeys.has(obsKey)) {
+      changed = true;
+      if (obs.loc.lines) {
+        for (let n = obs.loc.lines[0]; n <= obs.loc.lines[1]; n += 1) {
+          removedLineNums.add(n);
+        }
+      }
+      continue;
+    }
+    let nextBy = obs.superseded_by;
+    if (nextBy && nextBy.length > 0) {
+      const filteredBy = nextBy.filter((loc) => {
+        if (!readableSet.has(loc.vault)) return false;
+        const locKey = lineLocKey(loc);
+        if (deniedKeys.has(locKey)) return false;
+        return verifiedKeys !== undefined ? verifiedKeys.has(locKey) : known.has(locKey);
+      });
+      if (filteredBy.length !== nextBy.length) {
+        nextBy = filteredBy;
+        changed = true;
+      }
+    }
+    const linked = verifiedSuccessors?.get(obsKey);
+    if (linked) {
+      const listed = new Set((nextBy ?? []).map((loc) => lineLocKey(loc)));
+      const added = linked.filter(
+        (loc) =>
+          !listed.has(lineLocKey(loc)) &&
+          readableSet.has(loc.vault) &&
+          !deniedKeys.has(lineLocKey(loc)),
+      );
+      if (added.length > 0) {
+        nextBy = [...(nextBy ?? []), ...added];
+        changed = true;
+      }
+    }
+    let nextPointers = obs.pointers;
+    if (deniedIds.size > 0 && nextPointers.length > 0) {
+      const filteredPointers = nextPointers.filter(
+        (p) => !(p.type === 'supersedes' && deniedIds.has(`${obs.loc.vault}\n${p.line_id}`)),
+      );
+      if (filteredPointers.length !== nextPointers.length) {
+        nextPointers = filteredPointers;
+        changed = true;
+      }
+    }
+    if (nextBy !== obs.superseded_by || nextPointers !== obs.pointers) {
+      sanitizedLines.push({
+        ...obs,
+        ...(nextBy !== undefined ? { superseded_by: nextBy } : {}),
+        pointers: nextPointers,
+      });
+    } else {
+      sanitizedLines.push(obs);
+    }
+  }
+  if (!changed) return res;
+  let nextText = res.text;
+  if (removedLineNums.size > 0 && typeof nextText === 'string') {
+    const offset = firstTextLine(res);
+    const split = nextText.split('\n');
+    for (const num of removedLineNums) {
+      const idx = num - offset;
+      if (idx >= 0 && idx < split.length) split[idx] = '';
+    }
+    nextText = split.join('\n');
+  }
+  return { ...res, text: nextText, lines: sanitizedLines };
+}
+
+/**
  * Bundles the per-session/per-revision shared links cache, narrow-viewport settling,
  * current-state verification, and consistent WhyPanel access filtering for `NoteInspector`.
  */
@@ -998,7 +1207,7 @@ export function useInspectorCurrentState({
   restedKey,
   hasCurrent,
   wide,
-  day,
+  dayFor,
   asOf,
   knownLines,
   delayMs,
@@ -1018,11 +1227,17 @@ export function useInspectorCurrentState({
   restedKey: string | undefined;
   hasCurrent: boolean;
   wide: boolean;
-  day: string;
+  /**
+   * The day shown, given the lines refused so far: a refused line's dates do not move it
+   * (a line the server dated tomorrow, once refused, no longer makes Now tomorrow).
+   */
+  dayFor: (denied: ReadonlySet<string>) => string;
   asOf: string | undefined;
   knownLines: KnownLineMap;
   delayMs: number;
 }): {
+  /** The day shown, for the list, the panel and the check alike. */
+  day: string;
   sharedSession: SessionValue;
   currentState: CurrentStateQuery;
   safePanelLine: ObsLine | undefined;
@@ -1083,6 +1298,28 @@ export function useInspectorCurrentState({
   if (deniedState.revision !== revisionKey) {
     setDeniedState({ revision: revisionKey, keys: new Set<string>() });
   }
+  // A refusal is kept as soon as it is seen, by whichever request saw it: the status walk
+  // mid-way (so a hanging sibling request or Escape cannot lose it) or a request of the
+  // panel. One seen under an earlier revision is of a note or session no longer shown.
+  const reportDenied = useCallback((revision: string, keys: readonly string[]) => {
+    setDeniedState((prev) => {
+      if (prev.revision !== revision) return prev;
+      let next: Set<string> | undefined;
+      for (const key of keys) {
+        if (prev.keys.has(key) || next?.has(key)) continue;
+        next ??= new Set(prev.keys);
+        next.add(key);
+      }
+      return next ? { revision, keys: next } : prev;
+    });
+  }, []);
+  const onWalkDenied = useCallback(
+    (key: string) => {
+      reportDenied(revisionKey, [key]);
+    },
+    [reportDenied, revisionKey],
+  );
+  const day = dayFor(deniedState.keys);
 
   const inspectedAlreadyDenied =
     inspectedLine !== undefined && deniedState.keys.has(lineLocKey(inspectedLine.loc));
@@ -1096,7 +1333,7 @@ export function useInspectorCurrentState({
     linksCache,
     line: inspectedLine,
     raw: inspectedRaw,
-    day,
+    day: day.slice(0, 10),
     asOf,
     callerKey,
     readableVaults: session.vaults.read,
@@ -1105,6 +1342,8 @@ export function useInspectorCurrentState({
     visitId: visit.id,
     enabled:
       !inspectedAlreadyDenied && (wide ? !hasCurrent || restedKey === currentKey : narrowReady),
+    deniedLineKeys: deniedState.keys,
+    onDenied: onWalkDenied,
   });
 
   // Merge any newly discovered denials from either root or graph verification.
@@ -1144,9 +1383,14 @@ export function useInspectorCurrentState({
     readableVaults: readonly string[];
     knownLines: KnownLineMap;
     verifiedKeys: ReadonlySet<string> | undefined;
+    verifiedSuccessors: ReadonlyMap<string, readonly NoteLoc[]> | undefined;
     deniedKeys: ReadonlySet<string>;
     accessDenied: boolean;
+    revision: string;
   }>({
+    verifiedSuccessors:
+      currentState.status === 'ready' ? currentState.evaluation.verifiedSuccessors : undefined,
+    revision: revisionKey,
     readableVaults: session.vaults.read,
     knownLines,
     verifiedKeys:
@@ -1158,6 +1402,9 @@ export function useInspectorCurrentState({
   });
   useLayoutEffect(() => {
     accessFilterRef.current = {
+      verifiedSuccessors:
+        currentState.status === 'ready' ? currentState.evaluation.verifiedSuccessors : undefined,
+      revision: revisionKey,
       readableVaults: session.vaults.read,
       knownLines,
       verifiedKeys:
@@ -1167,7 +1414,14 @@ export function useInspectorCurrentState({
         inspectedAlreadyDenied ||
         (currentState.status === 'ready' && currentState.evaluation.accessDenied),
     };
-  }, [session.vaults.read, knownLines, currentState, deniedState.keys, inspectedAlreadyDenied]);
+  }, [
+    revisionKey,
+    session.vaults.read,
+    knownLines,
+    currentState,
+    deniedState.keys,
+    inspectedAlreadyDenied,
+  ]);
 
   const sharedSession = useMemo<SessionValue>(() => {
     const baseApi = sessionCtx.api;
@@ -1178,97 +1432,64 @@ export function useInspectorCurrentState({
         args: ToolArgs[K],
         options?: { signal?: AbortSignal; session?: string },
       ): Promise<ToolResult[K]> {
+        // A request of the panel that the server refuses (403/404) says as much about
+        // access as the status walk's own: what it was refused is withdrawn everywhere,
+        // whatever an earlier answer (a 503, or a read made before access changed) left
+        // on the page. The caller still gets the error.
+        const refusedOf = (target: { vault?: string; note?: string; line_id?: string }) => {
+          const { revision } = accessFilterRef.current;
+          return (error: unknown) => {
+            if (!(error instanceof ApiError) || !isHiddenError(error)) return;
+            const { knownLines: known, verifiedKeys } = accessFilterRef.current;
+            // A request about one line withdraws that line. One about a whole note withdraws
+            // what was verified in it, unless it is the open note: that is the note's own
+            // refresh failing, which the page reports as such and which names no line.
+            const keys = target.line_id
+              ? refusedKeys(target, [])
+              : refusedKeys(target, verifiedKeys ?? []).filter((key) => !known.has(key));
+            reportDenied(revision, keys);
+          };
+        };
         if (tool === 'links') {
-          return cachedLinksCall(baseApi, linksCache, args as LinksArgs, {
+          const asked = cachedLinksCall(baseApi, linksCache, args as LinksArgs, {
             ...options,
             visitId: visitIdRef.current,
-          }) as Promise<ToolResult[K]>;
+          });
+          asked.then(undefined, refusedOf(args as LinksArgs));
+          return asked as Promise<ToolResult[K]>;
         }
         if (tool === 'read') {
           if (accessFilterRef.current.accessDenied) {
             return Promise.reject(new ApiError(404, 'not_found', 'Not found'));
           }
-          return baseApi.call('read', args as ReadArgs, options).then((res) => {
+          const asked = baseApi.call('read', args as ReadArgs, options);
+          asked.then(undefined, refusedOf(args as ReadArgs));
+          return asked.then((res) => {
             const {
               readableVaults,
               knownLines: known,
               verifiedKeys,
+              verifiedSuccessors,
               deniedKeys,
               accessDenied,
             } = accessFilterRef.current;
             if (accessDenied) {
               throw new ApiError(404, 'not_found', 'Not found');
             }
-            const readableSet = new Set(readableVaults);
-            const deniedIds = vaultLineIdsOf(deniedKeys);
-            if (!res.lines || res.lines.length === 0) return res as ToolResult[K];
-            const removedLineNums = new Set<number>();
-            const sanitizedLines: ObsLine[] = [];
-            let changed = false;
-            for (const obs of res.lines) {
-              const obsKey = lineLocKey(obs.loc);
-              if (!readableSet.has(obs.loc.vault) || deniedKeys.has(obsKey)) {
-                changed = true;
-                if (obs.loc.lines) {
-                  for (let n = obs.loc.lines[0]; n <= obs.loc.lines[1]; n += 1) {
-                    removedLineNums.add(n);
-                  }
-                }
-                continue;
-              }
-              let nextBy = obs.superseded_by;
-              if (nextBy && nextBy.length > 0) {
-                const filteredBy = nextBy.filter((loc) => {
-                  if (!readableSet.has(loc.vault)) return false;
-                  const locKey = lineLocKey(loc);
-                  if (deniedKeys.has(locKey)) return false;
-                  return verifiedKeys !== undefined ? verifiedKeys.has(locKey) : known.has(locKey);
-                });
-                if (filteredBy.length !== nextBy.length) {
-                  nextBy = filteredBy;
-                  changed = true;
-                }
-              }
-              let nextPointers = obs.pointers;
-              if (deniedIds.size > 0 && nextPointers.length > 0) {
-                const filteredPointers = nextPointers.filter(
-                  (p) =>
-                    !(p.type === 'supersedes' && deniedIds.has(`${obs.loc.vault}\n${p.line_id}`)),
-                );
-                if (filteredPointers.length !== nextPointers.length) {
-                  nextPointers = filteredPointers;
-                  changed = true;
-                }
-              }
-              if (nextBy !== obs.superseded_by || nextPointers !== obs.pointers) {
-                sanitizedLines.push({
-                  ...obs,
-                  ...(nextBy !== undefined ? { superseded_by: nextBy } : {}),
-                  pointers: nextPointers,
-                });
-              } else {
-                sanitizedLines.push(obs);
-              }
-            }
-            if (!changed) return res as ToolResult[K];
-            let nextText = res.text;
-            if (removedLineNums.size > 0 && typeof nextText === 'string') {
-              const offset = res.lines[0]?.loc.lines?.[0] ?? 1;
-              const split = nextText.split('\n');
-              for (const num of removedLineNums) {
-                const idx = num - offset;
-                if (idx >= 0 && idx < split.length) split[idx] = '';
-              }
-              nextText = split.join('\n');
-            }
-            return { ...res, text: nextText, lines: sanitizedLines } as ToolResult[K];
+            return redactRead(res, {
+              readableVaults,
+              knownLines: known,
+              verifiedKeys,
+              verifiedSuccessors,
+              deniedKeys,
+            }) as ToolResult[K];
           });
         }
         return baseApi.call(tool, args, options);
       },
     };
     return { ...sessionCtx, api };
-  }, [sessionCtx, linksCache]);
+  }, [sessionCtx, linksCache, reportDenied]);
 
   const safePanelLine = useMemo(
     () =>
@@ -1285,6 +1506,7 @@ export function useInspectorCurrentState({
   );
 
   return {
+    day,
     sharedSession,
     currentState,
     safePanelLine,

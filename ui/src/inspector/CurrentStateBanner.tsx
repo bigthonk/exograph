@@ -544,3 +544,59 @@ export function CurrentStateBanner({
     </section>
   );
 }
+
+/**
+ * The banner for a bookmarked line the note does not list. Below 1100px the lineage panel
+ * that says so is a closed drawer, so without this the page would say nothing about the
+ * line the address names. It keeps apart a note read to its end, where the line is
+ * unavailable, from a reading still incomplete, where the line may yet be found.
+ */
+export function MissingLineBanner({
+  lineId,
+  asOf,
+  complete,
+}: {
+  lineId: string;
+  asOf: string | undefined;
+  /** The note is read to its end, with no read failed, paused or still under way. */
+  complete: boolean;
+}) {
+  return (
+    <section
+      aria-label="Decision status"
+      data-current-state="unverifiable"
+      data-bookmark={complete ? 'unavailable' : 'incomplete'}
+      className={`mb-4 flex min-w-0 flex-col gap-3 rounded-lg border p-4 text-md text-fg ${CONTAINER_STYLE.unverifiable}`}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span
+          data-status-badge="unverifiable"
+          className={`inline-flex items-center rounded-sm border px-2 py-1 text-sm font-medium ${BADGE_STYLE.unverifiable}`}
+        >
+          {STATE_LABEL.unverifiable}
+        </span>
+        {asOf ? (
+          <span className="text-sm text-fg-muted tabular-nums">As of {asOf.slice(0, 10)}</span>
+        ) : null}
+      </div>
+      <h3 className="text-md font-medium break-words text-fg">
+        {complete
+          ? 'The bookmarked line is unavailable, so its status cannot be verified.'
+          : 'The bookmarked line is not in what is read of this note so far.'}
+      </h3>
+      <p className="text-sm break-words text-fg-muted">
+        {complete ? (
+          <>
+            Line <span className="font-mono">{lineId}</span> is not in this note. It may have been
+            removed, or it may be outside your current access.
+          </>
+        ) : (
+          <>
+            Line <span className="font-mono">{lineId}</span> may be further down: the note is not
+            read to its end, so this does not say the line is gone.
+          </>
+        )}
+      </p>
+    </section>
+  );
+}

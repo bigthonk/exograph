@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { ApiError, type ApiClient } from '../api/client';
-import type { NoteLoc, ObsLine } from '../api/generated';
-import { ADA, VAULT, noteLoc, obsLine } from '../provenance/testing';
+import type { NoteLoc, ObsLine, ReadResult } from '../api/generated';
+import { ADA, CHECKSUM, VAULT, noteLoc, obsLine } from '../provenance/testing';
 import {
   evaluateCurrentState,
   lineLocKey,
@@ -10,7 +10,7 @@ import {
   type IncomingLinkSummary,
   type ResolvedNode,
 } from './current-state';
-import { cachedLinksCall, type LinksCache } from './useCurrentState';
+import { cachedLinksCall, redactRead, refusedKeys, type LinksCache } from './useCurrentState';
 
 const CLEAN_INCOMING: IncomingLinkSummary = {
   complete: true,
@@ -1259,5 +1259,437 @@ describe('evaluateCurrentState', () => {
     resolveSecond({ more: false, edges: [] });
     await expect(p2).resolves.toEqual({ more: false, edges: [] });
     await expect(p3).resolves.toEqual({ more: false, edges: [] });
+  });
+});
+
+// The adjudicator's remaining points for #970 that the pure helpers decide.
+describe('missing data is never a negative result (verdict B3, S1, S6)', () => {
+  const REVIEW = 'decisions/review.md';
+  const DAY = '2026-12-01';
+  const lineA = makeLine(8, 'aaaaaaaaaaaa');
+  const rawA = '- [decision] 30 days #stated (2026-11-01)';
+  const locD = noteLoc(15, 'dddddddddddd', VAULT, REVIEW);
+  const locE = noteLoc(16, 'eeeeeeeeeeee', VAULT, REVIEW);
+  const rawD = '- [contradiction] Legal rejected 30 days #stated (2026-11-10)';
+
+  function rootWith(nodes: Map<string, ResolvedNode>, readableVaults = [VAULT]) {
+    return evaluateCurrentState({
+      line: lineA,
+      raw: rawA,
+      day: DAY,
+      asOf: undefined,
+      readableVaults,
+      incoming: { complete: true, supersedes: [], contradicts: [locD] },
+      nodes,
+    });
+  }
+
+  // D contradicts A. D's recorded end (2026-11-20) is not written on D: the server
+  // derived it from D's replacement E.
+  function contradictionReplacedBy(replacement: NoteLoc): ObsLine {
+    return makeLine(
+      15,
+      'dddddddddddd',
+      {
+        category: 'contradiction',
+        valid: { from: '2026-11-10', to: '2026-11-20' },
+        superseded_by: [replacement],
+      },
+      VAULT,
+      REVIEW,
+    );
+  }
+  const lineE = makeLine(
+    16,
+    'eeeeeeeeeeee',
+    { category: 'supersedes', valid: { from: '2026-11-20' } },
+    VAULT,
+    REVIEW,
+  );
+  const rawE = '- [supersedes] Legal cleared 30 days #stated (2026-11-20)';
+
+  it('lets only a read replacement end a contradiction: one that is missing, refused or failed leaves the line unverifiable, never current (B3)', () => {
+    const lineD = contradictionReplacedBy(locE);
+
+    // The control: E is read, whole and in effect, so the contradiction has stopped.
+    const resolved = rootWith(new Map([loaded(lineD, rawD), loaded(lineE, rawE)]));
+    expect(resolved.state).toBe('current');
+
+    const unread: Array<[string, ResolvedNode | undefined]> = [
+      ['never loaded', undefined],
+      ['read refused or not found (403/404)', { status: 'hidden' }],
+      [
+        'links refused after the read (403)',
+        {
+          status: 'loaded',
+          loc: lineE.loc,
+          line: lineE,
+          raw: rawE,
+          incoming: { complete: false, accessDenied: true, supersedes: [], contradicts: [] },
+        },
+      ],
+      ['read failed (503)', { status: 'error', error: new ApiError(503, 'internal', 'Busy') }],
+    ];
+    for (const [what, node] of unread) {
+      const nodes = new Map<string, ResolvedNode>([loaded(lineD, rawD)]);
+      if (node) nodes.set(lineLocKey(locE), node);
+      const result = rootWith(nodes);
+      expect(result.state, what).toBe('unverifiable');
+      expect(result.conflicts, what).toEqual([]);
+      expect(result.reasons, what).toContain(
+        'Could not verify whether a contradicting line is still active.',
+      );
+    }
+    // Only the failed read can be tried again.
+    const failed = new Map<string, ResolvedNode>([loaded(lineD, rawD)]);
+    failed.set(lineLocKey(locE), { status: 'error', error: new ApiError(503, 'internal', 'Busy') });
+    expect(rootWith(failed).retryable).toBe(true);
+    const refused = new Map<string, ResolvedNode>([loaded(lineD, rawD)]);
+    refused.set(lineLocKey(locE), { status: 'hidden' });
+    expect(rootWith(refused).retryable).toBe(false);
+
+    // A replacement in a vault outside the caller's access is no better known.
+    const outside = noteLoc(16, 'eeeeeeeeeeee', 'private', REVIEW);
+    const elsewhere = rootWith(new Map([loaded(contradictionReplacedBy(outside), rawD)]));
+    expect(elsewhere.state).toBe('unverifiable');
+  });
+
+  it('does not call a line disputed by a contradiction whose recorded end nothing explains (S1)', () => {
+    const noSuccessor = (overrides: Partial<ObsLine>) =>
+      makeLine(15, 'dddddddddddd', { category: 'contradiction', ...overrides }, VAULT, REVIEW);
+
+    // Ended on record before the day, with no end of its own in its text and no replacement.
+    const expired = rootWith(
+      new Map([loaded(noSuccessor({ valid: { from: '2026-11-10', to: '2026-11-20' } }), rawD)]),
+    );
+    expect(expired.state).toBe('unverifiable');
+    expect(expired.conflicts).toEqual([]);
+    expect(expired.reasons).toContain(
+      'Could not verify whether a contradicting line is still active.',
+    );
+
+    // Still open: disputed.
+    const open = rootWith(new Map([loaded(noSuccessor({ valid: { from: '2026-11-10' } }), rawD)]));
+    expect(open.state).toBe('disputed');
+    // An end that has not come yet: disputed on the day.
+    const later = rootWith(
+      new Map([loaded(noSuccessor({ valid: { from: '2026-11-10', to: '2026-12-20' } }), rawD)]),
+    );
+    expect(later.state).toBe('disputed');
+    // Its own written end: stopped, and the line is current.
+    const ended = rootWith(
+      new Map([
+        loaded(
+          noSuccessor({ valid: { from: '2026-11-10', to: '2026-11-20' } }),
+          '- [contradiction] @effective[2026-11-10,2026-11-20) Legal rejected 30 days #stated (2026-11-10)',
+        ),
+      ]),
+    );
+    expect(ended.state).toBe('current');
+  });
+
+  it('keeps cut records and incomplete, truncated, cut or malformed links out of the verified lines the panel may open (S6)', () => {
+    const locF = noteLoc(9, 'ffffffffffff', VAULT, 'decisions/next.md');
+    const future = (overrides: Partial<ObsLine> = {}) =>
+      makeLine(
+        9,
+        'ffffffffffff',
+        { category: 'supersedes', valid: { from: '2027-01-01' }, ...overrides },
+        VAULT,
+        'decisions/next.md',
+      );
+    const rawF = '- [supersedes] 45 days from next year #stated (2027-01-01)';
+    const root = makeLine(8, 'aaaaaaaaaaaa', { superseded_by: [locF] });
+    const evaluate = (node: [string, ResolvedNode]) =>
+      evaluateCurrentState({
+        line: root,
+        raw: rawA,
+        day: DAY,
+        asOf: undefined,
+        readableVaults: [VAULT],
+        incoming: CLEAN_INCOMING,
+        nodes: new Map([node]),
+      });
+    const key = lineLocKey(locF);
+
+    const whole = evaluate(loaded(future(), rawF));
+    expect(whole.state).toBe('current');
+    expect(whole.verifiedReadableKeys.has(key)).toBe(true);
+    expect(whole.upcoming.map((u) => u.target.body)).toEqual(['45 days from next year']);
+    expect([...whole.verifiedSuccessors]).toEqual([[lineLocKey(root.loc), [locF]]]);
+
+    const partial: Array<[string, [string, ResolvedNode]]> = [
+      ['a cut record', loaded(future({ cut: true }), rawF)],
+      ['a cut location', loaded(future({ loc: { ...locF, cut: true } }), rawF)],
+      [
+        'links past the page cap',
+        loaded(future(), rawF, {
+          complete: false,
+          truncated: true,
+          supersedes: [],
+          contradicts: [],
+        }),
+      ],
+      [
+        'links cut by the server',
+        loaded(future(), rawF, { complete: false, cut: true, supersedes: [], contradicts: [] }),
+      ],
+      [
+        'a link with no line id',
+        loaded(future(), rawF, {
+          complete: false,
+          malformedEdges: 1,
+          supersedes: [],
+          contradicts: [],
+        }),
+      ],
+      [
+        'links not completed',
+        loaded(future(), rawF, { complete: false, supersedes: [], contradicts: [] }),
+      ],
+    ];
+    for (const [what, node] of partial) {
+      const result = evaluate(node);
+      expect(result.state, what).toBe('unverifiable');
+      expect(result.verifiedReadableKeys.has(key), what).toBe(false);
+      expect([...result.verifiedReadableKeys], what).toEqual([lineLocKey(root.loc)]);
+      expect(result.upcoming, what).toEqual([]);
+      expect([...result.verifiedSuccessors], what).toEqual([]);
+    }
+  });
+
+  it('lists the replacements that only incoming links name, for the line and for each verified line after it (S5)', () => {
+    const V3 = 'decisions/policy-v3.md';
+    const V4 = 'decisions/policy-v4.md';
+    const locC = noteLoc(8, 'cccccccccccc', VAULT, V3);
+    const locD = noteLoc(8, 'dddddddddddd', VAULT, V4);
+    const lineB = makeLine(9, 'bbbbbbbbbbbb', {
+      category: 'supersedes',
+      valid: { from: '2026-11-15' },
+      pointers: [{ type: 'supersedes', target: 'Policy', line_id: 'aaaaaaaaaaaa', resolved: true }],
+    });
+    const lineC = makeLine(
+      8,
+      'cccccccccccc',
+      { category: 'supersedes', valid: { from: '2026-11-20' } },
+      VAULT,
+      V3,
+    );
+    const lineD = makeLine(
+      8,
+      'dddddddddddd',
+      { category: 'supersedes', valid: { from: '2026-11-25' } },
+      VAULT,
+      V4,
+    );
+    const rawC = '- [supersedes] 365 days #stated (2026-11-20)';
+    const rawD = '- [supersedes] 400 days #stated (2026-11-25)';
+    // No record names its replacement: B's is on links(B), C's on links(C).
+    const linkedTo = (loc: NoteLoc): IncomingLinkSummary => ({
+      complete: true,
+      supersedes: [loc],
+      contradicts: [],
+    });
+    const result = evaluateCurrentState({
+      line: lineB,
+      raw: '- [supersedes] 90 days #stated (2026-11-15)',
+      day: DAY,
+      asOf: undefined,
+      readableVaults: [VAULT],
+      incoming: linkedTo(locC),
+      nodes: new Map([loaded(lineC, rawC, linkedTo(locD)), loaded(lineD, rawD)]),
+    });
+    expect(result.state).toBe('replaced');
+    expect(result.successors.map((s) => s.body)).toEqual(['400 days']);
+    expect(lineB.superseded_by).toBeUndefined();
+    expect(lineC.superseded_by).toBeUndefined();
+    expect([...result.verifiedSuccessors]).toEqual([
+      [lineLocKey(lineB.loc), [lineC.loc]],
+      [lineLocKey(lineC.loc), [lineD.loc]],
+    ]);
+
+    // A replacement that could not be read is in no list.
+    const unread = evaluateCurrentState({
+      line: lineB,
+      raw: '- [supersedes] 90 days #stated (2026-11-15)',
+      day: DAY,
+      asOf: undefined,
+      readableVaults: [VAULT],
+      incoming: linkedTo(locC),
+      nodes: new Map<string, ResolvedNode>([
+        loaded(lineC, rawC, linkedTo(locD)),
+        [lineLocKey(locD), { status: 'hidden' }],
+      ]),
+    });
+    expect([...unread.verifiedSuccessors]).toEqual([[lineLocKey(lineB.loc), [lineC.loc]]]);
+
+    // A refused root lists none.
+    const denied = evaluateCurrentState({
+      line: lineB,
+      raw: undefined,
+      day: DAY,
+      asOf: undefined,
+      readableVaults: [VAULT],
+      incoming: { complete: false, accessDenied: true, supersedes: [locC], contradicts: [] },
+      nodes: new Map([loaded(lineC, rawC)]),
+    });
+    expect([...denied.verifiedSuccessors]).toEqual([]);
+  });
+});
+
+describe('redactRead (verdict S3)', () => {
+  const NOTE = 'decisions/policy.md';
+  const FILE = [
+    '---',
+    'title: Policy',
+    'type: decision',
+    '---',
+    '# Policy',
+    '',
+    '## Observations',
+    '- [decision] Line eight #stated (2026-11-01)',
+    '- [decision] Line nine #stated (2026-11-01)',
+    '- [decision] Line ten, first half',
+    '  and its second half #stated (2026-11-01)',
+    '- [decision] Line twelve #stated (2026-11-01)',
+  ];
+  const eight = makeLine(8, '888888888888');
+  const nine = makeLine(9, '999999999999');
+  const ten = obsLine({
+    ...makeLine(10, 'aaaaaaaaaa10'),
+    loc: { ...noteLoc(10, 'aaaaaaaaaa10', VAULT, NOTE), lines: [10, 11] },
+  });
+  const twelve = makeLine(12, 'bbbbbbbbbb12');
+  const filter = (...denied: ObsLine[]) => ({
+    readableVaults: [VAULT],
+    knownLines: new Map(),
+    verifiedKeys: undefined,
+    deniedKeys: new Set(denied.map((l) => lineLocKey(l.loc))),
+  });
+  /** A read of file lines `from` to `to`, as the server answers a span (or the whole note). */
+  function read(from: number, to: number, whole = false): ReadResult {
+    const lines = [eight, nine, ten, twelve].filter((l) => {
+      const at = l.loc.lines?.[0] ?? 0;
+      return at >= from && at <= to;
+    });
+    return {
+      loc: {
+        vault: VAULT,
+        note: NOTE,
+        checksum: CHECKSUM,
+        ...(whole ? {} : { lines: [from, to] as [number, number] }),
+      },
+      text: FILE.slice(from - 1, to).join('\n'),
+      truncated: false,
+      lines,
+    };
+  }
+  const textLines = (res: ReadResult) => res.text.split('\n');
+
+  it('empties the refused line of a whole-note answer and leaves line 1 alone', () => {
+    const out = redactRead(read(1, 12, true), filter(eight));
+    const expected = [...FILE];
+    expected[7] = '';
+    expect(textLines(out)).toEqual(expected);
+    expect(out.text).not.toContain('Line eight');
+    expect(textLines(out)[0]).toBe('---');
+    expect(out.lines?.map((l) => l.loc.line_id)).toEqual([
+      '999999999999',
+      'aaaaaaaaaa10',
+      'bbbbbbbbbb12',
+    ]);
+  });
+
+  it('empties the refused line of a ranged answer by the span the answer covers', () => {
+    // The span starts on its first observation.
+    const exact = redactRead(read(8, 12), filter(nine));
+    expect(textLines(exact)).toEqual([FILE[7], '', FILE[9], FILE[10], FILE[11]]);
+
+    // The span starts above its first observation: the offset is the span's, not line 8's.
+    const above = redactRead(read(6, 9), filter(nine));
+    expect(textLines(above)).toEqual(['', '## Observations', FILE[7], '']);
+    expect(above.text).not.toContain('Line nine');
+
+    // The span starts below the note's first observation.
+    const below = redactRead(read(9, 12), filter(twelve));
+    expect(textLines(below)).toEqual([FILE[8], FILE[9], FILE[10], '']);
+  });
+
+  it('empties every line of a refused observation that spans two, in both kinds of answer', () => {
+    for (const res of [read(1, 12, true), read(9, 12)]) {
+      const out = redactRead(res, filter(ten));
+      expect(out.text).not.toContain('Line ten');
+      expect(out.text).not.toContain('second half');
+      expect(out.text).toContain('Line nine');
+      expect(out.text).toContain('Line twelve');
+      expect(textLines(out)).toHaveLength(textLines(res).length);
+    }
+  });
+
+  it('returns the answer itself when nothing in it is refused', () => {
+    const res = read(1, 12, true);
+    expect(redactRead(res, filter())).toBe(res);
+  });
+
+  it('adds a verified replacement that only an incoming link names, and never a refused one (S5)', () => {
+    const elsewhere = noteLoc(8, 'cccccccccccc', VAULT, 'decisions/policy-v3.md');
+    const refusedLoc = noteLoc(8, 'dddddddddddd', VAULT, 'decisions/policy-v4.md');
+    const verifiedSuccessors = new Map([[lineLocKey(nine.loc), [elsewhere, refusedLoc]]]);
+    const res = read(1, 12, true);
+    const out = redactRead(res, {
+      ...filter(),
+      deniedKeys: new Set([lineLocKey(refusedLoc)]),
+      verifiedSuccessors,
+    });
+    const by = (id: string) => out.lines?.find((l) => l.loc.line_id === id)?.superseded_by;
+    expect(by('999999999999')).toEqual([elsewhere]);
+    expect(by('888888888888')).toBeUndefined();
+    expect(out.text).toBe(res.text);
+    // Already on the record: listed once.
+    const recorded: ReadResult = {
+      ...res,
+      lines: (res.lines ?? []).map((l) =>
+        l.loc.line_id === '999999999999' ? { ...l, superseded_by: [elsewhere] } : l,
+      ),
+    };
+    const same = redactRead(recorded, {
+      ...filter(),
+      verifiedKeys: new Set([lineLocKey(elsewhere)]),
+      verifiedSuccessors: new Map([[lineLocKey(nine.loc), [elsewhere]]]),
+    });
+    expect(same).toBe(recorded);
+  });
+});
+
+describe('refusedKeys (verdict B5)', () => {
+  const key = (note: string, id: string, vault = VAULT) => lineLocKey({ vault, note, line_id: id });
+  const candidates = [
+    key('decisions/policy.md', 'aaaaaaaaaaaa'),
+    key('decisions/policy-v3.md', 'cccccccccccc'),
+    key('decisions/policy-v3.md', 'dddddddddddd'),
+    key('decisions/policy-v3.md', 'eeeeeeeeeeee', 'org'),
+  ];
+
+  it('names the one line a refused request was about, known before or not', () => {
+    expect(
+      refusedKeys({ vault: VAULT, note: 'decisions/policy.md', line_id: '111111111111' }, []),
+    ).toEqual([key('decisions/policy.md', '111111111111')]);
+  });
+
+  it('names every candidate line of a refused note, by path and vault', () => {
+    expect(refusedKeys({ vault: VAULT, note: 'decisions/policy-v3.md' }, candidates)).toEqual([
+      key('decisions/policy-v3.md', 'cccccccccccc'),
+      key('decisions/policy-v3.md', 'dddddddddddd'),
+    ]);
+    expect(refusedKeys({ vault: VAULT, note: './decisions/policy-v3' }, candidates)).toHaveLength(
+      2,
+    );
+    expect(refusedKeys({ note: 'decisions/policy-v3.md' }, candidates)).toHaveLength(3);
+  });
+
+  it('names nothing for a title, an unknown note or no note at all', () => {
+    expect(refusedKeys({ vault: VAULT, note: 'Policy v3' }, candidates)).toEqual([]);
+    expect(refusedKeys({ vault: VAULT, note: 'decisions/other.md' }, candidates)).toEqual([]);
+    expect(refusedKeys({ vault: VAULT }, candidates)).toEqual([]);
   });
 });

@@ -414,38 +414,55 @@ function VerifiedLineage({
     if (ready?.accessDenied) {
       return { ...citedBy, edges: [] };
     }
-    // Collect any origin keys that have an unverified supersedes/contradicts edge while
-    // loading so a second relation (e.g. mentions) from that same withheld origin cannot
-    // leak its text or location before verification completes.
-    const pendingUnverifiedOrigins = new Set<string>();
-    if (!ready) {
-      for (const edge of citedBy.edges) {
-        if (
-          'note' in edge.from &&
-          edge.from.line_id &&
-          (edge.name === 'supersedes' || edge.name === 'contradicts')
-        ) {
-          const k = lineLocKey(edge.from);
-          if (!knownLines?.has(k)) pendingUnverifiedOrigins.add(k);
-        }
+    const cleared = (key: string) =>
+      ready ? ready.verifiedReadableKeys.has(key) : (knownLines?.has(key) ?? false);
+    // A line that replaces or contradicts this one is shown only once verified readable.
+    // Until then none of its relations is: a mention from the same line would give its
+    // text and place away, whichever page of links each edge happened to arrive on.
+    const unverifiedOrigins = new Set<string>();
+    for (const edge of citedBy.edges) {
+      if (
+        'note' in edge.from &&
+        edge.from.line_id &&
+        (edge.name === 'supersedes' || edge.name === 'contradicts')
+      ) {
+        const k = lineLocKey(edge.from);
+        if (!cleared(k)) unverifiedOrigins.add(k);
       }
     }
-    const edges = citedBy.edges.filter((edge) => {
-      if (!('note' in edge.from)) return true;
+    const verdict = (edge: (typeof citedBy.edges)[number]): 'show' | 'hold' | 'hide' => {
+      if (!('note' in edge.from)) return 'show';
       const from = edge.from;
-      if (readableSet && !readableSet.has(from.vault)) return false;
+      if (readableSet && !readableSet.has(from.vault)) return 'hide';
       const key = from.line_id ? lineLocKey(from) : undefined;
-      if (key && (blockedKeys?.has(key) || deniedLineKeys?.has(key))) return false;
-      if (key && pendingUnverifiedOrigins.has(key)) return false;
+      if (key && (blockedKeys?.has(key) || deniedLineKeys?.has(key))) return 'hide';
+      if (key && unverifiedOrigins.has(key)) return 'hide';
       if (edge.name === 'supersedes' || edge.name === 'contradicts') {
-        if (!key) return false;
-        if (ready) return ready.verifiedReadableKeys.has(key);
-        return knownLines?.has(key) ?? false;
+        return key !== undefined && cleared(key) ? 'show' : 'hide';
       }
-      return true;
-    });
+      if (ready) return 'show';
+      // While the check runs, a later page of links, a failed read (403/404) or the walk's
+      // budget may still show the origin to be a replacement that must be withheld. Only
+      // lines of the open note, already read, are safe to show; the rest wait for it.
+      const sameNote = from.vault === line.loc.vault && from.note === line.loc.note;
+      const safe = key ? (knownLines?.has(key) ?? false) : sameNote;
+      return safe ? 'show' : 'hold';
+    };
+    const verdicts = citedBy.edges.map(verdict);
+    const edges = citedBy.edges.filter((_edge, i) => verdicts[i] === 'show');
+    // Held, not counted out: the section says it is loading, not that nothing points here.
+    if (verdicts.includes('hold')) return { ...citedBy, edges, loading: true };
     return edges.length === citedBy.edges.length ? citedBy : { ...citedBy, edges };
-  }, [citedBy, currentState, readableVaults, knownLines, blockedKeys, deniedLineKeys]);
+  }, [
+    citedBy,
+    currentState,
+    readableVaults,
+    knownLines,
+    blockedKeys,
+    deniedLineKeys,
+    line.loc.vault,
+    line.loc.note,
+  ]);
 
   // Re-key ReplacementSection whenever ANY verified key (local or external) or denial
   // changes so its ReadCache invalidates and never retains a pre-verification chain.
@@ -462,22 +479,50 @@ function VerifiedLineage({
       : 0;
   const replaces = line.pointers.some((p) => p.type === 'supersedes');
   const replaced = (line.superseded_by?.length ?? 0) > 0;
+  // The line with every verified replacement on it: those its record names and those
+  // only an incoming link names. With the second kind left off, the line's own chain
+  // and its dates would say that nothing replaced it ("with no end").
+  const ready = currentState.status === 'ready' ? currentState.evaluation : undefined;
+  const chainLine = useMemo(() => {
+    const seen = new Set((line.superseded_by ?? []).map((loc) => lineLocKey(loc)));
+    const verified = ready?.verifiedSuccessors.get(lineLocKey(line.loc)) ?? [];
+    const linked = verified.filter((loc) => !seen.has(lineLocKey(loc)));
+    return linked.length === 0
+      ? line
+      : { ...line, superseded_by: [...(line.superseded_by ?? []), ...linked] };
+  }, [line, ready]);
   const useFilteredReplacement =
-    !replaces &&
-    !replaced &&
-    ((currentState.status === 'loading' && hasRawSupersededBy) ||
-      (currentState.status === 'ready' &&
-        (hasRawSupersededBy ||
-          currentState.evaluation.state === 'replaced' ||
-          currentState.evaluation.withheldSuccessors > 0 ||
-          currentState.evaluation.replacementChecksIncomplete ||
-          upcomingReplacementsCount > 0)));
+    // Until the incoming links are checked, nothing says whether anything replaced it.
+    (currentState.status === 'loading' && !replaces && !replaced) ||
+    (!replaces &&
+      !replaced &&
+      ready !== undefined &&
+      (hasRawSupersededBy ||
+        ready.state === 'replaced' ||
+        ready.withheldSuccessors > 0 ||
+        ready.replacementChecksIncomplete ||
+        upcomingReplacementsCount > 0));
+  // A line with a chain of its own keeps it (what it replaced stays listed), with the
+  // linked replacements added to it, and a word on what the chain cannot show.
+  const ownChain = replaces || replaced;
+  const chainNote =
+    useFilteredReplacement || !ownChain || ready === undefined
+      ? undefined
+      : ready.withheldSuccessors > 0
+        ? 'A replacement cannot be viewed with your current access, so its details are withheld.'
+        : (chainLine.superseded_by?.length ?? 0) > 0
+          ? undefined
+          : hasRawSupersededBy
+            ? 'A replacement is recorded, but its details could not be verified.'
+            : ready.replacementChecksIncomplete
+              ? 'Incoming replacement checks could not be completed, so whether anything replaced this line is unverified.'
+              : undefined;
 
   return (
     <div className="flex flex-col gap-6">
       <AuthorSection key={`author-${lineKey}`} author={line.author} viewer={viewer} />
       <EvidenceSection key={`evidence-${lineKey}`} line={line} cited={safeCited} asOf={asOf} />
-      <TimeSection line={line} raw={raw} startOf={startOf} />
+      <TimeSection line={ownChain ? chainLine : line} raw={raw} startOf={startOf} />
       {useFilteredReplacement ? (
         <FilteredReplacementNote
           currentState={currentState}
@@ -485,13 +530,20 @@ function VerifiedLineage({
           hasRawSupersededBy={hasRawSupersededBy}
         />
       ) : (
-        <ScopedReplacementSection
-          key={`replacement-${lineKey}-${replacementCacheKey}`}
-          line={line}
-          raw={raw}
-          asOf={asOf}
-          startOf={startOf}
-        />
+        <div className="flex flex-col gap-2">
+          <ScopedReplacementSection
+            key={`replacement-${lineKey}-${replacementCacheKey}`}
+            line={ownChain ? chainLine : line}
+            raw={raw}
+            asOf={asOf}
+            startOf={startOf}
+          />
+          {chainNote ? (
+            <p data-replacement-note className="text-md text-fg-muted">
+              {chainNote}
+            </p>
+          ) : null}
+        </div>
       )}
       <CitedBySection citedBy={safeCitedBy} asOf={asOf} />
       <ServedSection line={line} evidence={safeEvidence} cited={safeCited} asOf={asOf} />

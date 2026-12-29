@@ -69,13 +69,39 @@ note so a reader sees whether the choice still holds before copying it.
   vault is denied or revoked while mounted, protected content, citations, and lineage
   details are suppressed. Caches and evaluations reset whenever caller identity
   (including `identity_trust`) or readable vaults change.
+- **A refusal lasts**: a line the server refuses (`403` / `404`) is withdrawn the moment
+  the refusal is seen, by the status check (even while another of its requests is still
+  unanswered, or after Escape calls the check off) or by a request of **Why this line**
+  (after a check that only failed with `503`, say, or a later read of a successor already
+  shown). It stays withdrawn until the note changes, is read again, or the caller or its
+  readable vaults change: a later clean answer does not bring back its text, its preview
+  in another line's banner, or **Follow applicable successor**. Its kind, its dates and
+  its number leave the note's counts and the time bar's ticks, and a refused line dated
+  tomorrow no longer moves **Now**. A refused read of the open note itself is that note's
+  refresh failing, reported as such; it withdraws no single line.
+- **Cited by waits for the check**: while the check runs, **Cited by** lists only lines of
+  the open note. A line of another note is held until the check has read every page of
+  incoming links, so that a mention is not shown for a line that a later page calls a
+  replacement and that then cannot be read. A replacement past the 40-node budget is not
+  read, so none of its relations is listed.
+- **A bookmark the note does not list**: below `1100px` the banner says so itself, since
+  no drawer opens for a line that is not listed. It says **unavailable** only once the
+  note is read to its end (removed, or outside your access: the server does not say
+  which), and "not in what is read so far" while the note is still being read.
 - **Missing data vs. negative result**: server errors (`503`, `429`, network failures),
   server byte-cap truncation (`cut: true`, including cut records in contradiction
   resolution), expired validity (`valid.to <= day`) without an active replacement
   explaining it, malformed replacement/contradiction references lacking `line_id`,
   incoming link paging beyond 10 pages, chain walks beyond 40 nodes, ambiguous titles, or
   missing line ids / effective dates yield **Unverifiable** (or mark a replacement
-  ambiguous) rather than **Current**.
+  ambiguous) rather than **Current**. A contradiction counts as ended only by its own
+  written end or by a replacement that was read: one whose replacement is missing or
+  refused, or whose recorded end nothing explains, leaves the line **Unverifiable**,
+  neither **Current** nor **Disputed**. A record cut by the server, or one whose incoming
+  links are cut, truncated or malformed, is not offered as a place to go: **Replacement**
+  says that a replacement is recorded and could not be verified. Until the incoming links
+  are checked, **Replacement** says it is checking, not that nothing replaced the line;
+  a replacement that only an incoming link names is then added to the line's own chain.
 - **Deleted vs. unauthorized**: the server intentionally returns `not_found` for both
   deleted notes and vaults the caller cannot read, so both are treated identically as
   withheld/unavailable.

@@ -37,7 +37,7 @@ import { AtRest, REST_MS } from './AtRest';
 import { onNewObservationRequest } from './compose-request';
 import { ComposerHost } from './ComposerHost';
 import { lineLocKey } from './current-state';
-import { CurrentStateBanner } from './CurrentStateBanner';
+import { CurrentStateBanner, MissingLineBanner } from './CurrentStateBanner';
 import { REASON_NOT_A_PERSON, writeGate, type WriteGate } from './gate';
 import { optionId, provisionalId, type ProvisionalRow } from './ids';
 import { LineList } from './LineList';
@@ -206,29 +206,18 @@ export function NoteInspector({
   if (textDue && !textKept) setTextKept(true);
   const textShown = textKept && written;
 
-  // The bar's ticks are the dates of every line of the note, whatever date is shown.
-  const ticks = useMemo(
-    () => noteTicks(allRows.flatMap((r) => (r.kind === 'observation' ? [r.line] : []))),
-    [allRows],
+  // The day shown, one for the list and the panel, so they agree on what is replaced. A
+  // line this session was refused does not count: its date is not the reader's to know.
+  const dayFor = useCallback(
+    (denied: ReadonlySet<string>) =>
+      asOf ??
+      currentDay(
+        allRows.flatMap((r) =>
+          r.kind === 'observation' && !denied.has(lineLocKey(r.line.loc)) ? [r.line.written] : [],
+        ),
+      ),
+    [asOf, allRows],
   );
-  // When a line of this note starts to hold, so a row viewed as of a day is marked
-  // replaced only once its replacement had started.
-  const startOf = useMemo(() => {
-    const starts = new Map<string, string>();
-    for (const r of allRows) {
-      if (r.kind === 'observation' && r.line.loc.line_id && r.line.valid) {
-        starts.set(
-          `${r.line.loc.vault}\n${r.line.loc.note}\n${r.line.loc.line_id}`,
-          r.line.valid.from,
-        );
-      }
-    }
-    return (loc: NoteLoc) => starts.get(`${loc.vault}\n${loc.note}\n${loc.line_id ?? ''}`);
-  }, [allRows]);
-
-  // The day shown, one for the list and the panel, so they agree on what is replaced.
-  const day =
-    asOf ?? currentDay(allRows.flatMap((r) => (r.kind === 'observation' ? [r.line.written] : [])));
 
   // The address always names the note's vault once it is known, and its path (spec 2).
   const knownVault = note?.vault;
@@ -501,6 +490,7 @@ export function NoteInspector({
   const [restedKey, setRestedKey] = useState<string | undefined>(currentKey);
 
   const {
+    day,
     sharedSession,
     currentState,
     safePanelLine,
@@ -523,11 +513,42 @@ export function NoteInspector({
     restedKey,
     hasCurrent: current !== undefined,
     wide,
-    day: day.slice(0, 10),
+    dayFor,
     asOf,
     knownLines,
     delayMs: REST_MS,
   });
+
+  // What the note's dates and counts are taken from: every line but the refused ones,
+  // whose dates, kinds and number are withheld with their text.
+  const readableRows = useMemo(
+    () =>
+      deniedLineKeys.size > 0
+        ? allRows.filter(
+            (r) => r.kind !== 'observation' || !deniedLineKeys.has(lineLocKey(r.line.loc)),
+          )
+        : allRows,
+    [allRows, deniedLineKeys],
+  );
+  // The bar's ticks are the dates of every line of the note, whatever date is shown.
+  const ticks = useMemo(
+    () => noteTicks(readableRows.flatMap((r) => (r.kind === 'observation' ? [r.line] : []))),
+    [readableRows],
+  );
+  // When a line of this note starts to hold, so a row viewed as of a day is marked
+  // replaced only once its replacement had started.
+  const startOf = useMemo(() => {
+    const starts = new Map<string, string>();
+    for (const r of readableRows) {
+      if (r.kind === 'observation' && r.line.loc.line_id && r.line.valid) {
+        starts.set(
+          `${r.line.loc.vault}\n${r.line.loc.note}\n${r.line.loc.line_id}`,
+          r.line.valid.from,
+        );
+      }
+    }
+    return (loc: NoteLoc) => starts.get(`${loc.vault}\n${loc.note}\n${loc.line_id ?? ''}`);
+  }, [readableRows]);
 
   const noteAccessDenied = Boolean(note?.vault && !session.vaults.read.includes(note.vault));
   const lineAccessDenied =
@@ -828,13 +849,14 @@ export function NoteInspector({
     );
   }
 
+  // Counted over the lines listed: a refused line is in no count.
   const counts = {
-    lines: observations.length,
-    relations: rows.length - observations.length,
-    stated: observations.filter((o) => o.line.provenance === 'stated').length,
-    inferred: observations.filter((o) => o.line.provenance === 'inferred').length,
-    hunch: observations.filter((o) => o.line.provenance === 'hunch').length,
-    defects: observations.filter((o) => isDefect(o.line)).length,
+    lines: visibleObservations.length,
+    relations: visibleRows.length - visibleObservations.length,
+    stated: visibleObservations.filter((o) => o.line.provenance === 'stated').length,
+    inferred: visibleObservations.filter((o) => o.line.provenance === 'inferred').length,
+    hunch: visibleObservations.filter((o) => o.line.provenance === 'hunch').length,
+    defects: visibleObservations.filter((o) => isDefect(o.line)).length,
   };
 
   const whole = !query.busy && !query.paused && !query.error;
@@ -964,6 +986,10 @@ export function NoteInspector({
           query={currentState}
           onInspectCitation={inspectCitation}
         />
+      ) : !wide && lineParam && focusedProvisional === undefined && !noteAccessDenied ? (
+        // Beside the note from 1100px, the panel says this; below, the panel is a drawer
+        // nothing opens for a line that is not listed.
+        <MissingLineBanner lineId={lineParam} asOf={asOf} complete={whole} />
       ) : null}
 
       <div className="grid min-w-0 items-start gap-6 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(360px,440px)]">

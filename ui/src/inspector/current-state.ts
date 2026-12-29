@@ -200,6 +200,14 @@ export interface CurrentStateEvaluation {
    * succeeded without access denial or read failure). Contains zero hidden identifiers.
    */
   verifiedReadableKeys: ReadonlySet<string>;
+  /**
+   * For the selected line and each verified readable line of the graph (by `lineLocKey`),
+   * the verified readable lines that directly replace it, from its record and from its
+   * incoming links, whatever day they start. A replacement that only an incoming link
+   * names is listed here and nowhere on the replaced line's own record. A line with no
+   * such replacement has no entry.
+   */
+  verifiedSuccessors: ReadonlyMap<string, readonly NoteLoc[]>;
   /** Summary of historical citations on the selected line (empty when accessDenied). */
   citations: CitationSummary;
 }
@@ -252,8 +260,10 @@ export function explicitEndDay(
 
 /**
  * Positive verification predicate: a node is verified readable only when its vault is
- * caller-readable, its `read` succeeded, and its incoming `links` lookup succeeded
- * without access denial or server error.
+ * caller-readable, its `read` succeeded with a whole record (not cut by the server), and
+ * its incoming `links` lookup succeeded whole: no access denial, no server error, and
+ * nothing cut, truncated at the page cap, or malformed. A record or a set of links that
+ * is only partly known is never offered to the panel as a place to go.
  */
 function isNodeVerifiedReadable(
   node: ResolvedNode | undefined,
@@ -263,9 +273,11 @@ function isNodeVerifiedReadable(
     node !== undefined &&
     node.status === 'loaded' &&
     readable.has(node.loc.vault) &&
+    !isRecordCut(node.line) &&
     node.incoming !== undefined &&
     !node.incoming.accessDenied &&
-    node.incoming.error === undefined
+    node.incoming.error === undefined &&
+    !isIncomingIncomplete(node.incoming)
   );
 }
 
@@ -395,12 +407,16 @@ function lineStoppedByDay(
     if (isRecordCut(line) || malformed > 0 || incomingBad) {
       return { status: 'unknown', retryable, retryError };
     }
+    // A recorded end that is not the line's own `@effective` end, with no replacement to
+    // explain it: the line is neither known to hold nor known to have stopped.
+    const unexplainedEnd = recordedEndDayOf(line);
+    if (unexplainedEnd !== undefined && unexplainedEnd <= day) {
+      return { status: 'unknown', retryable, retryError };
+    }
     return { status: 'active' };
   }
 
   let hasUnknown = malformed > 0 || incomingBad;
-  const serverStart = firstReplacementStart(line, raw);
-  const serverStartDay = serverStart ? dayOf(serverStart) : undefined;
   const lineCut = isRecordCut(line);
 
   for (const loc of successors) {
@@ -409,10 +425,10 @@ function lineStoppedByDay(
       hasUnknown = true;
       continue;
     }
+    // A replacement that is outside the caller's access, missing, or refused (403/404) is
+    // not a read replacement: an end derived for this line from one cannot settle that the
+    // line stopped, any more than a replacement that failed to load (503) can.
     if (!readable.has(loc.vault)) {
-      if (raw !== undefined && !lineCut && serverStartDay !== undefined && serverStartDay <= day) {
-        return { status: 'stopped' };
-      }
       hasUnknown = true;
       continue;
     }
@@ -422,9 +438,6 @@ function lineStoppedByDay(
       node.status === 'hidden' ||
       (node.status === 'loaded' && node.incoming?.accessDenied)
     ) {
-      if (raw !== undefined && !lineCut && serverStartDay !== undefined && serverStartDay <= day) {
-        return { status: 'stopped' };
-      }
       hasUnknown = true;
       continue;
     }
@@ -718,6 +731,42 @@ function dedupeStrings(values: readonly string[]): string[] {
  * and distinguishes missing/incomplete data from verified negative results.
  */
 export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEvaluation {
+  const evaluation = evaluateStanding(input);
+  const verifiedSuccessors = new Map<string, readonly NoteLoc[]>();
+  if (!evaluation.accessDenied) {
+    const replacedBy = (
+      ownKey: string,
+      line: ObsLine,
+      incoming: IncomingLinkSummary | undefined,
+    ) => {
+      const successors: NoteLoc[] = [];
+      for (const loc of directSuccessorsOf(line, incoming)) {
+        const key = lineLocKey(loc);
+        const node = input.nodes.get(key);
+        if (
+          key !== ownKey &&
+          node?.status === 'loaded' &&
+          evaluation.verifiedReadableKeys.has(key)
+        ) {
+          successors.push(node.loc);
+        }
+      }
+      if (successors.length > 0) verifiedSuccessors.set(ownKey, successors);
+    };
+    const rootKey = lineLocKey(input.line.loc);
+    replacedBy(rootKey, input.line, input.incoming);
+    for (const [key, node] of input.nodes) {
+      if (key !== rootKey && node.status === 'loaded' && evaluation.verifiedReadableKeys.has(key)) {
+        replacedBy(key, node.line, node.incoming);
+      }
+    }
+  }
+  return { ...evaluation, verifiedSuccessors };
+}
+
+function evaluateStanding(
+  input: CurrentStateInput,
+): Omit<CurrentStateEvaluation, 'verifiedSuccessors'> {
   const { line, raw, day, asOf, incoming, nodes, outgoingContradictions, walkTruncated } = input;
   const historical = asOf !== undefined;
   const readable = new Set(input.readableVaults);
