@@ -366,11 +366,13 @@ fn open_writable(path: &Path) -> Result<Connection> {
 }
 
 fn open_read_only(path: &Path) -> Result<Connection> {
+    open_read_only_if_present(path)?
+        .ok_or_else(|| Error::not_indexed(format!("{} does not exist yet", file_name(path))))
+}
+
+fn open_read_only_if_present(path: &Path) -> Result<Option<Connection>> {
     if !path.exists() {
-        return Err(Error::not_indexed(format!(
-            "{} does not exist yet",
-            file_name(path)
-        )));
+        return Ok(None);
     }
     let open = || -> Result<Connection> {
         let conn = Connection::open_with_flags(
@@ -384,7 +386,7 @@ fn open_read_only(path: &Path) -> Result<Connection> {
         conn.query_row("SELECT count(*) FROM meta", [], |r| r.get::<_, i64>(0))?;
         Ok(conn)
     };
-    open().map_err(|e| {
+    open().map(Some).map_err(|e| {
         if e.is_damaged_index() {
             Error::not_indexed(format!(
                 "{} is damaged and is waiting to be rebuilt",
@@ -394,58 +396,6 @@ fn open_read_only(path: &Path) -> Result<Connection> {
             e
         }
     })
-}
-
-fn open_read_only_if_present(path: &Path) -> Result<Option<Connection>> {
-    let open = || -> Result<Connection> {
-        let conn = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        conn.busy_timeout(std::time::Duration::from_millis(BUSY_TIMEOUT_MS))?;
-        conn.execute_batch("PRAGMA query_only = ON; PRAGMA temp_store = MEMORY;")?;
-        // Reads the first page and the schema, which is where a file that is not a
-        // database, or a truncated one, shows.
-        conn.query_row("SELECT count(*) FROM meta", [], |r| r.get::<_, i64>(0))?;
-        Ok(conn)
-    };
-    let mut retried = false;
-    loop {
-        if !path
-            .try_exists()
-            .map_err(|e| Error::io(format!("look for {}", path.display()), e))?
-        {
-            return Ok(None);
-        }
-        match open() {
-            Ok(conn) => return Ok(Some(conn)),
-            Err(e) if e.is_damaged_index() => {
-                return Err(Error::not_indexed(format!(
-                    "{} is damaged and is waiting to be rebuilt",
-                    file_name(path)
-                )));
-            }
-            // The file disappeared between `try_exists` and `open_with_flags` (for
-            // example `rm -rf index/` or the indexer rebuilding a catalog). Probe with
-            // `metadata` only (never open/close a raw descriptor on a SQLite file, which
-            // would release POSIX record locks held by SQLite in the same process): if
-            // gone, report absence; if a replacement is present, let SQLite retry once.
-            // An unreadable file (`0o000`) fails the retry with the same SQLite error.
-            Err(e @ Error::Sqlite(rusqlite::Error::SqliteFailure(failure, _)))
-                if failure.code == rusqlite::ErrorCode::CannotOpen =>
-            {
-                match std::fs::metadata(path) {
-                    Err(io) if io.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                    Ok(_) if !retried => {
-                        retried = true;
-                        continue;
-                    }
-                    _ => return Err(e),
-                }
-            }
-            Err(e) => return Err(e),
-        }
-    }
 }
 
 /// The last part of an index file's path, for a message.
