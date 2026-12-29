@@ -94,8 +94,67 @@ Take the cited options to an independent reviewer. Removing a decision
 is a diagnostic only. The client calls only `status`, `read` and `links`.
 It cannot allocate a berth, approve an alternative or change policy.
 
+## Preview a repair
+
+The ordinary check asks whether *some* combination works. To ask how
+few assignments must change, keep the same inputs, reader and complete
+decision list. Add `--repair permissions.json` to the command above.
+Get the file from the owners of the assignments. Keep it private.
+
+For example, suppose the adopted rules already offer both crossings a
+South group with its own berth clearance, the same Dispatch endorsement
+and a claim on South for the first tide. The two assignments start at
+North. The owners permit either crossing to switch to South.
+
+```json
+{
+  "org:alder.md#^ee75259106c5": {
+    "current": "North", "allowed": ["South"], "protected": ["endorsement"]
+  },
+  "org:birch.md#^281b13f267e0": {
+    "current": "North", "allowed": ["South"], "protected": ["endorsement"]
+  }
+}
+```
+
+This is the [two-remedy exercise](eval/#which-assignment-must-change).
+The original `crossings.json` contains only North. With that file, set
+both `allowed` lists to `[]` to see `no_repair`. Naming a group absent
+from the rules gives `unresolved`.
+
+- Supply exactly one entry per decision and all three fields. `current`
+  names its assigned group. `allowed` lists other existing groups the
+  owner permits. An empty list locks the assignment.
+- `protected` lists roles in the current group. Even an allowed switch
+  must retain each of those requirements with the same evidence,
+  assessment and scoped slot. Add `"berth"` to Alder's protected list
+  and only Birch may move. Use `[]` if no roles are protected.
+- Each switch costs one, regardless of how many roles differ. Every
+  proposal checks one complete group per decision against all the other
+  groups in that plan, including decisions outside the first conflict.
+  No decision can be dropped. No rule or assignment is written.
+
+| Exit | Status | What to review |
+| --- | --- | --- |
+| 0 | `unchanged` | The current assignments work together. |
+| 0 | `repairable` | `minimum_changes` counts switches. `proposals` lists every tied minimum in rule and group order. |
+| 1 | `no_repair` | No combination of the supplied permissions and rules can work, even allowing for gaps. |
+| 2 | `unresolved` | Evidence could change the minimum or add a tie, a limit was reached or the request could not be checked. No proposals are returned. |
+
+Check `collisions` for competing claims in the starting assignments.
+Each proposal gives the full plan in `for_review`. Its `changes` cite
+the decision, old and new groups and each changed role's visible
+requirements before and after the switch. A null side means that role
+is absent from the group. Review the full `decisions` evidence as well.
+Qualification alone conveys no permission to switch. The client cannot
+authenticate the permissions or grant exceptions.
+
 ## Limits
 
+- The separate permissions file also has a 64 KiB limit. The preview
+  checks at most 6,561 full plans. More than 32 minimum plans gives
+  `too_many_ties`. A possible minimum with unverified evidence gives
+  `incomplete_evidence`. Neither result offers a partial list.
 - Up to 64 KiB of JSON, 8 decisions, 24 groups overall, 16 per decision
   and 64 requirements overall. Counting an omitted decision as one extra
   choice gives at most 65,536 combinations across all subsets.
