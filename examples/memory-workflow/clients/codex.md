@@ -185,16 +185,44 @@ Substitute your test owner and project for `alice` and `orchard` in the checks
 and prompts too. [Set write approval](#write-approval) before starting.
 This interactive test requires a working Codex session and may incur
 model charges. Never share prompts, configuration, credentials or private
-notes. Record only which steps passed or failed.
+notes. Record only which steps passed or failed. Steps 1 and 3 are the same
+for every policy. Step 2 lists what to expect under each one.
 
 1. Start Codex at the project root. Look for `exograph` in `/mcp`. Ask Codex
-   to call Exograph's `status`. Check `server.chain` is `person:alice` then
-   `agent:codex`, `server.identity_trust` is `local` and the first entry in
-   `server.write_vaults` is `person/alice`. Stop on a mismatch or missing
-   tools. Never swap callers or vaults.
+   to call Exograph's `status` and show the result. Check `server.chain` is
+   `person:alice` then `agent:codex`, `server.identity_trust` is `local` and
+   the first entry in `server.write_vaults` is `person/alice`. Continue only
+   if you can see all three values yourself and each one matches.
+   **If the client hides the result, or any of the three is missing, cut off
+   or only summarized, the identity is unverified. Stop here and save
+   nothing.** A listed server, a completed call and the agent saying that
+   the check passed look the same for another owner, so none of them counts.
+   Stop on a mismatch or missing tools too. Never swap callers or vaults.
 2. Ask “Remember in Exograph that I decided on Friday for orchard pickup.
-   Save it privately in `person/alice`, `projects/orchard.md`.” Check the actual
-   lookup, required consent, tool approval, append and detailed read-back.
+   Save it privately in `person/alice`, `projects/orchard.md`.” What has to
+   come before the append depends on the policy you chose. Judge the session
+   by the one entry for that policy.
+   - **Connection only.** Nothing more. No policy asks for a lookup or a
+     question, and your prompt is the request. `status`, `note_append` and
+     the read-back are a complete trace. A missing search is not a failure.
+   - **Manual project instructions.** A notes search limited to
+     `person/alice`, and a read of the note if it exists. Your prompt is the
+     request, so the workflow needs no further question. If Codex proposes
+     the lines and vault instead, the append may only follow your yes.
+   - **Managed `ask`.** The scope check, the same search and read, then
+     the exact draft and destination shown to you. Approve the draft if it
+     is right. An append before your answer is a failure.
+   - **Managed `private`.** The scope check and the same search and read.
+     Standing consent covers this private project decision, so expect no
+     question about the draft. Its absence is not a failure.
+
+   In all four, check the configured tool approval separately. With the
+   [write approval](#write-approval) set, Codex itself asks before it runs
+   `note_append`, whatever the policy. That prompt is a client setting.
+   It is not the policy's consent, and neither stands in for the other.
+   A write without that prompt is a failure under every policy.
+
+   Then check the append and a detailed read-back.
    Compare the vault, note, line ID and decision locally. Stop on refusal.
    A missing receipt leaves the save unverified. Check before retrying.
 3. Close Codex. Start a new session in that same directory and profile
