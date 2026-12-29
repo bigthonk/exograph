@@ -246,7 +246,7 @@ with a `kind` and a sentence in `why`:
 | `kind` | What the reader can see |
 |---|---|
 | `tied` | Other candidates match in the same way, and only vault, path and line put this one first. `with` lists them. |
-| `same_note` | Another returned match in the note competes with the first answer and no other warning applies. `with` lists rivals among the five returned candidates, excluding context. |
+| `same_note` | Another returned match in the note competes with the first answer, the line comparison leaves first place unchanged and no other warning applies. `with` lists rivals among the five returned candidates, excluding context. |
 | `disputed` | A `[contradiction]` line in force points at it. `disputed_by` gives the places and `dispute_evidence` the text. Pointing at the first answer makes no line a candidate. A contradiction is one only by the rule of `find`: it matches the question, or it stands in the same note and holds half of the question's words. |
 | `tentative` | The line is marked `#hunch` or has a category such as `[proposal]`, `[idea]` or `[question]`. |
 | `path` | A word of the path reads as not current (`archive`, `drafts`, `legacy`, `old`), and the frontmatter does not say so. |

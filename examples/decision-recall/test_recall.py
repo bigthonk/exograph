@@ -1203,6 +1203,20 @@ class LineCases(unittest.TestCase):
             self.assertEqual((search.calls, answer["first"]["loc"]), (3, first["loc"]))
             self.assertTrue(answer["first_choice"]["doubtful"])
 
+    def test_a_dispute_of_an_intermediate_replacement_blocks_the_move(self):
+        with compare.corpus(BINARY, where=self.WHERE) as (root, reader, _):
+            rules = root / "vaults/org/umber/rules.md"
+            middle = line_id(rules.read_text(encoding="utf-8").splitlines()[52])
+            with rules.open("a", encoding="utf-8") as note_file:
+                note_file.write(f"- [contradiction] Name disputed [[Umber rules#^{middle}]] {STAMP}\n")
+            subprocess.check_output([BINARY, "sync", "--root", root, "--no-fetch"])
+            with recall.session(BINARY, root, reader) as server:
+                search = recall.Search(server, "umber")
+                answer = recall.decide(search, "Cedar workshop")
+                self.assertEqual((spot(answer["first"]), search.calls), ("umber/rules.md:55", 3))
+                self.assertEqual(spot(answer["competing"][0]), "umber/rules.md:54")
+                self.assertTrue(answer["first_choice"]["doubtful"])
+
     def test_an_alias_matching_only_a_retired_note_cannot_change_the_move(self):
         old = observation("p/old.md", 4, "aaaaaaaaaaaa", "Crate storage is outside")
         weak = observation("p/rules.md", 4, "bbbbbbbbbbbb", "Tote storage upstairs", "proposal")
