@@ -40,6 +40,14 @@ DEFAULT_INPUTS = {
     "west": "calibrated sounding line",
     "tank": "unchanged",
 }
+EXPECTED_AUTHORIZATION = {
+    "measurement_only": True,
+    "decision_change_authorized": False,
+    "operational_clearance_granted": False,
+    "work_commissioned": False,
+    "approval_changed": False,
+    "vault_modified": False,
+}
 
 
 def export_south_request(binary, root, choices=gap_demo.INSPECTION, review=None, actor="person:reader"):
@@ -62,6 +70,7 @@ def write_disposable_result(
     *,
     inputs=None,
     limitations=None,
+    evidence_limitations=None,
     factory_receipt_path=None,
 ):
     """Create a disposable v1 result + evidence artifact in an executor directory."""
@@ -70,6 +79,7 @@ def write_disposable_result(
     attempt_id = f"{req['id']}:1"
     used_inputs = dict(DEFAULT_INPUTS if inputs is None else inputs)
     used_limitations = [DEFAULT_LIMITATION] if limitations is None else list(limitations)
+    used_ev_limitations = used_limitations if evidence_limitations is None else list(evidence_limitations)
 
     evidence_dir = Path(evidence_dir)
     evidence_dir.mkdir(parents=True, exist_ok=True)
@@ -95,7 +105,7 @@ def write_disposable_result(
             "scope": scope,
             "inputs": used_inputs,
             "observation": observation,
-            "limitations": used_limitations,
+            "limitations": used_ev_limitations,
         }
         ev_bytes = (consume.canonical(artifact) + "\n").encode("ascii")
         (evidence_dir / f"{ref}.json").write_bytes(ev_bytes)
@@ -115,7 +125,7 @@ def write_disposable_result(
             "attempt_id": attempt_id,
             "inputs": used_inputs,
             "observation": observation,
-            "limitations": used_limitations,
+            "limitations": used_ev_limitations,
         }
         ev_bytes = (consume.canonical(artifact) + "\n").encode("ascii")
         ev_hex = sha256(ev_bytes).hexdigest()
@@ -172,7 +182,7 @@ def snapshot_tree(root):
 
 
 def run_comparison(binary):
-    """Run all six required comparison cases after discarding executor state."""
+    """Run all seven comparison cases (covering all six verification scenarios) after discarding executor state."""
     results = {}
 
     def run_case(name, *, observation, claimed, with_width=False, mutate_after_export=None):
@@ -225,7 +235,7 @@ def run_comparison(binary):
             assert before_files == after_files, f"{name}: vault modified by read-only consumer"
             assert proc.stderr == "", f"{name}: unexpected stderr: {proc.stderr}"
             body = json.loads(proc.stdout)
-            assert body["authorization"] == consume.authorization_boundary()
+            assert body["authorization"] == EXPECTED_AUTHORIZATION
             results[name] = {"exit_code": proc.returncode, "report": body}
 
     run_case(

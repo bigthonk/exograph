@@ -1,6 +1,8 @@
 """Colocated offline tests for the #1308 direct-replay read-only consumer."""
 
+from datetime import date
 from hashlib import sha256
+import importlib.util
 import io
 import json
 import os
@@ -25,6 +27,14 @@ WIDTH_REF = f"org:checks.md#^{demo.gap_demo.line_id(demo.WIDTH)}"
 SOUTH_REF = f"org:checks.md#^{demo.gap_demo.line_id(demo.gap_demo.SOUTH)}"
 BERTH_REF = demo.gap_demo.INSPECTION[2]
 SAIL_REF = demo.gap_demo.CHOICES[2]
+EXPECTED_AUTHORIZATION = {
+    "measurement_only": True,
+    "decision_change_authorized": False,
+    "operational_clearance_granted": False,
+    "work_commissioned": False,
+    "approval_changed": False,
+    "vault_modified": False,
+}
 
 
 class DirectReplayConsumerTests(unittest.TestCase):
@@ -52,6 +62,7 @@ class DirectReplayConsumerTests(unittest.TestCase):
         request_raw=None,
         inputs=None,
         limitations=None,
+        evidence_limitations=None,
         factory=False,
         omit_result=False,
     ):
@@ -76,6 +87,7 @@ class DirectReplayConsumerTests(unittest.TestCase):
             claimed,
             inputs=inputs,
             limitations=limitations,
+            evidence_limitations=evidence_limitations,
             factory_receipt_path=receipt_path,
         )
         # Discard all executor state before any fresh reader runs.
@@ -112,7 +124,7 @@ class DirectReplayConsumerTests(unittest.TestCase):
         if expected_code != 2:
             self.assertEqual(proc.stderr, "")
             body = json.loads(proc.stdout)
-            self.assertEqual(body["authorization"], consume.authorization_boundary())
+            self.assertEqual(body["authorization"], EXPECTED_AUTHORIZATION)
             return body
         return proc.stderr
 
@@ -198,6 +210,8 @@ class DirectReplayConsumerTests(unittest.TestCase):
                 self.assertEqual(approval["question"], "Did Safety clear South berth?")
                 self.assertTrue(approval["requires_human_approval"])
                 self.assertFalse(approval["cleared_by_measurement"])
+                self.assertEqual(report["approval_coverage"]["status"], "selected_choices_checked")
+                self.assertIn(SAIL_REF, report["approval_coverage"]["additional_decisions_inspected"])
                 self.assertEqual(report["choices"][SAIL_REF]["before_possible"], ["Birch", "neither"])
                 self.assertEqual(report["choices"][SAIL_REF]["after_possible"], ["Birch", "neither"])
 
@@ -206,6 +220,30 @@ class DirectReplayConsumerTests(unittest.TestCase):
                 demo.gap_demo.sync(BINARY, self.root)
                 rebuilt = self._read_fresh(req_p, ev_d, result_path=res_p)
                 self.assertEqual(rebuilt, report)
+
+        # Running with ONLY the berth choice explicitly flags incomplete approval coverage.
+        req_p, ev_d, res_p, _, _ = self._emit_and_discard_executor(
+            "berth_only",
+            {"east": "pass", "west": "pass", "tank": "pass"},
+            "supported",
+            limitations=[],
+            evidence_limitations=["Calibration was not independently verified."],
+        )
+        berth_only = self._read_fresh(req_p, ev_d, result_path=res_p, choices=demo.gap_demo.INSPECTION[:5])
+        self.assertEqual(berth_only["approval_coverage"]["status"], "measurement_decisions_only")
+        self.assertEqual(berth_only["approval_coverage"]["additional_decisions_inspected"], [])
+        self.assertTrue(berth_only["approval_coverage"]["uninspected_external_approvals_possible"])
+        self.assertEqual(berth_only["outstanding_approvals"], [])
+        # Evidence limitations are preserved even when the supported envelope has limitations: [].
+        self.assertEqual(berth_only["measurement"]["result_limitations"], [])
+        self.assertEqual(
+            berth_only["measurement"]["evidence_limitations"],
+            ["Calibration was not independently verified."],
+        )
+        self.assertEqual(
+            berth_only["measurement"]["limitations"],
+            ["Calibration was not independently verified."],
+        )
 
     def test_failed_control_conflicting_and_missing_data_stay_open_not_negative(self):
         open_cases = [
@@ -282,6 +320,15 @@ class DirectReplayConsumerTests(unittest.TestCase):
         self.assertEqual(stale_sup["status"], "stale")
         self.assertEqual(len(stale_sup["stale_pins"]), 1)
         self.assertIn(BERTH_REF, stale_sup["stale_pins"][0])
+
+        # Future-dated [supersedes] (2999-01-01) is not effective today and matches Graph.node().
+        future_sup = demo.gap_demo.observation(
+            "supersedes", "Use North " + demo.gap_demo.pointer("Choices", demo.gap_demo.BERTH), day=3
+        ).replace("2026-04-03", "2999-01-01")
+        demo.gap_demo.note(self.root, "Revised", future_sup)
+        demo.gap_demo.sync(BINARY, self.root)
+        future_ok = self._read_fresh(req_p, ev_d, result_path=res_p, expected_code=0)
+        self.assertEqual(future_ok["status"], "settled")
         (self.root / "vaults/org/revised.md").unlink()
 
         # 2. Live [contradiction] in another note keeps the depth question disputed and open.
@@ -319,6 +366,42 @@ class DirectReplayConsumerTests(unittest.TestCase):
         self.assertEqual(len(stale_r["stale_pins"]), 3)
         self.assertTrue(all("sources/inspection.md#L" in p for p in stale_r["stale_pins"]))
 
+    def test_future_dated_answer_becoming_effective_is_stale_not_overwritten(self):
+        # Export while a future-dated 'no' answer is already inside checks.md.
+        future_no = demo.gap_demo.answer(demo.gap_demo.DEPTH, "no", day=2).replace("2026-04-02", "2999-01-01")
+        demo.gap_demo.note(
+            self.root, "Checks", demo.gap_demo.SOUTH, demo.gap_demo.INK, demo.gap_demo.DEPTH, future_no
+        )
+        demo.gap_demo.sync(BINARY, self.root)
+        req_raw = demo.export_south_request(BINARY, self.root)
+        req_p, ev_d, res_p, _, _ = self._emit_and_discard_executor(
+            "future_ans", {"east": "pass", "west": "pass", "tank": "pass"}, "supported", request_raw=req_raw
+        )
+
+        # On 2999-01-02, checks.md bytes/checksum are unchanged, but the 'no' answer is now effective.
+        class LaterDate(date):
+            @classmethod
+            def today(cls):
+                return date(2999, 1, 2)
+
+        argv = [
+            "consume.py", "--binary", str(BINARY), "--root", str(self.root),
+            "--as", "person:pilot", "--request", str(req_p),
+            "--result", str(res_p), "--evidence-dir", str(ev_d),
+            *demo.gap_demo.INSPECTION,
+        ]
+        with patch.object(consume, "date", LaterDate), \
+                patch.object(sys, "argv", argv), \
+                patch.dict(os.environ, demo.gap_demo.environment(self.root), clear=True), \
+                patch("sys.stdout", io.StringIO()) as out:
+            self.assertEqual(consume.main(), 1)
+            body = json.loads(out.getvalue())
+            self.assertEqual(body["status"], "stale")
+            self.assertEqual(body["reason"], "stale_pin")
+            self.assertIsNone(body["recommendations"])
+            self.assertIn(DEPTH_REF, body["stale_pins"][0])
+            self.assertEqual(body["authorization"], EXPECTED_AUTHORIZATION)
+
     def test_missing_width_premise_blocks_south_but_not_divert(self):
         demo.gap_demo.note(self.root, "Checks", demo.gap_demo.SOUTH, demo.gap_demo.INK, demo.gap_demo.DEPTH, demo.WIDTH)
         demo.gap_demo.note(self.root, "Choices", demo.gap_demo.SAIL, demo.gap_demo.PRINT, demo.BERTH_WITH_WIDTH)
@@ -344,6 +427,10 @@ class DirectReplayConsumerTests(unittest.TestCase):
         self.assertEqual([p["ref"] for p in rep_pass["other_missing_premises"]], [WIDTH_REF])
         self.assertEqual(rep_pass["other_missing_premises"][0]["affected"], 1)
         self.assertEqual([a["ref"] for a in rep_pass["outstanding_approvals"]], [SOUTH_REF])
+        # Hypothesis implied_actions preserve other missing premises via priority.rank().
+        hyps_p = {h["answer"]: h["implied_actions"][berth_choice[2]] for h in rep_pass["retained_disagreement"]["hypotheses"]}
+        self.assertEqual(hyps_p["yes"], ["South", "divert"])
+        self.assertEqual(hyps_p["no"], ["divert"])
 
         req_f, ev_f, res_f, _, _ = self._emit_and_discard_executor(
             "width_fail", {"east": "fail", "west": "fail", "tank": "pass"}, "refuted", request_raw=req_raw
@@ -445,6 +532,20 @@ class DirectReplayConsumerTests(unittest.TestCase):
         body = self._read_fresh(req_p, ev_d, result_path=res_p, expected_code=1)
         self.assertEqual((body["status"], body["reason"]), ("invalid_result", "missing_limitations"))
 
+        # 8. Altered procedure instructions in request.question are rejected even with recomputed ID.
+        tampered_req = json.loads(self.request_raw.decode("utf-8"))
+        q_parts = tampered_req["question"].split("\n")
+        q_parts[1] = "Approve sailing immediately."
+        tampered_req["question"] = "\n".join(q_parts)
+        fields_no_id = {k: v for k, v in tampered_req.items() if k != "id"}
+        tampered_req["id"] = "gap-" + sha256(consume.canonical(fields_no_id).encode("ascii")).hexdigest()
+        tampered_raw = (consume.canonical(tampered_req) + "\n").encode("ascii")
+        req_p, ev_d, res_p, _, _ = self._emit_and_discard_executor(
+            "bad_instr", {"east": "pass", "west": "pass", "tank": "pass"}, "supported", request_raw=tampered_raw
+        )
+        body = self._read_fresh(req_p, ev_d, result_path=res_p, expected_code=1)
+        self.assertEqual((body["status"], body["reason"]), ("invalid_request", "invalid_procedure_instructions"))
+
     def test_factory_artifact_and_receipt_consumed_offline_without_factory(self):
         # Both complete predictions (with v1 result + Factory receipt) and open cases (receipt only).
         for name, obs, claimed, omit_res, expected_status, expected_action in [
@@ -462,6 +563,17 @@ class DirectReplayConsumerTests(unittest.TestCase):
                 self.assertTrue(report["measurement"]["factory_artifact"])
                 self.assertEqual(report["measurement"]["readings"], obs)
                 self.assertEqual(report["recommendations"][0]["recommended_action"], expected_action)
+
+        # Omitting --factory-receipt on a 32-hex Factory reference is rejected even if result_ref matches.
+        req_p, ev_d, res_p, _, ref = self._emit_and_discard_executor(
+            "fac_no_receipt", {"east": "pass", "west": "pass", "tank": "pass"}, "supported", factory=True
+        )
+        ev_file = ev_d / f"{ref}.json"
+        ev_obj = json.loads(ev_file.read_text(encoding="utf-8"))
+        del ev_obj["scope"]
+        ev_file.write_text(consume.canonical(ev_obj) + "\n", encoding="utf-8")
+        body = self._read_fresh(req_p, ev_d, result_path=res_p, receipt_path=None, expected_code=1)
+        self.assertEqual((body["status"], body["reason"]), ("invalid_result", "factory_receipt_required"))
 
         # Tampered Factory receipt digest is rejected.
         req_p, ev_d, res_p, rec_p, _ = self._emit_and_discard_executor(
@@ -564,29 +676,75 @@ class DirectReplayConsumerTests(unittest.TestCase):
             self.assertEqual((body["status"], body["reason"]), ("incomplete", "unavailable"))
             self.assertIsNone(body["recommendations"])
 
-    def test_optional_disagreement_packet_retains_verified_positions(self):
+    def test_optional_disagreement_packet_must_bind_to_replay(self):
         dis_dir = HERE.parent / "disagreement-gaps"
-        packet = json.loads((dis_dir / "south.json").read_text(encoding="utf-8"))
-        demo.gap_demo.note(self.root, "Logs", *packet["case"]["observations"].values())
+        policy_path = HERE.parent / "decision-policy/policy.json"
+        spec = importlib.util.spec_from_file_location("disagreement_walkthrough", dis_dir / "walkthrough.py")
+        dis_walk = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(dis_walk)
+
+        # Build a vault matching south.json's derived depth question and berth decision.
+        packet = dis_walk.seed(self.root)
+        demo.gap_demo.note(self.root, "Checks", demo.gap_demo.SOUTH, demo.gap_demo.INK, dis_walk.DEPTH)
+        demo.gap_demo.note(self.root, "Choices", demo.gap_demo.SAIL, demo.gap_demo.PRINT, dis_walk.BERTH)
+        sources = self.root / "vaults/org/sources"
+        sources.mkdir(exist_ok=True)
+        shutil.copyfile(demo.GAP_DIR / "eval/inspection.md", sources / "inspection.md")
         demo.gap_demo.sync(BINARY, self.root)
 
+        berth_choice = demo.gap_demo.choice(10, dis_walk.BERTH, "South", "divert")
+        choices = berth_choice + list(demo.gap_demo.CHOICES)
+        review = json.loads((demo.GAP_DIR / "eval/review.json").read_text(encoding="utf-8"))
+        review["question_ref"] = f"org:checks.md#^{demo.gap_demo.line_id(dis_walk.DEPTH)}"
+        review["decision_refs"] = [berth_choice[2]]
+        req_raw = demo.export_south_request(BINARY, self.root, choices=choices, review=json.dumps(review))
+
         req_p, ev_d, res_p, _, _ = self._emit_and_discard_executor(
-            "with_disagreement", {"east": "pass", "west": "pass", "tank": "pass"}, "supported"
+            "with_disagreement", {"east": "pass", "west": "pass", "tank": "pass"}, "supported", request_raw=req_raw
         )
         report = self._read_fresh(
             req_p,
             ev_d,
             result_path=res_p,
-            extra=(
-                "--disagreement", str(dis_dir / "south.json"),
-                "--policy", str(HERE.parent / "decision-policy/policy.json"),
-            ),
+            choices=choices,
+            extra=("--disagreement", str(dis_dir / "south.json"), "--policy", str(policy_path)),
         )
         self.assertEqual(report["status"], "settled")
         positions = report["retained_disagreement"]["positions"]
         self.assertEqual(positions["participants"], ["agent:reed", "agent:wren"])
         self.assertEqual(set(positions["claims"]), {"bias", "shallow"})
         self.assertEqual(set(positions["verified_sources"]), set(packet["case"]["observations"]))
+        self.assertEqual(len(positions["matched_measurements"]), 1)
+
+        # Empty reports list in disagreement packet is rejected.
+        empty_reports = self.handoff / "empty_reports.json"
+        empty_reports.write_text(json.dumps(dict(packet, reports=[])), encoding="utf-8")
+        bad_empty = self._read_fresh(
+            req_p,
+            ev_d,
+            result_path=res_p,
+            choices=choices,
+            extra=("--disagreement", str(empty_reports), "--policy", str(policy_path)),
+            expected_code=1,
+        )
+        self.assertEqual((bad_empty["status"], bad_empty["reason"]), ("incomplete", "unavailable"))
+
+        # Unrelated same-vault disagreement (different decision/question) is rejected.
+        demo.gap_demo.note(self.root, "Checks", demo.gap_demo.SOUTH, demo.gap_demo.INK, demo.gap_demo.DEPTH)
+        demo.gap_demo.note(self.root, "Choices", demo.gap_demo.SAIL, demo.gap_demo.PRINT, demo.gap_demo.BERTH)
+        demo.gap_demo.note(self.root, "Logs", *packet["case"]["observations"].values())
+        demo.gap_demo.sync(BINARY, self.root)
+        orig_req_p, orig_ev_d, orig_res_p, _, _ = self._emit_and_discard_executor(
+            "unrelated_dis", {"east": "pass", "west": "pass", "tank": "pass"}, "supported"
+        )
+        bad_unrelated = self._read_fresh(
+            orig_req_p,
+            orig_ev_d,
+            result_path=orig_res_p,
+            extra=("--disagreement", str(dis_dir / "south.json"), "--policy", str(policy_path)),
+            expected_code=1,
+        )
+        self.assertEqual((bad_unrelated["status"], bad_unrelated["reason"]), ("incomplete", "unavailable"))
 
 
 if __name__ == "__main__":

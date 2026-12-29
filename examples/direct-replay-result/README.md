@@ -54,8 +54,12 @@ In every case `authorization` reports `measurement_only: true`,
    without the caller's own `--request`.
 4. Run `consume.py` in a fresh reader process on the synced local root using
    the caller's `--as` (and `--for` in chain order for acting parents) and the
-   selected `--choice` arguments (which must include every decision pinned in
-   `request.decision_refs`):
+   selected `--choice` arguments. Supply every decision pinned in
+   `request.decision_refs` **together with** any operational or Safety clearance
+   decisions you need checked (such as `Sail Birch` below); if only the
+   measurement decision is supplied, `approval_coverage.status` reports
+   `measurement_decisions_only` so omitted approvals are never mistaken for
+   cleared ones:
 
 ```sh
 python3 -IB examples/direct-replay-result/consume.py \
@@ -72,25 +76,31 @@ python3 -IB examples/direct-replay-result/consume.py \
 
 5. Optionally pass `--disagreement <packet.json> --policy <policy.json>` (the
    [disagreement-gaps](../disagreement-gaps/) format, such as `south.json`) to
-   re-verify the live `[report]` quotes in the same two-pass reader and include
-   the competing participant positions under `retained_disagreement.positions`.
+   run `derive.derive()` in the same two-pass reader, bind the derived
+   measurement to the consumed request's question, decision, and actions, and
+   include the verified participant positions under
+   `retained_disagreement.positions`.
 6. Inspect the JSON output before proposing any human action:
    - **`measurement`**: recomputed classification (`decisive_support`,
      `decisive_refutation`, `open_observation`, or `missing_data`), exact
      `readings` (`east`, `west`, `tank`), verified `inputs` (replaced failed
-     runs and `"unchanged"` controls), `is_negative_result`, and `limitations`.
+     runs and `"unchanged"` controls), `is_negative_result`, and both
+     `result_limitations` and `evidence_limitations` (plus their combined
+     `limitations` list).
    - **`recommendations`**: cited before/after outcomes per pinned decision,
      whether the measurement changes the proposed route, and any
      `open_other_premises` / `blocked_by_other_premises`.
-   - **`retained_disagreement`**: both competing hypotheses from the request,
-     the pinned original failed and control receipts, any live vault
-     `[contradiction]` lines (`live_disputes`), and optional verified
-     participant positions.
+   - **`retained_disagreement`**: both competing hypotheses from the request
+     (with `implied_actions` computed via `priority.rank()` while preserving
+     other live premises), the pinned original failed and control receipts, any
+     live vault `[contradiction]` lines (`live_disputes`), and optional
+     verified participant positions.
    - **`other_missing_premises`**: remaining unmeasured `measurable: ` checks
      (such as missing width).
-   - **`outstanding_approvals`**: remaining human-review / Safety decisions
-     (such as `"Did Safety clear South berth?"`) with
-     `requires_human_approval: true` and `cleared_by_measurement: false`.
+   - **`outstanding_approvals`** and **`approval_coverage`**: remaining
+     human-review / Safety decisions (such as `"Did Safety clear South berth?"`)
+     with `requires_human_approval: true` and `cleared_by_measurement: false`,
+     plus explicit disclosure of which decisions were inspected via `--choice`.
    - **`authorization`**: confirms that a verified depth measurement is not
      permission to change a decision or authorize sailing. Any note write or
      operational clearance remains a separate human-approved step.
@@ -122,12 +132,15 @@ python3 -IB examples/direct-replay-result/consume.py \
 - When Factory returned `status: "open"` (split readings or failed tank
   control, where Factory omits the v1 result envelope), omit `--result` and
   supply `--factory-receipt` plus `--evidence-dir`.
-- In Factory mode, `consume.py` additionally checks canonical artifact bytes,
+- In Factory mode, `--factory-receipt` is **required** whenever `result_ref`
+  uses the 32-hex Factory format (omitting the receipt is rejected with
+  `factory_receipt_required`). `consume.py` checks canonical artifact bytes,
   receipt `sha256` equality, required `scope` bounds (`human_approved: true`,
-  `disposable: true`, `max_attempts`, `max_cost`), and complete `east`/`west`/`tank`
-  readings. Keep the receipt and artifact in trusted private storage under the
-  same audience; this consumer cannot reconstruct Factory's private `Approval`
-  object or authenticate the dispatcher.
+  `disposable: true`, `max_attempts`, `max_cost`), and complete
+  `east`/`west`/`tank` readings (incomplete Factory observations are rejected
+  as `invalid_result`). Keep the receipt and artifact in trusted private
+  storage under the same audience; this consumer cannot reconstruct Factory's
+  private `Approval` object or authenticate the dispatcher.
 
 ## Missing data vs. negative results and exit codes
 
@@ -136,8 +149,13 @@ python3 -IB examples/direct-replay-result/consume.py \
   reading matches a `"refuted"` entry in `request.outcome_rules`, and the
   claimed result (if provided) agrees.
 - **Missing data (`classification: "missing_data"`, `is_negative_result: false`)**:
-  any absent or `null` reading, or a `"failed"` execution. Leaves the question
-  open (`status: "open"`, exit `0`) and never refutes a hypothesis.
+  in disposable v1 mode, an absent or `null` reading paired with an
+  `inconclusive` or `failed` result (with non-empty `limitations`), or an empty
+  `failed` execution, leaves the question open (`status: "open"`, exit `0`) and
+  never refutes a hypothesis. Claimed/recomputed mismatches take precedence:
+  claiming `supported` or `refuted` on missing data, or claiming `failed` on
+  complete readings, is rejected as `mismatch` (exit `1`). Factory artifacts
+  require complete readings and reject missing runs as `invalid_result`.
 - **Open observation (`classification: "open_observation"`, `is_negative_result: false`)**:
   a failed control (`failed_control`), split/mixed failed runs
   (`conflicting_observations`), or a live `[contradiction]` on the question in
@@ -145,11 +163,12 @@ python3 -IB examples/direct-replay-result/consume.py \
 - **Exit `0`**: complete two-pass vault verification (`status: "settled"` or
   `status: "open"`).
 - **Exit `1`**: incomplete coverage or rejected input (`status: "stale"` for
-  drifted note checksums or superseded decisions, `status: "mismatch"` when
-  claimed outcome disagrees with recomputed readings, `status: "invalid_result"`
-  or `"invalid_request"` for malformed/tampered inputs, or opaque
-  `status: "incomplete"` / `reason: "unavailable"` when the vault is
-  inaccessible, cut, truncated, or changed between passes).
+  drifted note checksums, effective decision supersession, or a live dated
+  answer that became effective without changing note bytes; `status: "mismatch"`
+  when claimed outcome disagrees with recomputed readings; `status: "invalid_result"`
+  or `"invalid_request"` for malformed/tampered inputs or a missing Factory
+  receipt; or opaque `status: "incomplete"` / `reason: "unavailable"` when the
+  vault is inaccessible, cut, truncated, or changed between passes).
 - **Exit `2`**: CLI usage error.
 
 ## Access boundaries and limitations

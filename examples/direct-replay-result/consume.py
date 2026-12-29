@@ -1,6 +1,7 @@
 """Read-only fresh-reader consumer for a #1308 direct replay v1 result."""
 
 import argparse
+from datetime import date
 from hashlib import sha256
 import json
 import os
@@ -56,6 +57,11 @@ SCOPE_FIELDS = frozenset({
 })
 FACTORY_RECEIPT_FIELDS = frozenset({"status", "result_ref", "sha256", "approval_sha256"})
 OUTCOMES = frozenset({"supported", "refuted", "inconclusive", "failed"})
+EXPECTED_INSTRUCTIONS = (
+    "For review only. Substitute only the listed direct inputs in the failed "
+    "runs. Repeat controls unchanged. Leave the question open unless all "
+    "readings match one full prediction."
+)
 
 
 class ConsumerFailure(Exception):
@@ -228,6 +234,8 @@ def parse_request_artifact(raw):
     q_lines = question_text.split("\n")
     if len(q_lines) != 3 or not q_lines[0].startswith("measurable: "):
         raise ConsumerFailure("invalid_request", "invalid_question_format")
+    if q_lines[1] != EXPECTED_INSTRUCTIONS:
+        raise ConsumerFailure("invalid_request", "invalid_procedure_instructions")
 
     try:
         plan = parse_json_bytes(q_lines[2].encode("utf-8"))
@@ -483,6 +491,10 @@ def resolve_and_classify(parsed_request, evidence_dir, result_raw=None, receipt_
     ref_kind, ref_hex, filename = parsed_ref
     raw_ref_str = result["result_refs"][0] if result is not None else receipt["result_ref"]
 
+    # 32-hex handles are Factory direct-replay references and must be verified with a receipt.
+    if ref_kind == "hex32" and receipt is None:
+        raise ConsumerFailure("invalid_result", "factory_receipt_required")
+
     try:
         dir_fd = open_dir_safe(evidence_dir)
     except (OSError, ValueError):
@@ -633,7 +645,12 @@ def resolve_and_classify(parsed_request, evidence_dir, result_raw=None, receipt_
                 {"mismatch": {"claimed_outcome": claimed, "recomputed_outcome": recomputed}},
             )
 
-    limitations = list(result["limitations"]) if result is not None else list(ev["limitations"])
+    result_limitations = list(result["limitations"]) if result is not None else None
+    evidence_limitations = list(ev["limitations"])
+    combined_limitations = []
+    for item in (result_limitations or []) + evidence_limitations:
+        if item not in combined_limitations:
+            combined_limitations.append(item)
     return {
         "request_id": req["id"],
         "request_sha256": parsed_request["request_sha256"],
@@ -651,7 +668,9 @@ def resolve_and_classify(parsed_request, evidence_dir, result_raw=None, receipt_
         "missing_runs": missing_runs,
         "inputs": {k: inputs[k] for k in sorted(inputs)},
         "readings": normalized_readings,
-        "limitations": limitations,
+        "limitations": combined_limitations,
+        "result_limitations": result_limitations,
+        "evidence_limitations": evidence_limitations,
     }
 
 
@@ -669,7 +688,7 @@ def _read_note_cached(reader, vault, note, notes):
     return notes[note]
 
 
-def _verify_live_pins(reader, parsed_request):
+def _verify_live_pins(reader, parsed_request, today):
     """Verify current note checksums, receipt lines, and decision currency in the live vault."""
     vault = parsed_request["vault"]
     notes = {}
@@ -684,19 +703,24 @@ def _verify_live_pins(reader, parsed_request):
         obs = next((o for o in body.get("lines", []) if record.key_of(o["loc"]) == key), None)
         superseded = False
         if obs is not None:
-            if obs.get("superseded_by"):
-                superseded = True
-            else:
+            has_update = bool(obs.get("superseded_by"))
+            if not has_update:
                 for edge in relations(reader, key):
                     if edge["to"] == obs["loc"] and edge["name"] == "supersedes":
-                        superseded = True
+                        has_update = True
                         break
+            if has_update:
+                # Match priority.Graph.node(): a future valid.to is not effective yet.
+                end = obs.get("valid", {}).get("to")
+                if not (end and date.fromisoformat(end) > today):
+                    superseded = True
         if live_checksum != dec["checksum"] or obs is None or superseded:
             stale_pins.append(dec["pin"])
         else:
             verified_decisions.append({
                 "pin": dec["pin"],
                 "ref": dec["ref"],
+                "note": dec["note"],
                 "checksum": live_checksum,
                 "verified": True,
             })
@@ -722,6 +746,7 @@ def _verify_live_pins(reader, parsed_request):
         verified_evidence.append({
             "pin": qpin["pin"],
             "ref": qpin["ref"],
+            "note": qpin["note"],
             "kind": "question",
             "checksum": q_live_checksum,
             "verified": True,
@@ -772,27 +797,38 @@ def _verify_live_pins(reader, parsed_request):
     }
 
 
-def _evaluate_disagreement(reader, vault, disagreement_packet, policy):
-    """Optionally verify a disagreement-gaps packet's live [report] lines in the same pass."""
+def _evaluate_disagreement(reader, vault, disagreement_packet, policy, parsed_request, decisions):
+    """Verify a disagreement-gaps packet with derive.derive() and bind it to this replay."""
     sys.path.insert(0, str(EXAMPLES / "disagreement-gaps"))
     sys.path.insert(0, str(EXAMPLES / "decision-policy"))
     import derive  # noqa: E402
-    import evaluate  # noqa: E402
 
-    evaluate.fields(disagreement_packet, "case reviewed reports", "invalid_packet")
-    require(disagreement_packet["reviewed"] is True)
-    case = disagreement_packet["case"]
-    require(case.get("vault") == vault)
-    route, locations = derive.positions(reader, policy, case)
+    require(isinstance(disagreement_packet, dict) and isinstance(disagreement_packet.get("case"), dict))
+    require(disagreement_packet["case"].get("vault") == vault)
+    derived, _ = derive.derive(reader, policy, disagreement_packet)
+    question_ref = parsed_request["question_pin"]["ref"]
+    pinned_decisions = {d["ref"] for d in parsed_request["decisions"]}
+
+    matched = [
+        item for item in (derived["candidates"] + derived["blocked"])
+        if (
+            item["question_ref"] == question_ref
+            and item["question"] == parsed_request["question_line"]
+            and item["effect"]["decision"] in pinned_decisions
+            and (item["choice"][2], item["choice"][3])
+            == (decisions[item["effect"]["decision"]][1], decisions[item["effect"]["decision"]][2])
+        )
+    ]
+    require(len(matched) >= 1)
+    case = derived["case"]
     return {
         "scope": case["scope"],
-        "policy_status": route["status"],
-        "human_only": route["human_only"],
         "participants": list(case["participants"]),
         "claims": case["claims"],
+        "matched_measurements": [item["measurement"] for item in matched],
         "verified_sources": {
             src: {"checksum": loc["checksum"], "lines": loc["lines"]}
-            for src, loc in sorted(locations.items())
+            for src, loc in sorted(derived["locations"].items())
         },
     }
 
@@ -817,18 +853,26 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
     for dref in pinned_decision_refs:
         require(dref in seen_choice_refs)
 
-    pin_report = _verify_live_pins(reader, parsed_request)
+    today = date.today()
+    pin_report = _verify_live_pins(reader, parsed_request, today)
     if pin_report["stale"]:
         require(vault in readable_vaults(reader))
         return ("stale", pin_report["stale_pins"])
 
     graph = priority.Graph(reader, vault, limit)
+    graph.today = today
     decisions = {}
     for weight_int, name, key, yes, no in parsed_choices:
         require(graph.read(key)[0]["category"] == "decision")
         decisions[name] = (weight_int, yes, no, graph.walk(key))
 
-    question_ref = parsed_request["question_pin"]["ref"]
+    # Ensure graph reads saw the exact same pinned note revisions as pin verification.
+    for dec in pin_report["decision_refs"]:
+        require(dec["note"] in graph.notes and graph.notes[dec["note"]]["loc"]["checksum"] == dec["checksum"])
+    qpin = parsed_request["question_pin"]
+    require(qpin["note"] in graph.notes and graph.notes[qpin["note"]]["loc"]["checksum"] == qpin["checksum"])
+
+    question_ref = qpin["ref"]
     require(question_ref in graph.checks)
     for dref in pinned_decision_refs:
         require(question_ref in decisions[dref][3])
@@ -836,6 +880,12 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
     before = priority.rank(graph.checks, decisions)
 
     live_q = graph.checks[question_ref]
+    # A pre-existing dated answer that became effective without changing note bytes
+    # makes the pinned question stale; never overwrite a live yes/no answer.
+    if live_q["state"] in ("yes", "no"):
+        require(vault in readable_vaults(reader))
+        return ("stale", [qpin["pin"]])
+
     live_disputes = list(live_q["disputes"])
     eff_measurement = dict(measurement)
     if live_q["state"] == "disputed":
@@ -845,18 +895,27 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
             eff_measurement["classification"] = "open_observation"
             eff_measurement["is_negative_result"] = False
 
-    after_checks = {
-        k: dict(v, history=list(v["history"]), disputes=list(v["disputes"]))
-        for k, v in graph.checks.items()
-    }
+    def rank_with_answer(answer):
+        checks_copy = {
+            k: dict(v, history=list(v["history"]), disputes=list(v["disputes"]))
+            for k, v in graph.checks.items()
+        }
+        if answer in ("yes", "no"):
+            checks_copy[question_ref]["state"] = answer
+        return priority.rank(checks_copy, decisions), checks_copy
+
     settled_answer = eff_measurement["settled_answer"]
-    if settled_answer in ("yes", "no"):
-        after_checks[question_ref]["state"] = settled_answer
-    after = priority.rank(after_checks, decisions)
+    after, after_checks = rank_with_answer(settled_answer)
+    hyp_ranks = {
+        "yes": rank_with_answer("yes")[0],
+        "no": rank_with_answer("no")[0],
+    }
 
     disagreement_positions = None
     if disagreement_packet is not None:
-        disagreement_positions = _evaluate_disagreement(reader, vault, disagreement_packet, policy)
+        disagreement_positions = _evaluate_disagreement(
+            reader, vault, disagreement_packet, policy, parsed_request, decisions
+        )
 
     require(vault in readable_vaults(reader))
 
@@ -882,7 +941,7 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
             "blocked_by_other_premises": blocked_other,
             "decision_change_authorized": False,
             "citations": {
-                "question_ref": parsed_request["question_pin"]["pin"],
+                "question_ref": qpin["pin"],
                 "decision_ref": next(d["pin"] for d in parsed_request["decisions"] if d["ref"] == dref),
                 "evidence_refs": [e["pin"] for e in pin_report["evidence_refs"]],
                 "request_id": eff_measurement["request_id"],
@@ -903,7 +962,7 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
         else:
             hyp_status = "contradicted"
         implied_actions = {
-            dref: (decisions[dref][1] if answer == "yes" else decisions[dref][2])
+            dref: hyp_ranks[answer]["choices"][dref]["possible"]
             for dref in pinned_decision_refs
         }
         hyp_entries.append({
@@ -954,6 +1013,21 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
         else:
             unaffected_open_questions.append(entry)
 
+    additional_decisions = sorted(set(decisions) - set(pinned_decision_refs))
+    approval_coverage = {
+        "status": "selected_choices_checked" if additional_decisions else "measurement_decisions_only",
+        "inspected_decisions": sorted(decisions),
+        "additional_decisions_inspected": additional_decisions,
+        "outstanding_approval_count": len(outstanding_approvals),
+        "uninspected_external_approvals_possible": True,
+        "scope_note": (
+            "Inspected selected choices only; uninspected operational or Safety approvals may still apply."
+            if additional_decisions
+            else "Only the pinned measurement decision(s) were supplied via --choice; separate "
+                 "operational or Safety clearance decisions were not inspected."
+        ),
+    }
+
     choices_summary = {}
     for dref in sorted(decisions):
         choices_summary[dref] = {
@@ -969,13 +1043,20 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
         "status": overall_status,
         "measurement": eff_measurement,
         "pins": {
-            "decision_refs": pin_report["decision_refs"],
-            "evidence_refs": pin_report["evidence_refs"],
+            "decision_refs": [
+                {"pin": d["pin"], "ref": d["ref"], "checksum": d["checksum"], "verified": d["verified"]}
+                for d in pin_report["decision_refs"]
+            ],
+            "evidence_refs": [
+                {k: v for k, v in e.items() if k != "note"}
+                for e in pin_report["evidence_refs"]
+            ],
         },
         "recommendations": recommendations,
         "retained_disagreement": retained_disagreement,
         "other_missing_premises": other_missing_premises,
         "outstanding_approvals": outstanding_approvals,
+        "approval_coverage": approval_coverage,
         "unaffected_open_questions": unaffected_open_questions,
         "choices": choices_summary,
         "authorization": authorization_boundary(),
