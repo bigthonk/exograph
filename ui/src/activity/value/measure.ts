@@ -213,19 +213,29 @@ function reused(ctx: Context): Value {
       const others = written.filter((l) => l.session !== session);
       const earlier = anyOf(others.map((l) => precedes(l, line)));
       const targets = named.filter(({ to }) => noteKey(to) === key);
-      // It names a line that was not read, so whose line it is stays open.
-      const unread = targets.some(({ to }) => to.line_id !== undefined && !lines.get(to));
+      // It names a line that was not read or was shortened, so whose line it is stays open.
+      const unread = targets.some(({ to }) => {
+        if (to.line_id === undefined) return false;
+        const target = lines.get(to);
+        return !target || Boolean(target.obs.cut || target.obs.loc.cut);
+      });
       if (earlier === 'no' && !unread) continue;
       const pointed = targets.flatMap(({ to }) => {
         const target = to.line_id === undefined ? undefined : lines.get(to);
-        return target?.session !== undefined && target.session !== session ? [target] : [];
+        return target &&
+          !target.obs.cut &&
+          !target.obs.loc.cut &&
+          target.session !== undefined &&
+          target.session !== session
+          ? [target]
+          : [];
       });
       // A link to the whole note is a use of the other session's work only when this
       // session had not written to the note itself.
       const whole =
         targets.some(({ to }) => to.line_id === undefined) &&
         !written.some((l) => l.session === session && precedes(l, line) !== 'no')
-          ? others
+          ? others.filter((l) => !l.obs.cut && !l.obs.loc.cut)
           : [];
       const sources = [...pointed, ...whole];
       const used = anyOf(sources.map((l) => precedes(l, line)));
@@ -251,8 +261,25 @@ function reused(ctx: Context): Value {
     }
   }
   const breakdown = buildDownstreamBreakdown(input, window, can, lines, edges);
-  const extraReasons: Reason[] =
-    breakdown.unclassified.length > 0 ? [...reasons, { kind: 'unclassified' }] : reasons;
+  const extraReasons: Reason[] = [...reasons];
+  if (
+    breakdown.unclassified.length > 0 ||
+    breakdown.unresolved.some(
+      (g) =>
+        g.unresolvedReason === 'missing-identity' ||
+        g.unresolvedReason === 'missing-line' ||
+        g.unresolvedReason === 'cut-destination',
+    )
+  ) {
+    extraReasons.push({ kind: 'unclassified' });
+  }
+  if (
+    breakdown.unresolved.some(
+      (g) => g.unresolvedReason === 'time-unknown' || g.unresolvedReason === 'line-missing',
+    )
+  ) {
+    extraReasons.push({ kind: 'undecided' });
+  }
   const result = tally.value('reused', extraReasons);
   return result.state === 'unavailable' || result.state === 'estimate'
     ? result

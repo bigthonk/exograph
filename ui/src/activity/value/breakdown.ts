@@ -1,7 +1,9 @@
 // Distinct downstream decision breakdown alongside cross-session citation counts.
 // Keyed by visible observation identity (vault, note, line_id), never by wording.
-// Separates repeated citations within one observation from distinct downstream decisions,
-// non-decision lines, and records whose destination cannot be classified.
+// Confirmed citations always pass the same cross-session eligibility rule (served,
+// in-window, other session, earlier source, and whole-note ownership). Records whose
+// citation eligibility cannot be settled stay in `unresolved` and never inflate
+// confirmed counts.
 
 import type { ObsLine } from '../../api/generated';
 import {
@@ -13,9 +15,11 @@ import {
   precedes,
   sessionOf,
   timeOf,
+  type Answer,
   type Edges,
   type Line,
   type Lines,
+  type Moment,
   type Window,
 } from './records';
 import type {
@@ -25,6 +29,7 @@ import type {
   NoteRef,
   PlaceRef,
   UnclassifiedReason,
+  UnresolvedReason,
   ValueInput,
 } from './types';
 
@@ -35,6 +40,7 @@ interface GroupBuilder {
   place: PlaceRef;
   category?: string;
   unclassifiedReason?: UnclassifiedReason;
+  unresolvedReason?: UnresolvedReason;
   replaced?: boolean;
   write_id?: string;
   t?: string;
@@ -48,8 +54,30 @@ interface WriteHint {
   session?: string;
 }
 
+interface DestinationMeta {
+  key: string;
+  place: PlaceRef;
+  session?: string;
+  when?: Moment;
+  line?: Line;
+  isCut: boolean;
+}
+
+type EdgeOutcome =
+  | { status: 'excluded' }
+  | { status: 'confirmed'; citation: DownstreamCitation }
+  | { status: 'unresolved'; reason: UnresolvedReason; citation: DownstreamCitation };
+
 function noteOf({ vault, note }: NoteRef): NoteRef {
   return { vault, note };
+}
+
+function anyOf(answers: readonly Answer[]): Answer {
+  return answers.includes('yes') ? 'yes' : answers.includes('unsure') ? 'unsure' : 'no';
+}
+
+function isCutObs(obs: ObsLine): boolean {
+  return Boolean(obs.cut || obs.loc.cut);
 }
 
 function timeOfLine(line: Line): string | undefined {
@@ -95,6 +123,7 @@ function finalizeBucket(bucket: Map<string, GroupBuilder>): {
       ...(group.unclassifiedReason === undefined
         ? {}
         : { unclassifiedReason: group.unclassifiedReason }),
+      ...(group.unresolvedReason === undefined ? {} : { unresolvedReason: group.unresolvedReason }),
       ...(group.replaced ? { replaced: true } : {}),
       ...(group.write_id === undefined ? {} : { write_id: group.write_id }),
       ...(group.t === undefined ? {} : { t: group.t }),
@@ -102,6 +131,115 @@ function finalizeBucket(bucket: Map<string, GroupBuilder>): {
     });
   }
   return { groups, citationCount };
+}
+
+function buildTargetCitation(
+  relation: string,
+  targetPlace: PlaceRef,
+  targetLine: Line | undefined,
+  can: (vault: string | undefined) => boolean,
+): DownstreamCitation {
+  const targetTime = targetLine ? timeOfLine(targetLine) : undefined;
+  return {
+    relation,
+    target: targetLine ? targetLine.place : targetPlace,
+    ...(targetLine && hasVisibleReplacement(targetLine.obs, can) ? { replaced: true } : {}),
+    ...(targetLine?.obs.write_id === undefined ? {} : { write_id: targetLine.obs.write_id }),
+    ...(targetTime === undefined ? {} : { t: targetTime }),
+  };
+}
+
+/**
+ * Shared cross-session citation eligibility rule for one outgoing non-`src` relation edge.
+ * Applies the exact same requirements (read-set evidence, in-window timing, distinct
+ * sessions, earlier source, and whole-note ownership) to normal, cut, and missing
+ * destinations alike.
+ */
+function evaluateEdge(
+  dest: DestinationMeta,
+  edge: { name: string; to: PlaceRef },
+  served: boolean,
+  window: Window,
+  lines: Lines,
+  can: (vault: string | undefined) => boolean,
+): EdgeOutcome {
+  if (!served) return { status: 'excluded' };
+
+  const targetLine = edge.to.line_id === undefined ? undefined : lines.get(edge.to);
+  const baseCitation = buildTargetCitation(edge.name, edge.to, targetLine, can);
+
+  const destWhen = dest.when;
+  if (destWhen === undefined) {
+    return {
+      status: 'unresolved',
+      reason: dest.isCut ? 'cut-destination' : 'missing-line',
+      citation: baseCitation,
+    };
+  }
+
+  const inside = isWithin(destWhen, window);
+  if (inside === 'no') return { status: 'excluded' };
+
+  if (dest.session === undefined) {
+    if (!dest.isCut && dest.line !== undefined) return { status: 'excluded' };
+    return {
+      status: 'unresolved',
+      reason: dest.isCut ? 'cut-destination' : 'missing-line',
+      citation: baseCitation,
+    };
+  }
+
+  const compareOrder = (source: Line): Answer =>
+    dest.line?.session !== undefined
+      ? precedes(source, dest.line)
+      : isBefore(source.when, destWhen);
+
+  // Line-level link.
+  if (edge.to.line_id !== undefined) {
+    if (!targetLine || isCutObs(targetLine.obs)) {
+      return { status: 'unresolved', reason: 'line-missing', citation: baseCitation };
+    }
+    if (targetLine.session === undefined || targetLine.session === dest.session) {
+      return { status: 'excluded' };
+    }
+    const ordered = compareOrder(targetLine);
+    if (ordered === 'no') return { status: 'excluded' };
+    if (ordered === 'unsure' || inside === 'unsure') {
+      return { status: 'unresolved', reason: 'time-unknown', citation: baseCitation };
+    }
+    return { status: 'confirmed', citation: baseCitation };
+  }
+
+  // Whole-note link: apply the exact same ownership rule as `reused` in measure.ts.
+  const targetNote = noteOf(edge.to);
+  const allTargetLines = lines.of(targetNote);
+  const written = allTargetLines.filter((l) => l.session !== undefined && l.key !== dest.key);
+  const sameSession = written.filter((l) => l.session === dest.session);
+  const sameSessionOrder = anyOf(sameSession.map(compareOrder));
+  if (sameSessionOrder === 'yes') return { status: 'excluded' };
+
+  const anyCutTarget = allTargetLines.some((l) => isCutObs(l.obs));
+  const others = written.filter((l) => l.session !== dest.session && !isCutObs(l.obs));
+  const otherOrder = anyOf(others.map(compareOrder));
+  const noteCitation: DownstreamCitation = { relation: edge.name, target: targetNote };
+
+  if (sameSessionOrder === 'unsure') {
+    return otherOrder === 'no' && !anyCutTarget
+      ? { status: 'excluded' }
+      : { status: 'unresolved', reason: 'time-unknown', citation: noteCitation };
+  }
+
+  if (otherOrder === 'yes') {
+    if (inside === 'yes') return { status: 'confirmed', citation: noteCitation };
+    return { status: 'unresolved', reason: 'time-unknown', citation: noteCitation };
+  }
+  if (otherOrder === 'unsure') {
+    return { status: 'unresolved', reason: 'time-unknown', citation: noteCitation };
+  }
+  if (anyCutTarget) {
+    return { status: 'unresolved', reason: 'line-missing', citation: noteCitation };
+  }
+  return { status: 'excluded' };
 }
 
 /**
@@ -119,8 +257,9 @@ export function buildDownstreamBreakdown(
   const decisions = new Map<string, GroupBuilder>();
   const nonDecisions = new Map<string, GroupBuilder>();
   const unclassified = new Map<string, GroupBuilder>();
+  const unresolved = new Map<string, GroupBuilder>();
 
-  // Index write metadata by visible line identity to check timing/session on missing or cut lines.
+  // Index write metadata by visible line identity for timing/session on missing or cut lines.
   const writeByPlace = new Map<string, WriteHint>();
   if (input.writes.state === 'read') {
     for (const write of input.writes.records) {
@@ -143,95 +282,78 @@ export function buildDownstreamBreakdown(
 
   // Pass 1: Visible destination observations read in `input.lines`.
   for (const line of lines.all) {
-    const isCut = Boolean(line.obs.cut || line.obs.loc.cut);
+    const isCut = isCutObs(line.obs);
     const hint = writeByPlace.get(line.key);
     const session = line.session ?? (isCut ? hint?.session : undefined);
     const when =
       isCut && !line.exact && hint?.t !== undefined
         ? { from: hint.t, to: hint.t + 999 }
         : line.when;
-    const inside = isWithin(when, window);
-    if (inside === 'no') continue;
-    // Non-cut lines must have a known session and confirmed in-window timing, matching `reused`.
-    if (!isCut && (session === undefined || inside !== 'yes')) continue;
 
     const served = edges.served(line);
     const named = edges.relations(line).filter(({ name }) => name !== 'src');
     if (named.length === 0) continue;
 
-    const category = line.obs.category.trim();
+    const category = line.obs.category;
     const replaced = hasVisibleReplacement(line.obs, can);
     const lineTime = timeOfLine(line) ?? (isCut ? hint?.rawT : undefined);
     const writeId = line.obs.write_id ?? (isCut ? hint?.write_id : undefined);
+    const dest: DestinationMeta = {
+      key: line.key,
+      place: line.place,
+      ...(session === undefined ? {} : { session }),
+      when,
+      line,
+      isCut,
+    };
+    const base = {
+      key: line.key,
+      place: line.place,
+      ...(replaced ? { replaced: true } : {}),
+      ...(writeId === undefined ? {} : { write_id: writeId }),
+      ...(lineTime === undefined ? {} : { t: lineTime }),
+    };
 
-    for (const { name, to } of named) {
-      const targetNote = noteOf(to);
-      if (!served.has(noteKey(targetNote))) continue;
-
-      let citation: DownstreamCitation | undefined;
-      if (to.line_id !== undefined) {
-        const target = lines.get(to);
-        if (!target) continue;
-        if (session !== undefined) {
-          if (target.session === undefined || target.session === session) continue;
-          const ordered =
-            line.session !== undefined ? precedes(target, line) : isBefore(target.when, when);
-          if (isCut ? ordered === 'no' : ordered !== 'yes') continue;
-        } else {
-          // A cut observation without a session cannot rule out same-session writes,
-          // so only include it if the target has a recorded earlier session write.
-          if (target.session === undefined || isBefore(target.when, when) === 'no') continue;
-        }
-        const targetTime = timeOfLine(target);
-        citation = {
-          relation: name,
-          target: target.place,
-          ...(hasVisibleReplacement(target.obs, can) ? { replaced: true } : {}),
-          ...(target.obs.write_id === undefined ? {} : { write_id: target.obs.write_id }),
-          ...(targetTime === undefined ? {} : { t: targetTime }),
-        };
-      } else {
-        const written = lines
-          .of(targetNote)
-          .filter((l) => l.session !== undefined && l.key !== line.key);
-        if (session !== undefined) {
-          if (
-            written.some(
-              (l) =>
-                l.session === session &&
-                (line.session !== undefined ? precedes(l, line) : isBefore(l.when, when)) !== 'no',
-            )
-          ) {
-            continue;
-          }
-          const earlierOthers = written.filter(
-            (l) =>
-              l.session !== session &&
-              (line.session !== undefined ? precedes(l, line) : isBefore(l.when, when)) === 'yes',
-          );
-          if (earlierOthers.length === 0) continue;
-        } else if (!written.some((l) => isBefore(l.when, when) !== 'no')) {
-          continue;
-        }
-        citation = { relation: name, target: targetNote };
+    for (const edge of named) {
+      const outcome = evaluateEdge(
+        dest,
+        edge,
+        served.has(noteKey(noteOf(edge.to))),
+        window,
+        lines,
+        can,
+      );
+      if (outcome.status === 'excluded') continue;
+      if (outcome.status === 'unresolved') {
+        addToBucket(
+          unresolved,
+          {
+            ...base,
+            key: `${line.key}${SEP}${outcome.reason}`,
+            ...(!isCut && category.trim() !== '' ? { category } : {}),
+            unresolvedReason: outcome.reason,
+          },
+          outcome.citation,
+        );
+        continue;
       }
 
-      const base = {
-        key: line.key,
-        place: line.place,
-        ...(replaced ? { replaced: true } : {}),
-        ...(writeId === undefined ? {} : { write_id: writeId }),
-        ...(lineTime === undefined ? {} : { t: lineTime }),
-      };
-
       if (isCut) {
-        addToBucket(unclassified, { ...base, unclassifiedReason: 'cut-destination' }, citation);
-      } else if (category === '') {
-        addToBucket(unclassified, { ...base, unclassifiedReason: 'missing-category' }, citation);
+        addToBucket(
+          unclassified,
+          { ...base, unclassifiedReason: 'cut-destination' },
+          outcome.citation,
+        );
+      } else if (category.trim() === '') {
+        addToBucket(
+          unclassified,
+          { ...base, unclassifiedReason: 'missing-category' },
+          outcome.citation,
+        );
       } else if (category === 'decision') {
-        addToBucket(decisions, { ...base, category: 'decision' }, citation);
+        addToBucket(decisions, { ...base, category: 'decision' }, outcome.citation);
       } else {
-        addToBucket(nonDecisions, { ...base, category }, citation);
+        addToBucket(nonDecisions, { ...base, category }, outcome.citation);
       }
     }
   }
@@ -277,26 +399,20 @@ export function buildDownstreamBreakdown(
         link.to.line_id === undefined
           ? { vault: link.to.vault, note: link.to.note }
           : { vault: link.to.vault, note: link.to.note, line_id: link.to.line_id };
-      const targetLine = targetPlace.line_id === undefined ? undefined : lines.get(targetPlace);
-      const targetTime = targetLine ? timeOfLine(targetLine) : undefined;
-      const citation: DownstreamCitation = {
-        relation: link.name,
-        target: targetPlace,
-        ...(targetLine && hasVisibleReplacement(targetLine.obs, can) ? { replaced: true } : {}),
-        ...(targetLine?.obs.write_id === undefined ? {} : { write_id: targetLine.obs.write_id }),
-        ...(targetTime === undefined ? {} : { t: targetTime }),
-      };
 
+      // Destination lacks observation line identity: cannot confirm read-set, session,
+      // timing, or classification. Keep strictly separate from confirmed citations.
       if (link.from.line_id === undefined) {
         const place: NoteRef = { vault: link.from.vault, note: link.from.note };
+        const targetLine = targetPlace.line_id === undefined ? undefined : lines.get(targetPlace);
         addToBucket(
-          unclassified,
+          unresolved,
           {
             key: `${noteKey(place)}${SEP}missing-identity`,
             place,
-            unclassifiedReason: 'missing-identity',
+            unresolvedReason: 'missing-identity',
           },
-          citation,
+          buildTargetCitation(link.name, targetPlace, targetLine, can),
         );
         continue;
       }
@@ -309,51 +425,54 @@ export function buildDownstreamBreakdown(
       if (lines.get(fromPlace)) continue;
 
       const fromKey = placeKey(fromPlace);
-      if (!servedByLine.get(fromKey)?.has(noteKey(targetPlace))) continue;
-
       const hint = writeByPlace.get(fromKey);
-      if (hint?.t !== undefined && isWithin({ from: hint.t, to: hint.t + 999 }, window) === 'no') {
-        continue;
-      }
-      if (targetLine) {
-        if (hint?.session !== undefined && targetLine.session === hint.session) continue;
-        if (
-          hint?.t !== undefined &&
-          isBefore(targetLine.when, { from: hint.t, to: hint.t + 999 }) === 'no'
-        ) {
-          continue;
-        }
-      } else if (targetPlace.line_id === undefined) {
-        const written = lines.of(targetPlace).filter((l) => l.session !== undefined);
-        if (
-          written.length > 0 &&
-          !written.some(
-            (l) =>
-              (hint?.session === undefined || l.session !== hint.session) &&
-              (hint?.t === undefined ||
-                isBefore(l.when, { from: hint.t, to: hint.t + 999 }) !== 'no'),
-          )
-        ) {
-          continue;
-        }
-      }
-      addToBucket(
-        unclassified,
-        {
-          key: fromKey,
-          place: fromPlace,
-          unclassifiedReason: 'missing-line',
-          ...(hint?.write_id === undefined ? {} : { write_id: hint.write_id }),
-          ...(hint?.rawT === undefined ? {} : { t: hint.rawT }),
-        },
-        citation,
+      const dest: DestinationMeta = {
+        key: fromKey,
+        place: fromPlace,
+        ...(hint?.session === undefined ? {} : { session: hint.session }),
+        ...(hint?.t === undefined ? {} : { when: { from: hint.t, to: hint.t + 999 } }),
+        isCut: false,
+      };
+      const outcome = evaluateEdge(
+        dest,
+        { name: link.name, to: targetPlace },
+        servedByLine.get(fromKey)?.has(noteKey(noteOf(targetPlace))) ?? false,
+        window,
+        lines,
+        can,
       );
+      if (outcome.status === 'excluded') continue;
+
+      const base = {
+        key: fromKey,
+        place: fromPlace,
+        ...(hint?.write_id === undefined ? {} : { write_id: hint.write_id }),
+        ...(hint?.rawT === undefined ? {} : { t: hint.rawT }),
+      };
+      if (outcome.status === 'unresolved') {
+        addToBucket(
+          unresolved,
+          {
+            ...base,
+            key: `${fromKey}${SEP}${outcome.reason}`,
+            unresolvedReason: outcome.reason,
+          },
+          outcome.citation,
+        );
+      } else {
+        addToBucket(
+          unclassified,
+          { ...base, unclassifiedReason: 'missing-line' },
+          outcome.citation,
+        );
+      }
     }
   }
 
   const d = finalizeBucket(decisions);
   const n = finalizeBucket(nonDecisions);
   const u = finalizeBucket(unclassified);
+  const r = finalizeBucket(unresolved);
 
   return {
     citations: d.citationCount + n.citationCount + u.citationCount,
@@ -363,5 +482,6 @@ export function buildDownstreamBreakdown(
     nonDecisionCitations: n.citationCount,
     unclassified: u.groups,
     unclassifiedCitations: u.citationCount,
+    unresolved: r.groups,
   };
 }

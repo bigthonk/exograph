@@ -6,13 +6,17 @@
    then select **Inspect recall and citations**. Without **Since**, the snapshot covers
    the last 24 hours ending at **Until** or now and extends back to include older
    loaded writes. Dates include the whole UTC day up to now.
-2. In **Reused across sessions**, the **Downstream breakdown** separates total
-   cross-session citation links from **Distinct downstream decisions** (lines with
+2. In **Reused across sessions**, the **Downstream breakdown** separates confirmed
+   cross-session citation links from **Distinct downstream decisions** (lines with exact
    category `decision`), **Non-decision lines** (any other non-empty category such as
    `fact`, `endorsed`, `contradiction` or `supersedes`) and **Unclassified destinations**
-   (records whose destination has no observation line identity, was not read, was
-   shortened by the server or has no category). Each grouped item is keyed by its
-   visible observation identity (`vault`, `note`, `line_id`), not by its wording.
+   (confirmed cross-session citations whose destination line has no category, was
+   shortened by the server or was not read despite confirmed write metadata). Candidate
+   records whose cross-session eligibility cannot be settled (such as a link with no
+   observation `line_id`, uncertain ordering or missing write metadata) stay under **Not
+   settled by the records** and are never added to confirmed counts. Each grouped item is
+   keyed by its visible observation identity (`vault`, `note`, `line_id`), not by its
+   wording.
 3. Open **Show the records** on either card for the source-note view, or **Show
    downstream breakdown** on **Reused across sessions** for the grouped destination view.
    Tab to a note or line and press Enter to inspect it. Recall shows calls and notes.
@@ -128,10 +132,18 @@ what was. A value that needs an unread feed says so, and is never shown as zero.
   to the same note in the window, and a write of relations alone has no line to cite.
 - A source can repeat another without citing it. Separate origins on record do not prove
   independence, and nothing here says that a claim is true.
-- The downstream breakdown groups only by category `decision` on visible observation
-  lines. Corrections written with category `supersedes` and other categories are kept
-  under **Non-decision lines** rather than merged into or counted as extra decisions, and
-  a recorded decision line never proves that the decision was executed.
+- The downstream breakdown groups only by exact category `decision` on visible
+  observation lines (whitespace-padded variants are not treated as decisions).
+  Corrections written with category `supersedes` and other categories are kept under
+  **Non-decision lines** rather than merged into or counted as extra decisions, and a
+  recorded decision line never proves that the decision was executed.
+- In the Activity write-log snapshot, `Unclassified destinations` can display verified
+  lines with an empty category or a line shortened by the server (`cut: true`). A failed
+  or whole-note truncated `read` drops unverified lines to preserve write-id and access
+  checks and marks the card **Incomplete** instead; note-level links without a `line_id`
+  do not enter the write-log snapshot (which queries per selected line), whereas direct
+  callers of `measureValue(input)` see both `missing-line` and `missing-identity` records
+  explicitly under **Unclassified destinations** or **Not settled by the records**.
 - Identical observation lines within the same note share a computed `line_id` under the
   contract, so they share one observation identity; identical wording in different notes
   or with different `line_id`s stays distinct.

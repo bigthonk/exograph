@@ -9,6 +9,7 @@ import type {
   Reason,
   Role,
   UnclassifiedReason,
+  UnresolvedReason,
   Unread,
   ValueId,
 } from './types';
@@ -172,10 +173,20 @@ export const ROLES: Record<Role, string> = {
 };
 
 export const UNCLASSIFIED_REASONS: Record<UnclassifiedReason, string> = {
-  'missing-identity': 'Destination has no visible observation line identity.',
   'missing-line': 'Destination observation line was not read, so its category is unknown.',
   'missing-category': 'Destination observation line has no category.',
   'cut-destination': 'Destination observation line was shortened by the server.',
+};
+
+export const UNRESOLVED_REASONS: Record<UnresolvedReason, string> = {
+  'missing-identity':
+    'Destination has no visible observation line identity, so read-set, session and timing cannot be verified.',
+  'missing-line':
+    'Destination observation line was not read and lacks confirmed write metadata, so cross-session eligibility is unknown.',
+  'cut-destination':
+    'Destination observation line was shortened by the server and lacks confirmed session or timing.',
+  'line-missing': 'The cited source line was not read or was shortened by the server.',
+  'time-unknown': 'The records do not establish the order or window timing precisely enough.',
 };
 
 export function citationCountText(count: number): string {

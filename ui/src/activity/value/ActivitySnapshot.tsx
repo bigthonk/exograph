@@ -88,13 +88,6 @@ export function ActivitySnapshot({ filters, log }: { filters: ActivityFilters; l
 }
 
 function Report({ input, texts }: { input: ValueInput; texts: ReadonlyMap<string, string> }) {
-  const replaced = new Set(
-    input.lines.state === 'read'
-      ? input.lines.records
-          .filter((line) => line.superseded_by?.some((by) => input.readable.includes(by.vault)))
-          .map((line) => placeKey(line.loc))
-      : [],
-  );
   return (
     <>
       <p className="mb-3 text-sm text-fg-muted">
@@ -104,12 +97,7 @@ function Report({ input, texts }: { input: ValueInput; texts: ReadonlyMap<string
       <ActivityValue
         input={input}
         onlyRecallAndCitations
-        wordsOf={(place) => {
-          const key = placeKey(place);
-          const text = texts.get(key);
-          if (replaced.has(key)) return text ? `${text} (Replaced line)` : 'Replaced line';
-          return text;
-        }}
+        wordsOf={(place) => texts.get(placeKey(place))}
       />
     </>
   );

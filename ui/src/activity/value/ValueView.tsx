@@ -8,6 +8,7 @@ import { Button } from '../../components/Button';
 import { DownstreamRecords } from './DownstreamRecords';
 import { ValueRecords, type WordsOf } from './ValueRecords';
 import { measureValue } from './measure';
+import { placeKey } from './records';
 import type { DownstreamBreakdown, Reason, Value, ValueInput, ValueReport } from './types';
 import { WORDS, citationCountText, reasonText, timeText } from './words';
 
@@ -131,16 +132,31 @@ function BreakdownSummary({
           </div>
         </dl>
       )}
+      {breakdown.unresolved.length > 0 ? (
+        <p className="mt-2 text-xs text-fg-muted">
+          Not settled by the records: {breakdown.unresolved.length}{' '}
+          {breakdown.unresolved.length === 1 ? 'destination' : 'destinations'} (excluded from
+          confirmed counts).
+        </p>
+      ) : null}
       <p className="mt-2 text-xs text-fg-muted">
-        Keyed by visible observation identity. Only lines with category <code>decision</code> count
-        as decisions. A recorded decision line does not show that the decision was executed.
+        Keyed by visible observation identity. Only lines with exact category <code>decision</code>{' '}
+        count as decisions. A recorded decision line does not show that the decision was executed.
         {state === 'partial' ? ' Counts cover only the checked visible records.' : ''}
       </p>
     </section>
   );
 }
 
-function ValueCard({ value, wordsOf }: { value: Value; wordsOf?: WordsOf | undefined }) {
+function ValueCard({
+  value,
+  wordsOf,
+  replaced,
+}: {
+  value: Value;
+  wordsOf?: WordsOf | undefined;
+  replaced?: ReadonlySet<string> | undefined;
+}) {
   const [open, setOpen] = useState(false);
   const [breakdownOpen, setBreakdownOpen] = useState(false);
   const id = useId();
@@ -203,7 +219,7 @@ function ValueCard({ value, wordsOf }: { value: Value; wordsOf?: WordsOf | undef
             ) : null}
           </div>
           <div id={`${id}-records`} hidden={!open}>
-            {open ? <ValueRecords value={value} wordsOf={wordsOf} /> : null}
+            {open ? <ValueRecords value={value} wordsOf={wordsOf} replaced={replaced} /> : null}
           </div>
           {breakdown ? (
             <div id={`${id}-breakdown`} hidden={!breakdownOpen}>
@@ -220,10 +236,13 @@ function ValueCard({ value, wordsOf }: { value: Value; wordsOf?: WordsOf | undef
 export function ValueView({
   report,
   wordsOf,
+  replaced,
 }: {
   report: ValueReport;
   /** The words of a line, or the title of a note, when the caller has read them. */
   wordsOf?: WordsOf;
+  /** Keys (`placeKey`) of lines with a visible replacement. */
+  replaced?: ReadonlySet<string>;
 }) {
   const id = useId();
   const { since, until } = report.window;
@@ -239,7 +258,7 @@ export function ValueView({
       </p>
       <div className="mt-4 grid items-start gap-4 lg:grid-cols-2">
         {report.values.map((value) => (
-          <ValueCard key={value.id} value={value} wordsOf={wordsOf} />
+          <ValueCard key={value.id} value={value} wordsOf={wordsOf} replaced={replaced} />
         ))}
       </div>
     </section>
@@ -260,5 +279,25 @@ export function ActivityValue({
     () => measureValue(input, onlyRecallAndCitations),
     [input, onlyRecallAndCitations],
   );
-  return <ValueView report={report} {...(wordsOf ? { wordsOf } : {})} />;
+  const replaced = useMemo(() => {
+    if (input.lines.state !== 'read') return undefined;
+    const readable = new Set(input.readable);
+    const set = new Set<string>();
+    for (const line of input.lines.records) {
+      if (
+        readable.has(line.loc.vault) &&
+        line.superseded_by?.some((by) => readable.has(by.vault))
+      ) {
+        set.add(placeKey(line.loc));
+      }
+    }
+    return set.size > 0 ? set : undefined;
+  }, [input]);
+  return (
+    <ValueView
+      report={report}
+      {...(wordsOf ? { wordsOf } : {})}
+      {...(replaced ? { replaced } : {})}
+    />
+  );
 }

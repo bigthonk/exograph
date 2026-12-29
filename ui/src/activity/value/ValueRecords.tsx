@@ -6,6 +6,7 @@ import { Link } from 'react-router';
 
 import { Button } from '../../components/Button';
 import { LINK, identityName, inspectHref } from '../../provenance';
+import { placeKey } from './records';
 import type { Cited, Item, PlaceRef, Value } from './types';
 import { MISSES, ROLES, timeText } from './words';
 
@@ -17,7 +18,23 @@ export const LISTED = 10;
 /** Records listed for one item before "Show more". */
 export const CITED = 6;
 
-export function PlaceLink({ place, wordsOf }: { place: PlaceRef; wordsOf?: WordsOf | undefined }) {
+export function ReplacedBadge() {
+  return (
+    <span className="ml-2 inline-flex h-6 items-center rounded-sm border border-warning bg-warning-soft px-2 text-xs text-fg">
+      Replaced line
+    </span>
+  );
+}
+
+export function PlaceLink({
+  place,
+  wordsOf,
+  replaced,
+}: {
+  place: PlaceRef;
+  wordsOf?: WordsOf | undefined;
+  replaced?: boolean | undefined;
+}) {
   const { vault, note, line_id } = place;
   const words = wordsOf?.(place) || undefined;
   const where = `${note}${line_id === undefined ? '' : `, line ${line_id}`} in ${vault}`;
@@ -31,11 +48,20 @@ export function PlaceLink({ place, wordsOf }: { place: PlaceRef; wordsOf?: Words
         {words ?? where}
       </Link>
       {words === undefined ? null : <span className="text-fg-muted"> {where}</span>}
+      {replaced ? <ReplacedBadge /> : null}
     </>
   );
 }
 
-function CitedRecord({ record, wordsOf }: { record: Cited; wordsOf?: WordsOf | undefined }) {
+function CitedRecord({
+  record,
+  wordsOf,
+  replaced,
+}: {
+  record: Cited;
+  wordsOf?: WordsOf | undefined;
+  replaced?: ReadonlySet<string> | undefined;
+}) {
   switch (record.kind) {
     case 'call':
       return (
@@ -47,7 +73,8 @@ function CitedRecord({ record, wordsOf }: { record: Cited; wordsOf?: WordsOf | u
     case 'place':
       return (
         <>
-          {ROLES[record.role]}: <PlaceLink place={record} wordsOf={wordsOf} />
+          {ROLES[record.role]}:{' '}
+          <PlaceLink place={record} wordsOf={wordsOf} replaced={replaced?.has(placeKey(record))} />
           {record.write_id === undefined ? null : (
             <>
               , write <code>{record.write_id}</code>
@@ -135,10 +162,12 @@ function Items({
   title,
   items,
   wordsOf,
+  replaced,
 }: {
   title: string;
   items: readonly Item[];
   wordsOf?: WordsOf | undefined;
+  replaced?: ReadonlySet<string> | undefined;
 }) {
   if (items.length === 0) return null;
   return (
@@ -156,11 +185,20 @@ function Items({
         {(item) => (
           <>
             <p className="min-w-0 text-md text-fg">
-              <PlaceLink place={item.place} wordsOf={wordsOf} />
+              <PlaceLink
+                place={item.place}
+                wordsOf={wordsOf}
+                replaced={replaced?.has(placeKey(item.place))}
+              />
               {item.other ? (
                 <>
                   {' '}
-                  and <PlaceLink place={item.other} wordsOf={wordsOf} />
+                  and{' '}
+                  <PlaceLink
+                    place={item.other}
+                    wordsOf={wordsOf}
+                    replaced={replaced?.has(placeKey(item.other))}
+                  />
                 </>
               ) : null}
             </p>
@@ -173,7 +211,7 @@ function Items({
                 className="mt-1 list-disc space-y-1 pl-5 text-sm break-words text-fg-muted"
                 keyOf={(record) => JSON.stringify(record)}
               >
-                {(record) => <CitedRecord record={record} wordsOf={wordsOf} />}
+                {(record) => <CitedRecord record={record} wordsOf={wordsOf} replaced={replaced} />}
               </Parted>
             ) : null}
           </>
@@ -186,9 +224,11 @@ function Items({
 export function ValueRecords({
   value,
   wordsOf,
+  replaced,
 }: {
   value: Exclude<Value, { state: 'unavailable' }>;
   wordsOf?: WordsOf | undefined;
+  replaced?: ReadonlySet<string> | undefined;
 }) {
   if (value.state === 'estimate') {
     const { study } = value;
@@ -206,6 +246,7 @@ export function ValueRecords({
           title={study ? 'Reuses it is estimated from' : 'Confirmed'}
           items={value.counted}
           wordsOf={wordsOf}
+          replaced={replaced}
         />
       </>
     );
@@ -216,9 +257,14 @@ export function ValueRecords({
   }
   return (
     <>
-      <Items title="Counted" items={counted} wordsOf={wordsOf} />
-      <Items title="Not counted" items={missed} wordsOf={wordsOf} />
-      <Items title="Not settled by the records" items={undecided} wordsOf={wordsOf} />
+      <Items title="Counted" items={counted} wordsOf={wordsOf} replaced={replaced} />
+      <Items title="Not counted" items={missed} wordsOf={wordsOf} replaced={replaced} />
+      <Items
+        title="Not settled by the records"
+        items={undecided}
+        wordsOf={wordsOf}
+        replaced={replaced}
+      />
     </>
   );
 }

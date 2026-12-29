@@ -23,6 +23,7 @@ export type {
   SourceTrace,
   Span,
   UnclassifiedReason,
+  UnresolvedReason,
   Unread,
   Value,
   ValueInput,

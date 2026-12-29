@@ -1,19 +1,9 @@
 // Grouped downstream decision breakdown drill-down: links each distinct downstream
-// observation (or unclassified destination) to its underlying cross-session citations.
+// observation (or unclassified/unresolved destination) to its underlying citations.
 
 import type { DownstreamBreakdown, DownstreamGroup } from './types';
 import { CITED, LISTED, Parted, PlaceLink, type WordsOf } from './ValueRecords';
-import { UNCLASSIFIED_REASONS, citationCountText, timeText } from './words';
-
-function needsReplacedBadge(
-  replaced: boolean | undefined,
-  place: DownstreamGroup['place'],
-  wordsOf?: WordsOf,
-): boolean {
-  if (!replaced) return false;
-  const words = wordsOf?.(place);
-  return !words || !words.includes('Replaced line');
-}
+import { UNCLASSIFIED_REASONS, UNRESOLVED_REASONS, citationCountText, timeText } from './words';
 
 function Groups({
   title,
@@ -42,7 +32,7 @@ function Groups({
         {(group) => (
           <>
             <p className="min-w-0 text-md text-fg">
-              <PlaceLink place={group.place} wordsOf={wordsOf} />
+              <PlaceLink place={group.place} wordsOf={wordsOf} replaced={group.replaced} />
               {showCategory && group.category ? (
                 <span className="ml-2 inline-flex h-6 items-center rounded-sm border border-line bg-surface-2 px-2 font-mono text-xs text-fg-muted">
                   [{group.category}]
@@ -51,11 +41,6 @@ function Groups({
               <span className="ml-2 text-sm text-fg-muted tabular-nums">
                 ({citationCountText(group.citations.length)})
               </span>
-              {needsReplacedBadge(group.replaced, group.place, wordsOf) ? (
-                <span className="ml-2 inline-flex h-6 items-center rounded-sm border border-warning bg-warning-soft px-2 text-xs text-fg">
-                  Replaced line
-                </span>
-              ) : null}
             </p>
             {group.write_id !== undefined || group.t !== undefined ? (
               <p className="text-xs text-fg-muted">
@@ -72,6 +57,9 @@ function Groups({
               <p className="text-sm text-fg-muted">
                 {UNCLASSIFIED_REASONS[group.unclassifiedReason]}
               </p>
+            ) : null}
+            {group.unresolvedReason ? (
+              <p className="text-sm text-fg-muted">{UNRESOLVED_REASONS[group.unresolvedReason]}</p>
             ) : null}
             <Parted
               items={group.citations}
@@ -91,12 +79,11 @@ function Groups({
               {(citation) => (
                 <>
                   Cites (<code>{citation.relation}</code>):{' '}
-                  <PlaceLink place={citation.target} wordsOf={wordsOf} />
-                  {needsReplacedBadge(citation.replaced, citation.target, wordsOf) ? (
-                    <span className="ml-2 inline-flex h-6 items-center rounded-sm border border-warning bg-warning-soft px-2 text-xs text-fg">
-                      Replaced line
-                    </span>
-                  ) : null}
+                  <PlaceLink
+                    place={citation.target}
+                    wordsOf={wordsOf}
+                    replaced={citation.replaced}
+                  />
                   {citation.write_id === undefined ? null : (
                     <>
                       , write <code>{citation.write_id}</code>
@@ -124,7 +111,7 @@ export function DownstreamRecords({
   breakdown: DownstreamBreakdown;
   wordsOf?: WordsOf | undefined;
 }) {
-  if (breakdown.citations === 0) {
+  if (breakdown.citations === 0 && breakdown.unresolved.length === 0) {
     return <p className="text-sm text-fg-muted">There is no downstream citation record to show.</p>;
   }
   return (
@@ -141,6 +128,12 @@ export function DownstreamRecords({
         wordsOf={wordsOf}
       />
       <Groups title="Unclassified destinations" groups={breakdown.unclassified} wordsOf={wordsOf} />
+      <Groups
+        title="Not settled by the records"
+        groups={breakdown.unresolved}
+        showCategory
+        wordsOf={wordsOf}
+      />
     </>
   );
 }

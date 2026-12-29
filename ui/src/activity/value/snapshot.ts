@@ -126,16 +126,19 @@ async function citations(
       !isNote(result.loc) ||
       noteKey(result.loc) !== key ||
       result.truncated ||
-      result.cut ||
-      result.lines?.some((l) => l.cut)
+      result.cut
     ) {
       lineGaps.add(result ? 'cut' : 'failed');
       continue;
     }
     visible.add(key);
+    let anyCut = false;
     for (const line of result.lines ?? []) {
-      if (noteKey(line.loc) === key) lines.push(line);
+      if (noteKey(line.loc) !== key) continue;
+      if (line.cut) anyCut = true;
+      lines.push(line);
     }
+    if (anyCut) lineGaps.add('cut');
   }
   const verified = new Set(
     lines

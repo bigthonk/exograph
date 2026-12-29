@@ -286,6 +286,7 @@ describe('Inspect recall and citations in the write log', () => {
     const decision2Id = '875d751574ee';
     const correctionId = '875d751574ef';
     const unclassifiedId = '875d751574f0';
+    const cutDecisionId = '875d751574f1';
     const sameWording = 'Use the north berth';
 
     const api = server((route, args) => {
@@ -343,6 +344,19 @@ describe('Inspect recall and citations in the write log', () => {
                   category: '',
                   provenance: 'stated',
                   text: 'Unlabelled note line',
+                },
+              ],
+            },
+            {
+              ...baseWrite,
+              note: 'cut.md',
+              write_id: 'b6a299afd7b6.5',
+              lines: [
+                {
+                  line_id: cutDecisionId,
+                  category: 'decision',
+                  provenance: 'stated',
+                  text: '- [decision] Shortened destination #stated (by:relay@3ade172e 2026-12-25) (2026-12-25)',
                 },
               ],
             },
@@ -452,6 +466,21 @@ describe('Inspect recall and citations in the write log', () => {
             ],
           };
         }
+        if (note === 'cut.md') {
+          return {
+            loc: { vault: 'org', note },
+            truncated: false,
+            lines: [
+              {
+                ...craneLine,
+                loc: { vault: 'org', note, line_id: cutDecisionId },
+                category: 'decision',
+                write_id: 'b6a299afd7b6.5',
+                cut: true,
+              },
+            ],
+          };
+        }
       }
       return undefined;
     });
@@ -472,10 +501,10 @@ describe('Inspect recall and citations in the write log', () => {
     expect(reuse).toHaveTextContent('Counts cover only the checked visible records.');
 
     const summary = within(reuse).getByRole('region', { name: 'Downstream breakdown' });
-    expect(summary).toHaveTextContent('Cross-session citations6');
+    expect(summary).toHaveTextContent('Cross-session citations7');
     expect(summary).toHaveTextContent('Distinct downstream decisions2(4 citations)');
     expect(summary).toHaveTextContent('Non-decision lines1(1 citation)');
-    expect(summary).toHaveTextContent('Unclassified destinations1(1 citation)');
+    expect(summary).toHaveTextContent('Unclassified destinations2(2 citations)');
 
     await user.click(within(reuse).getByRole('button', { name: /Show downstream breakdown/ }));
 
@@ -484,11 +513,11 @@ describe('Inspect recall and citations in the write log', () => {
     ).toBeVisible();
     expect(within(reuse).getByRole('heading', { name: 'Non-decision lines (1)' })).toBeVisible();
     expect(
-      within(reuse).getByRole('heading', { name: 'Unclassified destinations (1)' }),
+      within(reuse).getByRole('heading', { name: 'Unclassified destinations (2)' }),
     ).toBeVisible();
 
     const firstDecision = within(reuse).getByRole('link', {
-      name: `${sameWording} (Replaced line), crane.md, line ${decision1Id} in org`,
+      name: `${sameWording}, crane.md, line ${decision1Id} in org`,
     });
     expect(firstDecision).toHaveAttribute(
       'href',
@@ -511,9 +540,16 @@ describe('Inspect recall and citations in the write log', () => {
         name: `Unlabelled note line, misc.md, line ${unclassifiedId} in org`,
       }),
     ).toHaveAttribute('href', `/inspect?vault=org&note=misc.md&line=${unclassifiedId}`);
+    expect(
+      within(reuse).getByRole('link', {
+        name: `Shortened destination, cut.md, line ${cutDecisionId} in org`,
+      }),
+    ).toHaveAttribute('href', `/inspect?vault=org&note=cut.md&line=${cutDecisionId}`);
+    expect(reuse).toHaveTextContent('Destination observation line was shortened by the server.');
 
     const firstDecisionItem = firstDecision.closest('li');
     if (!firstDecisionItem) throw new Error('missing decision list item');
+    expect(firstDecisionItem).toHaveTextContent('Replaced line');
     expect(firstDecisionItem).toHaveTextContent('(3 citations)');
     expect(within(firstDecisionItem).getAllByRole('link')).toHaveLength(4);
     expect(within(firstDecisionItem).getByRole('link', { name: /5a20de75421e/ })).toHaveAttribute(

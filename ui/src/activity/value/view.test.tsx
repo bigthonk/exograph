@@ -4,7 +4,23 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
 import { Example } from './Example';
-import { BERTH, HARBOR, SINCE, UNTIL, emptyInput, inputOf, readCall } from './fixture';
+import {
+  BERTH,
+  HARBOR,
+  PLAN,
+  S1,
+  S2,
+  SINCE,
+  UNTIL,
+  VAULT,
+  at,
+  emptyInput,
+  inputOf,
+  link,
+  loc,
+  readCall,
+  written,
+} from './fixture';
 import { ActivityValue } from './index';
 import type { ValueInput } from './types';
 import { CITED, LISTED } from './ValueRecords';
@@ -189,5 +205,49 @@ describe('the value view', () => {
     expect(
       within(unavailableReused).queryByRole('region', { name: 'Downstream breakdown' }),
     ).toBeNull();
+  });
+
+  it('keeps the structured Replaced line badge independent of arbitrary observation wording and surfaces unresolved destinations separately', async () => {
+    const user = userEvent.setup();
+    const replacement = at(PLAN.note, '888888888888');
+    const noteOnly = { vault: VAULT, note: 'plans/note-only.md' };
+    const input = inputOf({
+      lines: [
+        written(BERTH, `${S1}.1`, '2026-02-20T10:00:00Z', { category: 'rule' }),
+        written(PLAN, `${S2}.1`, '2026-03-04T09:10:00Z', {
+          category: 'decision',
+          superseded_by: [loc(replacement)],
+        }),
+        written(replacement, `${S2}.2`, '2026-03-04T10:00:00Z', { category: 'supersedes' }),
+      ],
+      links: [
+        link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+        link('relation', PLAN, BERTH, 'mentions'),
+        link('relation', noteOnly, BERTH, 'mentions'),
+      ],
+    });
+    render(
+      <ActivityValue
+        input={input}
+        wordsOf={(place) =>
+          place.line_id === PLAN.line_id ? 'Replaced line breaks with commas' : undefined
+        }
+      />,
+      { wrapper: MemoryRouter },
+    );
+    const reused = card('Reused across sessions');
+    const summary = within(reused).getByRole('region', { name: 'Downstream breakdown' });
+    expect(summary).toHaveTextContent('Cross-session citations1');
+    expect(summary).toHaveTextContent('Not settled by the records: 1 destination');
+    await user.click(within(reused).getByRole('button', { name: /Show downstream breakdown/ }));
+    const decisionLink = within(reused).getByRole('link', {
+      name: /^Replaced line breaks with commas,/,
+    });
+    const decisionRow = decisionLink.closest('li');
+    if (!decisionRow) throw new Error('missing decision row');
+    expect(within(decisionRow).getByText('Replaced line')).toBeVisible();
+    expect(
+      within(reused).getByRole('heading', { name: 'Not settled by the records (1)' }),
+    ).toBeVisible();
   });
 });
