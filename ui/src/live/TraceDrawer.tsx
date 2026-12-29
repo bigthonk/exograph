@@ -145,6 +145,8 @@ export function TraceDrawer({
   onOpenChange,
   onSelect,
   focusRequest = 0,
+  verifying = false,
+  check,
 }: {
   trace: LiveTrace;
   open: boolean;
@@ -152,6 +154,8 @@ export function TraceDrawer({
   onSelect: (event: LiveEvent) => void;
   /** Counts the requests to move focus into the open drawer (the palette's "Open trace drawer"). */
   focusRequest?: number;
+  verifying?: boolean;
+  check?: () => void;
 }) {
   const titleId = useId();
   const panelId = `${titleId}-panel`;
@@ -182,6 +186,7 @@ export function TraceDrawer({
   }, [comparison]);
 
   function compare(event: LiveEvent) {
+    check?.();
     setInspected(null);
     if (picks) {
       setComparison({ ...picks, second: new WeakSet([event]) });
@@ -251,16 +256,27 @@ export function TraceDrawer({
   });
   useEffect(() => {
     if (open && !trace.paused && trace.visible.length > 0) followEnd();
-  }, [open, trace.paused, trace.visible.length, trace.latest?.seq, second]);
+  }, [open, trace.paused, trace.visible.length, trace.latest?.seq, second, verifying]);
 
-  const latest = trace.latest;
+  // The checking state temporarily removes the Inspect button. Return keyboard
+  // focus to it unless the user moved elsewhere in the meantime.
+  useEffect(() => {
+    if (inspected && !verifying && document.activeElement === document.body) {
+      scrollerRef.current
+        ?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')
+        ?.focus();
+    }
+  }, [inspected, verifying]);
+
+  const latest = verifying ? undefined : trace.latest;
   const labels = sessionLabels(trace.sessions);
-  const chosen = trace.sessionChosen
-    ? trace.sessions.find((session) => session.id === trace.session)
-    : undefined;
+  const chosen =
+    !verifying && trace.sessionChosen
+      ? trace.sessions.find((session) => session.id === trace.session)
+      : undefined;
   const connecting = trace.status === 'connecting' || trace.status === 'idle';
   const lost = trace.status === 'lost' || trace.status === 'denied';
-  const checking = trace.status === 'live' && trace.polling;
+  const checking = !verifying && trace.status === 'live' && trace.polling;
   // Every call seen, oldest first: an agent keeps its colour whichever session is shown,
   // and once its steps are pruned (spec 8.6).
   const [knownTones, setKnownTones] = useState<ReadonlyMap<string, AgentTone>>(() => new Map());
@@ -273,10 +289,10 @@ export function TraceDrawer({
       data-trace-drawer={open ? 'open' : 'collapsed'}
     >
       <div className="sr-only" aria-live="polite">
-        {trace.announcement}
+        {!verifying && trace.announcement}
       </div>
       <div className="sr-only" aria-live="assertive">
-        {trace.assertive}
+        {!verifying && trace.assertive}
       </div>
       {open ? (
         <div
@@ -299,13 +315,13 @@ export function TraceDrawer({
             {trace.paused ? (
               <span className="text-xs text-fg-muted">
                 Paused
-                {trace.waiting > 0 ? ` · ${String(trace.waiting)} waiting` : ''}
+                {!verifying && trace.waiting > 0 ? ` · ${String(trace.waiting)} waiting` : ''}
               </span>
             ) : null}
             {trace.replaying ? <span className="text-xs text-fg-muted">Replaying</span> : null}
-            {trace.gap ? (
+            {!verifying && trace.gap ? (
               <span className="text-xs text-warning">Some earlier steps may be missing</span>
-            ) : trace.limited ? (
+            ) : !verifying && trace.limited ? (
               <span className="text-xs text-fg-muted">History limit reached</span>
             ) : null}
             <div className="ml-auto flex items-center gap-2">
@@ -321,18 +337,20 @@ export function TraceDrawer({
                       currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
                     }
                   }}
-                  value={trace.sessionChosen && trace.session ? trace.session : ''}
+                  value={!verifying && trace.sessionChosen && trace.session ? trace.session : ''}
                   onChange={(event) => {
                     if (second || comparison === 'expired') setComparison(null);
+                    check?.();
                     trace.setSession(event.target.value || null);
                   }}
                 >
                   <option value="">Follow the latest</option>
-                  {trace.sessions.map((session) => (
-                    <option key={session.id} value={session.id}>
-                      {labels.get(session.id)}
-                    </option>
-                  ))}
+                  {!verifying &&
+                    trace.sessions.map((session) => (
+                      <option key={session.id} value={session.id}>
+                        {labels.get(session.id)}
+                      </option>
+                    ))}
                 </select>
               </label>
 
@@ -343,6 +361,7 @@ export function TraceDrawer({
                   checked={trace.showOwn}
                   onChange={(event) => {
                     setComparison(null);
+                    check?.();
                     trace.setShowOwn(event.target.checked);
                   }}
                 />
@@ -362,6 +381,7 @@ export function TraceDrawer({
               <Button
                 variant="ghost"
                 className="h-8"
+                disabled={verifying}
                 aria-label={trace.replaying ? 'Stop replay' : 'Replay this session'}
                 onClick={() => {
                   if (trace.replaying) trace.stopReplay();
@@ -387,7 +407,7 @@ export function TraceDrawer({
               history.
             </p>
           ) : null}
-          {first ? (
+          {!verifying && first ? (
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 text-sm text-fg">
               <p role="status">
                 {second ? (
@@ -407,13 +427,17 @@ export function TraceDrawer({
                 Clear comparison
               </Button>
             </div>
-          ) : comparison === 'expired' ? (
+          ) : !verifying && comparison === 'expired' ? (
             <p role="status" className="px-3 py-1 text-sm text-fg-muted">
               Comparison cleared. A selected request is no longer visible.
             </p>
           ) : null}
           <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-            {first && second ? (
+            {verifying ? (
+              <div role="log" aria-live="off" aria-label="Live trace" aria-busy="true">
+                <LoadingState label="Checking trace access" />
+              </div>
+            ) : first && second ? (
               <RequestComparison
                 a={first.seq < second.seq ? first : second}
                 b={first.seq < second.seq ? second : first}
@@ -423,12 +447,7 @@ export function TraceDrawer({
             ) : connecting && trace.visible.length === 0 ? (
               <LoadingState label="Connecting to live activity" />
             ) : lost && trace.visible.length === 0 ? (
-              <LostState
-                message={trace.lostMessage}
-                onRetry={() => {
-                  trace.retry();
-                }}
-              />
+              <LostState message={trace.lostMessage} onRetry={trace.retry} />
             ) : trace.visible.length === 0 ? (
               <EmptyState
                 title={
@@ -449,7 +468,10 @@ export function TraceDrawer({
                         tone={tones.get(agentName(event)) ?? 'ai'}
                         selected={selected === key}
                         inspecting={inspected === event}
-                        onInspect={() => setInspected(inspected === event ? null : event)}
+                        onInspect={() => {
+                          if (inspected !== event) check?.();
+                          setInspected(inspected === event ? null : event);
+                        }}
                         onSelect={(next) => {
                           setSelected(`${next.session}-${String(next.seq)}`);
                           onSelect(next);
@@ -472,14 +494,9 @@ export function TraceDrawer({
                 </ol>
               </div>
             )}
-            {lost && trace.visible.length > 0 ? (
+            {!verifying && lost && trace.visible.length > 0 ? (
               <div className="p-2">
-                <LostState
-                  message={trace.lostMessage}
-                  onRetry={() => {
-                    trace.retry();
-                  }}
-                />
+                <LostState message={trace.lostMessage} onRetry={trace.retry} />
               </div>
             ) : null}
           </div>
@@ -505,13 +522,15 @@ export function TraceDrawer({
           ) : null}
           <span className="min-w-0 flex-1 truncate text-fg-muted">
             {checking ? 'Checking every second · ' : null}
-            {latest
-              ? handleLine(latest)
-              : connecting
-                ? 'Connecting to live activity'
-                : lost
-                  ? trace.lostMessage
-                  : 'No calls yet. Live firing starts when an agent uses this memory.'}
+            {verifying
+              ? 'Checking trace access'
+              : latest
+                ? handleLine(latest)
+                : connecting
+                  ? 'Connecting to live activity'
+                  : lost
+                    ? trace.lostMessage
+                    : 'No calls yet. Live firing starts when an agent uses this memory.'}
           </span>
           <span className="hidden items-center gap-1 sm:flex">
             <Kbd>t</Kbd>

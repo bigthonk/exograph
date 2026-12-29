@@ -65,6 +65,7 @@ import { DecisionFocus } from './DecisionFocus';
 import { layoutGroups, noteKey } from './layout';
 import { evidenceOf, replacedLaterThan, supersedesAt } from './links';
 import { NotePanel } from './NotePanel';
+import { PathFinder } from './paths/PathFinder';
 import { HadRead, LineList, Replacements } from './NoteLines';
 import { currentFirst } from './lineOrder';
 import { lineMarksFromRead } from './marks';
@@ -87,6 +88,7 @@ import {
   type Filters,
   type LoadedVault,
 } from './model';
+import { liveAccess } from '../live/bus';
 import { liveBackendServed } from '../live/source';
 import { COMPARE_OPEN } from '../timeline';
 import { isTraceStepState } from './live/pulse';
@@ -441,9 +443,15 @@ function LiveAtlas({
   const selected = selectedKey ? (scene.notes.get(selectedKey) ?? null) : null;
 
   // A folder filter belongs to the vault it was chosen in: focusing another lets it go.
-  const [chosen, setChosen] = useState<{ filters: Filters; vault: string | null }>({
-    filters: kept?.filters ?? restored?.filters ?? NO_FILTERS,
-    vault: kept ? kept.vault : (restored?.loc.vault ?? null),
+  const [chosen, setChosen] = useState<{ filters: Filters; vault: string | null }>(() => {
+    // Back from inspecting a step restores this entry's filters. The listings
+    // and paths themselves are rebuilt against the current session.
+    const prior =
+      kept ?? (navigationType === NavigationType.Pop ? memory.overviewOf(location.key) : null);
+    return {
+      filters: prior?.filters ?? restored?.filters ?? NO_FILTERS,
+      vault: prior ? prior.vault : (restored?.loc.vault ?? null),
+    };
   });
   const filters = useMemo(
     () =>
@@ -1389,10 +1397,17 @@ function LiveAtlas({
   // The first note, once it is drawn: selected, unless the person went on to something else
   // from where they were, or their filters hide it, or the window is a phone's, where its
   // panel would cover the disc that was promised.
-  const awaited = useRef<string | null>(null);
+  const awaited = useRef<{ key: string; access: number } | null>(null);
   const selectAwaited = useCallback(() => {
-    const key = awaited.current;
-    if (key === null) return;
+    const wanted = awaited.current;
+    if (wanted === null) return;
+    // A live call named it. Once the trace has let go of its calls (live/bus.ts), the note is
+    // not selected for that, so its name does not get into the address either.
+    if (wanted.access !== liveAccess()) {
+      awaited.current = null;
+      return;
+    }
+    const { key } = wanted;
     const stays = elsewhere || wentOn;
     const drawn = scene.notes.get(key);
     if (!stays && !drawn) return;
@@ -1437,7 +1452,8 @@ function LiveAtlas({
     // Which note it is can still come, with the event of its write.
     if (note === undefined) return;
     setWelcomed(false);
-    awaited.current = noteKey(vault, note);
+    // The panel hands on a name only under the access it was heard under.
+    awaited.current = { key: noteKey(vault, note), access: liveAccess() };
     store.ensureVault(vault, keep);
     // A listing that is ahead of the overview has drawn it already.
     selectAwaited();
@@ -2086,6 +2102,20 @@ function LiveAtlas({
                   }}
                 />
               ) : null}
+              <PathFinder
+                key={selected.key}
+                start={selected}
+                scene={scene}
+                snapshot={snapshot}
+                filters={filters}
+                evidence={evidence?.edges}
+                checkingLine={read.loading}
+                evidencePartial={
+                  loc.line !== null &&
+                  (!selectedLine || !evidenceData || evidenceData.more || !!evidenceData.cut)
+                }
+                line={selectedLine}
+              />
               {evidence ? (
                 <HadRead
                   items={evidence.items}

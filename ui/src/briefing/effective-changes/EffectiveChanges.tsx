@@ -108,6 +108,7 @@ export function EffectiveChanges({
     <>
       {comparison}
       <Upcoming
+        project={project}
         changes={upcoming}
         today={today}
         through={through}
