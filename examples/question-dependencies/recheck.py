@@ -14,6 +14,7 @@ from watch import parse, read_line, record, ref, relations, require, server_scop
 MARKER = "measurable: "
 MAX_ROWS = 1024
 OPPOSITE = {"yes": "no", "no": "yes"}
+OUTGOING = {"supersedes": "supersedes", "contradiction": "contradicts"}
 INCOMPLETE = dict(coverage="incomplete", adopted=None, questions=None)
 
 
@@ -80,14 +81,13 @@ class Graph:
             source, target = edge["from"], edge["to"]
             require(obs["loc"] in (source, target))
             if source == obs["loc"]:
-                expected = "supersedes" if obs["category"] == "supersedes" else "mentions"
-                require(edge["name"] == expected)
+                require(edge["name"] == OUTGOING.get(obs["category"], "mentions"))
                 outgoing.add(self.remember(target))
             elif edge["name"] == "supersedes":
                 updates.add(self.remember(source))
             elif edge["name"] == "contradicts":
                 dispute = self.remember(source)
-                require(self.stated(dispute)[0]["category"] == "contradiction")
+                require(self.node(dispute)["category"] == "contradiction")
                 disputes.add(ref(dispute))
             elif edge["name"] == "mentions":
                 # Most mentions are no dependency. Only a dependency line takes a place.
@@ -139,17 +139,20 @@ class Graph:
         require(len(by_id) == len(line["outgoing"]))
         dependent, premise = (by_id[ident] for _, ident in line["pointers"])
         for end in (dependent, premise):
-            require(self.read(end)[0]["category"] == "question")
+            require(self.stated(end)[0]["category"] == "question")
         chain = self.replacements(key, line)
-        # An objection to a line that was since withdrawn has nothing left to dispute.
-        # One to the withdrawal leaves the dependency in doubt. Both stay in the report.
-        disputes = set(line["disputes"]) if not chain else set()
+        # An undisputed withdrawal retires the line, and the objections made to it go
+        # with it. An objection to the withdrawal leaves the dependency in doubt, with
+        # every objection to either line beside it.
+        objections = set(line["disputes"])
+        doubted = set()
         for replacement in chain:
-            disputes |= self.node(replacement)["disputes"]
+            doubted |= self.node(replacement)["disputes"]
+        retired = bool(chain) and not doubted
         edge = dict(ref=ref(key), dependent=ref(dependent), premise=ref(premise),
-                    needs=line["shape"].split()[2], contested=sorted(disputes),
-                    retired=ref(chain[-1]) if chain and not disputes else None,
-                    objections=sorted(line["disputes"]))
+                    needs=line["shape"].split()[2],
+                    contested=[] if retired else sorted(objections | doubted),
+                    retired=ref(chain[-1]) if retired else None, objections=sorted(objections))
         self.edges[ref(key)] = edge
         return edge
 
@@ -203,6 +206,9 @@ class Graph:
                     todo.append(parse(edge["premise"]))
         for key in asked:
             self.question(key)
+        for edge in self.edges.values():
+            for end in (edge["dependent"], edge["premise"]):
+                require(end not in self.questions or edge["ref"] in self.questions[end]["named"])
         return order, judged
 
 
@@ -216,39 +222,39 @@ def evaluate(questions, edges):
     for edge in sorted(edges, key=lambda e: e["ref"]):
         above[edge["dependent"]].append(edge)
 
-    def recorded(name):
-        return questions[name]["state"] in ("yes", "no")
-
-    def dated(name):
-        return questions[name]["day"] is not None
-
     def later(edge, name):
-        premise = edge["premise"]
-        return dated(premise) and (premise in outdated
-                                   or questions[premise]["day"] > questions[name]["day"])
+        premise = questions[edge["premise"]]
+        return premise["day"] is not None and premise["day"] > questions[name]["day"]
 
-    # A decision made before the latest answer to one of its premises is not a
-    # current decision, and neither is one that rests on such a decision. An
-    # objection to either answer changes no date, so it cannot bring one back.
-    outdated = set()
-    grew = True
-    while grew:
-        grew = False
-        for name in sorted(questions):
-            if name not in outdated and dated(name) and not questions[name]["measurable"] \
-                    and any(later(edge, name) for edge in above[name]):
-                outdated.add(name)
-                grew = True
+    # A decision made before the latest answer to one of its premises is not a current
+    # decision. An objection changes no date, so it cannot bring one back.
+    outdated = {name for name, found in questions.items()
+                if found["day"] is not None and not found["measurable"]
+                and any(later(edge, name) for edge in above[name])}
 
-    def base(name):
-        return questions[name]["state"] if recorded(name) and name not in outdated else "open"
+    # An answer counts only while every dependency of its question is met by answers
+    # that count. Start from every usable record and drop until nothing changes, so
+    # that the members of a cycle whose answers meet each other stand together.
+    counted = {name for name, found in questions.items()
+               if found["state"] in ("yes", "no") and name not in outdated}
+    shrank = True
+    while shrank:
+        shrank = False
+        for name in sorted(counted):
+            if any(edge["premise"] not in counted
+                   or questions[edge["premise"]]["state"] != edge["needs"] for edge in above[name]):
+                counted.discard(name)
+                shrank = True
+
+    def value(name):
+        return questions[name]["state"] if name in counted else "open"
 
     # A question is void once an undisputed dependency finds the opposite answer, or a
     # void premise. Spread by distance, so that each keeps one shortest explanation.
     cause = {}
     for name in sorted(questions):
         for edge in above[name]:
-            if not edge["contested"] and base(edge["premise"]) == OPPOSITE[edge["needs"]]:
+            if not edge["contested"] and value(edge["premise"]) == OPPOSITE[edge["needs"]]:
                 cause[name] = edge
                 break
     frontier = set(cause)
@@ -264,16 +270,14 @@ def evaluate(questions, edges):
                     break
         frontier = reached
 
-    def value(name):
-        return "void" if name in cause else base(name)
-
     def step(edge, found=None):
         premise = questions[edge["premise"]]
         if found is None:
             found = ("invalidated" if edge["premise"] in cause
+                     else premise["state"] if edge["premise"] in counted
                      else "disputed" if premise["state"] == "disputed"
                      else "outdated" if edge["premise"] in outdated
-                     else base(edge["premise"]))
+                     else "awaiting" if premise["state"] in ("yes", "no") else "open")
         said = dict(dependency=edge["ref"], premise=edge["premise"], needs=edge["needs"],
                     found=found)
         if premise["answer"]:
@@ -288,7 +292,7 @@ def evaluate(questions, edges):
         steps = []
         while True:
             edge = cause[name]
-            found = base(edge["premise"])
+            found = value(edge["premise"])
             if found == OPPOSITE[edge["needs"]]:
                 return steps + [step(edge, found)]
             steps.append(step(edge, "invalidated"))
@@ -299,10 +303,8 @@ def evaluate(questions, edges):
         unmet = [edge for edge in above[name] if value(edge["premise"]) != edge["needs"]]
         if name in cause:
             judged = dict(status="invalidated", reasons=chain(name))
-        elif base(name) != "open":
-            judged = dict(status="answered", reasons=[])
-            if unmet:
-                judged["unmet"] = [step(edge) for edge in unmet]
+        elif name in counted:
+            judged = dict(status="answered", reasons=[step(edge) for edge in above[name]])
         elif unmet:
             judged = dict(status="awaiting", reasons=[step(edge) for edge in unmet])
         else:
@@ -346,7 +348,7 @@ def report(questions, edges, start, order, judged, asked):
                      "independent") for name in sorted(set(asked) - set(order))]
     # Every other question a reason can cite, so that each finding can be checked.
     premises = [entry(name, now[name], before[name]["status"]) for name in sorted(judged - set(order))]
-    return listed, premises, now[start]["status"]
+    return listed, premises, now[start]
 
 
 def inspect(reader, adopted, asked, limit):
@@ -376,8 +378,9 @@ def inspect(reader, adopted, asked, limit):
     # The latest line is not always an answer that can be relied on.
     state = ("replaced" if found["answer"] != adopted
              else "disputed" if found["disputes"]
-             else "current" if standing == "answered"
-             else "invalidated" if standing == "invalidated" else "outdated")
+             else "current" if standing["status"] == "answered"
+             else "invalidated" if standing["status"] == "invalidated"
+             else "outdated" if "outdated_by" in standing else "awaiting")
     result = dict(
         coverage="complete",
         adopted=dict(ref=adopted, question=ref(start), answer=graph.node(given)["words"],

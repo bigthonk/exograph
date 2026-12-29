@@ -56,10 +56,11 @@ python3 -IB examples/question-dependencies/recheck.py --binary "$EXOGRAPH" \
 ```
 
 3. Read `adopted.state` first. Only `current` means the line is today's
-   answer and can be relied on. `replaced` names the line that holds now
-   under `current`. `disputed` lists the objections. `outdated` means a
+   answer and counts. `replaced` names the line that holds now under
+   `current`. `disputed` lists the objections. `outdated` means a
    decision older than an answer it depends on. `invalidated` means its
-   own question has lost its point. The questions are always judged from
+   own question has lost its point. `awaiting` means that question still
+   waits on a premise of its own. The questions are always judged from
    the records as they stand today.
 4. Read each entry of `questions`. It lists the adopted question, every
    question that depends on it, nearest first, and the questions you
@@ -70,11 +71,11 @@ python3 -IB examples/question-dependencies/recheck.py --binary "$EXOGRAPH" \
 
    | `status` | Meaning | `reasons` |
    | --- | --- | --- |
-   | `answerable` | Every dependency is met | Each dependency and the answer that meets it |
+   | `answerable` | Every dependency is met and no answer of its own counts yet | Each dependency and the answer that meets it |
    | `invalidated` | A dependency found the opposite answer | One shortest chain, ending at that answer |
    | `awaiting` | Something it needs is still unsettled | Each dependency that is not met |
    | `independent` | No dependency leads here from the adopted question | None |
-   | `answered` | It has a current answer of its own | None. See `answer` and any `unmet` |
+   | `answered` | Its own answer counts | Each dependency and the answer that meets it |
 
 5. Take the entries to the people who own the work. Whether to start,
    hold or stop an investigation is theirs to decide. Run again after an
@@ -87,8 +88,14 @@ Each step under `reasons` names the dependency, its premise, the answer
 it `needs` and what was `found`. It carries the premise's latest `answer`
 line with its `day`, any `disputes` of that answer and any objection to
 the dependency under `contested`. An entry also lists every disputed
-dependency of its own under `contested`, whatever its status. An
-answered question lists dependencies that are not met under `unmet`.
+dependency of its own under `contested`, whatever its status.
+
+A recorded answer counts only while every dependency of its question is
+met by answers that count. `found` is then `yes` or `no`. Otherwise it
+says why not. `open` has no answer. `awaiting` has one that waits on a
+premise of its own. `disputed`, `outdated` and `invalidated` are as
+above. A waiting or invalidated question keeps its recorded `state`,
+`answer` and `day` in the entry.
 
 `needs` says what could settle an answerable question. `measurement` is
 for a question with the literal prefix `measurable: `. `decision` is for
@@ -127,12 +134,13 @@ A dependency is a line of its own, in any note of the same vault.
 - To withdraw a dependency, add a `[supersedes]` line that points at it.
   The report lists it under `retired`, with any earlier objections to
   it, and no longer follows it. An objection to the withdrawal puts the
-  dependency back in doubt.
+  dependency back in doubt. It is then cited beside every earlier
+  objection.
 - A `[contradiction]` on a question or on any answer in its chain makes
   its state `disputed`, even if the objection was later withdrawn. Its
-  dependents wait. Neither side wins here.
-- An invalidated question keeps its recorded `state` and `answer`. So
-  does a decision that is out of date. Nothing is hidden or removed.
+  dependents wait, answered or not. Neither side wins here.
+- No objection makes another question answered or answerable. It can
+  only hold one back or keep one from being invalidated.
 
 ## Limits
 
@@ -152,15 +160,18 @@ A dependency is a line of its own, in any note of the same vault.
   Ordinary mentions, keywords and citations supply no dependency.
 - Dates have day precision. A decision dated the same day as the answer
   it rests on counts as current. A future answer waits until its date.
-- In a cycle each member is judged once. Open members wait on each
-  other until a person answers one directly. A no can void the question
-  it came from when that question needs a yes further round the cycle.
-  The entry then shows both the chain and the recorded answer.
+- In a cycle each member is judged once. The members count together
+  once every one has the answer the others need. Until then they wait
+  on each other, whatever is recorded. To end such a wait, record the
+  answers the members need or withdraw one of the dependencies.
 - Sourced or anchored lines, `@effective` periods, aliases, repeated
-  lines, branching replacements, future-dated questions, dependencies
-  or objections and a dependency that names anything but two questions
-  need review first. Each gives exit 1. Objections are held to the same
-  checks as the lines they object to.
+  lines, branching replacements, unresolved pointers, future-dated
+  lines and a dependency that names anything but two questions need
+  review first. Each gives exit 1. This holds for every question,
+  answer, dependency, replacement and objection the walk reads. The far
+  end of a dependency of a question you only asked about is checked as
+  a stated, current `[question]` line and not followed further. Two
+  ends that disagree about a dependency also give exit 1.
 - The command uses one-shot `status`, detailed `read` and `links` calls
   through the [decision watch helpers](../decision-watch/watch.py) under
   one asserted local identity. Use a trusted machine. Separate calls
