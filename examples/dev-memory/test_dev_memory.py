@@ -115,6 +115,9 @@ class DevMemory(unittest.TestCase):
         (base / "code").mkdir()
         git(base / "code", "init", "-q", "-b", "main")
         cls.base, cls.first = base, commit(base / "code", FILES)
+        # No test may move the repository that all of them index.
+        cls.addClassCleanup(lambda: unittest.TestCase().assertEqual(
+            git(base / "code", "rev-parse", "HEAD"), cls.first, "a test committed to the shared code"))
         (base / "seed").mkdir()
         (base / "seed/exograph.toml").write_text(
             'schema = 2\norganisation = "lantern"\n[people.mara]\nteams = ["map"]\n[people.theo]\nteams = ["map"]\n'
@@ -1004,7 +1007,15 @@ class DevMemory(unittest.TestCase):
             ["code://%s/src/overview.py#L1-L3@%s" % (PROJECT, self.first)]])
         self.assertIn("corrected from <%s/docs/architecture.md#L3>" % PROJECT, made[2]["text"])
         # Asked again, only the ambiguous one is left, also after the code moved on.
-        commit(self.base / "code", {"src/new_%s.py" % self.root.name: "X = 1\n"})
+        # In a copy: every test's memory names the shared repository, and each server
+        # would index a commit made there while a later test is under way.
+        code = self.base / ("code-" + self.root.name)
+        shutil.copytree(self.base / "code", code)
+        self.addCleanup(shutil.rmtree, code)
+        toml = self.root / "exograph.toml"
+        toml.write_text(toml.read_text().replace('file://%s"' % (self.base / "code"), 'file://%s"' % code))
+        shutil.rmtree(self.root / "mirrors")
+        commit(code, {"src/new_%s.py" % self.root.name: "X = 1\n"})
         sync(self.root)
         before = self.files()
         ask, unclear, left = self.suggested()
