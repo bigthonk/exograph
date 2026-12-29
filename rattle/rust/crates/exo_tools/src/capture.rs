@@ -70,7 +70,7 @@ fn read(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
     read_private(path, limit)
 }
 
-fn save(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn save(path: &Path, bytes: &[u8]) -> Result<()> {
     write_atomically(path, bytes, "author", &mut OsRandom).map_err(|_| IO)
 }
 
@@ -78,6 +78,7 @@ pub(crate) struct Policy {
     pub(crate) scope: VaultId,
     pub(crate) seconds: i64,
     pub(crate) readers: Vec<Chain>,
+    pub(crate) reviewers: Vec<Chain>,
 }
 
 impl Policy {
@@ -97,8 +98,8 @@ pub(crate) fn read_policy(root_dir: &Path, principal: &str) -> Result<Option<Pol
     };
     let v = parse_bytes(&bytes).map_err(|_| INVALID)?;
     let obj = v.as_object().ok_or(INVALID)?;
-    let has_readers = obj.get("readers").is_some();
-    let expected_len = if has_readers { 4 } else { 3 };
+    let expected_len =
+        3 + usize::from(obj.get("readers").is_some()) + usize::from(obj.get("reviewers").is_some());
     if obj.len() != expected_len || v["project"].as_str() != Some(principal) {
         return Err(INVALID);
     }
@@ -107,23 +108,28 @@ pub(crate) fn read_policy(root_dir: &Path, principal: &str) -> Result<Option<Pol
     if !(1..=31_536_000).contains(&seconds) {
         return Err(INVALID);
     }
-    let mut readers = Vec::new();
-    if let Some(raw) = obj.get("readers") {
+    Ok(Some(Policy {
+        scope,
+        seconds,
+        readers: grants(obj, "readers")?,
+        reviewers: grants(obj, "reviewers")?,
+    }))
+}
+
+fn grants(obj: &exo_json::Map, key: &str) -> Result<Vec<Chain>> {
+    let mut chains = Vec::new();
+    if let Some(raw) = obj.get(key) {
         let list = raw.as_array().ok_or(INVALID)?;
         for entry in list {
             let text = entry.as_str().ok_or(INVALID)?;
             let chain = Chain::parse(text).map_err(|_| INVALID)?;
-            if chain.to_string() != text || readers.contains(&chain) {
+            if chain.to_string() != text || chains.contains(&chain) {
                 return Err(INVALID);
             }
-            readers.push(chain);
+            chains.push(chain);
         }
     }
-    Ok(Some(Policy {
-        scope,
-        seconds,
-        readers,
-    }))
+    Ok(chains)
 }
 
 fn policy(root: &Root<'_>) -> Result<Option<Policy>> {
@@ -202,6 +208,20 @@ fn notes(root: &Root<'_>) -> Result<Notes> {
     Ok(notes)
 }
 
+// Review access checks the same bounded version chain as maintenance, even on
+// a server without the indexer lease. Keep current checksums separate for writes.
+pub(crate) fn review_versions(
+    root: &Root<'_>,
+) -> Result<(BTreeMap<String, String>, graph::Versions)> {
+    let files = notes(root)?;
+    let versions = graph::versions(root, &files)?;
+    let mut current = BTreeMap::new();
+    for (path, bytes) in files {
+        current.insert(path, note_checksum(&bytes));
+    }
+    Ok((current, versions))
+}
+
 // Detect a missing commit or unsupported edit, including deletion of a note
 // other than the one being corrected. Never use this digest to rebuild a case.
 fn fingerprint(notes: &Notes) -> String {
@@ -223,6 +243,12 @@ pub(crate) fn pin_name(name: &str) -> bool {
     name.len() == 64 && is_lower_hex(name)
 }
 
+pub(crate) const REVIEW_PREFIX: &str = "reviews-";
+
+fn review_pin(name: &str) -> Option<&str> {
+    name.strip_prefix(REVIEW_PREFIX).filter(|id| pin_name(id))
+}
+
 // Sweep only files owned by this format, including a crash before next.json.
 // No path from a manifest is used as a file name without validation.
 fn sweep(dir: &Path, keep: &BTreeSet<String>) -> Result<()> {
@@ -234,7 +260,8 @@ fn sweep(dir: &Path, keep: &BTreeSet<String>) -> Result<()> {
             .strip_prefix('.')
             .and_then(|s| s.split_once('.'))
             .map(|p| p.0);
-        let temp = stem.is_some_and(|s| pin_name(s) && is_temp_name_of(&name, s))
+        let temp = stem
+            .is_some_and(|s| (pin_name(s) || review_pin(s).is_some()) && is_temp_name_of(&name, s))
             || is_temp_name_of(&name, HEAD)
             || is_temp_name_of(&name, NEXT)
             || is_temp_name_of(&name, "format")
@@ -242,6 +269,7 @@ fn sweep(dir: &Path, keep: &BTreeSet<String>) -> Result<()> {
         if temp
             || (name == NEXT && !keep.contains(NEXT))
             || (pin_name(&name) && !keep.contains(&name))
+            || review_pin(&name).is_some_and(|id| !keep.contains(id))
         {
             fs::remove_file(entry.path()).map_err(|_| IO)?;
             changed = true;
@@ -596,6 +624,14 @@ pub(crate) fn clamp_expiries_saving(
     let Some(current) = read_policy(root_dir, config.principal.as_str())? else {
         return Ok(());
     };
+    clamp_locked(root_dir, current.seconds, save)
+}
+
+pub(crate) fn clamp_locked(
+    root_dir: &Path,
+    seconds: i64,
+    save: &mut dyn FnMut(&Path, &[u8]) -> Result<()>,
+) -> Result<()> {
     let dir = root_dir.join(STORE);
     for file in [NEXT, HEAD] {
         let path = dir.join(file);
@@ -617,7 +653,7 @@ pub(crate) fn clamp_expiries_saving(
                 updated.push(pin.clone());
                 continue;
             };
-            let clamped = stored_expires.min(at.saturating_add(current.seconds));
+            let clamped = stored_expires.min(at.saturating_add(seconds));
             if clamped < stored_expires {
                 changed = true;
             }

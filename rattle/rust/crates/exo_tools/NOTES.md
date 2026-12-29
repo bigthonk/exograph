@@ -34,7 +34,7 @@ reference's `src/mcp/tools/*.rs`, `src/mcp/{support,cursor,readset,views}.rs` an
 | `links` | `links.rs` | exo_notes (`links`, `links_walk`, `link_groups`, `link_groups_by_drift`, `line_texts`, `names`); exo_code `derive_xedges` for `package`, `schema`, `route` edges, their `text` read from the mirror |
 | drift of anchors | `drift.rs` (`DriftEngine`, `DriftCache`) | exo_git (`entry_at`, `commit`, `has_commit`, `resolve_rev`), blobs, exo_code `detect_lang`, exo_syntax `extract`, exo_notes `drift` |
 | `search` | `search.rs`, `search/{code,notes,commits}.rs` | exo_search (code; an in-memory index for `as_of` at a commit that is no head), exo_notes `search` (notes), exo_history + git messages with bm25 computed here (commits, diffs) |
-| [correction cases](../../../../docs/guides/revision-cases.md) | `capture.rs`, `capture/graph.rs`, `cases.rs`, `cases/graph.rs` | exo_write `Observer`, exo_notes `World` and `Tables` for one opted-in vault; authorized paginated `GET /api/cases` reader and pre-change graph projection |
+| [correction cases](../../../../docs/guides/revision-cases.md) | `capture.rs`, `capture/graph.rs`, `cases.rs`, `cases/graph.rs`, `cases/reviews.rs` | exo_write `Observer`, exo_notes `World` and `Tables` for one opted-in vault; authorized paginated `GET /api/cases` reader, pre-change graph projection and separate review history |
 | `note_append` | `note_append.rs` | exo_write `append_observed` with `GitSkeleton` (a new vault gets a `.git` via `exo_write::GitSkeleton`), `localtime::LocalClock`, `OsRandom` |
 | the local date of a stamp | `localtime.rs` (`LocalClock`, `Zone`, `Posix`) | std only: `TZ`, `TZDIR`, the TZif files |
 | an observation line as `read` and `search` serve it | `noteline.rs` | exo_notes `out::ObsLine`, `drift.rs` |
@@ -631,6 +631,12 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
     immutable snapshot and permissions. Callers without a grant receive a generic
     `not_found`. The frozen v2 MCP tools, `docs/contract/api-v1.json`, and reference are
     unchanged.
+
+22. **Reviewers can record explicit verdicts** (issue #1078). The portable HTTP
+    service reads and replaces a private `reviews-<pin>` history under the root
+    lock. Reviews expire with that pin. They never enter the pre-change graph,
+    MCP, personal progress or the rebuildable index. See the
+    [review protocol](../../../../docs/guides/revision-cases.md#review-a-decision).
 
 ## The differential harness
 

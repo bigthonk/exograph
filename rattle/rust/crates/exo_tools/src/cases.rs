@@ -6,6 +6,7 @@
 //! Never reads current vault files and never leaks hidden state to unauthorized callers.
 
 mod graph;
+pub(crate) mod reviews;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -794,33 +795,12 @@ fn list_cases(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal case reader helper takes explicit caller, policy, snapshot and byte cap"
-)]
-fn read_case(
-    project: &str,
-    policy: &Policy,
-    reach: &Reach,
-    caller: &Caller,
-    perms: &str,
-    store: &StoreState,
+fn lookup<'a>(
+    store: &'a StoreState,
     event_id: &str,
-    cursor: Option<CaseCursor>,
-    limit: usize,
+    cursor: Option<&CaseCursor>,
     now: i64,
-    max_bytes: usize,
-) -> ToolResult {
-    let scope_text = policy.scope.to_string();
-    let binding = cursor_binding("cases-read", project, &scope_text, event_id, limit, caller);
-
-    // Reject a cursor belonging to another caller, event, or page size before inspecting pins.
-    if let Some(c) = &cursor {
-        if c.binding != binding || c.expires.is_none() {
-            return Err(invalid("cursor", "does not match this request or caller"));
-        }
-    }
-
+) -> Result<(&'a PinMeta, &'a Batch, &'a BatchEvent)> {
     if !(event_id.len() == 64 && is_lower_hex(event_id)) {
         return Err(absent());
     }
@@ -857,15 +837,15 @@ fn read_case(
         }
     }
 
-    let (meta, batch, event) = match found {
-        Some(hit) => hit,
+    match found {
+        Some(hit) => Ok(hit),
         None => {
             if expired_match {
                 return Err(case_expired(
                     "this revision case has expired and is no longer available",
                 ));
             }
-            if let Some(c) = &cursor {
+            if let Some(c) = cursor {
                 if let Some(exp) = c.expires {
                     if now >= exp {
                         return Err(case_expired(
@@ -882,10 +862,39 @@ fn read_case(
                     "revision case history is incomplete or unavailable",
                 ));
             }
-            return Err(absent());
+            Err(absent())
         }
-    };
+    }
+}
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal case reader helper takes explicit caller, policy, snapshot and byte cap"
+)]
+fn read_case(
+    project: &str,
+    policy: &Policy,
+    reach: &Reach,
+    caller: &Caller,
+    perms: &str,
+    store: &StoreState,
+    event_id: &str,
+    cursor: Option<CaseCursor>,
+    limit: usize,
+    now: i64,
+    max_bytes: usize,
+) -> ToolResult {
+    let scope_text = policy.scope.to_string();
+    let binding = cursor_binding("cases-read", project, &scope_text, event_id, limit, caller);
+
+    // Reject a cursor belonging to another caller, event, or page size before inspecting pins.
+    if let Some(c) = &cursor {
+        if c.binding != binding || c.expires.is_none() {
+            return Err(invalid("cursor", "does not match this request or caller"));
+        }
+    }
+
+    let (meta, batch, event) = lookup(store, event_id, cursor.as_ref(), now)?;
     let graph = CaseGraph::build(batch, event, &policy.scope, reach);
     let total_candidates = graph.candidate_count();
 

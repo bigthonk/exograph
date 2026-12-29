@@ -3,9 +3,11 @@
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
+import hashlib
 import http.client
 import json
 import os
@@ -110,6 +112,28 @@ def api_get(addr, path, token, params=None, raw_query=None):
         resp = conn.getresponse()
         raw = resp.read()
         return resp.status, json.loads(raw), raw
+    finally:
+        conn.close()
+
+
+def reviews(addr, token, event, expected=200):
+    status, body, _ = api_get(addr, "/api/cases/reviews", token, {"event": event})
+    assert status == expected, f"GET case reviews: expected {expected}, got {status} {body}"
+    if status == 200:
+        assert body["event"] == event
+        return body["reviews"]
+    return body["error"]["code"]
+
+
+def submit(addr, token, args, expected=200):
+    conn = http.client.HTTPConnection(addr, timeout=15)
+    try:
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
+        conn.request("POST", "/api/cases/review", json.dumps(args), headers=headers)
+        resp = conn.getresponse()
+        body = json.loads(resp.read())
+        assert resp.status == expected, f"POST case review: expected {expected}, got {resp.status} {body}"
+        return body if expected == 200 else body["error"]["code"]
     finally:
         conn.close()
 
@@ -272,12 +296,13 @@ def paginate_list(addr, token, limit=1):
     return pages
 
 
-def write_policy(root, project, scope, retention_seconds, readers):
+def write_policy(root, project, scope, retention_seconds, readers, **grants):
     payload = dict(
         project=project,
         scope=scope,
         retention_seconds=retention_seconds,
         readers=readers,
+        **grants,
     )
     tmp = root / (POLICY + ".tmp")
     tmp.write_text(json.dumps(payload), encoding="utf-8")
@@ -442,7 +467,7 @@ def captured_event_metadata(root, event_id):
 
 
 def normalize_for_oracle(
-    pages, revisions, case, expected_event_id, expected_recorded_at, expected_expires_at, inspected
+    pages, revisions, case, expected_event_id, expected_recorded_at, expected_expires_at, inspected, history, plan
 ):
     """Verify exact event ID, expires_at, correction metadata, lines, handles and recorded_at."""
     line_aliases = {}
@@ -541,8 +566,25 @@ def normalize_for_oracle(
             )
         )
 
-    # Translate verified server recorded_at to the fixture instant; `inspected` comes from
-    # Bea's real MCP `read` call on Tickets, while `reviews` are offline fixture verdicts (#1078).
+    # Only the opaque IDs and checked server times are translated to fixture values.
+    judgments = []
+    for i, record in enumerate(history, 1):
+        assert HEX64.fullmatch(record["id"])
+        assert RFC3339_UTC.fullmatch(record["recorded_at"])
+        assert record["recorded_at"] >= recorded_at
+        assert record["reviewer"] == f'person:{case["reader"]}'
+        assert record["identity_trust"] == "credential"
+        evidence = record["evidence"]
+        if evidence["kind"] == "note":
+            assert all(evidence[k] == v for k, v in plan.items() if k != "project")
+            alias = "plan-1"
+        else:
+            alias = alias_rev(evidence)
+        judgments.append(dict(
+            id=f"r{i}", candidate=aliases_by_handle[record["candidate"]],
+            evidence=alias, verdict=record["verdict"], provenance=record["provenance"],
+            reviewer=record["reviewer"].split(":")[1], recorded_at=f"2026-06-04T09:0{i}:00Z",
+        ))
     envelope = dict(
         version=1,
         case=dict(project=case["project"], scope=case["scope"], event="e1", reader=case["reader"]),
@@ -555,28 +597,85 @@ def normalize_for_oracle(
             valid=first["correction"]["valid"],
         ),
         inspected=inspected,
-        reviews=[
-            dict(
-                id="r1",
-                candidate="seats-1",
-                verdict="revise",
-                evidence="hall-2",
-                reviewer=case["reader"],
-                provenance="human",
-                recorded_at="2026-06-04T09:01:00Z",
-            ),
-            dict(
-                id="r2",
-                candidate="lunch-1",
-                verdict="retain",
-                evidence="plan-1",
-                reviewer=case["reader"],
-                provenance="human",
-                recorded_at="2026-06-04T09:02:00Z",
-            ),
-        ],
+        reviews=judgments,
     )
     oracle.check(envelope)
+
+
+def check_review_history(root, addr, bea, alex, helper, first, second, history):
+    """Fresh identities after restart. Seats has changed, Lunch has not."""
+    event = first["event"]
+    readers = ["person:bea", "person:alex", "agent:helper"]
+    write_policy(root, "fair", "org", 3600, readers, reviewers=readers)
+    assert submit(addr, bea, first) == history[0]
+    stale = dict(first, request_id="3"*32, amends=history[0]["id"])
+    assert submit(addr, bea, stale, 409) == "review_conflict"
+    assert submit(addr, alex, first, 409) == "review_conflict"
+    assert submit(addr, bea, dict(second, verdict="revise"), 409) == "review_conflict"
+    assert submit(addr, alex, dict(second, reviewer="person:bea"), 400) == "invalid_argument"
+    assert submit(addr, alex, dict(second, provenance="human"), 400) == "invalid_argument"
+    assert submit(addr, alex, dict(second, verdict="skip"), 400) == "invalid_argument"
+    assert submit(addr, alex, dict(second, event="f"*64), 404) == "not_found"
+    assert submit(addr, alex, dict(second, candidate=first["evidence"]), 404) == "not_found"
+    for evidence in ("0"*64, dict(second["evidence"], project="other"),
+                     dict(second["evidence"], vault="team/garage"),
+                     dict(second["evidence"], checksum="sha256:"+"0"*64)):
+        assert submit(addr, alex, dict(second, evidence=evidence), 404) == "not_found"
+    # Even a reviewer with garage access cannot attach a real revision outside this capture.
+    garage = dict(project="fair", vault="team/garage", note="capacity.md")
+    garage["checksum"] = "sha256:" + hashlib.sha256(
+        (root / "vaults/team/garage/capacity.md").read_bytes()
+    ).hexdigest()
+    assert submit(addr, helper, dict(second, evidence=garage), 404) == "not_found"
+    assert reviews(addr, alex, event) == history
+
+    # Same request key, different chain. Neither reviewer can amend the other.
+    other = dict(second, verdict="revise")
+    assert submit(addr, alex, dict(other, amends=history[1]["id"]), 409) == "review_conflict"
+    dissent = submit(addr, alex, other)
+    assert dissent["reviewer"] == "person:alex" and dissent["verdict"] == "revise"
+    assert dissent["id"] != history[1]["id"]
+    assert reviews(addr, bea, event) == history + [dissent]
+    change = dict(other, request_id="4"*32, amends=dissent["id"], verdict="uncertain")
+    assert submit(addr, alex, dict(change, verifies=dissent["id"], verdict="revise"), 409) == "review_conflict"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = [pool.submit(submit, addr, alex, change) for _ in range(2)]
+        amended = attempts[0].result()
+        assert attempts[1].result() == amended
+    assert amended["amends"] == dissent["id"] and amended["verdict"] == "uncertain"
+    assert submit(addr, alex, change) == amended
+    assert submit(addr, alex, other) == dissent
+    assert submit(addr, alex, dict(change, request_id="5"*32), 409) == "review_conflict"
+    report = submit(addr, helper, other)
+    assert report["reviewer"] == "agent:helper" and report["provenance"] == "agent_reported"
+    confirm = dict(other, request_id="6"*32, amends=history[1]["id"], verifies=report["id"])
+    assert submit(addr, bea, dict(confirm, verifies=dissent["id"]), 409) == "review_conflict"
+    assert submit(addr, bea, dict(confirm, verdict="retain"), 409) == "review_conflict"
+    config = root / "exograph.toml"
+    before = config.read_text(encoding="utf-8")
+    config.write_text(before.replace('owner = "team:garage"', 'owner = "person:bea"'), encoding="utf-8")
+    assert submit(addr, bea, confirm, 409) == "review_conflict"
+    config.write_text(before, encoding="utf-8")
+    verified = submit(addr, bea, confirm)
+    assert verified["provenance"] == "independently_verified" and verified["verifies"] == report["id"]
+    expected = history + [dissent, amended, report, verified]
+    assert reviews(addr, alex, event) == expected
+    path, = (root / STORE).glob("reviews-*")
+    data = path.read_bytes()
+    assert path.stat().st_mode & 0o077 == 0
+    for private in (bea, alex, helper, "Fair planning minutes", "Serve lentil soup", "The hall seats"):
+        assert private.encode() not in data
+    path.write_bytes(data[:-1])
+    assert reviews(addr, bea, event, 503) == "case_unavailable"
+    assert submit(addr, alex, other, 503) == "case_unavailable"
+    assert path.read_bytes() == data[:-1]
+    path.write_bytes(data)
+    write_policy(root, "fair", "org", 3600, readers, reviewers=["person:alex"])
+    assert submit(addr, bea, confirm, 404) == "not_found"
+    assert reviews(addr, bea, event) == expected
+    write_policy(root, "fair", "org", 3600, ["person:alex"], reviewers=readers)
+    assert reviews(addr, bea, event, 404) == "not_found"
+    assert submit(addr, bea, confirm, 404) == "not_found"
 
 
 def check_hall_lifecycle(binary, work):
@@ -584,6 +683,8 @@ def check_hall_lifecycle(binary, work):
     case = probe.load_case()
     vault = case["scope"]
     probe.seed(root, case)
+    with (root / "exograph.toml").open("a", encoding="utf-8") as config:
+        config.write('[agents.helper]\nowner = "team:garage"\nteams = ["garage"]\n')
     write_policy(root, case["project"], vault, 3600, ["person:bea"])
     probe.sync(binary, root)
 
@@ -617,7 +718,32 @@ def check_hall_lifecycle(binary, work):
             inspected_read = probe.call(reader, "read", vault=vault, note="tickets.md")
             assert inspected_read["loc"]["checksum"] == revisions["tickets-1"][1]
         inspected = [case["inspect"]]
-        normalize_for_oracle(before_pages, revisions, case, e1, e1_recorded_at, e1_expires_at, inspected)
+        bea = bea_cred["token"]
+        assert reviews(addr, bea, e1) == []
+        with probe.client(binary, root, case["reader"]) as reader:
+            loc = probe.call(reader, "read", vault=vault, note="sources/plan.md")["loc"]
+        plan = dict(project=case["project"], vault=vault, note="sources/plan.md", checksum=loc["checksum"])
+        seats, _, lunch, _ = [
+            page["items"][0]["candidate"]["revision"]["handle"] for _, page in before_pages
+        ]
+        correction = before_pages[0][1]["correction"]["revision"]["handle"]
+        first = dict(event=e1, candidate=seats, evidence=correction, verdict="revise", request_id="1"*32)
+        second = dict(event=e1, candidate=lunch, evidence=plan, verdict="retain", request_id="2"*32)
+        assert submit(addr, bea, first, 404) == "not_found"
+        write_policy(root, case["project"], vault, 3600, ["person:bea"], reviewers=["person:bea"])
+
+        def vault_contents():
+            return {p: p.read_bytes() for p in (root / "vaults").rglob("*.md")}
+
+        before_reviews = vault_contents()
+        saved = [submit(addr, bea, args) for args in (first, second)]
+        assert saved[0]["id"] != saved[1]["id"]
+        assert submit(addr, bea, first) == saved[0]
+        assert reviews(addr, bea, e1) == saved
+        assert before_pages == paginate_case(addr, bea, e1, limit=1)
+        assert vault_contents() == before_reviews
+        normalize_for_oracle(before_pages, revisions, case, e1, e1_recorded_at, e1_expires_at,
+                             inspected, saved, plan)
 
         # Changing `limit` mid-page on detail endpoint is rejected with 400 invalid_argument on cursor.
         bea_p2_cursor = before_pages[0][1]["cursor"]
@@ -653,6 +779,7 @@ def check_hall_lifecycle(binary, work):
     probe.check_twin(binary, root, case)
 
     fresh_bea = issue_credential(binary, root, "person:bea")
+    helper = issue_credential(binary, root, "agent:helper")
     with api_server(binary, root) as addr:
         status, listed, _ = api_get(addr, "/api/cases", fresh_bea["token"])
         assert status == 200 and listed["status"] == "complete"
@@ -699,7 +826,10 @@ def check_hall_lifecycle(binary, work):
         with probe.client(binary, root, case["reader"]) as reader:
             inspected_after = probe.call(reader, "read", vault=vault, note="tickets.md")
             assert inspected_after["loc"]["checksum"] == revisions["tickets-1"][1]
-        normalize_for_oracle(after_pages, revisions, case, e1, e1_recorded_at, e1_expires_at, [case["inspect"]])
+        history = reviews(addr, fresh_bea["token"], e1)
+        assert history == saved
+        normalize_for_oracle(after_pages, revisions, case, e1, e1_recorded_at, e1_expires_at,
+                             [case["inspect"]], history, plan)
 
         # Unrelated eligible decisions remain available in e2, while corrected decision seats-1 is excluded.
         e2_pages = paginate_case(addr, fresh_bea["token"], e2, limit=10)
@@ -713,6 +843,11 @@ def check_hall_lifecycle(binary, work):
         assert e2_items[0]["paths"][0][0]["to"]["note"] == "seating.md"
         assert e2_items[0]["paths"][0][0]["to"]["checksum"] == revisions["seats-1"][1]
         assert e2_items[1]["paths"] == [] and e2_items[2]["paths"] == []
+
+        assert reviews(addr, fresh_bea["token"], e2) == []
+        check_review_history(root, addr, fresh_bea["token"], alex_cred["token"], helper["token"],
+                             first, second, history)
+        assert reviews(addr, cora_cred["token"], e1, 404) == "not_found"
 
         # 3. Cursor replay by a DIFFERENT authorized identity (alex) is rejected.
         write_policy(root, case["project"], vault, 3600, ["person:bea", "person:alex"])
@@ -760,6 +895,8 @@ def check_hall_lifecycle(binary, work):
         )
         assert st == 401
 
+        assert api_get(addr, "/api/cases/reviews", fresh_bea["token"], {"event": e1})[0] == 401
+
         # 5. Incomplete capture (torn log line) reported explicitly while healthy e1 stays complete.
         writes_dir = root / "vaults/org/.exograph/writes"
         (next(writes_dir.glob("*/*.jsonl")).parent / "torn.jsonl").write_bytes(b'{"torn"')
@@ -799,6 +936,17 @@ def check_hall_lifecycle(binary, work):
         st, e1_ok, _ = api_get(addr, "/api/cases", alex_cred["token"], {"event": e1})
         assert st == 200 and e1_ok["status"] == "complete"
 
+    # A read-only server sees lost evidence before physical cleanup. No fallback to current files.
+    with hold_indexer_lease(root), api_server(binary, root) as addr:
+        assert_serves_as_reader(addr, alex_cred["token"])
+        write_policy(root, "fair", vault, 3600, ["person:alex"], reviewers=["person:alex"])
+        source = root / "vaults" / vault / plan["note"]
+        data = source.read_bytes()
+        source.unlink()
+        assert reviews(addr, alex_cred["token"], e1, 404) == "not_found"
+        assert submit(addr, alex_cred["token"], second, 404) == "not_found"
+        source.write_bytes(data)
+
     # 7. Pre-cleanup expiry: with the server stopped, end every pin one second after it was
     # recorded. `at` stays what the batch says (`recorded_at`): the reader refuses a pin whose
     # manifest line moves it. The indexer lease is held, so the server that starts is a reader
@@ -815,12 +963,15 @@ def check_hall_lifecycle(binary, work):
         assert_serves_as_reader(addr, alex_cred["token"])
         st, err, _ = api_get(addr, "/api/cases", alex_cred["token"], {"event": e1})
         assert st == 410 and err["error"]["code"] == "case_expired", f"{st} {err}"
+        assert reviews(addr, alex_cred["token"], e1, 410) == "case_expired"
         # Still a reader, and the pins still in the manifest: the 410 came before any cleanup.
         assert_serves_as_reader(addr, alex_cred["token"])
         assert json.loads(head_path.read_bytes())["pins"] == head_doc["pins"]
 
-    # Release lease and run maintenance to physically purge expired pins, then verify post-cleanup behavior.
+    # Release lease and run maintenance to physically purge expired pins and their reviews.
+    assert list((root / STORE).glob("reviews-*"))
     probe.sync(binary, root)
+    assert not list((root / STORE).glob("reviews-*"))
     with api_server(binary, root) as addr:
         # Store still has the sticky gap marker from step 5, so absent e3 reports 503 case_unavailable.
         st, err, _ = api_get(addr, "/api/cases", alex_cred["token"], {"event": e3})
@@ -946,6 +1097,12 @@ def check_team_scope_and_graph_semantics(binary, work):
         h1 = by_note["dup.md"][1]["candidate"]["revision"]
         assert h0["line_id"] == h1["line_id"] and h0["line"] != h1["line"] and h0["handle"] != h1["handle"]
 
+        write_policy(root, "acme", vault, 3600, ["person:bea"], reviewers=["person:bea"])
+        review = dict(event=event_id, candidate=h0["handle"], verdict="retain",
+                      evidence=listed["cases"][0]["correction"]["revision"]["handle"], request_id="f"*32)
+        only = submit(addr, bea_cred["token"], review)
+        assert only["candidate"] == h0["handle"]
+        assert reviews(addr, bea_cred["token"], event_id) == [only]
         # Mid-page vault revocation: remove bea from team/ops in exograph.toml (bea still in readers!).
         p1 = api_get(addr, "/api/cases", bea_cred["token"], {"event": event_id, "limit": "1"})[1]
         (root / "exograph.toml").write_text(
@@ -958,6 +1115,9 @@ def check_team_scope_and_graph_semantics(binary, work):
             addr, "/api/cases", bea_cred["token"], {"event": event_id, "limit": "1", "cursor": p1["cursor"]}
         )
         assert st == 404 and err["error"]["code"] == "not_found"
+
+        assert reviews(addr, bea_cred["token"], event_id, 404) == "not_found"
+        assert submit(addr, bea_cred["token"], review, 404) == "not_found"
 
     # Verify both post-cleanup cursor outcomes after sync purge:
     # 1. A long-lived cursor whose pin was purged early (retention shortened) -> 503 case_unavailable.
@@ -1043,7 +1203,7 @@ def main():
         )
         check_hall_lifecycle(binary, Path(work))
         check_team_scope_and_graph_semantics(binary, Path(work))
-    print("PASS hall-before-v1 case reader")
+    print("PASS hall-before-v1 case reader and explicit verdicts")
 
 
 if __name__ == "__main__":

@@ -329,6 +329,9 @@ impl Tools {
             "activity" => return Some(activity::answer(&mut ctx, args)),
             "review" => return Some(review::answer(&mut ctx, args)),
             "cases" => return Some(cases::answer(&mut ctx, args)),
+            "cases/reviews" | "cases/review" => {
+                return Some(cases::reviews::answer(&ctx, args, name == "cases/review"));
+            }
             "review/draft" | "review/accept" | "review/correct" | "review/dismiss" => {
                 return Some(triage::answer(&mut ctx, name, args));
             }

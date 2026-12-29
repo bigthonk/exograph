@@ -7,13 +7,15 @@ use super::fixture::{Fixture, Seen, TAB};
 
 /// Every route of `docs/contract/api-v1.json` (except `DELETE /api/session/{id}`)
 /// plus the opt-in `/api/cases` route: a method it takes, one it does not, and a body.
-const ROUTES: [(&str, &str, &str, &str); 21] = [
+const ROUTES: [(&str, &str, &str, &str); 23] = [
     ("GET", "/api/session", "POST", ""),
     ("HEAD", "/api/session", "DELETE", ""),
     ("POST", "/api/session/new", "GET", "{}"),
     ("GET", "/api/graph", "POST", ""),
     ("GET", "/api/review", "HEAD", ""),
     ("GET", "/api/cases", "POST", ""),
+    ("GET", "/api/cases/reviews", "POST", ""),
+    ("POST", "/api/cases/review", "GET", "{}"),
     ("GET", "/api/activity", "PUT", ""),
     ("GET", "/api/trace", "POST", ""),
     ("GET", "/api/events", "POST", ""),

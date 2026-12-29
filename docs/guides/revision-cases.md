@@ -3,10 +3,10 @@
 The portable Rust service can retain the note graph just before an authorized
 `note_append` supersedes a line. Capture defaults off. It works across stdio
 and hosted MCP processes sharing a root and its write lock. The eight v2 tools
-and their answers stay the same. This covers the capture and authorized case
-reader steps of the
+and their answers stay the same. This covers capture, authorized case reading
+and explicit reviews of the
 [correction case design](../decisions/2026-12-27-replayable-corrections.md).
-Review verdicts and export are separate work.
+Export is separate work.
 
 ## Enable one vault
 
@@ -16,7 +16,7 @@ local clients. Put a regular file named `revision-cases.json` beside
 use the following file.
 
 ```json
-{"project":"fair","scope":"org","retention_seconds":604800,"readers":["person:bea"]}
+{"project":"fair","scope":"org","retention_seconds":604800,"readers":["person:bea"],"reviewers":["person:bea"]}
 ```
 
 - `project` must match the configured organisation. Use a separate root
@@ -32,6 +32,11 @@ use the following file.
   (such as `"person:bea"` or `"person:bea > agent:helper"`) granted case read
   access. A vault read grant alone gives no case access, and a case read grant
   still requires current vault read access to `scope`.
+- `reviewers` is optional (default `[]`). Submitting or amending a judgment
+  requires both lists to include the exact chain and current vault read access.
+  Remove a reviewer to stop further submissions, including retries. Removing
+  a reader or their vault access also stops history reads. Changing grants
+  preserves attributable history for remaining readers.
 
 Run `exograph sync --root ROOT --no-fetch` with the service stopped to establish
 a baseline, then restart. Use a single authoritative root with reliable file
@@ -201,3 +206,88 @@ without changing `docs/contract/api-v1.json` or the eight frozen v2 MCP tools:
     `503 case_unavailable`. The reader never reconstructs absent state from
     current vault files. See the
     [live reader check](../../eval/revision_cases/README.md#live-case-reader).
+
+## Review a decision
+
+Only an explicit submission writes a judgment. Viewing, inspecting or
+skipping a decision leaves it unknown. A later edit does too. The graph,
+personal progress and the eight MCP tools remain unchanged. Keep this
+history separate from the evidence you show an independent reviewer.
+
+Use the same bearer and origin as for `GET /api/cases`. The examples use
+shell variables for the service origin and token and require jq. In the
+hall fixture the first case has a single page of candidates with the
+default page size. For a larger case, follow the case cursors to find the
+exact occurrence. Check its contents and the evidence before submitting.
+
+```sh
+get_case_json() { curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE$1"; }
+event=$(get_case_json /api/cases | jq -er '.cases[0].event')
+page=$(get_case_json "/api/cases?event=$event")
+candidate=$(printf '%s' "$page" | jq -er '.items[].candidate.revision | select(.note=="seating.md") | .handle')
+evidence=$(printf '%s' "$page" | jq -er '.correction.revision.handle')
+key=$(openssl rand -hex 16)
+body=$(jq -nc --arg event "$event" --arg candidate "$candidate" \
+  --arg evidence "$evidence" --arg request_id "$key" \
+  '{$event,$candidate,$evidence,$request_id,verdict:"revise"}')
+curl -sS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  --data "$body" "$BASE/api/cases/review"
+get_case_json "/api/cases/reviews?event=$event"
+```
+
+`POST /api/cases/review` accepts exactly those five fields plus optional
+`amends` and `verifies` review IDs. Choose `revise`, `retain` or `uncertain`.
+The candidate must be a decision handle from this event and still have the
+same note checksum. As evidence use the correction line handle, a captured
+pre-change line or note handle, or an exact pre-change note reference.
+For the last form, take the checksum from a note read, for example
+
+```json
+{"project":"fair","vault":"org","note":"sources/plan.md","checksum":"sha256:<64 lowercase hex digits>"}
+```
+
+A successful POST returns the record with status 200. It includes the
+event, candidate, verdict, resolved evidence revision (including handle),
+any links, a stable `id`, the authenticated `reviewer` chain, `identity_trust`
+(`credential` or `local`), server UTC `recorded_at` and `provenance`.
+
+- A person records `human`, an agent `agent_reported`. Local identity comes
+  from the server's startup flags.
+- To explicitly corroborate another current record, send its ID as
+  `verifies` with the same event, candidate, verdict and evidence. Both
+  records must use hosted credentials. The verifier must be a person outside
+  the original chain, and none of its agents may act for them under the
+  current configuration. The new `independently_verified` record documents
+  that second attestation at submission time. It cannot establish the truth
+  of the evidence or resolve a disagreement automatically.
+
+`GET /api/cases/reviews?event=<id>` returns `{"event":"…","reviews":[]}`
+when nobody has judged the case. Otherwise the array holds all submissions
+in commit order, including disagreements and superseded judgments. For
+each candidate and (reviewer chain, trust) pair, use the last record as
+current. Keep all reviewers separate. To amend your own latest judgment
+include its ID as `amends` and generate a new key. A new client needs no
+earlier session.
+
+- On a lost acknowledgment retry the same submission with the same
+  `request_id` (32 lowercase hex digits, unique per reviewer, trust and
+  capture batch). Even after a later edit or amendment this returns the
+  original record if access still holds.
+- A reused key with different content, a changed candidate, a missing or
+  outdated amendment link or invalid verification returns
+  `409 review_conflict`. Fetch history again, check the latest revision and
+  ask the reviewer to decide. Never silently retarget.
+- Malformed fields can return 400. Denied grants, missing or out-of-scope
+  targets and unavailable evidence return generic 404. Expired and damaged
+  cases follow the case reader's errors. A busy lock, failed scan, damaged
+  history or full history returns 503. Never interpret failure as no reviews.
+
+The private store keeps one checksummed `reviews-<pin>` file per reviewed
+batch, at most 255 KiB including metadata, so a history fits in one answer.
+Only references and metadata are saved. Reads and writes take the root
+write lock and check current vault access and the scoped versions through
+the bounded note and journal scans described above. Loss of a required
+version withholds the whole batch's history. Maintenance sweeps the file
+with its pin on expiry, loss of underlying material or opt-out. Reviews
+never extend the pin lifetime. Protect these files like the pins. A deleted
+history file cannot be distinguished from a batch never reviewed.
