@@ -422,7 +422,7 @@ class Imports(unittest.TestCase):
                     self.assertEqual(self.faults(files, "eval/mcp.py", folders=("src", "eval")),
                                      [("eval/mcp.py", f"app/main.py line 1 imports {module}")])
                     self.assertEqual(self.read(files, "eval/mcp.py", folders=("src",)), (said(module), ["src"]))
-        # A standard name is no excuse for it: nothing of the case is there, so the standard module is meant.
+        # import json can use the standard library. src/json/mod.rs leaves src unused.
         self.assertEqual(self.read({"app/main.py": "import json\n", "src/json/mod.rs": ""}, folders=("src",)),
                          ([], ["src"]))
         # Below a package a plain folder still leads on to the files in it.
@@ -510,7 +510,8 @@ class Imports(unittest.TestCase):
         self.assertEqual(len(cases()), 5)
         for case in cases():
             with self.subTest(case=case.name):
-                self.assertEqual(imports.read(check.REPO, (case.driver, *case.files), case.folders), ([], []))
+                self.assertEqual(imports.read(check.REPO, (case.driver, *case.files), case.folders,
+                                              require_added=True), ([], []))
                 for folder in case.folders:
                     self.assertTrue((check.REPO / folder).is_dir(), folder)
 
@@ -600,7 +601,8 @@ class Imports(unittest.TestCase):
                     self.assertTrue(text.endswith("\n"))
                     line = len(text.splitlines()) + 3
                     (repo / case.driver).write_text(
-                        text + f"\nsys.path.insert(0, str(HERE.parent / {added!r}))\nfrom {module} import thing\n",
+                        text + f"\nsys.path.insert(0, str(Path(__file__).resolve().parents[2] / {added!r}))\n"
+                        f"from {module} import thing\n",
                         encoding="utf-8")
                     (repo / own).parent.mkdir(parents=True)
                     (repo / own).write_text("thing = 1\n")
@@ -627,9 +629,9 @@ class Imports(unittest.TestCase):
                     wrong = grown(folders=("examples/wrong-folder",))
                     self.assertEqual(read(wrong), ([forgotten], ["examples/wrong-folder"]))
                     self.assertEqual(self.stopped(wrong, repo), forgotten[0])
-                    # The file is copied and the folder still forgotten. With a standard name the copy now
-                    # has what the checkout has, wherever the driver looks.
-                    self.assertEqual(read(grown(own)), ([] if module == "statistics" else [at_driver], []))
+                    # Even a copied standard namesake cannot excuse a missing search folder.
+                    unlisted = (added, f"{case.driver} line {line - 1} adds an unlisted folder to sys.path")
+                    self.assertEqual(read(grown(own)), ([unlisted if module == "statistics" else at_driver], []))
                     # The folder is listed and the file is not copied.
                     listed = grown(folders=(added,))
                     self.assertEqual(read(listed), ([(own, f"{case.driver} line {line} imports {module}")], []))
@@ -640,6 +642,51 @@ class Imports(unittest.TestCase):
                     extra = grown(own, folders=(added, "examples/wrong-folder"))
                     self.assertEqual(read(extra), ([], ["examples/wrong-folder"]))
                     self.assertEqual(self.stopped(extra, repo), "examples/wrong-folder")
+
+    def test_a_copied_namesake_cannot_hide_a_folder_added_by_any_driver(self):
+        for case in cases():
+            with self.subTest(case=case.name), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp).resolve()
+                for name in (case.driver, *case.files):
+                    (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(check.REPO / name, repo / name)
+                added = "examples/other"
+                (repo / added).mkdir(parents=True)
+                (repo / added / "helper.py").write_text("thing = 1\n")
+                beside = Path(case.driver).with_name("helper.py").as_posix()
+                (repo / beside).write_text("other = 2\n")
+                driver = repo / case.driver
+                text = driver.read_text()
+                driver.write_text("import sys\nfrom pathlib import Path\n"
+                                  "ROOT = Path(__file__).resolve().parents[2]\n"
+                                  "sys.path.insert(0, str(ROOT / 'examples' / 'other'))\n"
+                                  "from helper import thing\n" + text)
+                stale = check.Case(**{**vars(case), "files": (*case.files, beside)})
+                names = (case.driver, *stale.files)
+                self.assertEqual(imports.read(repo, names, case.folders),
+                                 ([(added, f"{case.driver} line 4 adds an unlisted folder to sys.path")], []))
+                self.assertEqual(self.stopped(stale, repo), added)
+                listed = (*case.folders, added)
+                self.assertEqual(imports.read(repo, names, listed),
+                                 ([(f"{added}/helper.py", f"{case.driver} line 5 imports helper")], []))
+                self.assertEqual(imports.read(repo, (*names, f"{added}/helper.py"), listed), ([], []))
+                # Conversely a listed, copied namesake can make a folder look used even
+                # after the driver has stopped adding it.
+                driver.write_text("from helper import thing\n" + text)
+                extra = check.Case(**{**vars(stale), "files": (*stale.files, f"{added}/helper.py"), "folders": listed})
+                self.assertEqual(self.stopped(extra, repo), added)
+
+    def test_path_additions_are_checked_even_without_an_import(self):
+        prelude = "HERE = Path(__file__).resolve().parent\n"
+        for line in ("sys.path[:0] = [str(HERE), str(HERE.parent / 'other')]",
+                     "sys.path.append(str(HERE.parent / 'other'))",
+                     "sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'other'))"):
+            with self.subTest(line=line):
+                self.assertEqual(self.faults({"examples/a/main.py": prelude + line}),
+                                 [("examples/other", "examples/a/main.py line 2 adds an unlisted folder to sys.path")])
+        for line in ("sys.path.insert(0, compute())", "sys.path.extend(paths)", "sys.path = paths"):
+            with self.subTest(line=line):
+                self.assertEqual(self.faults({"main.py": line}), [("main.py", "cannot check sys.path at line 1")])
 
     def test_a_standard_module_needs_no_lookup(self):
         # Python finds venv.scripts, a folder without __init__.py inside a standard package.

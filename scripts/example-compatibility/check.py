@@ -199,11 +199,10 @@ def smoke(case, binary, commands):
             dest = home / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, dest)
-        found, unused = imports.read(REPO, (case.driver, *case.files), case.folders)
+        found, unused = imports.read(REPO, (case.driver, *case.files), case.folders, require_added=True)
         for path in (*(path for path, _ in found), *unused):
-            # The driver would stop at an import that the copy cannot satisfy, or
-            # the case lists a folder that no import needs. The lists above are
-            # out of date. That says nothing about the binary.
+            # The copy cannot satisfy an import or the search folders disagree
+            # with the case. Neither tells us anything about the binary.
             raise Stop("check_fault", path)
         if case == CODEX:
             code, text = run([sys.executable, "-IBu", home / case.driver, binary],

@@ -16,8 +16,8 @@ list forgot may put it before the standard one. A listed folder in which no
 import finds a module is reported too, apart from the faults (`unused`), so a
 list with a wrong folder or one too many does not pass either.
 
-Not read: `sys.path` itself, which is why a case lists its folders, and
-anything that loads code without an import statement.
+Check direct additions to `sys.path` against the list too. A copied module
+could otherwise hide a different one in a folder that the case forgot.
 """
 import ast
 import os
@@ -60,9 +60,69 @@ def modules(repo, roots):
     return index
 
 
-def read(repo, names, folders=()):
-    """The faults of the imports, and the listed folders in which no import found a module."""
+def path_value(node, paths):
+    """Read just the file-relative path expressions used by the cases. Never run them."""
+    match node:
+        case ast.Name(id=name):
+            return paths[name]
+        case ast.Call(func=ast.Name(id="Path" | "str"), args=[arg], keywords=[]):
+            return path_value(arg, paths)
+        case ast.Call(func=ast.Attribute(value=arg, attr="resolve"), args=[], keywords=[]):
+            return path_value(arg, paths)
+        case ast.Attribute(value=arg, attr="parent"):
+            return path_value(arg, paths).parent
+        case ast.Subscript(value=ast.Attribute(value=arg, attr="parents"), slice=ast.Constant(value=int(i))):
+            return path_value(arg, paths).parents[i]
+        case ast.BinOp(left=arg, op=ast.Div(), right=ast.Constant(value=str(part))):
+            return path_value(arg, paths) / part
+        case ast.Call(func=ast.Attribute(value=ast.Attribute(value=ast.Name(id="os"), attr="path"),
+                                         attr=method), args=args, keywords=[]):
+            match method, args:
+                case "abspath", [arg]:
+                    return path_value(arg, paths)
+                case "dirname", [arg]:
+                    return path_value(arg, paths).parent
+                case "join", [arg, ast.Constant(value=str(part))]:
+                    return path_value(arg, paths) / part
+    raise ValueError
+
+
+def additions(tree, name, references):
+    """Yield (line, folder) for direct sys.path additions, or None for unknown uses."""
+    paths = {"__file__": PurePosixPath(name)}
+    for stmt in tree.body:
+        match stmt:
+            case ast.Assign(targets=[ast.Name(id=key)], value=value):
+                try:
+                    paths[key] = path_value(value, paths)
+                except (KeyError, ValueError, IndexError):
+                    paths.pop(key, None)
+                continue
+            case ast.Expr(value=ast.Call(func=ast.Attribute(value=target, attr="insert"), args=[_, arg])):
+                values = [arg]
+            case ast.Expr(value=ast.Call(func=ast.Attribute(value=target, attr="append"), args=[arg])):
+                values = [arg]
+            case ast.Assign(targets=[ast.Subscript(value=target, slice=ast.Slice())], value=ast.List(elts=values)):
+                pass
+            case _:
+                continue
+        if target not in references:
+            continue
+        del references[target]
+        for value in values:
+            try:
+                yield stmt.lineno, path_value(value, paths)
+            except (KeyError, ValueError, IndexError):
+                yield stmt.lineno, None
+    for node in references:
+        yield node.lineno, None
+
+
+def read(repo, names, folders=(), *, require_added=False):
+    """Check imports and unused folders. For a complete case, also require each folder to be added."""
     found = {}
+    unlisted = {}
+    added = set()
     index = None
     unused = dict.fromkeys(map(PurePosixPath, folders))
     for name in names:
@@ -74,7 +134,11 @@ def read(repo, names, folders=()):
             found[name, "this Python cannot parse it"] = None
             continue
         here = PurePosixPath(name).parent
+        references = {}
         for node in ast.walk(tree):
+            if (isinstance(node, ast.Attribute) and node.attr == "path"
+                    and isinstance(node.value, ast.Name) and node.value.id == "sys"):
+                references[node] = None
             if isinstance(node, ast.Import):
                 wanted = [(alias.name, None) for alias in node.names]
             elif isinstance(node, ast.ImportFrom):
@@ -110,7 +174,20 @@ def read(repo, names, folders=()):
                 for path in sum(hits.values(), []):
                     if path.as_posix() not in names:
                         found[path.as_posix(), f"{name} line {node.lineno} imports {shown}"] = None
-    return list(found), [folder.as_posix() for folder in unused]
+        if references:
+            for line, folder in additions(tree, name, references):
+                if folder is None:
+                    unlisted[name, f"cannot check sys.path at line {line}"] = None
+                elif folder != here:
+                    added.add(folder)
+                    if folder.as_posix() not in folders:
+                        unlisted[folder.as_posix(), f"{name} line {line} adds an unlisted folder to sys.path"] = None
+    if require_added:
+        for folder in map(PurePosixPath, folders):
+            if folder not in added:
+                unused[folder] = None
+    # Prefer a specific broken import when it already explains a stale folder list.
+    return list(found or unlisted), [folder.as_posix() for folder in unused]
 
 
 def faults(repo, names, folders=()):
