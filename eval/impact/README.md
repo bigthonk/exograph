@@ -37,6 +37,9 @@ and the read set returned by each write. Another session makes only read-only
 `links` calls. The correction is hypothetical. Nothing is superseded or
 automatically invalidated.
 
+To check whether an editor still applies the old ticket limit after a real
+correction, run the separate [first edit case](edit.md) with the same binary.
+
 ## Read the results
 
 The runner calls `links` with the vault, note path, `direction: "in"` and one

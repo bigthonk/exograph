@@ -242,19 +242,58 @@ identities to two distinct groups in that snapshot and checks both
 histories and digests again. It can check any one attempt by position,
 even a shared one. It cannot establish when a client switched.
 
+Repeat `--preview` for each selected attempt with a fresh plan filename.
+Once the old write and its provenance check out, `items` reports one result
+per logged observation, in write order. Here the destination contains
+the first two lines, but another note reverses the first. The third
+line has no literal match.
+
+```json
+{
+  "state": "contradicted",
+  "items": [
+    {"representation": "present", "review": ["destination_supersedes"]},
+    {"representation": "present", "review": []},
+    {"representation": "absent", "review": []}
+  ],
+  "plan": false
+}
+```
+
+`representation` compares destination observations literally. A copy can
+be `present` **and** reversed. `absent` means no literal match was observed.
+`different_attribution` means the words match but the full line differs.
+Check the whole write's `state` even when an item's `review` list is empty.
+Never split a write or replay a line just because its text is absent.
+
+Read `source_supersedes` or `destination_supersedes` as a warning to inspect
+the replacement with the owner. The [line format](../../docs/CONTRACT.md#44-line-ids-and-pointers)
+uses the same pointer for a replacement and a withdrawal without replacement.
+The preview cannot tell which was intended. A `source_contradiction` or
+`destination_contradiction` calls for review even if neither side withdrew
+the decision. Keep the originals and follow the pointers privately.
+
 | `state` | What was observed |
 |---|---|
-| `missing` | The old note holds the verified observations and the destination has no match. Only this result creates a plan. |
+| `missing` | All verified observations are absent, none is a review line and all recovery checks passed. Only this result creates a plan. |
 | `interrupted` | The old note still has the before checksum and none of the logged lines. A later rollback can look the same. |
 | `present`, `partial` | All or some exact observation lines already appear in destination notes, even without copied logs. |
 | `different_attribution` | A claim matches but the complete line differs, for example by author, date, provenance or citation. |
-| `contradicted` | A supersession or contradiction in either vault points at a selected line ID. This takes precedence even over a copy. |
-| `possible_conflict` | The same destination path holds a different decision absent from the old note. |
+| `contradicted` | A supersession or contradiction in either root touches the selected branch. This takes precedence even over a copy. |
+| `possible_conflict` | The destination has a different decision at the same path, or the whole write is absent and includes a review line. Check the review target manually even when the pointer is intact and the predecessor is present. |
 | `incomplete_provenance` | The author, stamp, provenance or evidence is missing or unsupported. |
 | `unknown`, `drift` | A check was inconclusive or the capture no longer matches. Check the media, aliases and histories before taking a fresh snapshot. |
 
-The last two rows return exit 1. Other rows return 0. Invalid arguments,
-a metadata-only snapshot or failure to create a plan return 2. Check for
+Review lines are `endorsed`, `supersedes` (also spelled `superseded`) and
+`contradiction`. For example, a missing endorsement of a copied decision
+can yield `possible_conflict` with an empty `review` list. The ID matches,
+but the preview cannot tell whether the title still resolves to that note.
+A missing predecessor instead gives `unknown`. Incomplete or ambiguous
+lineage takes precedence over a reversal, which takes precedence over a copy.
+
+`incomplete_provenance`, `unknown` and `drift` return exit 1. Other rows
+return 0. Invalid arguments, a metadata-only snapshot or failure to create
+a plan return 2. Check for
 `"plan": true` on stdout before looking at a file. Use a new absolute
 filename each time. The script creates it exclusively with mode 0600.
 The plan contains **private note text**, including the original stamps,
@@ -276,11 +315,26 @@ The preview is deliberately narrow.
   owner-fiat explanation. Citation dates may specify a year, month or day.
   It neither opens nor verifies citation targets.
   It omits read sets, credentials and client settings from the plan.
-- It compares literal claims before their attribution. It checks explicit
-  correction pointers by ID across derived notes regardless of title or
-  clock order. An unrelated decision can block review. Paraphrases and
-  unlinked corrections elsewhere can escape detection. A match does not
-  identify a writer or prove that two decisions mean the same thing.
+- It checks explicit review pointers by ID across the selected vault's
+  derived notes, regardless of title or clock order. It follows the source
+  line back to earlier decisions and checks incoming reviews on both sides,
+  including withdrawals of endorsements and competing replacements of a
+  common predecessor. Correcting a reversal never revives earlier advice.
+  It also checks reviews of destination lines with the same literal claim.
+  It cannot verify title resolution, infer intent from prose, detect all
+  paraphrases or recover history lost from both the logs and the notes.
+- `duplicate_line_id` flags repeated observations within either vault or
+  conflicting bytes for the same ID. `duplicate_write_id` flags different
+  logged writes sharing an ID. `incomplete_lineage` includes missing
+  predecessors, missing pointers and relevant logged lines no longer in
+  the expected file. These yield `unknown`. A logged correction alone cannot
+  establish a reversal. Duplicate IDs anywhere in the selected vault pair,
+  unreadable log payloads or a correction without a target identifiable in
+  either root flag every item for review, even an exact copy.
+  A relation-only append includes its relation text in the log. Empty or
+  missing `lines` leave the history incomplete. Markdown checkboxes in a
+  note are outside the observation grammar and do not count as duplicates.
+  Missing review lines never get a plan, even with matching predecessor IDs.
 - The file and link restrictions below apply. Each note or author file is
   limited to 16 MiB. Memory grows with the selected vault contents.
 
@@ -327,3 +381,6 @@ writes on both sides with unchanged registrations. `Inventory.test_preview_stran
 checks the upgrade question about losing or doubling a note with an alias,
 an interrupted append, a copy, changed attribution and a later correction.
 It checks both directory trees for changes.
+`Inventory.test_preview_divergent_approval_and_withdrawal` forks a shared
+history, then checks a source approval against a withdrawal on another
+branch, a copied report and a log-only attempt. No plan is created.
