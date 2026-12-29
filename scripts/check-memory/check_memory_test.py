@@ -555,7 +555,10 @@ class CommandTest(unittest.TestCase):
 
     def test_every_kind_of_finding_can_be_shown(self):
         # A kind that the checker gains and this command does not know would end as an error.
-        self.assertEqual(set(check_memory.TITLES), set(check.RECOVER))
+        # Only approval_review makes "attribution", from a receipt and an answer of a server,
+        # and this command does not call it.
+        kinds = set(check.RECOVER) - {"attribution"}
+        self.assertEqual(set(check_memory.TITLES), kinds)
         shown = set()
 
         def see(*args):
@@ -578,7 +581,7 @@ class CommandTest(unittest.TestCase):
         with mock.patch.object(check, "MAX_ENTRIES", 1), \
                 mock.patch.object(check_memory, "load_checker", lambda: check):
             self.assertEqual(see("--previous", self.saved), 1)
-        self.assertEqual(shown, set(check.RECOVER))
+        self.assertEqual(shown, kinds)
 
     def test_long_lists_are_cut_and_say_so(self):
         for n in range(30):

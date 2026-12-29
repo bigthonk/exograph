@@ -26,6 +26,7 @@ CLEAN = (0, [], [])
 WANTED = {
     "control": (CLEAN, CLEAN),
     "author": ((1, ["author_record"], []), (1, ["author_record", "inventory_record"], [])),
+    "approver": ((1, ["author_record"], []), (1, ["author_record", "inventory_record"], [])),
     "log": ((1, ["write_entry"], ["unlogged_lines"]),
             (1, ["write_entry", "inventory_record"], ["unlogged_lines"])),
     "read-line": ((3, [], ["read_line"]), (3, [], ["read_line", "inventory_change"])),
@@ -127,8 +128,8 @@ def main():
         matrix.run(binary, (args.fixture_binary or binary).resolve(), work)
     expect(seen, ["control", *(name for name in WANTED if name != "control" for _ in range(2))],
            "copies checked")
-    print("PASS  Eleven copies: every exit status and finding as expected, no root changed, "
-          "no text of a note was printed, and the name of one only with --paths.")
+    print(f"PASS  {len(seen)} copies: every exit status and finding as expected, no root "
+          "changed, no text of a note was printed, and the name of one only with --paths.")
 
 
 if __name__ == "__main__":
