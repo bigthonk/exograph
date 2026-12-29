@@ -12,8 +12,8 @@ import { ServerError } from '../../components/RetryLater';
 import { useMemoryRefresh } from '../../live/useMemoryRefresh';
 import { currentDay, inspectHref, LineText, SupersededMark } from '../../provenance';
 import type { Compared } from './anchors';
-import { LINK_TEXT, noteName, ServerDays, UNKNOWN, wording, type Check } from './row';
-import { codeText, lineRead, rowView, writtenIn, type ReplacementView } from './standing';
+import { codeText, LINK_TEXT, ListDay, noteName, UNKNOWN, wording, type Check } from './row';
+import { lineRead, rowView, writtenIn, type ReplacementView } from './standing';
 import { useRowReading } from './useRowReading';
 
 /** A small button inside a line's row. */
@@ -109,14 +109,15 @@ export function RowStanding({
   const wanted = check === 'now' || asked;
   const row = useRowReading(loc, wanted);
   useMemoryRefresh(row.refresh);
-  const { days, saw } = useContext(ServerDays);
+  const list = useContext(ListDay);
   const written = useMemo(() => (row.reading ? writtenIn(row.reading) : []), [row.reading]);
+  // Each reading tells the list: of the days the server wrote, and that the clock may have
+  // moved on. The day comes back for every row alike.
+  const { saw } = list;
   useEffect(() => {
-    saw(written);
-  }, [saw, written]);
-  const view = row.reading
-    ? rowView(row.reading, loc, currentDay([...days, ...written]))
-    : undefined;
+    if (row.reading) saw(written);
+  }, [saw, row.reading, written]);
+  const view = row.reading ? rowView(row.reading, loc, list.day ?? currentDay(written)) : undefined;
   const standing = view?.kind === 'line' ? view.standing : undefined;
   const code = codeText(compared, standing?.replaced ?? false);
   const label = useId();

@@ -38,12 +38,13 @@ import { placeOfLoc, type CodePlace } from './place';
 import { RepositoryId } from './RepositoryId';
 import { Restarted } from './Restarted';
 import {
+  codeText,
   LINK_TEXT,
+  ListDay,
   noteName,
-  ServerDays,
   UNKNOWN,
   UNLOADED,
-  useServerDays,
+  useListDay,
   wording,
   type Check,
 } from './row';
@@ -98,10 +99,17 @@ function LineStanding(props: Parameters<StandingBlock>[0]) {
     };
   }, [block]);
   if (block !== null && block !== 'failed') return <block.Block {...props} />;
+  if (block === null)
+    return <span className="text-sm text-fg-muted">Checking for a replacement…</span>;
+  // What `links` gave of the comparison needs no reading, so it is still said.
+  const code = codeText(props.compared, false);
   return (
-    <span className="text-sm text-fg-muted">
-      {block === null ? 'Checking for a replacement…' : `${UNLOADED} ${UNKNOWN}`}
-    </span>
+    <div className="flex flex-col gap-1 text-sm text-fg-muted">
+      <span>
+        {UNLOADED} {UNKNOWN}
+      </span>
+      {code === null ? null : <span>{code}</span>}
+    </div>
   );
 }
 
@@ -144,9 +152,9 @@ function NoteLine({
 function NoteLines({ lines, standing }: { lines: readonly LinkedLine[]; standing: boolean }) {
   const [all, setAll] = useState(false);
   const shown = all ? lines : lines.slice(0, NOTES);
-  const days = useServerDays();
+  const day = useListDay();
   return (
-    <ServerDays.Provider value={days}>
+    <ListDay.Provider value={day}>
       {standing ? (
         <p className="text-sm text-fg-muted">
           These lines refer to this code. A link does not show that the code does what a line says,
@@ -174,7 +182,7 @@ function NoteLines({ lines, standing }: { lines: readonly LinkedLine[]; standing
           Show all {lines.length}
         </Button>
       ) : null}
-    </ServerDays.Provider>
+    </ListDay.Provider>
   );
 }
 

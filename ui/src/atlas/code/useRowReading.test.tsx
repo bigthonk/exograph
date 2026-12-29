@@ -1,9 +1,9 @@
 // The reading of one row (issue 1374): a later reading takes the place of an earlier one,
 // a failed one too, so nothing stays on the page from a time it could still be read.
 
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError, type ApiClient } from '../../api/client';
 import type { NoteLoc, ReadArgs, ReadResult } from '../../api/generated';
@@ -172,7 +172,7 @@ describe('the reading of a row', () => {
     expect(pending).toHaveLength(4);
   });
 
-  it('reads once more when the memory changed while a reading was on its way', async () => {
+  it('asks the schedule for one more reading when the memory changed under one on its way', async () => {
     const { result, settle, calls, pending } = mount();
     await calls(1);
     await settle(0, answer(LOC, [BY, C]));
@@ -185,16 +185,25 @@ describe('the reading of a row', () => {
       result.current.refresh();
     });
     await Promise.resolve();
+    // Left to finish, and nothing started over it.
     expect(pending).toHaveLength(3);
     expect(pending[0]?.signal?.aborted).toBe(false);
+    expect(publishMemoryChange).not.toHaveBeenCalled();
     await settle(2, answer(C));
-    // What was read is shown, and one more reading of the whole row follows at once.
+    await waitFor(() => {
+      expect(result.current.reading?.by).toHaveLength(2);
+    });
+    // What was read is shown. The reading the changes asked for is not made here, where
+    // nothing knows of a rest or a hidden page: the schedule is asked for it, once.
+    expect(vi.mocked(publishMemoryChange).mock.calls).toEqual([['look']]);
+    await Promise.resolve();
+    expect(pending).toHaveLength(3);
+
+    // The schedule calls: B is gone by now, and nothing of it stays.
+    act(() => {
+      result.current.refresh();
+    });
     await calls(4);
-    expect(result.current.reading?.by.map((b) => b.answer?.data !== undefined)).toEqual([
-      true,
-      true,
-    ]);
-    expect(pending[3]?.args).toMatchObject({ note: 'pricing.md' });
     await settle(3, answer(LOC, [BY, C]));
     await calls(6);
     await settle(4, gone);
@@ -203,19 +212,18 @@ describe('the reading of a row', () => {
       expect(result.current.reading?.by[0]?.answer?.error).toBe(gone);
     });
     expect(result.current.reading?.by[0]?.answer?.data).toBeUndefined();
-    // One reading for the two changes, and none after it.
-    await Promise.resolve();
-    expect(pending).toHaveLength(6);
-    expect(publishMemoryChange).not.toHaveBeenCalled();
+    // Nothing changed under that one: no more is asked.
+    expect(publishMemoryChange).toHaveBeenCalledTimes(1);
   });
 
-  it('reads once more after a quiet reading that a change came under', async () => {
+  it('asks the schedule too after a quiet reading that a change came under', async () => {
     const { result, settle, calls, pending } = mount();
     await calls(1);
     await settle(0, answer(LOC));
     await waitFor(() => {
       expect(result.current.reading).toBeDefined();
     });
+    expect(publishMemoryChange).not.toHaveBeenCalled();
     act(() => {
       result.current.refresh();
     });
@@ -227,30 +235,30 @@ describe('the reading of a row', () => {
     // Not started over the one on its way, which is left to finish.
     expect(pending).toHaveLength(2);
     expect(pending[1]?.signal?.aborted).toBe(false);
+    const before = result.current.reading;
     await settle(1, answer(LOC));
-    await calls(3);
-    await settle(2, answer(LOC));
-    await Promise.resolve();
-    expect(pending).toHaveLength(3);
+    await waitFor(() => {
+      expect(result.current.reading).not.toBe(before);
+    });
+    expect(vi.mocked(publishMemoryChange).mock.calls).toEqual([['look']]);
+    expect(pending).toHaveLength(2);
   });
 
-  it('leaves the reading it missed to the schedule when the server asked for time', async () => {
-    const { result, settle, calls, pending } = mount();
+  it('tells of a refused replacement at once, though another read of the row is on its way', async () => {
+    const { result, settle, calls } = mount();
     await calls(1);
-    await settle(0, answer(LOC, [BY]));
-    await calls(2);
-    act(() => {
-      result.current.refresh();
-    });
+    await settle(0, answer(LOC, [BY, C]));
+    await calls(3);
+    // B is refused. C takes its time.
     await settle(1, later);
+    expect(vi.mocked(quietFailure).mock.calls.map(([error]) => error)).toEqual([later]);
+    expect(result.current.reading).toBeUndefined();
+    await settle(2, answer(C));
     await waitFor(() => {
       expect(result.current.reading?.by[0]?.answer?.error).toBe(later);
     });
-    // Not at once: the rest the failure asked for comes first, and the schedule keeps it.
-    expect(vi.mocked(quietFailure).mock.calls.map(([error]) => error)).toEqual([later]);
-    expect(vi.mocked(publishMemoryChange).mock.calls).toEqual([['look']]);
-    await Promise.resolve();
-    expect(pending).toHaveLength(2);
+    // Told once.
+    expect(quietFailure).toHaveBeenCalledTimes(1);
   });
 
   it('does not read on after a failure of the line itself, whatever came meanwhile', async () => {
@@ -263,11 +271,14 @@ describe('the reading of a row', () => {
     await waitFor(() => {
       expect(result.current.reading?.line.error).toBe(later);
     });
+    // The failure is shown, and its button keeps the wait: the rest is not told of it.
+    expect(quietFailure).not.toHaveBeenCalled();
+    // The schedule calls, as it was asked to for the rows that can read: this one does not.
+    act(() => {
+      result.current.refresh();
+    });
     await Promise.resolve();
     expect(pending).toHaveLength(1);
-    // The failure is shown, and its button keeps the wait: nothing else is told of it.
-    expect(quietFailure).not.toHaveBeenCalled();
-    expect(publishMemoryChange).not.toHaveBeenCalled();
   });
 
   it('hands the wait of a replacement that failed to the rest all views keep, asked for or not', async () => {
@@ -392,51 +403,186 @@ describe('the reading of a row', () => {
     unmount();
     expect(pending[0]?.signal?.aborted).toBe(true);
   });
+});
 
-  it('reads a replacement the server refused again only when the wait it asked for is over', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    try {
-      const { client, pending } = deferredClient();
-      const wrapper = ({ children }: { children: ReactNode }) => (
-        <SessionProvider client={client}>{children}</SessionProvider>
-      );
-      const { result, unmount } = renderHook(
-        () => {
-          const row = useRowReading(LOC, true);
+describe('rows on the schedule all views share', () => {
+  const OTHER = lineLoc('limits.md', 4);
+
+  // The schedule remembers when it last read: each test starts a day after the one before.
+  let clock = Date.now();
+
+  /** Rows that read again when the schedule says so, under a clock the test moves. */
+  function live(rows: NoteLoc[]) {
+    clock += 86_400_000;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: clock });
+    const { client, pending } = deferredClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <SessionProvider client={client}>{children}</SessionProvider>
+    );
+    const hook = renderHook(
+      () =>
+        rows.map((loc) => {
+          // The rows of a test are the same from start to end.
+          const row = useRowReading(loc, true);
           useMemoryRefresh(row.refresh);
           return row;
-        },
-        { wrapper },
-      );
-      const step = (ms = 0) =>
-        act(async () => {
-          await vi.advanceTimersByTimeAsync(ms);
-        });
-      await step();
-      expect(pending).toHaveLength(1);
-      pending[0]?.resolve(answer(LOC, [BY]));
-      await step();
-      expect(pending).toHaveLength(2);
-      pending[1]?.reject(later);
-      await step();
-      expect(result.current.reading?.by[0]?.answer?.error).toBe(later);
-
-      // The memory changes two seconds on: every reading a write asks for falls in the wait.
-      await step(2_000);
-      act(() => {
-        publishMemoryChange('write');
+        }),
+      { wrapper },
+    );
+    const step = (ms = 0) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
       });
-      await step(57_000);
-      expect(pending).toHaveLength(2);
-      // The minute is over: one reading, of the whole row.
-      await step(1_500);
-      expect(pending).toHaveLength(3);
-      expect(pending[2]?.args).toMatchObject({ note: 'pricing.md' });
-      // Still shown meanwhile: the failure, and nothing of an earlier answer.
-      expect(result.current.reading?.by[0]?.answer?.error).toBe(later);
-      unmount();
-    } finally {
-      vi.useRealTimers();
+    const answered = new Set<Pending>();
+    /** Settles the oldest read of `note` that is still open. */
+    const give = async (note: string, result: ReadResult | ApiError) => {
+      const call = pending.find((c) => c.args.note === note && !answered.has(c));
+      if (!call) throw new Error(`no open read of ${note}`);
+      answered.add(call);
+      if (result instanceof ApiError) call.reject(result);
+      else call.resolve(result);
+      await step();
+    };
+    const open = () => pending.filter((c) => !answered.has(c)).map((c) => c.args.note);
+    return { ...hook, pending, step, give, open };
+  }
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it('reads a replacement the server refused again only when the wait it asked for is over', async () => {
+    const { result, pending, step, give } = live([LOC]);
+    await step();
+    await give('pricing.md', answer(LOC, [BY]));
+    await give('later.md', later);
+    expect(result.current[0]?.reading?.by[0]?.answer?.error).toBe(later);
+
+    // The memory changes two seconds on: every reading a write asks for falls in the wait.
+    await step(2_000);
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await step(57_000);
+    expect(pending).toHaveLength(2);
+    // The minute is over: one reading, of the whole row.
+    await step(1_500);
+    expect(pending).toHaveLength(3);
+    expect(pending[2]?.args).toMatchObject({ note: 'pricing.md' });
+    // Still shown meanwhile: the failure, and nothing of an earlier answer.
+    expect(result.current[0]?.reading?.by[0]?.answer?.error).toBe(later);
+  });
+
+  it('makes the reading a change asked for when no row is reading, and not in a wait another row was given', async () => {
+    // Two rows whose lines the same line replaces.
+    const { pending, step, give, open } = live([LOC, OTHER]);
+    await step();
+    await give('pricing.md', answer(LOC, [C]));
+    await give('limits.md', answer(OTHER, [C]));
+    await give('latest.md', answer(C));
+    await give('latest.md', answer(C));
+    expect(open()).toEqual([]);
+    expect(pending).toHaveLength(4);
+
+    // The memory changes, and both rows read again.
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await step(300);
+    expect(open()).toEqual(['pricing.md', 'limits.md']);
+    // It changes once more while both are reading.
+    await step(1_000);
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await step(300);
+    expect(open()).toEqual(['pricing.md', 'limits.md']);
+
+    // The first row is refused the replacement, for a minute. The second gets it.
+    await give('pricing.md', answer(LOC, [C]));
+    await give('latest.md', later);
+    await give('limits.md', answer(OTHER, [C]));
+    await give('latest.md', answer(C));
+    expect(open()).toEqual([]);
+    expect(pending).toHaveLength(8);
+    // The reading the second change asked for is owed. No row makes it in the wait.
+    await step(58_000);
+    expect(pending).toHaveLength(8);
+    // Then one reading of each row follows, and none after it.
+    await step(2_500);
+    expect(open()).toEqual(['pricing.md', 'limits.md']);
+    await give('pricing.md', answer(LOC));
+    await give('limits.md', answer(OTHER));
+    await step(30_000);
+    expect(pending).toHaveLength(10);
+  });
+
+  it('waits for the last row to land before it asks, so that none is left out again', async () => {
+    const { pending, step, give, open } = live([LOC, OTHER]);
+    await step();
+    // The memory changes while both rows are on their first reading.
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await step(1_300);
+    expect(open()).toEqual(['pricing.md', 'limits.md']);
+    // One lands. The other takes five seconds more, and nothing is read meanwhile.
+    await give('pricing.md', answer(LOC));
+    await step(5_000);
+    expect(open()).toEqual(['limits.md']);
+    expect(pending).toHaveLength(2);
+    // It lands: one reading of both, and no more.
+    await give('limits.md', answer(OTHER));
+    await step(1_300);
+    expect(open()).toEqual(['pricing.md', 'limits.md']);
+    await give('pricing.md', answer(LOC));
+    await give('limits.md', answer(OTHER));
+    await step(30_000);
+    expect(pending).toHaveLength(4);
+  });
+
+  it('keeps a settled row from a line the server refused while the row that asked is still reading', async () => {
+    // The first row's line has two replacements. The second row is replaced by one of them.
+    const { result, pending, step, give, open } = live([LOC, OTHER]);
+    await step();
+    await give('limits.md', answer(OTHER, [BY]));
+    await give('later.md', answer(BY));
+    expect(result.current[1]?.reading?.by[0]?.answer?.data).toBeDefined();
+    await give('pricing.md', answer(LOC, [BY, C]));
+    // One is refused for a minute at once. The other takes its time.
+    await give('later.md', later);
+    expect(open()).toEqual(['latest.md']);
+    expect(result.current[0]?.reading).toBeUndefined();
+
+    // A write two seconds on: the settled row would read the refused line again.
+    await step(2_000);
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await step(56_000);
+    expect(open()).toEqual(['latest.md']);
+    expect(pending).toHaveLength(5);
+    // When the minute is over it does.
+    await step(2_500);
+    expect(open()).toEqual(['latest.md', 'limits.md']);
+  });
+
+  it('goes on reading at every change when nothing came under a reading', async () => {
+    const { pending, step, give, open } = live([LOC]);
+    await step();
+    await give('pricing.md', answer(LOC));
+    for (const n of [2, 3]) {
+      act(() => {
+        publishMemoryChange('look');
+      });
+      await step(1_300);
+      expect(open()).toEqual(['pricing.md']);
+      await give('pricing.md', answer(LOC));
+      expect(pending).toHaveLength(n);
     }
+    // No reading is asked of the schedule by a row that missed none.
+    await step(30_000);
+    expect(pending).toHaveLength(3);
   });
 });

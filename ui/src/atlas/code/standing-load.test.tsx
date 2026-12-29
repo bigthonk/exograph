@@ -29,7 +29,14 @@ beforeEach(quietCanvas);
 
 it('says that the part could not be loaded, and keeps the rest of the panel', async () => {
   const server = codeServer();
-  server.links = [anchor('pricing.md', DISCOUNT, 'bulk_discount')];
+  // One line cites the symbol twice, and the two comparisons differ.
+  const since = anchor('twice.md', DISCOUNT, 'bulk_discount');
+  if (since.drift) since.drift.drift = 'changed';
+  server.links = [
+    anchor('pricing.md', DISCOUNT, 'bulk_discount'),
+    anchor('twice.md', DISCOUNT, 'bulk_discount'),
+    since,
+  ];
   const client = graphClient({ answer: () => NO_NOTES });
   const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
   client.call = (tool, args) => {
@@ -57,6 +64,13 @@ it('says that the part could not be loaded, and keeps the rest of the panel', as
   // Unknown, and not "none": nothing was asked.
   expect(row).not.toHaveTextContent(/No newer line replaces it|Current since|Checking/);
   expect(calls.filter((c) => c.tool === 'read' && c.args['note'] !== undefined)).toHaveLength(0);
+  // What `links` gave of the comparison needs no reading: it is said all the same.
+  const twice = (await within(linked).findByRole('link', { name: 'twice' })).closest('li');
+  expect(twice).toHaveTextContent(
+    'This line cites this file more than once, and the comparisons differ. Open the line to see each.',
+  );
+  expect(twice).toHaveTextContent('Whether a newer line replaces this one is not known.');
+  expect(twice?.querySelector('[data-drift]')).toBeNull();
   // The line itself, its words and what the anchor compares are there as before.
   expect(within(row).getByText('What pricing.md says')).toBeVisible();
   expect(row.querySelector('[data-drift]')).not.toBeNull();

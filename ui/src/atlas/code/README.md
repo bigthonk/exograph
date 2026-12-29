@@ -67,7 +67,8 @@ may never have followed.
 
 The sentences about dates are the Inspector's (`standing` in `../../provenance`), so both
 views say the same of one line. All rows count from one day: the reader's, or the next one
-where a line the server dated in any row shows that its day is ahead.
+where a line the server dated in any row shows that its day is ahead. The day is taken from
+the clock again for all rows whenever one of them reads.
 
 ## Limits
 
@@ -76,16 +77,17 @@ where a line the server dated in any row shows that its day is ahead.
 - One `read` for each row, eight rows at once, and one for each of the first three lines
   that replace a row's line. A row is read again when the memory changes, and its last
   answer stays until the new one arrives. The new one then replaces it whole, also when it
-  is a failure. A change that comes while a row is being read is not lost: the row is read
-  once more when that reading has landed. When reading the line itself failed, the row
+  is a failure. A change that comes while a row is being read is not lost: when no row is
+  reading any more, the schedule the views share is asked for one more reading, and it keeps
+  the gap between readings, a wait the server asked for, and a hidden page. When reading the line itself failed, the row
   waits for **Try again**, which reads the whole row again. When the server refused a
-  replacement and asked for time, no view on the page reads again by itself before that
-  time is over, or an hour at the most. No failed read hides the definition, its text or
+  replacement and asked for time, the schedule is told at once, and no view on the page
+  reads again by itself before that time is over, or an hour at the most. No failed read hides the definition, its text or
   the references.
 - The part of a row that asks is fetched when a symbol with linked lines is first shown, so
   that the map does not carry it (`RowStanding.tsx`). If it cannot be fetched, each row says
-  so, and that it is not known whether a newer line replaces its line. The rest of the
-  panel does not wait for it.
+  so, and that it is not known whether a newer line replaces its line. It still says how the
+  code compares. The rest of the panel does not wait for it.
 - Only direct replacements are read. The panel does not follow a chain to its end.
 - A line is found by its vault, note and line id. Two notes of one path in two vaults are
   two rows, and every link carries the vault.

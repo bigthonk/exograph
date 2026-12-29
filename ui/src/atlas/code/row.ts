@@ -3,7 +3,8 @@
 
 import { createContext, useCallback, useMemo, useState } from 'react';
 
-import { parseLine, textParts } from '../../provenance';
+import { currentDay, parseLine, textParts } from '../../provenance';
+import type { Compared } from './anchors';
 
 export const LINK_TEXT =
   'rounded-sm text-accent underline underline-offset-2 hover:text-accent-hover break-words';
@@ -31,22 +32,84 @@ export const UNLOADED =
   'This part of the page could not be loaded. Load the page again to try once more.';
 
 /**
- * The days the server dated lines with, in all that the rows of one list have read. The
- * server's day may be ahead of the reader's (`currentDay`), and what one row learned of it
- * holds for the others: all of them count from one day.
+ * The day the rows of one list count from: the reader's, or the next where a line the
+ * server dated shows that its day is ahead (`currentDay`). It is kept in one place, and
+ * taken from the clock again whenever a row has read, so that no two rows of a page left
+ * open over midnight count from different days. Null outside a list.
  */
-export const ServerDays = createContext<{
-  days: readonly string[];
-  saw: (days: readonly string[]) => void;
-}>({ days: [], saw: () => undefined });
+export const ListDay = createContext<{
+  day: string | null;
+  /** A row has read: the days the server dated its lines with. */
+  saw: (written: readonly string[]) => void;
+}>({ day: null, saw: () => undefined });
 
-export function useServerDays() {
-  const [days, setDays] = useState<readonly string[]>([]);
+export function useListDay() {
+  const [known, setKnown] = useState(() => ({
+    written: [] as readonly string[],
+    day: currentDay([]),
+  }));
   const saw = useCallback((more: readonly string[]) => {
-    setDays((known) => {
-      const fresh = [...new Set(more)].filter((day) => !known.includes(day));
-      return fresh.length > 0 ? [...known, ...fresh] : known;
+    const now = new Date();
+    setKnown((was) => {
+      const fresh = [...new Set(more)].filter((day) => !was.written.includes(day));
+      const written = fresh.length > 0 ? [...was.written, ...fresh] : was.written;
+      const day = currentDay(written, now);
+      return written === was.written && day === was.day ? was : { written, day };
     });
   }, []);
-  return useMemo(() => ({ days, saw }), [days, saw]);
+  return useMemo(() => ({ day: known.day, saw }), [known.day, saw]);
+}
+
+// ---- what the comparison of the code allows one to say ----
+// Here and not with the part that is fetched: a row says it also when that part is missing.
+
+const AS_IT_WAS = {
+  symbol: 'The symbol is as it was',
+  lines: 'The cited lines are as they were',
+  blob: 'The file is as it was',
+};
+const CHANGED = {
+  symbol: 'The symbol has changed',
+  lines: 'The cited lines have changed',
+  blob: 'The file has changed',
+};
+
+/**
+ * What the comparison of the cited code with the newest indexed version allows one to
+ * say, and what it does not. It names what was compared (`basis`): for a symbol the server
+ * could not parse, and for an anchor to a whole file, that is the file, not the symbol.
+ * Null when the chip says it all: the symbol or the cited lines are the same, and the line
+ * is not replaced.
+ */
+export function codeText(compared: Compared, replaced: boolean): string | null {
+  if (compared === undefined) {
+    return 'How this code compares with what the line cited is not known here.';
+  }
+  if (compared === 'mixed') {
+    return 'This line cites this file more than once, and the comparisons differ. Open the line to see each.';
+  }
+  const what = compared.basis === 'lines' ? 'them' : 'it';
+  const cited = `${replaced ? 'the replaced line' : 'this line'} cited ${what}`;
+  switch (compared.drift) {
+    case 'none':
+      if (replaced) {
+        return `${AS_IT_WAS[compared.basis]} when ${cited}. Nothing here shows that the code follows the replacement.`;
+      }
+      return compared.basis === 'blob'
+        ? `${AS_IT_WAS.blob} when ${cited}: the whole file was compared, not this symbol alone.`
+        : null;
+    case 'changed': {
+      const whole =
+        compared.basis === 'blob'
+          ? ' Only the whole file was compared, so this symbol may be as it was.'
+          : '';
+      return `${CHANGED[compared.basis]} since ${cited}.${whole} Whether the code does what ${
+        replaced ? 'the replacement' : 'the line'
+      } says is not shown here.`;
+    }
+    case 'gone':
+      return 'The code this line cited is no longer in the newest version the server has indexed.';
+    case 'unresolved':
+      return 'The version this line cited is not available here, so the code could not be compared.';
+  }
 }

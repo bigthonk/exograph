@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { NoteLoc } from '../../api/generated';
 import { useApi } from '../../app/session-context';
 import { publishMemoryChange, quietFailure } from '../../live/changes';
-import { failuresOf, lineRead, readRow, type RowReading } from './standing';
+import { lineRead, readRow, type RowReading } from './standing';
 
 export interface RowQuery {
   /** The latest reading; undefined while the first, or one that was asked for, is on its way. */
@@ -17,12 +17,26 @@ export interface RowQuery {
   reload: () => void;
   /**
    * Reads again while the last reading stays, until the new one takes its place. For a
-   * memory that changed under the page. While a reading is on its way none is started
-   * over it: one more follows when it has landed, since it may have read part of the row
-   * before the change. It asks nothing while the line's own failure is shown: trying again
-   * is `reload`.
+   * memory that changed under the page, at the times the views' schedule gives
+   * (`subscribeMemoryReadings`). A reading on its way is left to finish, and the one the
+   * change asked for is made later (`landed`). It asks nothing while the line's own failure
+   * is shown: trying again is `reload`.
    */
   refresh: () => void;
+}
+
+// Every reading a row starts by itself starts when the schedule all views share says so:
+// that schedule keeps the gap between readings, the rest a server asked for, and a hidden
+// page (ui/src/live/changes.ts). So a reading that a change asked for while one was on its
+// way is not made here: the schedule is asked for it, once no row is reading. Not sooner,
+// since a row still reading would be left out of that one too, and ask again.
+const flights = { n: 0, owed: false };
+
+function landed() {
+  flights.n -= 1;
+  if (flights.n > 0 || !flights.owed) return;
+  flights.owed = false;
+  publishMemoryChange('look');
 }
 
 /** The place as the reading needs it; the checksum of the note changes with every write. */
@@ -51,38 +65,38 @@ export function useRowReading(loc: NoteLoc, wanted: boolean): RowQuery {
   const [settled, setSettled] = useState<{ key: string; n: number; reading: RowReading } | null>(
     null,
   );
-  // Whether a reading is on its way, and whether the memory changed meanwhile.
-  const now = useRef({ flying: false, missed: false });
+  // Whether a reading of this row is on its way.
+  const flying = useRef(false);
 
   useEffect(() => {
     if (key === null || turn.key !== key) return;
     const controller = new AbortController();
     const quiet = turn.n > turn.loud;
-    now.current = { flying: true, missed: false };
-    void readRow(api, JSON.parse(key) as NoteLoc, controller.signal).then((reading) => {
+    let over = false;
+    const end = () => {
+      if (over) return;
+      over = true;
+      flying.current = false;
+      landed();
+    };
+    flying.current = true;
+    flights.n += 1;
+    void readRow(api, JSON.parse(key) as NoteLoc, controller.signal, (error, of) => {
       if (controller.signal.aborted) return;
-      const { missed } = now.current;
-      now.current = { flying: false, missed: false };
-      const failures = failuresOf(reading);
       // The wait a server asks for with a failure is held by the button of a failure that
       // is shown, and by nothing on the page otherwise: by none for a quiet reading, and by
       // none for a line that replaces this one, which a memory change reads again whatever
-      // the row shows of it. Those go to the rest all views keep.
-      const shown = quiet ? undefined : reading.line.error;
-      failures.filter((error) => error !== shown).forEach(quietFailure);
+      // the row shows of it. Those go to the rest all views keep, at once: the other reads
+      // of the row may take long.
+      if (quiet || of === 'replacement') quietFailure(error);
+    }).then((reading) => {
+      if (controller.signal.aborted) return;
       setSettled({ key, n: turn.n, reading });
-      if (!missed || reading.line.error) return;
-      if (failures.some((error) => (error.retryAfter ?? 0) > 0)) {
-        // The reading that was left out follows when the rest is over.
-        publishMemoryChange('look');
-      } else {
-        now.current.flying = true;
-        setTurn((t) => (t.key === key ? { ...t, n: t.n + 1 } : t));
-      }
+      end();
     });
     return () => {
       controller.abort();
-      now.current = { flying: false, missed: false };
+      end();
     };
   }, [api, key, turn]);
 
@@ -93,12 +107,12 @@ export function useRowReading(loc: NoteLoc, wanted: boolean): RowQuery {
   }, []);
   const steady = shown !== undefined && shown.line.error === undefined;
   const refresh = useCallback(() => {
-    if (now.current.flying) {
-      now.current.missed = true;
+    if (flying.current) {
+      flights.owed = true;
       return;
     }
     if (!steady) return;
-    now.current.flying = true;
+    flying.current = true;
     setTurn((t) => ({ ...t, n: t.n + 1 }));
   }, [steady]);
   return { reading: shown, reload, refresh };

@@ -13,9 +13,8 @@ import { currentDay, today } from '../../provenance';
 import { graphClient, quietCanvas, renderApp } from '../test-helpers';
 import type { Graph } from '../types';
 import type { Compared } from './anchors';
+import { codeText } from './row';
 import {
-  codeText,
-  failuresOf,
   lineIn,
   lineRead,
   readInPart,
@@ -80,6 +79,10 @@ async function row(note: string) {
   const link = await within(await linkedNotes()).findByRole('link', { name: note });
   const item = link.closest('li');
   if (!item) throw new Error(`no row for ${note}`);
+  // The part of the row that asks is fetched apart: the row is whole once it is in place.
+  await waitFor(() => {
+    if (!item.querySelector('[tabindex="-1"]')) throw new Error(`the row of ${note} is loading`);
+  });
   return item;
 }
 
@@ -723,6 +726,39 @@ describe('the day the rows count from', () => {
     }
   });
 
+  it('is taken from the clock again for every row when one of them reads after midnight', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 5, 1, 12) });
+    try {
+      const server = codeServer();
+      const names = Array.from({ length: 9 }, (_, i) => `rule-${'x'.repeat(i)}.md`);
+      server.links = names.map((name) => anchor(name, DISCOUNT, 'bulk_discount'));
+      // The first and the ninth start on June 2. Nothing the server wrote is dated then.
+      server.notes = [0, 8].flatMap((i) => {
+        const link = server.links[i];
+        return link ? [lineOf(link, { valid: { from: '2026-06-02' } })] : [];
+      });
+      const { user } = open(server);
+      await user.click(
+        await within(await linkedNotes()).findByRole('button', { name: 'Show all 9' }),
+      );
+      const first = await row('rule-');
+      const ninth = await row('rule-xxxxxxxx');
+      expect(
+        await within(first).findByText('Not current yet. It starts on 2026-06-02.'),
+      ).toBeVisible();
+
+      // The page stays open over midnight, and then the ninth row is asked for.
+      vi.setSystemTime(new Date(2026, 5, 2, 9));
+      await user.click(within(ninth).getByRole('button', { name: 'Check this line' }));
+      expect(await within(ninth).findByText('Current since 2026-06-02.')).toBeVisible();
+      // The first row counts from the same day, though it read nothing new.
+      await waitFor(() => expect(first).toHaveTextContent('Current since 2026-06-02.'));
+      expect(first).not.toHaveTextContent('Not current yet');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('is the reader\u2019s own where no line says otherwise', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 5, 1, 12) });
     try {
@@ -997,7 +1033,14 @@ describe('what a record says of a line', () => {
         'other-1.md': read(noteLine(others[0] ?? loc, 'First')),
         'other-2.md': failure,
       });
-      const reading = await readRow(api, loc);
+      const heard: Array<[string, string]> = [];
+      const reading = await readRow(api, loc, undefined, (error, of) => {
+        heard.push([error.code, of]);
+      });
+      expect(heard).toEqual([
+        ['internal', 'replacement'],
+        ['not_found', 'replacement'],
+      ]);
       expect(asked.map((a) => a.note)).toEqual([
         'pricing.md',
         'other-1.md',
@@ -1010,7 +1053,6 @@ describe('what a record says of a line', () => {
         'internal',
         'not_found',
       ]);
-      expect(failuresOf(reading)).toEqual([failure, gone]);
       const view = rowView(reading, loc, DAY);
       expect(view).toMatchObject({
         kind: 'line',
@@ -1021,11 +1063,12 @@ describe('what a record says of a line', () => {
 
     it('does not reject when the line cannot be read, and asks for nothing more', async () => {
       const { api, asked } = client({ 'pricing.md': failure });
-      const reading = await readRow(api, loc);
+      const heard: unknown[] = [];
+      const reading = await readRow(api, loc, undefined, (error, of) => heard.push(error, of));
+      expect(heard).toEqual([failure, 'line']);
       expect(reading).toEqual({ line: { error: failure }, by: [] });
       expect(asked).toHaveLength(1);
       expect(rowView(reading, loc, DAY)).toEqual({ kind: 'failed', error: failure });
-      expect(failuresOf(reading)).toEqual([failure]);
     });
 
     it('says a line is absent, or was not asked for, without taking another for it', async () => {
@@ -1089,6 +1132,43 @@ describe('what a record says of a line', () => {
           },
           { kind: 'line', standing: { state: 'later', replaced: false } },
         ],
+      });
+    });
+
+    it('finds the start of a line that replaces a replacement in whatever the reading holds', async () => {
+      // A is asked for without a span, so the whole of its note comes, C with it. B, in
+      // another note, replaces A and has an end of its own in 2100. C replaces B from 2099.
+      // A lists only B: nobody asked for C.
+      const [b, c] = [elsewhere(1), lineLoc('pricing.md', 9)];
+      const a = noteLine(loc, 'A', {
+        valid: { from: '2026-03-01', to: '2026-04-01' },
+        superseded_by: [b],
+      });
+      const lineB = noteLine(b, 'B @effective[2026-04-01,2100-01-01)', {
+        valid: { from: '2026-04-01', to: '2100-01-01' },
+        superseded_by: [c],
+      });
+      const lineC = noteLine(c, 'C', { valid: { from: '2099-01-01' } });
+      const { api, asked } = client({ 'pricing.md': read(a, lineC), 'other-1.md': read(lineB) });
+      const reading = await readRow(api, loc);
+      expect(asked.map((q) => q.note)).toEqual(['pricing.md', 'other-1.md']);
+      expect(rowView(reading, loc, DAY)).toMatchObject({
+        by: [
+          {
+            kind: 'line',
+            standing: {
+              state: 'current',
+              replaced: false,
+              text: 'Current since 2026-04-01. A newer line replaces it from 2099-01-01.',
+            },
+          },
+        ],
+      });
+      // Not a line of the same id in another note or vault.
+      const astray = noteLine({ ...c, note: 'astray.md' }, 'C', { valid: { from: '2099-01-01' } });
+      const other = client({ 'pricing.md': read(a, astray), 'other-1.md': read(lineB) });
+      expect(rowView(await readRow(other.api, loc), loc, DAY)).toMatchObject({
+        by: [{ kind: 'line', standing: { state: 'replaced', replaced: true } }],
       });
     });
 
