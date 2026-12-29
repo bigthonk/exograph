@@ -5,6 +5,7 @@ from datetime import date
 from hashlib import sha256
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -118,9 +119,21 @@ def _reject_constant(literal):
     raise ValueError(f"non-standard JSON constant {literal!r}")
 
 
+def _parse_finite_float(literal):
+    value = float(literal)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite JSON float {literal!r}")
+    return value
+
+
 def parse_json_bytes(raw):
     text = raw.decode("utf-8")
-    return json.loads(text, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+    return json.loads(
+        text,
+        object_pairs_hook=_unique_object,
+        parse_constant=_reject_constant,
+        parse_float=_parse_finite_float,
+    )
 
 
 def _label(value, max_len=MAX_TEXT_LEN):
@@ -802,34 +815,53 @@ def _verify_live_pins(reader, parsed_request, today):
             "verified": True,
         })
 
+    observed_notes = {note: body["loc"]["checksum"] for note, body in notes.items()}
     if stale_pins:
-        return {"stale": True, "stale_pins": sorted(set(stale_pins))}
+        return {
+            "stale": True,
+            "stale_pins": sorted(set(stale_pins)),
+            "observed_notes": observed_notes,
+        }
 
     require(set(seen_runs.keys()) == (failed_set | controls_set))
     return {
         "stale": False,
         "decision_refs": verified_decisions,
         "evidence_refs": verified_evidence,
+        "observed_notes": observed_notes,
     }
 
 
-def _evaluate_disagreement(reader, vault, disagreement_packet, policy, parsed_request, decisions, graph_locations):
-    """Verify a disagreement-gaps packet with derive.derive(), reconcile revisions, and bind it."""
-    require(isinstance(disagreement_packet, dict) and isinstance(disagreement_packet.get("case"), dict))
-    require(isinstance(policy, dict))
+def _reconcile_note_checksums(vault, note_checksums, locations):
+    """Ensure every observed location in one pass agrees on (vault, note) -> checksum."""
+    for loc in locations:
+        if loc["vault"] == vault:
+            note = loc["note"]
+            checksum = loc["checksum"]
+            if note in note_checksums:
+                require(note_checksums[note] == checksum)
+            else:
+                note_checksums[note] = checksum
+
+
+def _evaluate_disagreement(
+    reader, vault, disagreement_packet, policy, parsed_request, decisions, graph_locations, note_checksums
+):
+    """Verify a disagreement-gaps packet with derive.derive(), reconcile all revisions, and bind it."""
+    require(type(disagreement_packet) is dict and type(disagreement_packet.get("case")) is dict)
+    require(type(policy) is dict)
     require(disagreement_packet["case"].get("vault") == vault)
     derived, derived_revisions = derive.derive(reader, policy, disagreement_packet)
     question_ref = parsed_request["question_pin"]["ref"]
     pinned_decisions = {d["ref"] for d in parsed_request["decisions"]}
 
-    # Reconcile every revision observed by derive.derive() against the main graph and request pins.
-    pinned_note_checksums = {d["note"]: d["checksum"] for d in parsed_request["decisions"]}
-    pinned_note_checksums[parsed_request["question_pin"]["note"]] = parsed_request["question_pin"]["checksum"]
+    # Reconcile ALL revisions observed by derive.derive() — both decision graph revisions
+    # and observation locations from positions() — against the main graph and all pinned notes.
     for key, loc in derived_revisions.items():
         if key in graph_locations:
             require(graph_locations[key] == loc)
-        if loc["vault"] == vault and loc["note"] in pinned_note_checksums:
-            require(loc["checksum"] == pinned_note_checksums[loc["note"]])
+    _reconcile_note_checksums(vault, note_checksums, derived_revisions.values())
+    _reconcile_note_checksums(vault, note_checksums, derived["locations"].values())
 
     matched = [
         item for item in (derived["candidates"] + derived["blocked"])
@@ -880,8 +912,9 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
     pin_report = _verify_live_pins(reader, parsed_request, today)
     if pin_report["stale"]:
         require(vault in readable_vaults(reader))
-        return ("stale", pin_report["stale_pins"])
+        return ("stale", pin_report["stale_pins"], pin_report["observed_notes"])
 
+    note_checksums = dict(pin_report["observed_notes"])
     graph = priority.Graph(reader, vault, limit)
     graph.today = today
     decisions = {}
@@ -889,7 +922,9 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
         require(graph.read(key)[0]["category"] == "decision")
         decisions[name] = (weight_int, yes, no, graph.walk(key))
 
-    # Ensure graph reads saw the exact same pinned note revisions as pin verification.
+    # Reconcile all graph note and location revisions against pinned note revisions.
+    _reconcile_note_checksums(vault, note_checksums, [b["loc"] for b in graph.notes.values()])
+    _reconcile_note_checksums(vault, note_checksums, graph.locations.values())
     for dec in pin_report["decision_refs"]:
         require(dec["note"] in graph.notes and graph.notes[dec["note"]]["loc"]["checksum"] == dec["checksum"])
     qpin = parsed_request["question_pin"]
@@ -907,7 +942,7 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
     # never overwrite or bypass a live effective answer.
     if live_q["state"] in ("yes", "no") or live_q["history"]:
         require(vault in readable_vaults(reader))
-        return ("stale", [qpin["pin"]])
+        return ("stale", [qpin["pin"]], note_checksums)
 
     live_disputes = list(live_q["disputes"])
     eff_measurement = dict(measurement)
@@ -939,7 +974,7 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
     derived_locations = None
     if disagreement_packet is not None:
         disagreement_positions, derived_revisions, derived_locations = _evaluate_disagreement(
-            reader, vault, disagreement_packet, policy, parsed_request, decisions, graph.locations
+            reader, vault, disagreement_packet, policy, parsed_request, decisions, graph.locations, note_checksums
         )
 
     require(vault in readable_vaults(reader))
@@ -965,6 +1000,12 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
             "open_other_premises": open_other,
             "blocked_by_other_premises": blocked_other,
             "decision_change_authorized": False,
+            "caller_supplied_action_mapping": {
+                "all_yes": decisions[dref][1],
+                "any_no": decisions[dref][2],
+                "verified_by_request": False,
+                "verified_by_disagreement_packet": disagreement_packet is not None,
+            },
             "citations": {
                 "question_ref": qpin["pin"],
                 "decision_ref": next(d["pin"] for d in parsed_request["decisions"] if d["ref"] == dref),
@@ -1086,7 +1127,7 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
         "choices": choices_summary,
         "authorization": authorization_boundary(),
     }
-    return ("ok", report, graph.locations, derived_revisions, derived_locations)
+    return ("ok", report, graph.locations, note_checksums, derived_revisions, derived_locations)
 
 
 def consume(
@@ -1100,6 +1141,10 @@ def consume(
     disagreement_packet=None,
     policy=None,
 ):
+    if (disagreement_packet is None) != (policy is None):
+        raise ValueError("disagreement_packet and policy must be provided together")
+    if disagreement_packet is not None and (type(disagreement_packet) is not dict or type(policy) is not dict):
+        raise ValueError("disagreement_packet and policy must be JSON objects")
     parsed_request = parse_request_artifact(request_raw)
 
     # Check reader vault authorization BEFORE leaking result/pin details across vaults.
@@ -1168,6 +1213,8 @@ def main():
             disagreement_packet = parse_json_bytes(
                 read_safe_file(args.disagreement, limit=MAX_JSON_BYTES)
             )
+            if type(disagreement_packet) is not dict:
+                raise ValueError("disagreement packet must be a JSON object")
             policy = parse_json_bytes(
                 read_safe_file(args.policy, limit=MAX_JSON_BYTES)
             )

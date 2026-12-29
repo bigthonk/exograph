@@ -94,8 +94,13 @@ python3 -IB examples/direct-replay-result/consume.py \
      `result_limitations` and `evidence_limitations` (plus their combined
      `limitations` list).
    - **`recommendations`**: cited before/after outcomes per pinned decision,
-     whether the measurement changes the proposed route, and any
-     `open_other_premises` / `blocked_by_other_premises`.
+     whether the measurement changes the proposed route, any
+     `open_other_premises` / `blocked_by_other_premises`, and
+     `caller_supplied_action_mapping` showing the caller's `--choice ALL_YES
+     ANY_NO` labels alongside `verified_by_request: false` (since `#1308`
+     requests pin decision references, not action labels) and
+     `verified_by_disagreement_packet` (`true` only when checked against a
+     bound `--disagreement` packet).
    - **`retained_disagreement`**: both competing hypotheses from the request
      (with `implied_actions` computed via `priority.rank()` while preserving
      other live premises), the pinned original failed and control receipts, any
@@ -188,13 +193,19 @@ python3 -IB examples/direct-replay-result/consume.py \
 - Vault authorization is checked before disclosing result mismatches or pin
   details. An absent note and an unauthorized private-vault note return the
   same opaque `unavailable` refusal.
-- Local JSON files and `--evidence-dir` entries are opened descriptor-by-descriptor
-  with `O_NOFOLLOW | O_NONBLOCK`, regular-file checks, strict JSON parsing (no
-  duplicate keys or `NaN`/`Infinity`), and a 64 KiB cap.
+- Local JSON files (`--request`, `--result`, `--factory-receipt`,
+  `--disagreement`, `--policy`) and `--evidence-dir` entries are opened
+  descriptor-by-descriptor with `O_NOFOLLOW | O_NONBLOCK`, regular-file
+  checks, strict JSON parsing (rejecting duplicate keys, `NaN`/`Infinity`, and
+  overflowing non-finite numeric literals), and a 64 KiB cap.
 - Trust boundaries: this consumer trusts the local machine, asserted identity,
-  the caller's retained `#1308` request, and the channel delivering the raw
-  readings. Content digests verify integrity between the result and raw
-  readings, not who performed the physical measurement. Two separate read
-  passes do not form an atomic database transaction. Only `gap_direct_replay`
-  requests with `max_attempts: 1` are supported; indirect substitutions,
-  re-running experiments, and recording decisions stay outside this tool.
+  the caller's retained `#1308` request, the caller-supplied `--choice` action
+  labels (the `#1308` request pins decision references without action labels,
+  so `recommendations[].caller_supplied_action_mapping.verified_by_request` is
+  always `false` and only `--disagreement` cross-checks the action mapping),
+  and the channel delivering the raw readings. Content digests verify
+  integrity between the result and raw readings, not who performed the
+  physical measurement. Two separate read passes do not form an atomic
+  database transaction. Only `gap_direct_replay` requests with `max_attempts: 1`
+  are supported; indirect substitutions, re-running experiments, and recording
+  decisions stay outside this tool.
