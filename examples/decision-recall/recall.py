@@ -211,7 +211,7 @@ def follow(hit, lines):
     return hit, chain
 
 
-def find(search, question):
+def find(search, question, *, include_context=True):
     if len(question.encode()) > 256:
         raise ValueError("query too long")
     query = tokens(question)
@@ -254,7 +254,7 @@ def find(search, question):
             if not shared:
                 continue
             if not hit.get("superseded_by"):
-                if not expired(hit, today) and 2 * len(shared) >= len(wanted):
+                if include_context and not expired(hit, today) and 2 * len(shared) >= len(wanted):
                     fragments.append((source, text, sorted(shared)))
                 continue
         try:
