@@ -4357,6 +4357,35 @@ describe('addressed line visibility and narrow banner quote (issue 1526)', () =>
     expect(scrolls).toEqual([{ lineId: LINE_B_ID, arg: { block: 'nearest' } }]);
   });
 
+  it('scrolls to the winning address and later history entries when navigation interrupts a list selection', async () => {
+    const scrolls = spyOptionScrolls();
+    const router = renderApp(
+      makeClient({ read: () => noteWithTerminalB() }),
+      policyHref(LINE_A_ID),
+    );
+    const row = await screen.findByRole('option', { name: new RegExp(B_TEXT) });
+    expect(scrolls).toEqual([{ lineId: LINE_A_ID, arg: { block: 'center' } }]);
+    scrolls.length = 0;
+
+    // Navigate again in the same turn, before the Inspector renders B's address.
+    await act(async () => {
+      fireEvent.click(row);
+      await router.navigate(policyHref(LINE_WITHDRAWN_ID));
+    });
+    await act(async () => {
+      await router.navigate(policyHref(LINE_DISPUTED_ID));
+    });
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    expect(scrolls).toEqual([
+      { lineId: LINE_B_ID, arg: { block: 'nearest' } },
+      { lineId: LINE_WITHDRAWN_ID, arg: { block: 'center' } },
+      { lineId: LINE_DISPUTED_ID, arg: { block: 'center' } },
+      { lineId: LINE_WITHDRAWN_ID, arg: { block: 'center' } },
+    ]);
+  });
+
   it('from 1100px, uses block: start with temporary scrollMarginTop when the addressed row is taller than half the viewport', async () => {
     const margins: string[] = [];
     vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (

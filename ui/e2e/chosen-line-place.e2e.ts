@@ -808,10 +808,19 @@ test.describe('choosing a line leaves it where it is', () => {
       const backQuote = statuses(page).getByRole('blockquote');
       await expect(backQuote).toContainText('Clause 10 applies to all rooms.', SHOWN);
       await expectInSight(backQuote, 'original bookmark quote in sight after Back');
+
+      await page.goForward();
+      await expect(successor).toHaveAttribute('aria-selected', 'true', SHOWN);
+      await expectStatus(page, page.getByRole('main'), 'current', 'successor after Forward');
+      await expect(backQuote).toContainText('Clause 10 now applies to floor two.', SHOWN);
+      await expectInSight(backQuote, 'successor quote in sight after Forward');
+      await page.setViewportSize({ width: 1280, height: 360 });
+      await statusIs(page, 'current', 'successor after widening');
+      await expectInSight(successor, 'successor row after widening');
     });
 
     // Focusing Show in note while verification is in flight keeps the button focused and in sight
-    // inside the banner container, without overriding deliberate scrolling of the main page.
+    // without overriding deliberate scrolling of the main page.
     await test.step('focused Show in note stays in sight across loading -> tall replaced transition and preserves main scroll at 390x844', async () => {
       await page.setViewportSize({ width: 390, height: 844 });
       let releaseLinks: (() => void) | undefined;
@@ -850,15 +859,18 @@ test.describe('choosing a line leaves it where it is', () => {
         const longShowBtn = banner.getByRole('button', { name: 'Show in note' });
         await longShowBtn.focus();
         await expect(longShowBtn).toBeFocused();
-        const scrolledMain = await page.getByRole('main').evaluate((main) => {
-          main.scrollTop = 1200;
-          return main.scrollTop;
+        const reading = line(page, rule(5));
+        await reading.evaluate((row) => {
+          row.scrollIntoView({ block: 'center' });
         });
-        expect(scrolledMain).toBe(1200);
+        await expectInSight(reading, 'manually scrolled to Rule 5');
+        const before = await topOf(reading);
+        const stop = await watchTop(reading);
 
         releaseLinks?.();
         await expect(banner).toHaveAttribute('data-current-state', 'replaced', SHOWN);
-        expect(await page.getByRole('main').evaluate((main) => main.scrollTop)).toBe(1200);
+        await expect(longShowBtn).toBeFocused();
+        expectUnmoved(await stop(), before, 'reading Rule 5 while the warning grows');
       } finally {
         releaseLinks?.();
         await page.unroute('**/api/links');

@@ -316,8 +316,9 @@ function WatchedNote({
   const scrolledTo = useRef<string | undefined>(undefined);
   const drawerLineRef = useRef<string | undefined>(undefined);
   const pendingDrawerLine = useRef<string | undefined>(undefined);
-  // Target `line` param ('' for cleared) requested via `update` and not yet reflected in `lineParam`.
-  const pendingLineParam = useRef<string | undefined>(undefined);
+  // Ignore the old address only until the router commits a navigation. Another
+  // link can win the race, so the requested line might never be rendered.
+  const pendingFromKey = useRef<string | undefined>(undefined);
   const lastLocationKey = useRef<string | undefined>(undefined);
   // Only this mounted note can restore its list layout. Back from another note
   // has lost the drawer, so show the returning line's status as for a bookmark.
@@ -496,14 +497,14 @@ function WatchedNote({
   const clearSelection = useCallback(() => {
     scrolledTo.current = undefined;
     pendingDrawerLine.current = undefined;
-    pendingLineParam.current = lineParam !== undefined ? '' : undefined;
+    pendingFromKey.current = lineParam !== undefined ? location.key : undefined;
     setSelectedNumber(undefined);
     setActiveProvisional(undefined);
     setDrawer('closed');
     update((next) => {
       next.delete('line');
     });
-  }, [update, lineParam]);
+  }, [update, lineParam, location.key]);
 
   const closeComposer = useCallback(() => {
     update((next) => {
@@ -681,7 +682,7 @@ function WatchedNote({
       const nextLine = row.line.loc.line_id;
       scrolledTo.current = nextLine ? `${nextLine}\0${asOf ?? ''}` : undefined;
       pendingDrawerLine.current = undefined;
-      pendingLineParam.current = nextLine !== lineParam ? (nextLine ?? '') : undefined;
+      pendingFromKey.current = nextLine !== lineParam ? location.key : undefined;
       setSelectedNumber(number);
       setActiveProvisional(undefined);
       const height = bookmarkRef.current?.getBoundingClientRect().height;
@@ -696,7 +697,7 @@ function WatchedNote({
       );
       document.getElementById(optionId(number))?.scrollIntoView({ block: 'nearest' });
     },
-    [observations, update, reserveStatus, showStatus, asOf, lineParam, listState],
+    [observations, update, reserveStatus, showStatus, asOf, lineParam, listState, location.key],
   );
 
   const showLineInNote = () => {
@@ -840,7 +841,7 @@ function WatchedNote({
     if (!lineToName || named.current === lineToName) return;
     named.current = lineToName;
     if (lineParam !== lineToName) {
-      pendingLineParam.current = lineToName;
+      pendingFromKey.current = location.key;
     }
     update(
       (next) => {
@@ -850,7 +851,7 @@ function WatchedNote({
       // A write handed over by the standalone composer opens a fresh address.
       handedOnce?.written[0]?.line_id === lineToName ? null : listState,
     );
-  }, [lineToName, handedOnce, update, lineParam, listState]);
+  }, [lineToName, handedOnce, update, lineParam, listState, location.key]);
 
   // While waiting, re-read a second after each read settles, never over one in flight,
   // for at most 15 seconds (spec 8.4, 12); and never before a 429 or 503's Retry-After.
@@ -990,11 +991,8 @@ function WatchedNote({
       pendingDrawerLine.current = lineParam;
       drawerLineRef.current = lineParam;
     }
-    const currentUrlLine = lineParam ?? '';
-    if (pendingLineParam.current !== undefined) {
-      if (currentUrlLine !== pendingLineParam.current) return;
-      pendingLineParam.current = undefined;
-    }
+    if (pendingFromKey.current === location.key) return;
+    pendingFromKey.current = undefined;
     const prevLocationKey = lastLocationKey.current;
     lastLocationKey.current = location.key;
     if (
@@ -1007,6 +1005,8 @@ function WatchedNote({
       lineParam !== undefined &&
       pendingDrawerLine.current !== lineParam
     ) {
+      // History restores the warning, so the row needs locating again if we widen.
+      scrolledTo.current = undefined;
       bookmarkRef.current?.scrollIntoView({ block: 'nearest' });
     }
     if (scrollKey === undefined || addressedNumber === undefined) {

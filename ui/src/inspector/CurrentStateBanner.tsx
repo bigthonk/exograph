@@ -476,20 +476,6 @@ function RetryVerificationButton({
   );
 }
 
-function scrollButtonInsideParent(button: HTMLButtonElement) {
-  // Only adjust the banner's own scrollable container (e.g. narrow bookmark box),
-  // never an outer page scroller (`#main`) that the reader may have scrolled manually.
-  const parent = button.closest('section')?.parentElement;
-  if (!parent || parent.scrollHeight <= parent.clientHeight) return;
-  const parentBox = parent.getBoundingClientRect();
-  const btnBox = button.getBoundingClientRect();
-  if (btnBox.bottom > parentBox.bottom) {
-    parent.scrollTop += btnBox.bottom - parentBox.bottom;
-  } else if (btnBox.top < parentBox.top) {
-    parent.scrollTop -= parentBox.top - btnBox.top;
-  }
-}
-
 export function CurrentStateBanner({
   line,
   raw,
@@ -517,18 +503,24 @@ export function CurrentStateBanner({
   onShowInNote?: (() => void) | undefined;
 }) {
   const showInNoteRef = useRef<HTMLButtonElement>(null);
+  const scrollTopAtFocus = useRef<number | undefined>(undefined);
   const wasLoadingRef = useRef(false);
   const isLoading = !accessDenied && query.status === 'loading';
   const readyEvaluation = !accessDenied && query.status === 'ready' ? query.evaluation : undefined;
   useLayoutEffect(() => {
     const finishedLoading = wasLoadingRef.current && readyEvaluation !== undefined;
     wasLoadingRef.current = isLoading;
+    const button = showInNoteRef.current;
+    // The warning can push the action behind the date bar. Its scroll margin
+    // clears that bar in addition to the page inset for the trace drawer.
+    // Leave the page alone if the reader has scrolled away since focus.
     if (
       finishedLoading &&
-      showInNoteRef.current &&
-      document.activeElement === showInNoteRef.current
+      button &&
+      document.activeElement === button &&
+      button.closest('main')?.scrollTop === scrollTopAtFocus.current
     ) {
-      scrollButtonInsideParent(showInNoteRef.current);
+      button.scrollIntoView({ block: 'nearest' });
     }
   }, [isLoading, readyEvaluation]);
 
@@ -803,6 +795,10 @@ export function CurrentStateBanner({
             <Button
               key="show-in-note"
               ref={showInNoteRef}
+              className="scroll-mb-16"
+              onFocus={(event) => {
+                scrollTopAtFocus.current = event.currentTarget.closest('main')?.scrollTop;
+              }}
               variant="secondary"
               onClick={onShowInNote}
             >
