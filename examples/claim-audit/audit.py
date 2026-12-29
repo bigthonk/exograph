@@ -354,41 +354,48 @@ def surviving(source, withdrawn):
 def basis(path, observations, on, days, stood):
     """Each citation under a decision, nearest first, with how the log places it.
 
-    `stood` gives, for a record, the earliest day of any dated decision made
-    from it or of its own: the record stood by then. An observation joins a
-    report on its day and travels only into records made later. So one dated
-    after the day by which the next record towards the decision stood is left
-    out. Of the rest, an observation is "placed" only when the decision reaches
-    its report through dated decisions alone, none of them dated after a
-    decision made from it, and its day is before each of theirs. On the
-    decision's own day, on the very report it was derived from, it is "same
-    day". Any other is "open": it may have come after the record that would
-    carry it. A claim record's own run carries no date and always counts.
+    `stood` gives the day by which a record stood: the start of the history for
+    the compared reports and their ancestors, else the earliest day of any dated
+    decision made from the record, or its own. An observation joins a report on
+    its day and travels only into records made later. So one dated after the
+    day by which the next record towards the decision stood is left out.
+
+    A dated decision whose day is not the day by which it stood contradicts a
+    derivation, and then nothing under this decision is placed. Otherwise an
+    observation is "placed" when the decision reaches its report through dated
+    decisions alone and its day is before each of theirs. On the decision's own
+    day, on the very report it was derived from, it is "same day". Any other is
+    "open": it may have come after the record that would carry it. A claim
+    record's own run carries no date and always counts.
     """
-    possible = certain = on
-    cites, inverted = [], False
-    for index, step in enumerate(reversed(path)):
+    steps = list(reversed(path))
+    limits, possible, inverted = [], on, False
+    for step in steps:
+        ref = reference(step)
+        limits.append(possible)
+        possible = min(possible, stood.get(ref, possible))
+        if "decided_by" in step and days.get(ref, possible) != possible:
+            inverted = True
+    certain = "" if inverted else on
+    cites = []
+    for index, (step, limit) in enumerate(zip(steps, limits)):
         ref = reference(step)
         if "decided_by" in step:
-            made = days.get(ref)
-            possible = min(possible, stood.get(ref, possible))
-            if made == possible:
-                certain = min(certain, made)
-            else:
-                certain, inverted = "", inverted or bool(made)
+            certain = min(certain, days.get(ref, ""))
             continue
         for o in reversed(observations):
-            if o["report"] == list(ref) and o["on"] <= possible:
+            if o["report"] == list(ref) and o["on"] <= limit:
+                # Next to a decision with a sound day, a copy that is not
+                # earlier can only be of that day.
                 cites.append((o, "placed" if o["on"] < certain else
-                              "same day" if index == 1 and o["on"] == on else "open"))
+                              "same day" if index == 1 and certain else "open"))
         if "run" in step:
             cites.append((step, "placed"))
         certain = ""
-        possible = min(possible, stood.get(ref, possible))
     return cites, inverted
 
 
-def incident_review(interval, support, events, walk, logs, ledger):
+def incident_review(interval, support, events, walk, logs, ledger, fixed):
     """Sort dated decisions by what their own records cite. Infer no action."""
     start, end = interval
     as_of, coverage, premise = support["as_of"], support["coverage"], support["premise"]
@@ -410,9 +417,10 @@ def incident_review(interval, support, events, walk, logs, ledger):
         if "decision" in event:
             dated.setdefault(tuple(event["decision"]), []).append(event)
     days = {key: rows[0]["on"] for key, rows in dated.items() if rows[0]["on"] <= as_of}
-    # Every dated decision the reader can open orders the records under it,
+    # The history holds that both reports and their ancestors stood at its start.
+    # Every dated decision the reader can open orders the records under it too,
     # whether or not its day is inside the interval.
-    walks, stood = {}, {}
+    walks, stood = {}, dict.fromkeys(fixed, coverage["from"])
     for key, on in days.items() if affected else ():
         walks[key] = reviewed, _ = walk(key)
         if reviewed["path"] and "decided_by" in reviewed["path"][-1]:
@@ -430,7 +438,7 @@ def incident_review(interval, support, events, walk, logs, ledger):
             (sure if certain else loose).setdefault(cite["run"], cite)
             if state == "placed" and surviving(cite, withdrawn):
                 fresh.setdefault(cite["run"], cite)
-        return sure, loose, fresh, ["decision dated before its source"] * inverted
+        return sure, loose, fresh, ["day contradicts a derivation"] * inverted
 
     entries, outside, gaps = [], [], []
     for key, rows in sorted(dated.items()):
@@ -497,7 +505,10 @@ def incident_review(interval, support, events, walk, logs, ledger):
             continue
         for name, record in records.items():
             key = (*log, name)
-            if key in dated or record["claim"] != premise["claim"]:
+            # A row dated after the as-of day says the decision came later. That
+            # cannot hold for one that something on record by then was made from.
+            later = key in dated and key not in stood
+            if key in days or later or record["claim"] != premise["claim"]:
                 continue
             reviewed, hidden = walk(key)
             sure, loose, _, inverted = reach(reviewed["path"], as_of)
@@ -601,7 +612,7 @@ def compare(server, tip, other, claims, decisions, runs, as_of=None, history=Non
             result["status"] = "partial"
         elif incident is not None:
             result["incident"] = incident_review(incident, result["support"], events, walk,
-                                                 decisions, ledger)
+                                                 decisions, ledger, map(reference, a + b))
             if result["incident"]["status"] == "partial":
                 result["status"] = "partial"
     return done()

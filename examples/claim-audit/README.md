@@ -291,7 +291,9 @@ Claim records carry no date, so a run cited in one counts from the
 first day. Every record under a dated decision must already have stood,
 with its run, when the decision was made. The audit cannot check that.
 It does use it. A record stood by the earliest day of any dated
-decision made from it, inside your interval or not.
+decision made from it, inside your interval or not. The two compared
+reports and everything above them stood on the first day of the
+history, as its coverage rule requires.
 
 An observation that the history dates on a compared report reaches
 only records made after it. One dated after the day by which the next
@@ -300,19 +302,20 @@ observation is placed only when the decision reaches that report through
 dated decisions alone, and its day is before the decision's day and
 each of theirs. An observation on one of those days is not placed,
 because the log has no order within a day. Nor is one behind a claim
-record, behind a decision that the history does not date by `--as-of`,
-or behind one dated after a decision made from it. Nothing shows when
-such a link took the report up. An unplaced observation replaces
-nothing and leaves its run `unknown`. There is one exception. On the
-decision's own day, on the report the decision was derived from, an
-observation supports an explicit reliance when one of the decision's
-own dated rows names the run.
+record or behind a decision that the history does not date by
+`--as-of`. Nothing shows when such a link took the report up. An
+unplaced observation replaces nothing and leaves its run `unknown`.
+There is one exception. On the decision's own day, on the report the
+decision was derived from, an observation supports an explicit reliance
+when one of the decision's own dated rows names the run.
 
-A day can contradict a derivation: a decision dated before the decision
-it was made from. Each decision with such a day at or under it gets the
-gap `decision dated before its source`. Every target that its claim
-records do not cite is then `unknown`. `timing` places the decision's
-day `before withdrawal`, on the `withdrawal day` or `after withdrawal`.
+A day can contradict a derivation. A decision is dated after a decision
+made from it, or after the first day although a compared report was
+made from it. Each decision with such a day at or anywhere under it
+gets the gap `day contradicts a derivation`. Nothing is placed for
+it, the exception included, and every target that its claim records do
+not cite is `unknown`. `timing` places the decision's day
+`before withdrawal`, on the `withdrawal day` or `after withdrawal`.
 
 | `incident.status` | Meaning |
 | --- | --- |
@@ -330,7 +333,7 @@ Only the three complete answers are negative or positive results.
   `--as-of`. The audit says nothing about them.
 - `incomplete decision basis`. An entry has its own `gaps`: a record or
   source out of reach, an unresolved receipt, an observation that is
-  not placed before the decision, a decision dated before its source,
+  not placed before the decision, a day that contradicts a derivation,
   or a dated row that does not lead to a decision on this claim. A row
   of `outside_interval` can have `gaps` too.
 - `unavailable decision log` or `no decision log selected`.
@@ -338,9 +341,12 @@ Only the three complete answers are negative or positive results.
   that a dated row names, on any day, and `--decisions` leaves out. The
   audit does not open it, so it may hold more decisions.
 - `undated decision`. `undated` lists each decision on this claim in a
-  selected log that has no dated row, when its ancestry cites a target
-  or cannot be followed. Without a day it is neither inside nor outside
-  the interval.
+  selected log that has no dated row, when its ancestry cites a target,
+  cannot be followed or holds a day that contradicts a derivation.
+  Without a day it is neither inside nor outside the interval. A
+  decision whose only rows are dated after `--as-of`
+  counts as not made yet. It is listed here all the same if a compared
+  report, or a decision dated by then, was made from it.
 
 Decisions dated in the log but outside your interval appear in
 `outside_interval` by day, pointer and cited runs. The audit does not
@@ -348,9 +354,9 @@ judge them. Once something is withdrawn it still opens each one,
 because a decision made from a record shows that the record stood by
 that day. The row's `gaps` say when this failed: the decision could not
 be followed to its origin, the row does not lead to a decision on this
-claim, or its day contradicts a derivation. Such a decision may belong
-inside the interval or order the records differently. The result is
-then partial.
+claim, or a day at or under it contradicts a derivation. Such a
+decision may belong inside the interval or order the records
+differently. The result is then partial.
 
 The review knows a decision only by a dated row or by `derived_from` in
 a selected log. Any other tie between a decision and a run leaves no
