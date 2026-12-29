@@ -22,6 +22,7 @@ PAGE = 50
 MAX_CALLS = 12
 MAX_LOOKS = 16  # `links` and `read` calls of one question, after its scan
 MAX_BYTES = 1024 * 1024
+MAX_ALIASES = 32  # Each declaration supplies two directions.
 MAX_CHAIN = 8
 MAX_SUCCESSORS = 8
 MAX_FRONTMATTER_LINES = 100
@@ -449,7 +450,7 @@ def read_scan(hits, today):
             if not hit.get("superseded_by") and not expired(hit, today):
                 left, right = map(tokens, declaration.groups())
                 pairs = aliases[project(loc)]
-                if len(pairs) >= 64:
+                if len(pairs) >= 2 * MAX_ALIASES:
                     raise Incomplete("more aliases in one project than are read")
                 if left and right:
                     pairs.extend([(left, right, loc), (right, left, loc)])
@@ -594,6 +595,14 @@ class Standing:
             return f"type: {meta['type']}"
         return None
 
+    def known_out(self, note):
+        """Only what has already been read, including a status seen on a replacement."""
+        if note in self.meta and not isinstance(self.meta[note], Unsettled):
+            said = self.says(note)
+            if said:
+                return {"by": "status", "note": note[1], "says": said}
+        return self.verdicts.get(note)
+
     def links(self, note):
         if note not in self.edges:
             self.edges[note] = self.search.links(*note)
@@ -649,7 +658,9 @@ class Standing:
             aimed = sum(p.get("type") == "contradicts" and bool(p.get("resolved"))
                         and p.get("line_id") == mark
                         for p in hit.get("line", {}).get("pointers", ()))
-            if aimed and hit["loc"]["vault"] == loc["vault"]:
+            # A line that has ended or was replaced disputes nothing, wherever it points.
+            if (aimed and hit["loc"]["vault"] == loc["vault"] and not expired(hit, self.today)
+                    and not any(location(x) in self.started for x in hit.get("superseded_by", ()))):
                 pointing[note_of(hit["loc"]), tuple(hit["loc"]["lines"])] = hit["loc"], aimed
         self.links(note_of(loc))
         # Identical lines share an id, and a scan of one directory may not hold the twin.
@@ -768,7 +779,6 @@ def open_aliases(hits, today, started):
     """Alias declarations with a replacement that the scan does not show as started.
 
     `find` takes such a declaration as replaced. Whether it is, is not known."""
-    found = defaultdict(list)
     for hit in started_hits(hits, today):
         declaration = ALIAS.fullmatch(claim(hit))
         later = hit.get("superseded_by")
@@ -776,18 +786,39 @@ def open_aliases(hits, today, started):
                 and not any(location(x) in started for x in later)):
             left, right = map(tokens, declaration.groups())
             if left and right:
-                loc = hit["loc"]
-                found[project(loc)] += [(left, right, loc), (right, left, loc)]
-    return found
+                yield left, right, hit["loc"]
 
 
-def unread(plain, missing, standing=None):
+def alternatives(query, unsettled):
+    """Try the largest vocabulary for each possible project preference.
+
+    One substitution suffices for a match. For a fixed project order, adding aliases
+    can only add or improve matches. Two directory names together, however, cancel
+    the preference that either would have alone. Try each name with all the unnamed
+    directories, and the unnamed directories alone, as well as everything together.
+    """
+    by_name = defaultdict(dict)
+    for key, pairs in unsettled.items():
+        here = folder(pairs[0][2])
+        name = here if here and tokens(here.name) and contains(query, tokens(here.name)) else None
+        by_name[name][key] = pairs
+    yield unsettled
+    if len(by_name) > 1:
+        unnamed = by_name.pop(None, {})
+        if unnamed:
+            yield unnamed
+        if len(by_name) > 1:
+            for group in by_name.values():
+                yield {**unnamed, **group}
+
+
+def unread(plain, missing, standing=None, excluded=()):
     """No first answer, because a reading did not finish. This is not a negative result.
 
     What a note was seen to rule out before the reading stopped stays ruled out."""
-    listed, ruled_out = [], []
+    listed, ruled_out = [], list(excluded)
     for rank_, candidate, _ in plain:
-        verdict = standing and standing.verdicts.get(note_of(candidate["loc"]))
+        verdict = standing and standing.known_out(note_of(candidate["loc"]))
         if not verdict:
             listed.append(candidate)
         elif rank_ < 7:
@@ -849,12 +880,14 @@ def decide(search, question, *, include_context=True):
                 ruled_out.append(dict(candidate, ruled_out=verdict))
         return kept, ruled_out, None
 
+    def usable_aliases(vocabulary):
+        return {name: [pair for pair in pairs if not standing.known_out(note_of(pair[2]))]
+                for name, pairs in vocabulary.items()}
+
     def settle(vocabulary):
         """The ranking under this vocabulary, once no alias note is left to retire."""
-        retired = {}  # Notes whose vocabulary no longer counts, and why.
         while True:
-            usable = {name: [pair for pair in pairs if note_of(pair[2]) not in retired]
-                      for name, pairs in vocabulary.items()}
+            usable = usable_aliases(vocabulary)
             ordered, broken = rank(query, capitals, lines, usable, today, include_context)
             if broken:
                 raise Incomplete("a replacement chain in this scan could not be followed")
@@ -866,30 +899,44 @@ def decide(search, question, *, include_context=True):
                 if retire or not named or any(inside(c["loc"], named) for _, c, _ in kept):
                     break
             if not retire:
-                return ordered, kept, ruled_out, named, retired
-            retired.update(retire)
-
-    try:
-        ordered, kept, ruled_out, named, retired = settle(aliases)
-        unsettled = open_aliases(hits, today, standing.started)
-        if unsettled:
-            # `find` reads these declarations as replaced, and nothing shows that they
-            # are. Would the answer be another one if they still held?
-            if_held = settle({name: aliases.get(name, []) + unsettled.get(name, [])
-                              for name in {*aliases, *unsettled}})
-            if ([(location(c["loc"]), c["reason"]["kind"]) for _, c, _ in if_held[1]]
-                    != [(location(c["loc"]), c["reason"]["kind"]) for _, c, _ in kept]):
-                return unread(if_held[0], "an alias that this question may match through has "
-                              "a replacement that this scan does not show as started", standing)
-        found = doubts(kept[0], kept[1:], named, standing, raw, today) if kept else []
-    except Incomplete as missing:
-        return unread(plain, str(missing) or "a note of a candidate could not be read", standing)
+                return ordered, kept, ruled_out, named
 
     def lost_alias(candidate):
         """Why the words that `find` matched this line through no longer count, or None."""
         reason = candidate["reason"]
-        verdict = reason["kind"] == "recorded alias" and retired.get(note_of(reason["source"]))
+        verdict = reason["kind"] == "recorded alias" and standing.known_out(note_of(reason["source"]))
         return verdict and {**verdict, "by": "alias " + verdict["by"]}
+
+    def unfinished(vocabulary, missing):
+        # A later read may have retired a vocabulary note, even through the status of
+        # a replacement. Rebuild from cached evidence only, keeping independent matches.
+        usable = usable_aliases(vocabulary)
+        remaining, _ = rank(query, capitals, lines, usable, today, include_context)
+        still = {location(c["loc"]) for _, c, _ in remaining}
+        excluded = [dict(c, ruled_out=lost_alias(c)) for _, c, _ in plain
+                    if lost_alias(c) and location(c["loc"]) not in still]
+        return unread(remaining, missing, standing, excluded)
+
+    try:
+        ordered, kept, ruled_out, named = settle(aliases)
+        unsettled = defaultdict(list)
+        for left, right, loc in open_aliases(hits, today, standing.started):
+            key = project(loc)
+            if len(aliases.get(key, ())) + len(unsettled[key]) >= 2 * MAX_ALIASES:
+                raise Incomplete("more aliases in one project than are read")
+            unsettled[key].extend([(left, right, loc), (right, left, loc)])
+        if unsettled:
+            for extra in alternatives(query, unsettled):
+                vocabulary = {**aliases, **{key: aliases.get(key, []) + pairs
+                                            for key, pairs in extra.items()}}
+                if_held = settle(vocabulary)
+                if ([(location(c["loc"]), c["reason"]["kind"]) for _, c, _ in if_held[1]]
+                        != [(location(c["loc"]), c["reason"]["kind"]) for _, c, _ in kept]):
+                    return unfinished(vocabulary, "an alias that this question may match through has "
+                                      "a replacement that this scan does not show as started")
+        found = doubts(kept[0], kept[1:], named, standing, raw, today) if kept else []
+    except Incomplete as missing:
+        return unfinished(aliases, str(missing) or "a note of a candidate could not be read")
 
     # A line found only through vocabulary that no longer counts is shown as ruled out.
     still = {location(candidate["loc"]) for _, candidate, _ in ordered}

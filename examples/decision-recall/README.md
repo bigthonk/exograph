@@ -170,6 +170,14 @@ A line found only through an alias that a note out of force declares is ruled
 out with that alias. If a note in force declares the same alias, or the line
 matches in another way, it is found through that.
 
+Sometimes the scan cannot tell whether a replacement of an alias has started.
+`decide` checks whether keeping such declarations could change the first five
+standing matches or how they matched. It tries them together and checks each
+possible named project separately, since two names together can cancel the
+preference for either one. An extra match behind the five alone changes
+nothing. The limit of 32 declarations per project includes these uncertain
+ones.
+
 **Anything weaker is doubt. It is shown, and it moves nothing.**
 `first_choice.doubtful` is true and `first_choice.doubts` gives each reason
 with a `kind` and a sentence in `why`:
@@ -202,13 +210,13 @@ that changed, is an unfinished reading as anywhere else.
   a read ended before a line that the scan returned, the note that replaces a
   candidate or its alias lies outside a scan narrowed with `--project`, a
   replacement chain broke, a line of the scan gives two different lists of
-  what replaces it, an alias that the question may match through has a
-  replacement that the scan does not show as started, or an answer changed,
-  was cut or went over a limit.
-  `candidates` then holds what the scan found and no note was seen to rule
-  out, unchecked. `ruled_out` holds what a note ruled out before the reading
-  stopped, and `incomplete` is true. This is missing data and not a negative
-  result.
+  what replaces it, an uncertain alias could change the returned matches,
+  or an answer changed, was cut or went over a limit.
+  `candidates` then holds up to five unchecked matches. These can include
+  matches through an uncertain alias. A known exclusion of a note or its
+  vocabulary holds even if the reading later stops. `ruled_out` lists up to
+  five known exclusions, and `incomplete` is true. This indicates missing
+  data.
 
 ### Reading the answer
 
@@ -248,8 +256,10 @@ count over its life.
   way. A note named as a replacement costs the read alone. Where two lines of
   the vault are identical, or the scan is narrowed with `--project`, the
   `links` of a note with a pointer at the first answer are read as well, to
-  see which line it means. A question without candidates makes no further
-  call.
+  see which line it means. Expired and visibly replaced pointers need no
+  such call. A scan with no matches needs no further call unless an uncertain
+  alias could supply a match. Even an empty result can cost a read to rule
+  out the note that declares that alias.
 - At most 16 such calls follow the scan, within the same 1 MiB of answers.
   Beyond that the outcome is `incomplete`.
 - Every answer is held to the scan and to the shape of the contract: `links`
@@ -471,8 +481,10 @@ ones apart. One Linux run on the debug portable binary. Timing varies.
 Three gates are about `decide`. **Nothing lost** compares it with `finder`
 question by question and passes: no right first answer is lost in any class,
 no pinned line leaves the first five, and no wrong first answer or false
-positive is new. **Exact and acronym** passes: the set has both classes and
-all 5 and 3 are right first.
+positive is new. This gate also protects a correct first or top-five match
+that `finder` returns beside a broken chain, even though that unfinished
+reading earns no recall credit. **Exact and acronym** passes with all five
+exact and all three acronym answers right first.
 **Fewer wrong** passes: 5 wrong first answers and false positives against 13.
 An unfinished reading scores no line and no first answer, so it loses what
 `finder` found, and in the last gate it keeps the count of `finder`: it can
@@ -501,8 +513,8 @@ right from wrong only in part, and two wrong answers carry none.
 On the first set `decide` gives the candidates and the first answer of `find`
 for every question, as no note there says anything of its standing. Where
 there is a candidate it costs 3.0 to 5.0 calls by class, against 1.0 for
-`find`, and 1,600 to 3,000 bytes more. A question without candidates costs
-what `find` costs.
+`find`, and 1,600 to 3,000 bytes more. On this set, every question without
+candidates costs what `find` costs.
 
 ### Second holdout
 

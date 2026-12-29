@@ -119,7 +119,10 @@ def measure(server, question, project, method):
             if method == "finder":
                 answer = public(find(search, question))
                 if answer.get("incomplete"):
-                    raise Incomplete
+                    # No score, but keep independent matches for the preservation gate.
+                    unfinished = Incomplete()
+                    unfinished.returned = [hit["loc"] for hit in answer["candidates"]]
+                    raise unfinished
                 hits = answer["candidates"]
             elif method == "#874":
                 hits = public(finder874.find(search, question))["candidates"]
@@ -154,12 +157,14 @@ def compare(binary, holdout=False, with_874=False, where=None, reader=None):
                 return loc["vault"], loc["note"], loc.get("lines", [None])[0]
         for kind, question, project, pin in cases:
             for method in methods:
+                returned = []
                 try:
                     locs, size, calls, ms, first, state = measure(server, question, project, method)
                 except Incomplete as unfinished:
                     # No list to score. It is counted as an unfinished reading with what
                     # it cost, so that one question cannot void a set scored once.
                     size, calls, ms = unfinished.cost
+                    returned = [place(loc) for loc in getattr(unfinished, "returned", ())]
                     locs, first = [], None
                     state = {"incomplete": True, "doubtful": False}
                 places = [place(loc) for loc in locs]
@@ -170,7 +175,8 @@ def compare(binary, holdout=False, with_874=False, where=None, reader=None):
                     right, pin is not None and pin in places[:5], wrong,
                     bool(places) and pin is None, first is None, size, calls, ms,
                     state["incomplete"], state["doubtful"] and right,
-                    state["doubtful"] and wrong))
+                    state["doubtful"] and wrong,
+                    pin in returned[:1], pin in returned[:5]))
     return groups
 
 
@@ -179,7 +185,7 @@ def report(groups):
     print("class\tmethod\tR@1\tR@5\twrong1\tFP\tabstain\tincomplete\tdoubted right\t"
           "doubted wrong\tmean bytes\tcalls\tms")
     for (kind, method), rows in groups.items():
-        one, five, wrong, fp, abstain, sizes, calls, ms, unread, doubt_right, doubt_wrong = zip(*rows)
+        one, five, wrong, fp, abstain, sizes, calls, ms, unread, doubt_right, doubt_wrong, *_ = zip(*rows)
         recall = ["-", "-"] if kind == "unavailable" else [
             f"{sum(r)}/{len(rows)}" for r in (one, five)]
         doubts = [sum(doubt_right), sum(doubt_wrong)] if method == "decide" else ["-", "-"]
@@ -227,6 +233,10 @@ def nothing_lost(groups):
         if method != "decide":
             continue
         for old, new in zip(groups[kind, "finder"], rows, strict=True):
+            # The last two fields record pins returned beside a broken path. They
+            # protect the original answer here without inflating either recall score.
+            if any(kept and not new[k] for k, kept in enumerate(old[11:13])):
+                return False
             if any(old[k] and not new[k] for k in (0, 1)) or any(
                     new[k] and not old[k] for k in (2, 3)):
                 return False
