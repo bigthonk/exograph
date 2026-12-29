@@ -30,7 +30,9 @@ EXPLANATIONS = {
         "The reviewer is a participant. Another session, credential or tool is still that participant.",
         REPLACE),
     "common_owner": (
-        "The reviewer and a participant have different names and one owner.", REPLACE),
+        "A participant with another name answers to the reviewer's owner,"
+        " or did when it wrote a cited line.",
+        REPLACE),
     "missing_role": (
         "The reviewer does not hold the role this decision class requires.",
         "Check the role with the policy owner."),
@@ -41,15 +43,16 @@ EXPLANATIONS = {
         "The person is separate from every participant. A credential is not that person's approval.",
         "Obtain the person's approval of the exact proposal through the trusted process."),
     "missing_identity_evidence": (
-        "A participant has no line with a credential-recorded chain."
+        "A participant's cited lines do not settle by credential which one person stands behind it."
         " That shows neither a common owner nor a separate one.",
         "Check that participant's cited lines and owner with the administrator."),
     "different_caller": (
         "This session does not belong to the proposed reviewer.",
         "Repeat the check in the proposed reviewer's own fresh session."),
     "unverified_owner": (
-        "The reviewer's live chain and the directory disagree about the reviewer's owner.",
-        "Refresh the directory with the administrator."),
+        "The live credential does not show the reviewer under the one owner the directory lists,"
+        " acting alone or for that owner.",
+        "Compare the credential's chain with the directory. Team owners and longer chains hold."),
     "corrected_evidence": (
         "The reviewer is separate from every participant. A cited observation was corrected.",
         "Start a fresh case from the corrected evidence."),
@@ -57,7 +60,7 @@ EXPLANATIONS = {
         "A cited line is missing, repeated or written by someone other than the case says.",
         "Compare the case and the note paths with the original detailed reads."),
     "unverifiable_evidence": (
-        "This view cannot read every cited line whole.",
+        "This view does not give every cited line and its author record whole and consistent.",
         "Restore a complete authorized view and repeat. Never join another reader's view."),
 }
 OTHER = ("The inputs or this view cannot establish a result.",
@@ -92,7 +95,12 @@ def recorded(author, actor, kind):
     if author["identity_trust"] != "credential" or author["origin"] != "record":
         return frozenset(), None
     chain, owners = author["chain"], author["owners"]
-    checked(names(chain) and chain and chain[-1] == actor and isinstance(owners, dict)
+    # A record is one actor of the policy's kind, and the owner of each agent in its chain.
+    checked(author["kind"] == kind and names(chain) and chain and chain[-1] == actor
+            and all(IDENTITY.fullmatch(name) for name in chain)
+            and all(name.startswith("agent:") for name in chain[1:])
+            and isinstance(owners, dict)
+            and owners.keys() == {name for name in chain if name.startswith("agent:")}
             and all(isinstance(name, str) for name in owners.values()))
     behind = frozenset(name for name in (chain[0], *owners.values()) if person(name))
     owner = actor if kind == "human" else owners.get(actor)

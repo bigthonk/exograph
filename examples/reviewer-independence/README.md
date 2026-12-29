@@ -77,7 +77,7 @@ This explanation comes before that check and never replaces it.
    {
      "status": "ineligible",
      "reason": "common_owner",
-     "condition": "The reviewer and a participant have different names and one owner.",
+     "condition": "A participant with another name answers to the reviewer's owner, or did when it wrote a cited line.",
      "next": "Propose a reviewer with a different owner.",
      "identity_trust": "credential",
      "caller": "verified_delegation",
@@ -143,9 +143,11 @@ missing evidence, in that order. A result is never wider than the policy
 route. The chains can only narrow it.
 
 A stop before the comparison prints no `participants` at all. Absent
-counts mean nothing was compared. Zero counts mean something was. A note
-that does not exist and a note or vault outside the caller's reach give
-the same `hold`, so the explanation cannot be used to probe for either.
+counts mean nothing was compared. Zero counts mean something was. A vault
+outside the caller's reach gives the same `hold / unavailable` as one that
+never existed. Inside a readable vault, a note found only in another vault
+gives the same `hold / unverifiable_evidence` as an absent one. So the
+explanation cannot be used to probe for either.
 
 ## Share it
 
@@ -179,8 +181,12 @@ about the ferry.
 - A participant known only by name has no chain to compare and holds the
   result. Add the line that records their part as a claim. The existing
   reviewer check accepts the directory alone for other participants.
-- A line written under a former name of its author is not matched to the
-  current name. It holds the result as `unverifiable_claim`.
+- A claim's `by` must be the identity that wrote the line. A line written
+  under a former name of its author, or by a person's agent where the case
+  names the person, holds the result as `unverifiable_claim`.
+- An author record that does not fit the policy's kind for its actor, or
+  that lists owners for anyone outside its own chain, is no evidence for
+  anyone and holds the result.
 - Only authorship is read. Check the cited text, sources and relations
   with the [evidence recheck](../decision-policy/README.md#recheck-the-evidence).
   Notes over 2,000 lines, skipped files and cut answers hold the result.
