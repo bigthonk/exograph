@@ -37,6 +37,33 @@ duplicate keys and reports the first mismatch without echoing supplied values.
 This is a single-case oracle for normalized test data. It cannot authenticate
 a producer or validate the producer's mapping from private IDs.
 
+## Live capture
+
+Run the [portable service capture](../../docs/guides/revision-cases.md)
+part of `hall-before-v1` in an isolated home with loopback HTTP and stdio.
+
+```sh
+cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --test revision_cases
+cargo build --manifest-path rattle/rust/Cargo.toml --locked --release -p exograph
+python3 eval/revision_cases/capture.py --binary rattle/rust/target/release/exograph --measure 30
+python3 eval/revision_cases/capture.py --binary rattle/rust/target/release/exograph --limits
+```
+
+[The check](capture.py) reads the private capture files as a test operator.
+It checks the actual scoped graph, revisions, dates and evidence across two
+commits and an index rebuild. It also exercises competing writers, duplicate
+occurrences, retries, scan limits, gaps and the on-disk states on either
+side of the note rename. On a non-root account the test also makes a note
+unreadable, then forces a write to fail between logging and note replacement.
+The measurement accepts 1 through 126 calls.
+It times corrections and ordinary stdio appends on a growing hall fixture,
+excluding process startup, and sums retained file lengths immediately after
+the corrections. At 126 calls it probes one more correction at capacity.
+Five subsequent syncs include startup and index maintenance. The separate
+`--limits` run exercises the event, parsing, batch size and retained byte
+limits with larger synthetic notes. It checks recovery with the journal
+at and over both scan limits. Reader pagination and verdicts remain outside this check.
+
 ## Live baseline on main
 
 ```sh
