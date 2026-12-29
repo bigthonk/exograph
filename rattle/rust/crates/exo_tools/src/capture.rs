@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use exo_access::{OsRandom, VaultId};
+use exo_access::{Chain, OsRandom, VaultId};
 use exo_hash::{Sha256, hex_encode, is_lower_hex, note_checksum, sha256_hex};
 use exo_json::{ObjectBuilder, Value, parse_bytes, to_vec};
 use exo_write::append::Observer;
@@ -23,10 +23,10 @@ use crate::indexer::log_stderr;
 
 type Result<T> = std::result::Result<T, &'static str>;
 const POLICY: &str = "revision-cases.json";
-const STORE: &str = ".revision-cases";
-const FORMAT: &str = "EXOCASE1";
-const GAP: &str = "gap";
-const HEAD: &str = "head.json";
+pub(crate) const STORE: &str = ".revision-cases";
+pub(crate) const FORMAT: &str = "EXOCASE1";
+pub(crate) const GAP: &str = "gap";
+pub(crate) const HEAD: &str = "head.json";
 const NEXT: &str = "next.json";
 const IO: &str = "revision case gap: private storage unavailable";
 const VAULT: &str = "revision case gap: vault scan failed";
@@ -34,11 +34,11 @@ const INVALID: &str = "revision case gap: invalid project policy";
 const MISSING: &str = "revision case gap: missing or damaged boundary";
 const EXTERNAL: &str = "revision case gap: external change or missed write";
 const LIMIT: &str = "revision case gap: capture limit exceeded";
-const MAX_BYTES: u64 = 8 << 20;
-const MAX_PINS: usize = 128;
+pub(crate) const MAX_BYTES: u64 = 8 << 20;
+pub(crate) const MAX_PINS: usize = 128;
 const MAX_RETAINED: u64 = 32 << 20;
 
-fn read(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
+pub(crate) fn read_private(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_file() && m.len() > limit => Err(LIMIT),
         Ok(m) if m.is_file() => fs::read(path).map(Some).map_err(|_| IO),
@@ -47,23 +47,40 @@ fn read(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
     }
 }
 
+fn read(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
+    read_private(path, limit)
+}
+
 fn save(path: &Path, bytes: &[u8]) -> Result<()> {
     write_atomically(path, bytes, "author", &mut OsRandom).map_err(|_| IO)
 }
 
-struct Policy {
-    scope: VaultId,
-    seconds: i64,
+pub(crate) struct Policy {
+    pub(crate) scope: VaultId,
+    pub(crate) seconds: i64,
+    pub(crate) readers: Vec<Chain>,
 }
 
-fn policy(root: &Root<'_>) -> Result<Option<Policy>> {
-    let Some(bytes) = read(&root.dir().join(POLICY), 4096).map_err(|_| INVALID)? else {
+impl Policy {
+    pub(crate) fn allows_read(&self, chain: &Chain) -> bool {
+        for granted in &self.readers {
+            if granted == chain {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+pub(crate) fn read_policy(root_dir: &Path, principal: &str) -> Result<Option<Policy>> {
+    let Some(bytes) = read(&root_dir.join(POLICY), 4096).map_err(|_| INVALID)? else {
         return Ok(None);
     };
     let v = parse_bytes(&bytes).map_err(|_| INVALID)?;
-    if v.as_object().ok_or(INVALID)?.len() != 3
-        || v["project"].as_str() != Some(root.config.principal.as_str())
-    {
+    let obj = v.as_object().ok_or(INVALID)?;
+    let has_readers = obj.get("readers").is_some();
+    let expected_len = if has_readers { 4 } else { 3 };
+    if obj.len() != expected_len || v["project"].as_str() != Some(principal) {
         return Err(INVALID);
     }
     let scope = VaultId::parse(v["scope"].as_str().ok_or(INVALID)?).map_err(|_| INVALID)?;
@@ -71,7 +88,27 @@ fn policy(root: &Root<'_>) -> Result<Option<Policy>> {
     if !(1..=31_536_000).contains(&seconds) {
         return Err(INVALID);
     }
-    Ok(Some(Policy { scope, seconds }))
+    let mut readers = Vec::new();
+    if let Some(raw) = obj.get("readers") {
+        let list = raw.as_array().ok_or(INVALID)?;
+        for entry in list {
+            let text = entry.as_str().ok_or(INVALID)?;
+            let chain = Chain::parse(text).map_err(|_| INVALID)?;
+            if chain.to_string() != text || readers.contains(&chain) {
+                return Err(INVALID);
+            }
+            readers.push(chain);
+        }
+    }
+    Ok(Some(Policy {
+        scope,
+        seconds,
+        readers,
+    }))
+}
+
+fn policy(root: &Root<'_>) -> Result<Option<Policy>> {
+    read_policy(root.dir(), root.config.principal.as_str())
 }
 
 fn private_dir(root: &Root<'_>, create: bool) -> Result<Option<PathBuf>> {
@@ -163,7 +200,7 @@ fn publish(dir: &Path) -> Result<()> {
     sync_dir(dir).map_err(|_| IO)
 }
 
-fn pin_name(name: &str) -> bool {
+pub(crate) fn pin_name(name: &str) -> bool {
     name.len() == 64 && is_lower_hex(name)
 }
 
@@ -282,7 +319,7 @@ fn expire(dir: &Path, now: i64, seconds: Option<i64>) -> Result<()> {
     sweep(dir, &keep)
 }
 
-fn lifetime(pin: &Value, seconds: Option<i64>) -> Result<(i64, i64, u64)> {
+pub(crate) fn lifetime(pin: &Value, seconds: Option<i64>) -> Result<(i64, i64, u64)> {
     let at = pin["at"].as_i64().ok_or(MISSING)?;
     let mut expires = pin["expires"].as_i64().ok_or(MISSING)?;
     if let Some(seconds) = seconds {

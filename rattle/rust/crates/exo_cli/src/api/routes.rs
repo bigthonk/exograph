@@ -91,6 +91,7 @@ fn parameters(name: &str) -> Option<&'static [&'static str]> {
     match name {
         "graph" => Some(&["as_of", "vault", "folder", "cursor"]),
         "review" => Some(&["kind", "cursor", "limit"]),
+        "cases" => Some(&["event", "cursor", "limit"]),
         "activity" => Some(&[
             "agent",
             "vault",

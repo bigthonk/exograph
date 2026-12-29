@@ -59,10 +59,28 @@ The measurement accepts 1 through 126 calls.
 It times corrections and ordinary stdio appends on a growing hall fixture,
 excluding process startup, and sums retained file lengths immediately after
 the corrections. At 126 calls it probes one more correction at capacity.
-Five subsequent syncs include startup and index maintenance. The separate
-`--limits` run exercises the event, parsing, batch size and retained byte
+Five subsequent syncs include startup and index maintenance. The separate `--limits` run exercises the event, parsing, batch size and retained byte
 limits with larger synthetic notes. It checks recovery with the journal
-at and over both scan limits. Reader pagination and verdicts remain outside this check.
+at and over both scan limits.
+
+## Live case reader
+
+Run the [authorized paginated case reader](../../docs/guides/revision-cases.md#read-captured-cases)
+for `hall-before-v1` against a real `exograph serve --http --ui` instance
+before and after the backdated later edit, server restart and index rebuild.
+
+```sh
+cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --test revision_cases
+python3 eval/revision_cases/read.py --binary rattle/rust/target/debug/exograph
+```
+
+[The reader check](read.py) compares a fresh authorized client against the
+original client, normalizes the paginated service responses through
+[the hand-written oracle](check.py), verifies that v2 MCP tools stay unchanged,
+and tests unauthorized denials, cross-identity cursor replay, mid-page policy,
+team-vault and credential revocation, cycles, duplicated origins, distinct edge
+kinds, incomplete captures, missing pins, damaged manifests and expiry.
+Service-persisted verdicts remain outside this check (issue #1078).
 
 ## Live baseline on main
 

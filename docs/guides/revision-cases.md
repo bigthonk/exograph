@@ -15,7 +15,7 @@ local clients. Put a regular file named `revision-cases.json` beside
 use the following file.
 
 ```json
-{"project":"fair","scope":"org","retention_seconds":604800}
+{"project":"fair","scope":"org","retention_seconds":604800,"readers":["person:bea"]}
 ```
 
 - `project` must match the configured organisation. Use a separate root
@@ -27,6 +27,10 @@ use the following file.
   policy changes atomically. Removing the file even briefly while a writer
   runs can purge all cases. Shortening retention also shortens the lifetime
   of existing cases. Increasing it cannot extend a recorded expiry.
+- `readers` is optional (default `[]`). Each entry is a canonical caller chain
+  (such as `"person:bea"` or `"person:bea > agent:helper"`) granted case read
+  access. A vault read grant alone gives no case access, and a case read grant
+  still requires current vault read access to `scope`.
 
 Run `exograph sync --root ROOT --no-fetch` with the service stopped to establish
 a baseline, then restart. Use a single authoritative root with reliable file
@@ -129,3 +133,27 @@ Each batch holds at most 4096 events and 8 MiB. The store retains up to
 128 batches and 32 MiB of batch data. At capacity a new batch is skipped
 with a gap until space is available. The service also needs temporary
 space for atomic writes. See the [live check](../../eval/revision_cases/README.md#live-capture).
+
+## Read captured cases
+
+When serving the HTTP API (`exograph serve --http <addr> --ui` or `exograph ui`),
+authorized readers can list and paginate committed cases through `GET /api/cases`
+without changing the eight frozen v2 MCP tools:
+
+- `GET /api/cases[?cursor=<c>&limit=<1..200>]` lists unexpired committed cases in
+  commit order and reports store-level completeness (`status`: `"complete"` or
+  `"incomplete"`, optional `gap` diagnostic).
+- `GET /api/cases?event=<id>[&cursor=<c>&limit=<1..200>]` returns the frozen
+  pre-change eligible decision revisions (excluding the corrected source itself,
+  preserving unlinked controls, historical validity and inclusion reason
+  `"decision"`) and directed typed paths (`mentions`, `src`, `served`, etc.,
+  keeping whole-note targets distinct from exact line occurrences).
+- Callers without both an explicit `readers` grant and current vault read access
+  receive a generic `404 not_found` without revealing store state, counts or
+  identifiers.
+- Cursors are opaque and bound to the route, event, caller chain, immutable
+  snapshot and caller permissions. Replaying another identity's cursor returns
+  `400 invalid_argument`; permission or snapshot changes return `410 cursor_expired`.
+- Expired cases return `410 case_expired` (even before physical cleanup). Missing
+  or damaged store boundaries return `503 case_unavailable` and never fall back
+  to current vault files. See the [live reader check](../../eval/revision_cases/README.md#live-case-reader).
