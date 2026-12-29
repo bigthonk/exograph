@@ -89,11 +89,16 @@ export function supportFor({ citations, unavailable }: Claim, omitted: ReadonlyS
   const kept = citations.filter((ref) => !omitted.has(ref));
   const removed = citations.length - kept.length;
   const unsupported = kept.length === 0 && removed > 0;
+  const qualification = unsupported
+    ? 'Evidence omitted · No citation included'
+    : removed > 0
+      ? 'Some evidence omitted'
+      : '';
   const missing = unavailable ? 'Evidence unavailable' : 'No citation recorded';
   const summary = citations.length
     ? `Citations kept ${kept.length} · removed ${removed}${unavailable ? ' · Some evidence unavailable' : ''}`
     : missing;
-  return { kept, unsupported, summary, missing };
+  return { kept, unsupported, qualification, summary, missing };
 }
 
 export function handoff(
@@ -114,8 +119,9 @@ export function handoff(
     return [
       `${i + 1}. ${claim.words}`,
       ...(attribution ? [`By ${claim.by}`] : []),
-      links.join(' ') ||
-        (support.unsupported ? 'Evidence omitted · No citation included' : support.missing),
+      ...(support.qualification ? [support.qualification] : []),
+      ...(links.length ? [links.join(' ')] : []),
+      ...(claim.citations.length ? [] : [support.missing]),
       ...(claim.unavailable && claim.citations.length ? ['Some evidence unavailable'] : []),
     ].join(' · ');
   });
