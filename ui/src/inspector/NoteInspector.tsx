@@ -162,7 +162,7 @@ export function NoteInspector(props: NoteInspectorProps) {
   const watched = useMemo(() => ({ ...sessionCtx, api: watch.api }), [sessionCtx, watch]);
   return (
     <SessionContext.Provider value={watched}>
-      <WatchedNote {...props} refusals={watch.listen} />
+      <WatchedNote {...props} refusals={watch} />
     </SessionContext.Provider>
   );
 }
@@ -175,8 +175,8 @@ function WatchedNote({
   appended: handed,
   refusals,
 }: NoteInspectorProps & {
-  /** Every refused read made under this view. */
-  refusals: RefusalWatch['listen'];
+  /** Every refused read made under this view, and where its address led. */
+  refusals: RefusalWatch;
 }) {
   const session = useReadySession();
   const sessionCtx = useSession();
@@ -533,6 +533,7 @@ function WatchedNote({
     noteAsked: target,
     noteVault: note?.vault,
     notePath: note?.path,
+    noteTitle: note?.title,
     noteChecksum: note?.checksum,
     noteReady: note !== undefined,
     noteReading: query.reads,

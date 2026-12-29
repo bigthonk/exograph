@@ -90,6 +90,21 @@ note so a reader sees whether the choice still holds before copying it.
   from the list, from another line's banner and **Follow applicable successor**, from
   **Cited by**, and has no status, citation or composer at its own address), or the whole
   note. A refused read of another note withdraws the lines verified in it.
+- **A note has more than one address**: its path, its title, its title in its vault. A
+  pointer (`[[Title#^id]]`) names a note by its title, so **Why this line** and the status
+  check read the open note by an address the page was not opened with. `watchRefusals`
+  sees every answer, and keeps where the note and vault of each `read` led, for the
+  session and the revision of the open note. A refusal of any address that led to the
+  open note withdraws the note, whoever asked: the status check, the panel, or a drawer
+  opened again. An address that has not led anywhere under this revision still withdraws
+  the note when something ties it to the note: it led there under an earlier revision, it
+  is the name the page was opened with or the note's title (in any case, with or without
+  the vault), or a line of the note points by it to another line of the note. An address
+  that led to another note withdraws the lines verified in that note and nothing of the
+  open one. A name with no tie to the open note withdraws nothing of it, and an
+  `ambiguous` answer is no refusal. A withdrawal on a tie alone can be one too many (a
+  note of the same title that was removed while the page was open, say): the note comes
+  back with its next reading.
 - **A refused note**: when a read of the open note as a whole is refused (its refresh
   after the memory changed, say), nothing read of it stays: no title, counts, lines or
   text, no status, citation, **Follow applicable successor** or **Cited by**, and no

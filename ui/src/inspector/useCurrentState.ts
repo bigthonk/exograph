@@ -98,15 +98,39 @@ function isHiddenError(error: ApiError): boolean {
 /** A `read` or `links` made through a watched client, with what it asks. */
 export type WatchedCall = { tool: 'read'; args: ReadArgs } | { tool: 'links'; args: LinksArgs };
 
+/** A note where a `read` found it: its vault and its path. */
+export interface NotePlace {
+  vault: string;
+  path: string;
+}
+
+/** A place the note and vault of a request led to before, in an answer of `read`. */
+export interface LedTo extends NotePlace {
+  /**
+   * The answer came under the session and revision that hold now (`bind`). If not, it is
+   * of an earlier one: a lead to follow, and no certainty.
+   */
+  confirmed: boolean;
+}
+
 /** A client, and the way to hear of each read the server refuses it. */
 export interface RefusalWatch {
   api: ApiClient;
   /**
    * Calls `asked` with each `read` and `links` as it is made, until the returned call.
    * What `asked` returns is called if the server refuses that request (403 or 404), so a
-   * listener can hold on to how things stood when the request was made.
+   * listener can hold on to how things stood when the request was made. It is told where
+   * the note and vault the request named have led (`LedTo`): a title, or a title and a
+   * vault, that a `read` under this client found to be a note at a path. So a refusal of
+   * any address that led to a note counts for that note, not for the first address alone.
    */
-  listen: (asked: (call: WatchedCall) => () => void) => () => void;
+  listen: (asked: (call: WatchedCall) => (led: readonly LedTo[]) => void) => () => void;
+  /**
+   * Names the session and revision that hold from now on. Where an address led is certain
+   * (`confirmed`) only for a `read` asked and answered under the one that holds when the
+   * refusal arrives.
+   */
+  bind: (scope: string) => void;
 }
 
 /**
@@ -114,10 +138,15 @@ export interface RefusalWatch {
  * where each refusal arrives, whoever asked (the note's own reading and its refresh, the
  * status check, the panel, a comparison) and whether the asker still waits for the
  * answer. The asker gets the error as before. A listener hears it first, so nothing the
- * asker then shows is ahead of what the refusal withdraws.
+ * asker then shows is ahead of what the refusal withdraws. It is also the one place that
+ * sees every answer, so it keeps where each address led.
  */
 export function watchRefusals(base: ApiClient): RefusalWatch {
-  const listeners = new Set<(call: WatchedCall) => () => void>();
+  const listeners = new Set<(call: WatchedCall) => (led: readonly LedTo[]) => void>();
+  // By the note and vault asked for: each place a read of them was answered with, and
+  // the session and revision it was answered under.
+  const places = new Map<string, Map<string, NotePlace & { scope: string }>>();
+  let scope = '';
   const api: ApiClient = {
     ...base,
     call<K extends ToolName>(
@@ -128,11 +157,36 @@ export function watchRefusals(base: ApiClient): RefusalWatch {
       if (tool !== 'read' && tool !== 'links') return base.call(tool, args, options);
       const call = { tool, args } as WatchedCall;
       const refused = [...listeners].map((asked) => asked(call));
+      const under = scope;
+      const address = JSON.stringify([call.args.note ?? null, call.args.vault ?? null]);
       const answer = base.call(tool, args, options);
-      answer.then(undefined, (error: unknown) => {
-        if (!(error instanceof ApiError) || !isHiddenError(error)) return;
-        for (const tell of refused) tell();
-      });
+      answer.then(
+        (result) => {
+          // An answer that began under another session or revision confirms nothing.
+          if (call.tool !== 'read' || !call.args.note || under !== scope) return;
+          const loc = (result as ReadResult | undefined)?.loc;
+          if (!isNoteEnd(loc) || loc.cut || !loc.note) return;
+          let found = places.get(address);
+          if (!found) {
+            found = new Map();
+            places.set(address, found);
+          }
+          found.set(JSON.stringify([loc.vault, loc.note]), {
+            vault: loc.vault,
+            path: loc.note,
+            scope,
+          });
+        },
+        (error: unknown) => {
+          if (!(error instanceof ApiError) || !isHiddenError(error)) return;
+          const led = [...(places.get(address)?.values() ?? [])].map((place) => ({
+            vault: place.vault,
+            path: place.path,
+            confirmed: place.scope === scope && under === scope,
+          }));
+          for (const tell of refused) tell(led);
+        },
+      );
       return answer;
     },
   };
@@ -143,6 +197,9 @@ export function watchRefusals(base: ApiClient): RefusalWatch {
       return () => {
         listeners.delete(asked);
       };
+    },
+    bind: (next) => {
+      scope = next;
     },
   };
 }
@@ -1130,7 +1187,8 @@ export function filterSafeObsLine(
 /**
  * The lines a refused request was about: the one line it named, or for a request about a
  * whole note, every line of that note among `candidates` (the lines read or verified so
- * far). A note named by title, not by path, matches none: nothing is withdrawn on a guess.
+ * far). A note named by title, not by path, matches none here: `withdrawnBy` asks again
+ * with each path the title is known to lead to.
  */
 export function refusedKeys(
   target: { vault?: string | undefined; note?: string | undefined; line_id?: string | undefined },
@@ -1157,6 +1215,8 @@ export interface OpenNote {
   asked: { note: string; vault: string | undefined };
   vault: string | undefined;
   path: string | undefined;
+  /** Its title as read, which is what a pointer to one of its lines names. */
+  title?: string | undefined;
 }
 
 /** What a refused call takes off the screen: lines, or the whole open note. */
@@ -1166,12 +1226,56 @@ export interface Withdrawal {
   note: boolean;
 }
 
-function isOpenNote(target: { vault?: string | undefined; note: string }, open: OpenNote): boolean {
+/** One name for a note against another, as the server looks a title up: in any case. */
+function sameName(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/** A line read of the open note points, by `name`, to another line read of it. */
+function pointsIntoNote(name: string, knownLines: KnownLineMap): boolean {
+  const ids = new Set<string>();
+  for (const { line } of knownLines.values()) {
+    if (line.loc.line_id) ids.add(line.loc.line_id);
+  }
+  for (const { line } of knownLines.values()) {
+    if (line.pointers.some((p) => sameName(p.target, name) && ids.has(p.line_id))) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a refused request named the open note. It did for certain when it asked as the
+ * note's own readings do, by the note's path, or by an address that a read of this
+ * session and revision found to be the note (`led`, confirmed): a title, with or without
+ * a vault, that already resolved to it.
+ *
+ * Where that is not known for certain, the request still counts when something says the
+ * address is the note's: it led to the note under an earlier revision, it is the name
+ * the page was opened with or the note's title, or a line of the note points by it to
+ * another line of the note. One withdrawal too many is put right by the next reading of
+ * the note. One too few leaves text on the screen that the server has just refused. An
+ * address known to lead elsewhere, or with no tie to the note, is another note's.
+ */
+function isOpenNote(
+  target: { vault?: string | undefined; note: string },
+  open: OpenNote,
+  knownLines: KnownLineMap,
+  led: readonly LedTo[],
+): boolean {
   if (target.note === open.asked.note && target.vault === open.asked.vault) return true;
+  const { path, vault } = open;
+  if (path === undefined) return false;
+  const inVault = target.vault === undefined || target.vault === vault;
+  if (barePath(target.note) === barePath(path) && inVault) return true;
+  const here = (place: NotePlace) => place.vault === vault && place.path === path;
+  const certain = led.filter((place) => place.confirmed);
+  if (certain.some(here)) return true;
+  if (!inVault || certain.length > 0) return false;
   return (
-    open.path !== undefined &&
-    barePath(target.note) === barePath(open.path) &&
-    (target.vault === undefined || target.vault === open.vault)
+    led.some(here) ||
+    sameName(target.note, open.asked.note) ||
+    (open.title !== undefined && sameName(target.note, open.title)) ||
+    pointsIntoNote(target.note, knownLines)
   );
 }
 
@@ -1181,6 +1285,9 @@ function isOpenNote(target: { vault?: string | undefined; note: string }, open: 
  * lines read in that span, and a read of the open note as a whole withdraws the note. A
  * read of another note withdraws the lines verified in it: of a note that is not open,
  * the spans of its lines are not kept, so a refused span counts for all of them.
+ *
+ * The note is the one the request named, by whatever address: `led` has where the note
+ * and vault of the request led before (`RefusalWatch`, `isOpenNote`).
  */
 export function withdrawnBy(
   target: {
@@ -1192,15 +1299,28 @@ export function withdrawnBy(
   open: OpenNote,
   knownLines: KnownLineMap,
   verifiedKeys: Iterable<string>,
+  led: readonly LedTo[] = [],
 ): Withdrawal {
   const { note, vault, lines } = target;
   if (!note) return { keys: [], note: false };
-  if (target.line_id) {
-    return { keys: refusedKeys(target, [...knownLines.keys(), ...verifiedKeys]), note: false };
+  const isOpen = isOpenNote({ vault, note }, open, knownLines, led);
+  // The note under each name it is known by: as the request has it, and at each path the
+  // request's address is known to lead to.
+  const named: Array<{ vault: string | undefined; note: string }> = [{ vault, note }];
+  if (isOpen && open.path !== undefined) named.push({ vault: open.vault, note: open.path });
+  for (const place of led) {
+    if (place.confirmed) named.push({ vault: place.vault, note: place.path });
   }
-  if (!isOpenNote({ vault, note }, open)) {
-    return { keys: refusedKeys(target, verifiedKeys), note: false };
-  }
+  const among = (candidates: Iterable<string>): string[] => {
+    const all = [...candidates];
+    const keys = new Set<string>();
+    for (const name of named) {
+      for (const key of refusedKeys({ ...name, line_id: target.line_id }, all)) keys.add(key);
+    }
+    return [...keys];
+  };
+  if (target.line_id) return { keys: among([...knownLines.keys(), ...verifiedKeys]), note: false };
+  if (!isOpen) return { keys: among(verifiedKeys), note: false };
   if (!lines) return { keys: [], note: true };
   const keys: string[] = [];
   for (const [key, known] of knownLines) {
@@ -1335,6 +1455,7 @@ export function useInspectorCurrentState({
   noteAsked,
   noteVault,
   notePath,
+  noteTitle,
   noteChecksum,
   noteReady,
   noteReading,
@@ -1354,13 +1475,15 @@ export function useInspectorCurrentState({
 }: {
   /** The session of the view. Its client is the watched one, which `refusals` listens to. */
   sessionCtx: SessionValue;
-  /** Every refused read made under the view (`watchRefusals`). */
-  refusals: RefusalWatch['listen'];
+  /** Every refused read made under the view, and where its address led (`watchRefusals`). */
+  refusals: Pick<RefusalWatch, 'listen' | 'bind'>;
   session: Session;
   /** The note as its own readings ask for it. */
   noteAsked: OpenNote['asked'];
   noteVault: string | undefined;
   notePath: string | undefined;
+  /** The title of the note as read. */
+  noteTitle: string | undefined;
   noteChecksum: string | undefined;
   noteReady: boolean;
   /** The reading of the note now shown: another value once a later reading has landed. */
@@ -1551,7 +1674,7 @@ export function useInspectorCurrentState({
     verifiedSuccessors:
       currentState.status === 'ready' ? currentState.evaluation.verifiedSuccessors : undefined,
     revision: revisionKey,
-    open: { asked: noteAsked, vault: noteVault, path: notePath },
+    open: { asked: noteAsked, vault: noteVault, path: notePath, title: noteTitle },
     reading: noteReading,
     readableVaults: session.vaults.read,
     knownLines,
@@ -1567,7 +1690,7 @@ export function useInspectorCurrentState({
       verifiedSuccessors:
         currentState.status === 'ready' ? currentState.evaluation.verifiedSuccessors : undefined,
       revision: revisionKey,
-      open: { asked: noteAsked, vault: noteVault, path: notePath },
+      open: { asked: noteAsked, vault: noteVault, path: notePath, title: noteTitle },
       reading: noteReading,
       readableVaults: session.vaults.read,
       knownLines,
@@ -1578,11 +1701,15 @@ export function useInspectorCurrentState({
         inspectedAlreadyDenied ||
         (currentState.status === 'ready' && currentState.evaluation.accessDenied),
     };
+    // Where an address led is certain for this session and this revision of the note.
+    refusals.bind(revisionKey);
   }, [
+    refusals,
     revisionKey,
     noteAsked,
     noteVault,
     notePath,
+    noteTitle,
     noteReading,
     session.vaults.read,
     knownLines,
@@ -1597,12 +1724,18 @@ export function useInspectorCurrentState({
   // page. One seen under an earlier revision is of a note or session no longer shown.
   useLayoutEffect(
     () =>
-      refusals(({ args }) => {
+      refusals.listen(({ args }) => {
         const { revision } = accessFilterRef.current;
-        return () => {
+        return (led) => {
           const now = accessFilterRef.current;
           if (now.revision !== revision) return;
-          const withdrawn = withdrawnBy(args, now.open, now.knownLines, now.verifiedKeys ?? []);
+          const withdrawn = withdrawnBy(
+            args,
+            now.open,
+            now.knownLines,
+            now.verifiedKeys ?? [],
+            led,
+          );
           if (withdrawn.note) setRefusedReading({ reading: now.reading });
           reportDenied(revision, withdrawn.keys);
         };

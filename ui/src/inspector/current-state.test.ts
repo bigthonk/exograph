@@ -1750,6 +1750,138 @@ describe('withdrawnBy: what a refused request takes off the screen', () => {
   });
 });
 
+describe('withdrawnBy: a refused request that names the open note by another address', () => {
+  const OPEN = 'decisions/policy.md';
+  const OTHER = 'decisions/policy-v3.md';
+  const key = (note: string, id: string) => lineLocKey({ vault: VAULT, note, line_id: id });
+  // B replaces A, a line of the same note, and says so by the title a pointer has.
+  const known: KnownLineMap = new Map(
+    [
+      makeLine(8, 'aaaaaaaaaaaa'),
+      makeLine(9, 'bbbbbbbbbbbb', {
+        pointers: [
+          {
+            type: 'supersedes',
+            target: 'Policy as pointed',
+            line_id: 'aaaaaaaaaaaa',
+            resolved: true,
+          },
+          { type: 'supersedes', target: 'Older policy', line_id: 'eeeeeeeeeeee', resolved: true },
+        ],
+      }),
+      makeLine(12, 'cccccccccccc'),
+    ].map((line) => [lineLocKey(line.loc), { line, raw: undefined }]),
+  );
+  const verified = [key(OPEN, 'aaaaaaaaaaaa'), key(OTHER, 'dddddddddddd')];
+  const open = { asked: { note: OPEN, vault: VAULT }, vault: VAULT, path: OPEN, title: 'Policy' };
+  const byTitle = { ...open, asked: { note: 'Policy as asked', vault: undefined } };
+  const here = { vault: VAULT, path: OPEN, confirmed: true };
+  const hereBefore = { ...here, confirmed: false };
+  const elsewhere = { vault: VAULT, path: OTHER, confirmed: true };
+  const lines = (...ids: string[]) => ({ keys: ids.map((id) => key(OPEN, id)), note: false });
+  const NOTE = { keys: [], note: true };
+
+  it.each([
+    // Known for certain: a read of this session and revision found the address to be the note.
+    ['a title that led to the note', { note: 'Any title', vault: VAULT }, open, [here], NOTE],
+    ['a title with no vault that led to the note', { note: 'Any title' }, open, [here], NOTE],
+    [
+      'a span by a title that led to the note',
+      { note: 'Any title', vault: VAULT, lines: [9, 9] },
+      open,
+      [here],
+      lines('bbbbbbbbbbbb'),
+    ],
+    [
+      'a line id by a title that led to the note',
+      { note: 'Any title', vault: VAULT, line_id: 'cccccccccccc' },
+      open,
+      [here],
+      { keys: [key('Any title', 'cccccccccccc'), key(OPEN, 'cccccccccccc')], note: false },
+    ],
+    [
+      'a title that led to the note and to another',
+      { note: 'Any title', vault: VAULT },
+      open,
+      [elsewhere, here],
+      NOTE,
+    ],
+    // Known for certain to be another note: its lines, and nothing of the open note,
+    // whatever else the name is like.
+    [
+      'the title of the note, which led to another note',
+      { note: 'Policy', vault: VAULT },
+      open,
+      [elsewhere],
+      { keys: [key(OTHER, 'dddddddddddd')], note: false },
+    ],
+    [
+      'a line id by a title that led to another note',
+      { note: 'Policy v3', vault: VAULT, line_id: 'dddddddddddd' },
+      open,
+      [elsewhere],
+      { keys: [key('Policy v3', 'dddddddddddd'), key(OTHER, 'dddddddddddd')], note: false },
+    ],
+    // Not known for certain, and something ties the address to the note.
+    [
+      'a title that led to the note before',
+      { note: 'Any title', vault: VAULT },
+      open,
+      [hereBefore],
+      NOTE,
+    ],
+    [
+      'the name asked for, now with the vault',
+      { note: 'Policy as asked', vault: VAULT },
+      byTitle,
+      [],
+      NOTE,
+    ],
+    ['the title of the note, in another case', { note: 'policy', vault: VAULT }, open, [], NOTE],
+    ['the title of the note, with no vault', { note: 'Policy' }, open, [], NOTE],
+    [
+      'a title by which a line points into the note',
+      { note: 'Policy as pointed', vault: VAULT },
+      open,
+      [],
+      NOTE,
+    ],
+    [
+      'a span by the title of the note',
+      { note: 'Policy', vault: VAULT, lines: [8, 9] },
+      open,
+      [],
+      lines('aaaaaaaaaaaa', 'bbbbbbbbbbbb'),
+    ],
+    [
+      'a line id by the title of the note',
+      { note: 'Policy', vault: VAULT, line_id: 'cccccccccccc' },
+      open,
+      [],
+      { keys: [key('Policy', 'cccccccccccc'), key(OPEN, 'cccccccccccc')], note: false },
+    ],
+    // No tie to the note: another note's.
+    [
+      'a title by which a line points out of the note',
+      { note: 'Older policy', vault: VAULT },
+      open,
+      [],
+      lines(),
+    ],
+    ['a title nothing ties to the note', { note: 'Policy v3', vault: VAULT }, open, [], lines()],
+    ['the title of the note in another vault', { note: 'Policy', vault: 'org' }, open, [], lines()],
+    [
+      'a title that led to the note before, in another vault',
+      { note: 'Any title', vault: 'org' },
+      open,
+      [hereBefore],
+      lines(),
+    ],
+  ] as const)('a refused read of %s', (_what, target, note, led, expected) => {
+    expect(withdrawnBy(target, note, known, verified, led)).toEqual(expected);
+  });
+});
+
 describe('watchRefusals: every refused read, whoever asked', () => {
   function watched(answer: (tool: string) => unknown) {
     const base = {
@@ -1805,5 +1937,120 @@ describe('watchRefusals: every refused read, whoever asked', () => {
     await expect(api.call('links', { note: 'decisions/policy.md' })).rejects.toBe(refusal);
     expect(asked).toHaveLength(1);
     expect(heard).toEqual([]);
+  });
+});
+
+describe('watchRefusals: where an address led, for the session and revision that hold', () => {
+  const PATH = 'decisions/policy.md';
+  const refusal = () => new ApiError(403, 'refused', 'Forbidden');
+  const found = (note = PATH, extra: Partial<NoteLoc> = {}): ReadResult => ({
+    loc: { vault: VAULT, note, checksum: CHECKSUM, ...extra },
+    text: '',
+    truncated: false,
+    lines: [],
+  });
+
+  /** A watched client whose answers are taken from `answers`, in order. */
+  function watched(answers: unknown[]) {
+    const pending = [...answers];
+    const base = {
+      call: () => {
+        const result = pending.shift();
+        if (typeof result === 'function') return (result as () => Promise<unknown>)();
+        return result instanceof Error ? Promise.reject(result) : Promise.resolve(result);
+      },
+    } as unknown as ApiClient;
+    const watch = watchRefusals(base);
+    const led: unknown[] = [];
+    watch.listen(() => (places) => led.push(places));
+    return { ...watch, led };
+  }
+
+  it('tells a refusal where the same note and vault led, and nothing for another address', async () => {
+    const { api, bind, led } = watched([found(), refusal(), refusal(), refusal(), refusal()]);
+    bind('revision 1');
+    const byTitle = { note: 'Policy', vault: VAULT };
+    await api.call('read', { ...byTitle, verbosity: 'detailed' });
+    await expect(api.call('read', { ...byTitle, lines: [9, 9] })).rejects.toThrow();
+    await expect(api.call('links', { ...byTitle, line_id: 'bbbbbbbbbbbb' })).rejects.toThrow();
+    // The same title with no vault, or in another vault, was never read: nothing is known.
+    await expect(api.call('read', { note: 'Policy' })).rejects.toThrow();
+    await expect(api.call('read', { note: 'Policy', vault: 'org' })).rejects.toThrow();
+    const here = [{ vault: VAULT, path: PATH, confirmed: true }];
+    expect(led).toEqual([here, here, [], []]);
+  });
+
+  it('keeps every place an address led to', async () => {
+    const { api, bind, led } = watched([found(), found('decisions/policy-v3.md'), refusal()]);
+    bind('revision 1');
+    await api.call('read', { note: 'Policy' });
+    await api.call('read', { note: 'Policy' });
+    await expect(api.call('read', { note: 'Policy' })).rejects.toThrow();
+    expect(led).toEqual([
+      [
+        { vault: VAULT, path: PATH, confirmed: true },
+        { vault: VAULT, path: 'decisions/policy-v3.md', confirmed: true },
+      ],
+    ]);
+  });
+
+  it('holds it for certain only under the session and revision it was read in', async () => {
+    const { api, bind, led } = watched([found(), refusal(), refusal(), found(), refusal()]);
+    bind('revision 1');
+    await api.call('read', { note: 'Policy' });
+    await expect(api.call('read', { note: 'Policy' })).rejects.toThrow();
+    bind('revision 2');
+    await expect(api.call('read', { note: 'Policy' })).rejects.toThrow();
+    // Read again under the new revision, it is certain again.
+    await api.call('read', { note: 'Policy' });
+    await expect(api.call('read', { note: 'Policy' })).rejects.toThrow();
+    expect(led).toEqual([
+      [{ vault: VAULT, path: PATH, confirmed: true }],
+      [{ vault: VAULT, path: PATH, confirmed: false }],
+      [{ vault: VAULT, path: PATH, confirmed: true }],
+    ]);
+  });
+
+  it('is not certain of a refusal asked under an earlier revision', async () => {
+    let refuse: (error: ApiError) => void = () => undefined;
+    const late = () =>
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      });
+    const { api, bind, led } = watched([found(), late]);
+    bind('revision 1');
+    await api.call('read', { note: 'Policy' });
+    const asked = api.call('read', { note: 'Policy' });
+    bind('revision 2');
+    refuse(refusal());
+    await expect(asked).rejects.toThrow();
+    expect(led).toEqual([[{ vault: VAULT, path: PATH, confirmed: false }]]);
+  });
+
+  it('learns nothing from an answer asked under an earlier revision, a cut place, or links', async () => {
+    let answer: (result: ReadResult) => void = () => undefined;
+    const late = () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      });
+    const { api, bind, led } = watched([
+      late,
+      refusal(),
+      found(PATH, { cut: true }),
+      refusal(),
+      { more: false, edges: [] },
+      refusal(),
+    ]);
+    bind('revision 1');
+    const asked = api.call('read', { note: 'Policy' });
+    bind('revision 2');
+    answer(found());
+    await asked;
+    await expect(api.call('read', { note: 'Policy' })).rejects.toThrow();
+    await api.call('read', { note: 'Cut' });
+    await expect(api.call('read', { note: 'Cut' })).rejects.toThrow();
+    await api.call('links', { note: 'Linked', line_id: 'bbbbbbbbbbbb' });
+    await expect(api.call('read', { note: 'Linked' })).rejects.toThrow();
+    expect(led).toEqual([[], [], []]);
   });
 });
