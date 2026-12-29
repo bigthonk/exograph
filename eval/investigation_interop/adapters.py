@@ -17,48 +17,19 @@ from .conformance import (
     Receipt,
     ScopeDeniedError,
     check_exchange,
-    check_exograph_producer_invariants,
-    exograph_attempt_to_result,
+    exograph_records,
     factory_evidence_to_result,
     parse_factory_evidence,
+    redacted_scope_report,
 )
 from .schema import (
     MAX_ATTEMPTS,
     MAX_ENVELOPE_BYTES,
     MAX_RECEIPT_BYTES,
-    canonical_json,
     extract_sha256_ref,
-    is_attempt_id,
-    is_exograph_ref,
-    is_text,
     load_json_file,
-    parse_attempt_number,
-    validate_request,
     validate_result,
 )
-
-
-def _fail_report(
-    report: dict[str, Any],
-    code: str,
-    message: str,
-    attempt_index: int | None = None,
-    *,
-    invalidate_following: bool = False,
-) -> None:
-    entry: dict[str, Any] = {"code": code, "message": message}
-    if attempt_index is not None:
-        entry["attempt_index"] = attempt_index
-    report["findings"].append(entry)
-    report["conformant"] = False
-    report["hypothesis_mapping"] = None
-    if attempt_index is not None and 1 <= attempt_index <= len(report["attempts"]):
-        end = len(report["attempts"]) if invalidate_following else attempt_index
-        for idx in range(attempt_index, end + 1):
-            att = report["attempts"][idx - 1]
-            if not att.get("redacted"):
-                att["evidence_class"] = "rejected"
-                att["is_negative_result"] = False
 
 
 def _redacted_scope_report(request: Any, adapter_name: str) -> dict[str, Any]:
@@ -66,32 +37,7 @@ def _redacted_scope_report(request: Any, adapter_name: str) -> dict[str, Any]:
     return {
         "mode": "local_export_adapter",
         "adapter": adapter_name,
-        "report": {
-            "conformant": False,
-            "request_id": request.get("id") if type(request) is dict else None,
-            "test_id": request.get("test_id") if type(request) is dict else None,
-            "attempt_count": 1,
-            "findings": [
-                {
-                    "code": "scope_boundary_violation",
-                    "message": "Export scope is outside the allowed access boundary; evidence redacted.",
-                    "attempt_index": 1,
-                }
-            ],
-            "attempts": [
-                {
-                    "index": 1,
-                    "attempt_id": None,
-                    "outcome": None,
-                    "recomputed_observation": None,
-                    "evidence_class": "redacted",
-                    "is_negative_result": False,
-                    "receipt_present": None,
-                    "redacted": True,
-                }
-            ],
-            "hypothesis_mapping": None,
-        },
+        "report": redacted_scope_report(request),
         "adapter_notes": [],
     }
 
@@ -125,15 +71,16 @@ def adapt_exograph_export(
     result, _ = load_json_file(result_path, limit=MAX_ENVELOPE_BYTES)
 
     notes: list[str] = []
-    if ledger_path is None:
+    if ledger_path is None or validate_result(result):
         report = check_exchange(
             request,
             [AttemptRecord(result=result, receipt=None)],
             allowed_scopes=allowed_scopes,
         )
-        notes.append(
-            "No Exograph state ledger was supplied; opaque result_refs could not be resolved."
-        )
+        if ledger_path is None:
+            notes.append(
+                "No Exograph state ledger was supplied. Opaque result_refs could not be resolved."
+            )
         return {
             "mode": "local_export_adapter",
             "adapter": "exograph_915",
@@ -142,110 +89,23 @@ def adapt_exograph_export(
         }
 
     ledger, ledger_raw = load_json_file(ledger_path, limit=MAX_RECEIPT_BYTES)
-    if type(ledger) is not dict or set(ledger) != {"request", "attempts"}:
-        raise ValueError("Exograph ledger must be a JSON object with 'request' and 'attempts'.")
-    ledger_req = ledger["request"]
-    raw_attempts = ledger["attempts"]
-    if type(raw_attempts) is not list or not raw_attempts:
-        raise ValueError("Exograph ledger must contain at least one recorded attempt.")
-
-    if validate_request(ledger_req):
-        raise ValueError("Exograph ledger embeds an invalid v1 request.")
-
-    producer_err = check_exograph_producer_invariants(ledger_req)
-    if producer_err is not None:
-        raise ValueError(producer_err)
-
-    if validate_result(result):
-        report = check_exchange(
-            request,
-            [AttemptRecord(result=result, receipt=None)],
-            allowed_scopes=allowed_scopes,
-        )
-        return {
-            "mode": "local_export_adapter",
-            "adapter": "exograph_915",
-            "report": report,
-            "adapter_notes": notes,
-        }
-
-    for row in raw_attempts:
-        if type(row) is not dict or set(row) != {"id", "ref", "accepted", "counts", "error"}:
-            raise ValueError("Exograph ledger contains a malformed attempt row.")
-        if type(row["accepted"]) is not bool:
-            raise ValueError("Exograph ledger attempt 'accepted' must be a boolean.")
-        if not is_exograph_ref(row["ref"]) or not is_attempt_id(row["id"]):
-            raise ValueError("Exograph ledger attempt must use a 32-hex lowercase ref and valid attempt_id.")
-        if row["error"] is not None and not is_text(row["error"]):
-            raise ValueError("Exograph ledger attempt error must be null or a non-empty string.")
-
-    latest_idx = len(raw_attempts)
-    records: list[AttemptRecord] = []
-    prev_ref: str | None = None
-    unaccepted_prior_indices: list[int] = []
-
-    for idx, row in enumerate(raw_attempts, 1):
-        if idx < latest_idx and not row["accepted"]:
-            unaccepted_prior_indices.append(idx)
-
-        execution = "error" if row["error"] is not None else "completed"
-        att_num = parse_attempt_number(ledger_req["id"], row["id"])
-        receipt = Receipt(
-            format="exograph_ledger_v1",
-            receipt_ref=row["ref"],
-            request_id=ledger_req["id"],
-            attempt_id=row["id"],
-            attempt_number=att_num,
-            previous_ref=prev_ref,
-            test_id=ledger_req["test_id"],
-            execution=execution,
-            evidence_kind="counts",
-            raw_bytes=ledger_raw,
-            request=ledger_req,
-            scope=EXOGRAPH_915_VAULT,
-            counts=row["counts"],
-        )
-        envelope = result if idx == latest_idx else exograph_attempt_to_result(ledger_req, row)
-        records.append(AttemptRecord(result=envelope, receipt=receipt))
-        prev_ref = row["ref"]
-
+    records = exograph_records(ledger, ledger_raw)
+    records[-1] = AttemptRecord(result=result, receipt=records[-1].receipt)
     report = check_exchange(
         request,
         records,
         allowed_scopes=allowed_scopes,
     )
 
-    for prior_idx in unaccepted_prior_indices:
-        # Invalidate both the unaccepted prior attempt and all dependent retries that follow it.
-        _fail_report(
-            report,
-            "invalid_attempt_chain",
-            "Exograph cannot authorize a retry before every preceding attempt is accepted.",
-            prior_idx,
-            invalidate_following=True,
-        )
-
     notes.append(
-        "Exograph ledger proves 3-count consistency ([first, after_retry, rebuilt]) and fixed-plan "
-        "request binding for team/dock; from exported JSON alone, it cannot independently recompute "
-        "the snapshot+binary request fingerprint, verify live snapshot/binary freshness, or inspect "
-        "a dropped-reply event trace."
+        "The local team/dock ledger records counts and the fixed plan. Exported JSON alone "
+        "cannot verify the live snapshot, binary fingerprint or dropped-reply event."
     )
     return {
         "mode": "local_export_adapter",
         "adapter": "exograph_915",
         "report": report,
         "adapter_notes": notes,
-    }
-
-
-def _approved_identity(ev: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "project": ev["project"],
-        "queue_item": ev["queue_item"],
-        "request": ev["request"],
-        "test": ev["test"],
-        "approval_digest": ev["approval"]["digest"],
     }
 
 
@@ -322,14 +182,6 @@ def adapt_factory_export(
     if chain[0][0]["attempt"] != 1:
         raise ValueError("Factory evidence chain does not start at attempt 1.")
 
-    # Check continuity of approved experiment identity across retries (project, queue_item,
-    # test settings including timeout_seconds, approval digest, and request).
-    first_identity = _approved_identity(chain[0][0])
-    inconsistent_indices: list[int] = []
-    for idx, (ev_data, _, _) in enumerate(chain[1:], 2):
-        if _approved_identity(ev_data) != first_identity:
-            inconsistent_indices.append(idx)
-
     records: list[AttemptRecord] = []
     for idx, (ev_data, receipt, ref) in enumerate(chain):
         envelope = latest_result if idx == len(chain) - 1 else factory_evidence_to_result(ev_data, ref)
@@ -341,14 +193,6 @@ def adapt_factory_export(
         expected_source_digests=expected_source_digests,
         allowed_scopes=allowed_scopes,
     )
-    for bad_idx in inconsistent_indices:
-        _fail_report(
-            report,
-            "inconsistent_retry_approval",
-            "Retry attempt changed project, queue_item, test settings, or approval digest.",
-            bad_idx,
-            invalidate_following=True,
-        )
     return {
         "mode": "local_export_adapter",
         "adapter": "factory_110",
@@ -445,8 +289,8 @@ def build_compatibility_report() -> dict[str, Any]:
             {
                 "area": "reference_array_and_length_limits",
                 "exograph_915": (
-                    "Accepts arbitrary non-empty opaque evidence_refs strings with no item-count or "
-                    "256-char length cap (never opened as paths)."
+                    "Local ledger evidence_refs are nonblank opaque IDs, including escaped NUL, "
+                    "without an item-count or 256-character cap. They are never opened as paths."
                 ),
                 "factory_110": (
                     "Caps decision_refs, evidence_refs, hypotheses, and outcome_rules at 32 entries "
