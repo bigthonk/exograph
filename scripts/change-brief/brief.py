@@ -53,17 +53,28 @@ def proposal(args):
 def integration_check(base, revision, paths):
     """Keep the topic diff anchored at base. Only retain upstream changes touching this work."""
     head = resolve(revision)
-    if (git("rev-parse", "--is-shallow-repository").strip() != "false"
-            or git("merge-base", "--all", "HEAD", head).splitlines() != [base]):
+    git_dir = Path(git("rev-parse", "--absolute-git-dir").removesuffix("\n"))
+    pending = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer")
+    if any((git_dir / name).exists() for name in pending) or git("ls-files", "--unmerged", "-z"):
+        raise Stop("Finish the Git operation in progress before checking the topic.")
+    try:
+        ancestors = git("merge-base", "--all", "HEAD", head).splitlines()
+    except Stop:
+        raise Stop("Could not establish a common ancestor of HEAD and integration.") from None
+    if git("rev-parse", "--is-shallow-repository").strip() != "false" or ancestors != [base]:
         raise Stop("Need full history with the original base as the sole merge base of HEAD and integration.")
     names = git("diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--name-status", "-z",
                 base, head, "--")
     parts = iter(names.rstrip("\0").split("\0") if names else [])
     changes = {}
     for status in parts:
-        path = next(parts)
+        path = next(parts, None)
+        if not path or (status not in ("A", "D", "M", "T") and not status.startswith("R")):
+            raise Stop("Incomplete upstream Git metadata.")
         if status.startswith("R"):
-            target = next(parts)
+            target = next(parts, None)
+            if not target:
+                raise Stop("Incomplete upstream rename.")
             if path in paths:
                 changes[path] = {"path": path, "status": "R", "renamed_to": target}
             if target in paths:
@@ -109,6 +120,7 @@ class Lookup:
         self.lines, self.relations, self.matches, self.alternatives = {}, {}, {}, {}
         self.integration = integration
         self.applies = {}
+        self.base_names = {}
         self.upstream = {}
         if integration:
             for change in integration["upstream_changes"]:
@@ -189,8 +201,12 @@ class Lookup:
             return
         loc = line["loc"]
         if self.integration:
-            self.applies.setdefault(key(loc), set()).add(via["path"])
-        rank = (via["pin"]["drift"] != "none" or "renamed_from" in via,
+            # Keep all paths, even when another pin wins the single best route.
+            path = via["path"]
+            name = via.get("renamed_from", via.get("renamed_to", path))
+            matches = self.applies.setdefault(key(loc), {})
+            matches[path] = matches.get(path, False) or name in self.base_names[path]
+        rank = (via["pin"]["drift"] != "none" or "renamed_from" in via or "renamed_to" in via,
                 ("direct", "replacement", "indirect").index(via["kind"]), key(loc))
         if key(loc) not in self.matches or rank < self.matches[key(loc)][0]:
             self.matches[key(loc)] = rank, line, via
@@ -198,10 +214,10 @@ class Lookup:
     def consider(self, edge, path):
         pin = edge["drift"]
         via = {"kind": "direct", "path": path, "pin": pin}
-        if edge["to"]["path"] == self.upstream.get(path, {}).get("renamed_to"):
-            via["renamed_to"] = edge["to"]["path"]
-        elif edge["to"]["path"] != path:
-            via["renamed_from"] = edge["to"]["path"]
+        name = edge["to"]["path"]
+        if name != path:
+            forward = "renamed_to" in self.upstream.get(path, {}) and name not in self.base_names[path]
+            via["renamed_to" if forward else "renamed_from"] = name
         if pin["drift"] == "unresolved":
             self.gaps.add("Unresolved code pin")
         start = edge["from"]
@@ -285,6 +301,7 @@ class Lookup:
             pinned = False
             names = [path, *former_names(path, base, self.gaps)]
             if self.integration:
+                self.base_names[path] = set(names)
                 change = self.upstream.get(path, {})
                 target = change.get("renamed_to", path)
                 names.extend([target, change.get("renamed_from", path),
@@ -299,6 +316,12 @@ class Lookup:
             if not pinned:
                 missing.append(path)
         return missing
+
+    def applicability(self, row):
+        if self.integration:
+            matches = self.applies[key(row["loc"])]
+            row["applies_to"] = sorted(matches)
+            row["integration_only"] = sorted(path for path, at_base in matches.items() if not at_base)
 
 
 def identity(loc):
@@ -317,6 +340,7 @@ def read_prior(path, repo, base):
         if prior["repo"] != repo or prior["base"] != base:
             raise Stop("Prior brief must match the configured repository and resolved base.")
         if (not isinstance(prior["paths"], list) or not isinstance(prior["gaps"], list)
+                or not isinstance(prior.get("no_visible_pin", []), list)
                 or type(prior["omitted"]) is not int or prior["omitted"] < 0
                 or not isinstance(prior["decisions"], list) or len(prior["decisions"]) > 20):
             raise ValueError
@@ -358,9 +382,20 @@ def pair_occurrences(rows, lookup):
     return pairs
 
 
-def changed_fields(row, old):
-    return [k for k in ("loc", "via", "sources", "source_versions", "conflicts", "statement", "reason")
-            if k in old and old[k] != row[k]]
+def changed_fields(row, old, prior):
+    fields = [k for k in ("loc", "via", "sources", "source_versions", "conflicts", "statement", "reason")
+              if k in old and old[k] != row[k]]
+    if "applies_to" in row:
+        # A different indexed commit alone says nothing about this pin.
+        def route(via):
+            return dict(via, pin={k: v for k, v in via["pin"].items() if k != "head"})
+
+        if "via" in fields and route(row["via"]) == route(old["via"]):
+            fields.remove("via")
+        if row["integration_only"] or any(path not in prior["paths"] or path in prior.get("no_visible_pin", [])
+                                          for path in row["applies_to"]):
+            fields.append("applies_to")
+    return fields
 
 
 def recheck(prior, result, lookup, limit):
@@ -369,13 +404,16 @@ def recheck(prior, result, lookup, limit):
     untouched = sorted(set(prior["paths"]).difference(result["paths"]))
     lookup.visit(result["base"], untouched)
     previous = pair_occurrences(prior["decisions"], lookup)
+    for row in result["decisions"]:
+        lookup.applicability(row)
     extra = []
     for _, line, via in sorted(lookup.matches.values()):
         k = key(line["loc"])
         if k in patch:
             continue
         row = lookup.describe(line, via)
-        if k in previous and not changed_fields(row, previous[k]):
+        lookup.applicability(row)
+        if k in previous and not changed_fields(row, previous[k], prior):
             continue
         if len(extra) == limit:
             lookup.gaps.add("Untouched decisions omitted")
@@ -405,13 +443,11 @@ def compare(prior, result, lookup, previous, extra):
 
     new, changed = [], []
     for row in result["decisions"] + extra:
-        if lookup.integration:
-            row["applies_to"] = sorted(lookup.applies[key(row["loc"])])
         old = previous.get(key(row["loc"]))
         if not old:
             new.append(row["loc"])
             continue
-        fields = changed_fields(row, old)
+        fields = changed_fields(row, old, prior)
         if fields:
             changed.append({"loc": row["loc"], "fields": fields})
     result["comparison"] = {"new_paths": sorted(touched - proposed),

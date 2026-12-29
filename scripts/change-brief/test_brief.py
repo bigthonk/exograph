@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import brief
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "examples/dev-memory"))
 from handoff import Handoff, PROJECT, TEAM
@@ -111,7 +113,7 @@ class Brief(unittest.TestCase):
             self.assertFalse(done.stdout)
             if "--compare" in args and "--diff" in args:
                 self.assertIn("Comparison incomplete", done.stderr)
-            return
+            return done.stderr
         return json.loads(done.stdout)
 
     def compare(self, prior, *args, **kwargs):
@@ -186,7 +188,7 @@ class Brief(unittest.TestCase):
         theme, = delta["untouched_decisions"]
         self.assertEqual([row["loc"]["note"] for row in (added, original, theme)],
                          ["added.md", "original.md", "theme.md"])
-        self.assertEqual(added["via"]["renamed_to"], new)
+        self.assertEqual(added["via"]["path"], DEPENDENT)
         self.assertEqual(added["applies_to"], [old, DEPENDENT])
         self.assertEqual(theme["applies_to"], ["theme.py"])
         self.assertEqual(delta["new_decisions"], [added["loc"], theme["loc"]])
@@ -227,12 +229,12 @@ class Brief(unittest.TestCase):
         self.invoke("--diff", *args, error=True)
         self.compare(public, *args, base="main", error=True)
         self.compare(public, "--integration-base", "missing", base=base, error=True)
-        self.compare(public, "--integration-base", middle, base=base, error=True)
+        self.assertIn("visible index", self.compare(public, "--integration-base", middle, base=base, error=True))
         # Same repo and visible index, but the saved base is on a different branch.
         divergent = self.invoke("--path", path)
-        self.compare(divergent, *args, error=True)
+        self.assertIn("sole merge base", self.compare(divergent, *args, error=True))
         self.h.git("checkout", "-q", "main")
-        self.compare(public, *args, base=base, error=True)
+        self.assertIn("sole merge base", self.compare(public, *args, base=base, error=True))
 
     def test_integration_from_saved_diff(self):
         base = self.topic()
@@ -259,8 +261,131 @@ class Brief(unittest.TestCase):
         self.assertEqual(result["no_visible_pin"], [DEPENDENT])
         row, = result["decisions"]
         self.assertEqual(row["loc"]["note"], "moved.md")
+        self.assertEqual(row["via"]["renamed_to"], new)
         self.assertEqual(row["applies_to"], [old])
         self.assertEqual(result["comparison"]["new_decisions"], [row["loc"]])
+
+    def test_integration_new_route_to_saved_decision(self):
+        base = self.topic()
+        self.h.source(f"{TEAM}/both.md", "# Both\n\n- [rule] Draw both "
+                      f"code://{PROJECT}/{DEPENDENT}@{base} code://{PROJECT}/src/overview.py@{base} "
+                      "#stated (2021-01-01)\n")
+        self.h.sync()
+        prior = self.invoke("--path", DEPENDENT, "--path", "theme.py")
+        self.assertEqual(prior["no_visible_pin"], ["theme.py"])
+        self.h.git("mv", "src/overview.py", "theme.py")
+        self.h.git("commit", "-qm", "Move palette")
+        self.h.sync()
+        self.h.git("checkout", "-q", "topic")
+        (self.repo / "README.md").write_text("# Topic\n")
+        for touched in (False, True):
+            if touched:
+                (self.repo / DEPENDENT).write_text("# Renderer\n")
+            result = self.compare(prior, "--integration-base", "main", base=base)
+            self.assertEqual(result["integration"]["upstream_changes"],
+                             [{"path": "theme.py", "status": "R", "renamed_from": "src/overview.py"}])
+            delta = result["comparison"]
+            row, = result["decisions"] if touched else delta["untouched_decisions"]
+            self.assertEqual(row["via"]["path"], prior["decisions"][0]["via"]["path"])
+            self.assertEqual(row["applies_to"], [DEPENDENT, "theme.py"])
+            self.assertEqual(row["integration_only"], ["theme.py"])
+            self.assertEqual(delta["changed_evidence"], [{"loc": row["loc"], "fields": ["applies_to"]}])
+            self.assertFalse(delta["new_decisions"])
+
+    def test_integration_unchanged_route_and_added_topic_path(self):
+        base = self.topic()
+        old = "src/overview.py"
+        self.h.source(f"{TEAM}/both.md", "# Both\n\n- [rule] Draw both "
+                      f"code://{PROJECT}/{old}@{base} code://{PROJECT}/{DEPENDENT}@{base} #stated (2021-01-01)\n")
+        self.h.sync()
+        prior = self.invoke("--path", old)
+        (self.repo / "README.md").write_text("# Guide\n")
+        self.h.git("commit", "-qam", "Upstream only")
+        self.h.sync()
+        self.h.git("checkout", "-q", "topic")
+        (self.repo / old).write_text("# Topic\n")
+        args = ("--integration-base", "main")
+        self.assertFalse(any(self.compare(prior, *args, base=base)["comparison"].values()))
+        (self.repo / DEPENDENT).write_text("# Additional edit\n")
+        result = self.compare(prior, *args, base=base)
+        row, = result["decisions"]
+        self.assertEqual(row["applies_to"], [old, DEPENDENT])
+        self.assertEqual(result["comparison"]["changed_evidence"], [{"loc": row["loc"], "fields": ["applies_to"]}])
+
+    def test_integration_intermediate_name(self):
+        base = self.topic()
+        old = "src/overview.py"
+        prior = self.invoke("--path", old)
+        self.h.git("mv", old, "mid.py")
+        self.h.git("commit", "-qm", "Intermediate")
+        self.h.source(f"{TEAM}/middle.md", "# Middle\n\n"
+                      f"- [rule] Keep legend code://{PROJECT}/mid.py@{rev(self.repo)} #stated (2021-01-01)\n")
+        self.h.git("mv", "mid.py", "new.py")
+        self.h.git("commit", "-qm", "Final")
+        head = rev(self.repo)
+        self.h.sync()
+        self.h.git("checkout", "-q", "topic")
+        self.h.git("replace", head, base)
+        (self.repo / old).write_text("# Topic\n")
+        result = self.compare(prior, "--integration-base", "main", base=base)
+        row, = result["decisions"]
+        self.assertEqual(row["via"]["renamed_to"], "mid.py")
+        self.assertEqual(row["integration_only"], [old])
+        self.assertEqual(result["integration"]["upstream_changes"][0]["renamed_to"], "new.py")
+
+    def test_integration_requires_isolated_topic(self):
+        base = self.topic()
+        prior = self.invoke("--path", DEPENDENT)
+        (self.repo / "README.md").write_text("# Upstream\n")
+        self.h.git("commit", "-qam", "Guide")
+        self.h.sync()
+        self.h.git("checkout", "-q", "topic")
+        (self.repo / DEPENDENT).write_text("# Topic\n")
+        self.h.git("commit", "-qam", "Topic")
+
+        def reject(reason):
+            before = {p: p.read_bytes() for p in self.repo.rglob("*") if p.is_file()}
+            self.assertIn(reason, self.compare(prior, "--integration-base", "main", base=base, error=True))
+            self.assertEqual({p: p.read_bytes() for p in self.repo.rglob("*") if p.is_file()}, before)
+
+        shallow = self.repo / ".git/shallow"
+        shallow.write_text(base + "\n")
+        reject("full history")
+        shallow.unlink()
+        self.h.git("merge", "--no-commit", "main")
+        reject("in progress")
+        self.h.git("merge", "--abort")
+        self.h.git("checkout", "-qb", "side", base + "^")
+        self.h.git("commit", "--allow-empty", "-qm", "Independent ancestor")
+        for branch in ("main", "topic"):
+            self.h.git("checkout", "-q", branch)
+            self.h.git("merge", "--no-ff", "-m", "Join side", "side")
+        self.h.sync()
+        reject("sole merge base")
+
+    def test_integration_rechecks_index(self):
+        base = self.topic()
+        saved = self.h.base / "proposal.json"
+        saved.write_text(json.dumps(self.invoke("--path", DEPENDENT)))
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.repo)
+        original = Session.must
+        statuses = 0
+
+        def advance(session, tool, **args):
+            nonlocal statuses
+            result = original(session, tool, **args)
+            if tool == "status" and args.get("repo") == [PROJECT]:
+                statuses += 1
+                if statuses == 2:
+                    result["repos"][0]["indexed"] = "f" * 40
+            return result
+
+        argv = ["brief.py", "--config", str(self.config), "--repo", PROJECT, "--base", base,
+                "--diff", "--compare", str(saved), "--integration-base", "main"]
+        with patch.object(sys, "argv", argv), patch.object(Session, "must", advance):
+            with self.assertRaisesRegex(SystemExit, "visible index"):
+                brief.main()
 
     def test_compare_after_edit(self):
         prior = self.invoke("--path", FILE, "--path", "README.md", "--limit", "20")
@@ -383,6 +508,11 @@ class Brief(unittest.TestCase):
         self.assertIn("Current decisions omitted", result["gaps"])
         self.assertTrue(result["decisions"])
         self.assertEqual(result["comparison"]["new_decisions"], [r["loc"] for r in result["decisions"]])
+        integrated = self.compare(prior, "--integration-base", "HEAD")
+        self.assertLessEqual(size(integrated) + 1, 65536)
+        self.assertIn("Current decisions omitted", integrated["gaps"])
+        self.assertTrue(integrated["decisions"])
+        self.assertEqual(integrated["comparison"]["new_decisions"], [r["loc"] for r in integrated["decisions"]])
         path.write_bytes(path.read_bytes().removesuffix(b"# PATCH_BODY\n"))
         prior["paths"][-1] = FILE
         result = self.compare(prior)
