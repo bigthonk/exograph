@@ -7,6 +7,8 @@ out? Does the answer still apply after a model upgrade?
 If the decision depends on something **not happening**, use the
 [read-only inspection check](ABSENCE.md) to distinguish a measured absence
 from a gap in the record.
+When several inspections each cover part of the time, the
+[coverage check](COVERAGE.md) finds the windows that none of them covers.
 
 Use this example at the start and end of the [memory workflow](../memory-workflow/WORKFLOW.md).
 `results.py` uses the existing local stdio tools and a single derived note in an explicitly
