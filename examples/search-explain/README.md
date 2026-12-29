@@ -142,6 +142,101 @@ accidental changes and provide no authentication. Use only your own trusted
 snapshots and delete them when done. Shell history and server activity can
 still record queries.
 
+## Find the filter that hid a line
+
+A comparison can end in `ambiguous` because the path and the day both changed.
+To learn which of them hides the line, repeat the search that missed with
+`--isolate as-of`, `--isolate path` or both. Each one names a filter the command
+already has. Continue in the pager directory from above.
+
+```sh
+python3 "$example/explain.py" --binary "$EXOGRAPH" --root "$work/memory" \
+  --as agent:reader --for person:alex --vault org --note operations.md \
+  --line 11 --as-of 2026-02-01 --path revisions.md \
+  --compare "$work/before.json" pager
+python3 "$example/explain.py" --binary "$EXOGRAPH" --root "$work/memory" \
+  --as agent:reader --for person:alex --vault org --note operations.md \
+  --line 11 --as-of 2026-02-01 --path revisions.md \
+  --isolate as-of --isolate path pager
+```
+
+The comparison lists `path` and `as_of` under `changes` and reports `ambiguous`.
+The second command reports `both_filters`. Removing either filter alone still
+misses, and removing both finds the line at rank 1. That took 4 searches and
+5 reads. With `--path operations.md` instead, removing the day finds the line
+and removing the path doesn't. The report is `date_filter` after 3 searches and
+4 reads.
+
+The script reads the line and runs the search as given. It goes on only after a
+complete miss in a search that covered the line's vault. Then it removes each
+named filter alone, the day first. If two were named and both trials ended in
+a miss, a last trial removes both. A trial is the same `search` request
+without those keys, sent to the same server process. The caller, query, mode,
+page size and `--search-vault` never change. The search as given must list no
+vault that `--search-vault` leaves out, and each trial must list the same
+vaults as it did. The first answer that doesn't ends the run with no further
+page. The script can't see what a server searched before that answer.
+
+* `trials` has one row per removal. `without` names the removed filters and
+  `searches` counts the search requests the trial cost before its one read.
+  `hit` requires the exact vault, note, checksum and line span. `miss` means
+  search ended without the line. `unknown` means the trial stopped at its page
+  limit with results left. It is no miss. Try a larger `--limit`.
+  `partial_match` flags the server's fallback to lines with some of the words,
+  in a trial as in the search as given.
+* `evidence` says what the line shows about each date or path filter of the
+  search, named or not. It comes from the read alone.
+* `assessment` names a filter only when the searches and the read agree.
+  `responsible` lists those filters. `kept` lists the vault, date and path
+  filters that stayed in every trial.
+* `cost` counts this run's requests. `max_calls` is the most the selection can
+  take.
+
+| Assessment | What was observed |
+| --- | --- |
+| `date_filter`, `path_filter` | Removing only that filter found the line. No other trial did, and the read shows that this filter excludes the line and the other one doesn't. |
+| `both_filters` | Removing either filter alone missed and removing both found the line. The read shows that each one excludes it. |
+| `not_restored` | Every trial ended in a miss. The wording, the mode or a kept filter may hide it. Check `evidence` too. A filter can exclude a line that the query would miss anyway. |
+| `not_hidden` | The search as given found the line. No trial ran. |
+| `outside_searched_vaults` | The search as given left out the line's vault. No trial ran, because none may widen the vaults. |
+| `incomplete` | The search as given or a trial stopped at its page limit. Nothing is concluded from the other rows. |
+| `unexplained` | A trial found the line against the read: the removed filter doesn't exclude the line or a remaining one does. Or two different removals found it. |
+
+| Evidence | What the read shows |
+| --- | --- |
+| `no_validity` | The line has no validity interval. A date filter never matches it. |
+| `before_start` | The requested day is earlier than the start of validity. |
+| `ended` | Validity ended on or before the requested day. The end is exclusive. |
+| `within` | The requested day falls within validity. |
+| `outside` | The note is neither the path nor under that directory. |
+| `inside` | The note is the path or under that directory. |
+
+The search as given follows up to ten pages and each trial up to 3 pages. The
+line is read before the first search and again after every search. A changed
+read, a hit in the same note with another checksum or another vault list
+ends the run before the next request. The ceiling is 24 MCP tool calls with
+both filters named and 16 with one.
+
+A line that can't be read gives the same unavailable message and exit 1 as
+any other missing data. That covers a hidden or missing reference, a read that
+describes another line, a change during the run and an incomplete answer. No
+search runs after a failed first read. A note edited before the run gives a
+report about the line as it is now, unless `--checksum` pins the revision. A
+JSON report exits 0 and is about a line this caller read. Its `miss` is a
+negative result of an exhausted search.
+
+Limits to keep in mind.
+
+* Only `--as-of` and `--path` can be isolated. Wording, mode, page size and
+  vaults stay as given. Use the ordinary explanation or `--refine` for those.
+* Trials are ordinary searches under the same query. Local search activity can
+  record them. No text from the line is sent.
+* The report has no query, text, path, name, date or checksum. With
+  `--isolate` the script writes no file and leaves a snapshot unchanged. It
+  runs separately from `--refine`, `--snapshot` and `--compare`.
+* Separate calls have no common snapshot. A change that the read and the vault
+  lists don't show can fall between two searches.
+
 ## Use an existing memory
 
 Skip the setup and sync. Use your own indexed local root, trusted local
