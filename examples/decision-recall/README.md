@@ -208,9 +208,9 @@ ones.
 
 ### Same-note decisions
 
-Ask for the rule in force. If the scan finds exactly two matches besides
-context and both still stand in that order, `settled` can put the second
-one first. Both must be in the same note.
+Ask for the rule in force. If exactly two matches besides context stand
+and they are the first two of the scan in the same order, `settled` can
+put the second one first. Both must be in the same note.
 
 - The first is a direct phrase or all-words match marked `[proposal]` or
   `[question]`. The query has at least two distinct words and does not

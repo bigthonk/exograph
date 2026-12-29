@@ -851,8 +851,10 @@ def settled_line(query, plain, kept, found, raw, standing):
     Use only the scan and relations already read for the original first answer.
     Do not promote a third match, a context fragment or a word substitution.
     """
-    matches = [item for item in plain if item[0] != 7]
-    if len(matches) != 2 or matches != kept[:2]:
+    # Count standing matches, as the alternative vocabulary check does.
+    # A third one would precede any context and be inside the five.
+    matches = [item for item in kept if item[0] != 7]
+    if len(matches) != 2 or matches != plain[:2]:
         return None
     (rank1, first, hit), (rank2, second, _) = matches
     weak = hit.get("line", {}).get("category")
@@ -891,10 +893,17 @@ def settled_line(query, plain, kept, found, raw, standing):
            for row in raw.values() if row["loc"]["vault"] == vault
            for p in row.get("line", {}).get("pointers", ())):
         return None
-    if any(edge.get("name") == "contradicts" and edge["to"]["vault"] == vault
-           and edge["to"].get("line_id") in marks
-           for edges in standing.edges.values() for edge in edges):
-        return None
+    for edges in standing.edges.values():
+        for edge in edges:
+            target = edge["to"]
+            if edge.get("name") != "contradicts" or target["vault"] != vault:
+                continue
+            if target.get("line_id") in marks:
+                return None
+            if note_of(target) == note_of(first["loc"]) and "lines" in target:
+                lo, hi = target["lines"]
+                if any(lo <= loc["lines"][0] <= hi for loc in path):
+                    return None
     return {"loc": first["loc"], "by": "settled", "category": weak, "evidence": evidence}
 
 

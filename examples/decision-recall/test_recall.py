@@ -1193,12 +1193,30 @@ class LineCases(unittest.TestCase):
         edge = {"kind": "relation", "name": "contradicts", "depth": 1,
                 "by": {"actor": "person:noa", "kind": "human"},
                 "from": objection["loc"], "to": other["loc"]}
+        span = dict(other["loc"])
+        del span["line_id"]
         for hits, links in ((scan(objection, first, other), edges()),
-                            (scan(first, other), edges(edge))):
+                            (scan(first, other), edges(edge)),
+                            (scan(first, other), edges(dict(edge, to=span)))):
             search = served(hits, plain_page(path, 5), links, project="p")
             answer = recall.decide(search, "night watch")
             self.assertEqual((search.calls, answer["first"]["loc"]), (3, first["loc"]))
             self.assertTrue(answer["first_choice"]["doubtful"])
+
+    def test_an_alias_matching_only_a_retired_note_cannot_change_the_move(self):
+        old = observation("p/old.md", 4, "aaaaaaaaaaaa", "Crate storage is outside")
+        weak = observation("p/rules.md", 4, "bbbbbbbbbbbb", "Tote storage upstairs", "proposal")
+        rule = observation("p/rules.md", 5, "cccccccccccc", "Tote storage downstairs")
+        alias = observation("p/words.md", 4, "dddddddddddd", 'Alias: "tote" = "crate"', "fact")
+        away = dict(alias["loc"], note="q/new.md", line_id="eeeeeeeeeeee")
+        for words in (alias, replaced(alias, away)):
+            search = served(scan(old, weak, rule, words), plain_page("p/rules.md", 5), edges(),
+                            plain_page("p/words.md", 4), edges(),
+                            page("p/old.md", "---\nstatus: archived\n---\n\n", [1, 4]), project="p")
+            answer = recall.decide(search, "tote storage")
+            self.assertEqual((answer["outcome"], search.calls), ("found", 6))
+            self.assertEqual(answer["first"]["loc"], rule["loc"])
+            self.assertEqual(answer["first_choice"]["passed_over"][0]["by"], "settled")
 
     def test_a_phrase_beats_scattered_words_with_doubt(self):
         path = "p/rules.md"
@@ -1214,6 +1232,9 @@ class LineCases(unittest.TestCase):
         moved = set()
         with (compare.corpus(BINARY, where=self.WHERE) as (root, reader, cases),
               recall.session(BINARY, root, reader) as server):
+            rows = {hit["loc"]["lines"][0]: hit
+                    for hit in recall.Search(server, "umber").hits(".", "regex")
+                    if "line" in hit}
             for kind, query, project, pin in cases:
                 with self.subTest(query=query):
                     scan = recall.Search(server, project)
@@ -1242,8 +1263,9 @@ class LineCases(unittest.TestCase):
                     weak, evidence = self.MOVES[query]
                     self.assertEqual((passed["loc"], passed["category"], passed["by"]),
                                      (plain[0]["loc"], weak, "settled"))
-                    self.assertEqual([(e["loc"]["lines"][0], e["category"])
-                                      for e in passed["evidence"]], evidence)
+                    self.assertEqual(passed["evidence"], [
+                        {"loc": rows[n]["loc"], "category": category, "text": recall.claim(rows[n])}
+                        for n, category in evidence])
                     self.assertEqual(passed["evidence"][-1]["loc"], answer["first"]["loc"])
                     self.assertIn(f"[{weak}]", choice["explanation"])
                     self.assertIn(f"[{evidence[0][1]}]", choice["explanation"])
