@@ -1,0 +1,36 @@
+class	project	note	query	line
+exact	quince	quince/rules.md	pallets are wrapped twice	12
+exact	quince	quince/rules.md	forklift charging overnight	13
+exact	medlar	medlar/rules.md	Plover prints labels	12
+exact	medlar	medlar/rules.md	returns desk hours	14
+exact	damson	damson/rules.md	night shift lanterns	12
+synonym	quince	quince/rules.md	tote dwell limit	14
+synonym	damson	damson/rules.md	cold room door alarm	14
+synonym	medlar	medlar/rules.md	parcel weight cap	16
+acronym	quince	quince/rules.md	DRP sign-off	15
+acronym	tansy	tansy/rules.md	DRP sign-off	12
+acronym	medlar	medlar/rules.md	late arrival notice fee	17
+rename	sorrel	sorrel/rules.md	Bittern scanner batteries	14
+rename	sorrel	sorrel/rules.md	Bittern handheld	14
+rename	sorrel	sorrel/rules.md	Teal trolley	16
+rename	tansy	tansy/rules.md	Smew ledger closes	15
+distractor	damson	damson/rules.md	freezer aisle gloves	15
+distractor	damson	damson/rules.md	loading dock speed limit	16
+distractor	tansy	tansy/ledger.md	Pochard audit runs	12
+distractor	-	sorrel/rules.md	Sorrel badge colour	20
+distractor	-	damson/rules.md	Damson pallet height	17
+distractor	quince	quince/rules.md	visitor vests reception	16
+distractor	quince	quince/rules.md	ramp inspection weekly	19
+distractor	sorrel	sorrel/rules.md	dock gate closes	18
+distractor	-	tansy/rules.md	harbour customs seal	16
+distractor	medlar	medlar/rules.md	conveyor belt speed	19
+distractor	sorrel	sorrel/rules.md	scanner cradle cleaning	21
+distractor	tansy	tansy/rules.md	petty cash float	17
+distractor	quince	quince/rules.md	stacking limit crates	21
+unavailable	quince	-	bonus payout schedule	-
+unavailable	medlar	-	Plover prints invoices	-
+unavailable	medlar	-	Dunlin prints labels	-
+unavailable	quince	-	hamper dwell limit	-
+unavailable	damson	-	freezer aisle gloves optional	-
+unavailable	damson	-	loading dock speed limit ten	-
+unavailable	tansy	-	Pochard audit runs monthly	-

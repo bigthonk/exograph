@@ -1,12 +1,12 @@
 # Decision recall
 
-Use this opt-in example to find and safely order decision candidates in a
-reader-visible project. The finder makes an explicit `select` or `abstain`
-first-choice decision, explains why that choice won or why it abstained, and
-returns competing candidates separately. `current_answer` is always null.
-Check the cited line, its provenance, dates and conflicts before relying on it.
-The finder leaves normal search and the [current-answer example](../current-answer/)
-unchanged.
+Use this opt-in example to find lines worth reading in a small project. Each
+candidate gives the text, the reason it matched and the source location.
+The command line also names [the candidate to read first](#the-first-answer)
+and lists what speaks against it.
+`current_answer` is always null. Check the cited line, its provenance, dates and
+conflicts before relying on it. The finder leaves normal search and the
+[current-answer example](../current-answer/) unchanged.
 
 ## Try it locally
 
@@ -21,10 +21,6 @@ cp -R "$example/fixture/." "$root/"
 "$EXOGRAPH" sync --root "$root" --no-fetch
 python3 "$example/recall.py" --binary "$EXOGRAPH" --root "$root" \
   --as agent:quill --for person:ira --project cobalt "image receipt refunds"
-python3 "$example/recall.py" --binary "$EXOGRAPH" --root "$root" \
-  --as agent:quill --for person:ira "Amber kiln glaze checks"
-python3 "$example/recall.py" --binary "$EXOGRAPH" --root "$root" \
-  --as agent:quill --for person:ira "photo proof refunds"
 python3 "$example/test_recall.py"
 python3 "$example/compare.py" --binary "$EXOGRAPH"
 ```
@@ -32,408 +28,444 @@ python3 "$example/compare.py" --binary "$EXOGRAPH"
 The copy is disposable. For an already indexed local root, run only
 `recall.py` with your own root, identity and optional vault-relative directory.
 Use trusted local identity flags as you would for `exograph serve`. The finder
-only calls read-only MCP tools (`search`, plus bounded `links` and frontmatter
-`read` on candidate notes) over stdio. No model or network service is needed.
+only calls read-only MCP tools over stdio: `search` for the candidates, then
+`links` and `read` on the notes of those candidates for the first answer. No
+model or network service is needed.
 
 - On October 10 Cobalt required photo proof. On October 16 a different session
   recorded `Alias: "image receipt" = "photo proof"` in `cobalt/language.md`.
   The query finds the decision in `cobalt/rules.md` with the alias as evidence.
   Ochre's conflicting photo policy cannot borrow Cobalt's alias.
-- Try `Amber kiln glaze checks` without `--project`. `alpha/notes.md` mentions
-  Amber in passing, while `amber/rules.md` holds Amber's actual policy. Visible
-  project fit selects `amber/rules.md` first and places `alpha/notes.md` in
-  `competing`.
-- Try `shipping crates slats` and `kiln shelves firebrick` in `amber`,
-  `dock gate locks` and `Kestrel kiln vents` in `cedar`, and
-  `harbor customs seal` without `--project`. Current status (`#stated`
-  decision/supersedes over `#hunch` proposal, `status: archived` note,
-  `#inferred` note, or raw `sources/`) and supporting relations (human
-  endorsement and resolved `src:` citations over ungrounded defects) move the
-  decision ahead of distractors while keeping competing candidates visible.
-- Try `BTA approval` or `photo proof refunds` without `--project`. Both
-  projects hold equally supported `#stated` decisions. Instead of breaking the
-  tie alphabetically, the finder abstains (`decision: "abstain"`,
-  `first_choice.reason: "tied_evidence"`, `first: null`) and returns both in
-  `competing`. Narrowing to `--project cobalt` or `--project ochre` selects one.
-  `BTA holiday approval` is private to Zoe and yields a clean negative result
-  (`outcome: "no_match"`, `missing_data: false`) for this reader.
-- Try `Lantern shifts` or `overnight` in `cedar`. An active `[contradiction]`
-  disputes the decision, so the finder abstains (`first_choice.reason: "disputed"`).
-  `Lantern shifts` matches both lines, so both are candidates. `overnight`
-  matches only the decision: the contradicting line is then listed in
-  `first_choice.dispute_evidence` and is not a candidate.
-- Try `visitor lanyards front desk` in `ivory`. Two decisions hold all four
-  words. One holds `visitor lanyards` and `front desk` as written, the other
-  holds the words apart. The longer run of the query selects the first and
-  keeps the other in `competing`. `visitor desk` stands side by side in
-  neither line, so that query still abstains with `tied_evidence`.
-- Try `Dune permits` in Cobalt and `Lark blue badges` in Slate. Active
-  same-project replacement chains resolve to the current destination with
-  earlier lines in `replaces`. `Oriole sells` still selects the ferry rule
-  before Sable takes effect in 2099 and notes the scheduled replacement date in
-  `first_choice.signals.status.scheduled_replacements`.
+- Try `BTA approval` without `--project`. Both baggage travel allowance and
+  biological transfer authorization appear, with `ambiguous` set. Narrowing
+  to `cobalt` or `ochre` selects one project. `BTA holiday approval` is private
+  to Zoe and yields no candidates for this reader.
+- Try `Dune permits` in Cobalt. The old name leads through Pumice's rename to
+  its correction (one firing). `replaces` lists the earlier locations in
+  traversal order. Ochre still has an unrelated Dune.
+- Try `Lark blue badges` in Slate. The old line says Lark, its successor
+  says Heron and the last says Swift accepts blue badges. Without a project,
+  `Lark badges` finds Ivory's direct match first and Slate's chain second.
+  `Oriole sells` still finds the ferry rule before Sable takes effect in 2099.
 
-## Using this from the existing workflow
-
-A worker or script invoking `recall.py` should inspect fields in this order:
-
-1. Check the process exit code first. A non-zero exit means **missing or
-   incomplete data** (or an invalid query/path), never a negative result.
-2. Read `outcome` and `missing_data`:
-   - `"selected"` (`decision: "select"`, `missing_data: false`): `first` holds
-     the top candidate and `first_choice` explains its signals and which
-     dimension(s) beat `competing` (if any). Inspect `competing` when
-     `ambiguous` is true and verify `first` with `read` or
-     `examples/current-answer/` before acting.
-   - `"abstained"` (`decision: "abstain"`, `missing_data: false`): `first` is
-     `null`. Read `first_choice.reason` (`"tied_evidence"`, `"disputed"`, or
-     `"non_current_status"`), inspect `competing`, or re-run with `--project`.
-     For `"disputed"`, `first_choice.disputed_by` holds the locations of the
-     contradicting lines and `first_choice.dispute_evidence` their text.
-   - `"no_match"` (`decision: "abstain"`, `missing_data: false`): complete
-     visible scan found no active matching decision (`first: null`,
-     `competing: []`, `candidates: []`). This is a **negative result**.
-   - `"incomplete"` (`decision: "abstain"`, `missing_data: true`,
-     `incomplete: true`): the scan completed, but a broken replacement path,
-     an unverified external contradiction or note-level supersession (of a
-     candidate's note, of the note that declares its alias, or of a note that
-     contradicts it), or a dispute that `search` resolved and `links` did not
-     return prevented full verification. `first` is `null` and independently
-     supported hits appear in `competing`.
-3. `candidates` holds up to five ordered candidates (`[first, *competing]` when
-   selected, or equal to `competing` when abstained) for top-five recall
-   consumers. Every candidate matched the query. A line that only contradicts
-   the leading candidate is dispute evidence (`first_choice.disputed_by` and
-   `first_choice.dispute_evidence`) and never appears in `candidates` or
-   `competing`. `current_answer` is always `null`.
-
-## What gets ranked and when it abstains
+## What gets ranked
 
 Each query starts a fresh scan of visible note lines using regex `.` with
 detailed results. The server applies access and the optional directory filter
-before the finder sees any text. Detailed observation hits missing `line`
-metadata are rejected as incomplete. The finder skips titles and removes
-observation stamps, provenance tags, source markers, validity dates and line
-pointers before matching. It leaves plain source text intact. A project for
-alias purposes is one vault and one exact parent directory. An alias
-declaration occupies a whole claim and works in either direction. The finder
-never caches vocabulary. It skips expired declarations and those with
-replacement links unless all the links are within budget and visibly start in
-the future.
+before the finder sees any text. It skips titles and removes observation
+stamps, provenance tags, source markers, validity dates and line pointers
+before matching. It leaves plain source text intact. A project for alias
+purposes is one vault and one exact parent directory. An alias declaration
+occupies a whole claim and works in either direction. The finder never
+caches vocabulary. It skips expired declarations and those with replacement
+links unless all the links are within budget and visibly start in the future.
 
-### Matching and replacement walks
-
-The lexical tiers are direct phrase, direct all words, the same two matches via
-a replacement chain, one recorded alias, one initialism, words split across a
-replacement chain, and finally same-note context. Two lines that both hold all
-words are ordered by the longest run of consecutive query words that each holds
-as a phrase (`signals.match_run`); the phrase tier is the run of the whole
-query. This is the last lexical step, after status, project fit and supporting
-relations, and an equal run stays a tie. Tokens are case-folded runs
-of letters, digits or underscores. Initials must be consecutive and two to six
+The order is direct phrase, direct all words, the same two matches via a
+replacement, one recorded alias, one initialism, words split across a
+replacement and finally same-note context. Tokens are case-folded runs of
+letters, digits or underscores. Initials must be consecutive and two to six
 letters long. Short forms in notes must be uppercase. In a query, lowercase
 initials need at least three letters and another query word. An alias or
-initialism requires every other word on the same line. Visible project fit
-uses path, stem, and frontmatter `title`/`project` tokens only to rerank
-competing candidates (subtracting tokens shared by all competing notes); it
-does not invent new lexical matches.
+initialism requires every other word on the same line.
 
-Of explicit `superseded_by` links, those whose targets visibly start in the
-future (`valid.from` or `written` after the local day) are ignored for today's
-walk and recorded as `scheduled_replacements` on the surviving line. Follow
-only a single remaining link in the same vault and parent directory. An expired
-destination (`valid.to <= today`) drops out. Same-note context fills spare
-slots only when a direct match holds every token in that note and cannot lead.
+### Where #874 lost a hit
+
+In [Slate](fixture/vaults/org/slate/rules.md), strict words finds line 14
+for `Lark blue badges`. [Notes search](../../rattle/rust/crates/exo_notes/src/search.rs)
+checks for all words across a note, then can return lines holding only
+some of them. #874 required a complete match on one claim **before**
+looking at replacements. Line 12 lacks blue and badges. Lines 13 and 14
+lack Lark. The chain never started.
+
+Now a partial match can start a walk. All missing words must occur on the
+destination. Of the explicit `superseded_by` links, ignore those whose
+targets visibly start in the future. Follow only a single remaining link
+in the same vault and parent directory. The source and `replaces` give
+the path and only the destination is ranked. A line with a future start
+cannot match or take over early. Use the local day, the server's
+`valid.from` (falling back to `written`) and exclusive `valid.to`
+([contract §4.4](../../docs/CONTRACT.md#44-line-ids-and-pointers)).
+An expired destination drops out.
+
+The finder also keeps some of the lexical context that strict words can
+return. When a direct match already holds every token, another line in
+that same note holding at least half the distinct tokens can fill a spare
+slot. It must have no remaining replacement link, future start or expired validity period.
+Its reason names the matching words and direct hit. It cannot lead, supply
+an alias or establish a rename. For example, `Swift badges` in Slate
+finds Swift first, followed by an unrelated Larkspur line sharing the
+word badges. `ambiguous` means more than one candidate, including context.
 Python callers such as [project vocabulary](../project-vocabulary/) can use
 `find(search, question, include_context=False)` to omit those extra lines
-before counting candidates.
+before counting candidates. Check the evidence even for a single result.
 
-### Explicit reranking and abstention
+Deduplicate by final location. For equal evidence prefer the shorter path.
+Break ties between locations by vault, path and line. Return the first five
+with checksums and line IDs where available. Plain source lines have line
+numbers instead of IDs.
 
-For every non-context candidate note (up to six unique notes), the finder
-makes bounded read-only `links` calls (`relation`, `anchor`, `evidence`) and
-concise frontmatter `read` calls (paging in 20-line chunks up to 100 lines for
-non-source notes, handling plain and quoted YAML comments, and failing closed
-as `Incomplete` on unterminated or unsupported frontmatter syntax). Unsupported
-syntax includes anything YAML does not read as a plain or quoted top-level key:
-a flow mapping (`{title: Kiln, status: archived}`), a tagged or anchored key
-(`!!str status: archived`), a merge key (`<<`) and a sequence entry. A read
-that ends before a line the scan returned for that note is `Incomplete` too.
-No-match queries make zero extra calls. Server-resolved `links` edges are
-authoritative for endorsements, contradictions, and note-level
-`supersedes`/`replaces`/`deprecates` relations on inspected notes. They can add
-a dispute, and they cannot silently remove one: when the scan resolved a
-contradiction of a candidate and `links` does not return it, coverage is
-incomplete. Endorsements from archived, draft, or non-current review notes
-receive no credit, and only explicitly positive note relations (such as
-`part_of`, `depends_on`, `governs`, `implements`, `supports`, `validates`)
-count as supporting note relations. A contradiction from a note with archived
-or other non-current frontmatter, or from a note that a current note
-supersedes, is no active dispute. A path that only looks old (`legacy/`,
-`drafts/`) does not retire a contradiction.
+Limits are 16 query words in 256 bytes, 12 calls of 50 hits (including titles),
+1 MiB of accepted MCP text payload per query, 4,096 characters per input line,
+32 alias pairs per project, 80 characters per alias side and eight replacement
+edges per path. Check up to eight successor dates per step and follow at
+most one link. The client checks the byte
+budget after receiving each page. No walk makes another call.
 
-An alias declared in a retired note (non-current frontmatter or path, or
-superseded by a current note) is no vocabulary. The finder ranks again without
-it, so the same alias declared in a note that still stands, or another kind of
-match on the same line, is still found, and a source cited only by a dropped
-candidate is not demoted. When the note that replaces an alias note is outside
-the scan, the alias candidate is kept and coverage is incomplete.
+Incomplete pages, changes to the vault list or a note's checksum and
+exhausted scan budgets raise `Incomplete` and withhold all results. After
+a complete scan a cycle, fork, depth or fan-out limit, or a missing,
+undated or out-of-project successor invalidates that path alone. An alias
+declaration supplies vocabulary only, so a path into a started declaration
+also stops as incomplete. Even a single shared word can start such a path.
+The finder marks
+independently supported results with `incomplete: true` at the top level.
+If none remain it raises `Incomplete` and the CLI exits with an error.
+The comparison scores no list for such a question and counts it in the column
+`incomplete`. Paging assumes a stable root. Narrow large searches with `--project`. If that excludes a
+successor, even a future one, the finder cannot verify its date and treats
+the path as incomplete.
 
-Candidates are ranked deterministically on visible signals (never answer
-labels):
+## The first answer
 
-1. **Real match over same-note context.** Same-note fragments never lead.
-2. **Current status (`authority_bucket`).** Active, non-disputed `#stated` (or
-   human-endorsed `#inferred`) observations rank ahead of unendorsed
-   `#inferred`, untagged observations, informal categories (`note`, `context`,
-   `background`, `history`), and heuristic archive/legacy paths; those rank
-   ahead of uncited raw `sources/` lines; and those rank ahead of disputed
-   lines, explicitly non-current notes (frontmatter `status`/`type` or
-   note-level `supersedes`/`replaces` relations), raw `sources/` lines directly
-   cited by a competing candidate, missing observation metadata, tentative
-   categories (`proposal`, `draft`, `question`), `#hunch` lines, and
-   retired/review-only lines (`rejected`, `deprecated`, `contradiction`,
-   `endorsed`).
-3. **Visible project fit.** Specific path/title/project tokens matching query
-   terms rank first, followed by query terms matched via active note-level
-   relations.
-4. **Evidence grounding and match tier.** Grounded observations with no broken
-   evidence (resolved `src:`, intact `code://` anchors with `drift: "none"`,
-   recorded write-log evidence, or owner fiat) outrank observations with
-   missing, unresolved, or drifted (`changed`, `gone`, `unresolved`) evidence,
-   followed by match strength tier (direct, replacement chain, alias, initials,
-   split replacement).
-5. **Supporting relations and category authority.** Active human endorsements
-   (started, non-expired, non-superseded), any active endorsements, normative
-   categories (`decision`, `rule`, `supersedes`, `policy`) over factual
-   categories, external citations/anchors/write evidence over owner fiat,
-   active note-level supporting relations, fine match rank, and shorter
-   replacement chain.
+`recall.py` prints the answer of `decide`. It makes the same scan as `find`,
+which is the finder described above and is unchanged. Then it reads what the
+notes of the candidates say about their own standing, and adds four members to
+the answer.
 
-The finder **abstains** (`decision: "abstain"`, `first: null`) instead of
-guessing when:
+```sh
+root=$(mktemp -d)
+cp -R "$example/development/." "$root/"
+"$EXOGRAPH" sync --root "$root" --no-fetch
+python3 "$example/recall.py" --binary "$EXOGRAPH" --root "$root" \
+  --as agent:wren --for person:noa --project damson "freezer aisle gloves"
+python3 "$example/recall.py" --binary "$EXOGRAPH" --root "$root" \
+  --as agent:wren --for person:noa --project medlar "conveyor belt speed"
+python3 "$example/compare.py" --binary "$EXOGRAPH" --second
+```
 
-- Coverage is incomplete (`outcome: "incomplete"`, `missing_data: true`),
-- The top candidate is actively contradicted (`reason: "disputed"`),
-- No candidate has settled current status (only disputed, explicitly
-  non-current, tentative, `#hunch`, missing-metadata, or retired/review lines
-  matched; `reason: "non_current_status"`), or
-- Two or more top candidates tie on the entire ranking tuple
-  (`reason: "tied_evidence"`).
+**The first candidate of the scan stays first unless something the reader can
+see rules it out.** Three things do:
 
-### Limits, access boundaries and missing data
+- **The status of its note.** The frontmatter says `status:` `abandoned`,
+  `archived`, `deprecated`, `draft`, `obsolete`, `rejected`, `retired`,
+  `superseded` or `withdrawn`, or `type:` `archive` or `draft`. In Damson the
+  archived handbook says gloves are optional and the rules say they are
+  mandatory. The scan lists the handbook first, by path. `decide` lists it
+  under `ruled_out` with `"says": "status: archived"` and puts the rule first.
+- **A replacement in force.** A relation between two notes says that another
+  note took this one's place (`supersedes`, `replaces` or `deprecates` in the
+  new note, `superseded_by`, `replaced_by` or `deprecated_by` in the old one),
+  and the frontmatter of that other note does not put it out of force. A line
+  that another line replaced is followed by the scan already, as before.
+- **A project that the question names.** Exactly one directory among the
+  candidates has a name that the question holds, and the candidate lies in
+  another directory. `Sorrel badge colour` finds a line in `medlar/` that
+  mentions Sorrel and a line in `sorrel/`. The second goes first. The first
+  stays a candidate behind it, because it is still a line in force. Sources
+  and notes outside any directory belong to no project and keep their place.
 
-Limits are 16 query words in 256 bytes, 24 MCP calls total (`PAGE = 50` hits
-or edges per call), 1 MiB of accepted MCP text payload per query, 4,096
-characters per input line, 100 frontmatter lines per note read, 32 alias pairs
-per project, 80 characters per alias side, eight replacement edges per path,
-up to eight successor dates checked per step, and up to six candidate notes
-inspected via `links`/`read`.
+A line found only through an alias that a note out of force declares is ruled
+out with that alias. If a note in force declares the same alias, or the line
+matches in another way, it is found through that.
 
-Every response is checked against the contract shape checker, `cut`, `vaults`
-consistency, and note checksum stability across all `search`, `links` (including
-newly encountered external endpoints), and `read` calls. Private vaults never
-leak into vocabulary, endorsements, contradictions, note relations, or
-competing candidates. Incomplete pages, budget exhaustion, vault-list or
-checksum changes, and broken paths with no surviving independent candidate
-raise `Incomplete` so missing data is never mistaken for a negative result.
+**Anything weaker is doubt. It is shown, and it moves nothing.**
+`first_choice.doubtful` is true and `first_choice.doubts` gives each reason
+with a `kind` and a sentence in `why`:
 
-### Known limitations
+| `kind` | What the reader can see |
+|---|---|
+| `tied` | Other candidates match in the same way, and only vault, path and line put this one first. `with` lists them. |
+| `disputed` | A `[contradiction]` line in force points at it. `disputed_by` gives the places and `dispute_evidence` the text. Such a line is a candidate only if it matches the question itself. |
+| `tentative` | The line is marked `#hunch` or has a category such as `[proposal]`, `[idea]` or `[question]`. |
+| `path` | A word of the path reads as not current (`archive`, `drafts`, `legacy`, `old`), and the frontmatter does not say so. |
+| `replacement_unclear` | A note is named as replacing this one and is itself a draft or out of force. |
+| `replacement_scheduled` | A line that replaces this one starts on a later day. `from` gives the day. |
 
-- **Experimental status.** The first-decision safety gate passes on development
-  but fails on holdout (see Measurements below), before and after the fixes
-  that followed the adjudication: on holdout, `distractor` wrong first is 1
-  against 2 for the baselines (total wrong first 3 against 4) and abstentions
-  are 2 against 0, while `distractor` R@1 is 3/6 against 4/6 (`R@5` 5/6) and
-  `rename` wrong first stays at 2. One first answer that strict words and
-  `#911` get right is hidden by an abstention.
-- **Uninspected titles on non-matching notes.** Frontmatter `title` is read
-  only for notes that already produced a candidate hit (not every note in the
-  vault). A note whose path omits its project name can still be missed if its
-  observation lines also omit that name.
-- **Scoped `--project` verification.** Narrowing with `--project` keeps scans
-  small, but if an external note outside that directory supersedes or
-  contradicts a candidate, or supersedes the note that declares its alias or
-  the note that contradicts it, the finder cannot verify its dates and marks
-  coverage incomplete.
-- **Ties inside one project.** Two lines that hold the same run of the query
-  and are equal in status, project fit and support stay tied, also when they
-  are in one note and `--project` cannot narrow further. The run counts every
-  word, including words such as `the`.
-- **Deferred from the adjudication.** A `superseded_by` target given by line
-  range without a line id fails closed as incomplete instead of resolving
-  (S2). A detailed hit with missing or empty `text` ends in a non-zero exit
-  that the CLI words as a server error, not as missing data (S3). No portable
-  test shows an active `supported_by` relation breaking a tie (S6). An
-  archived-only alias query makes its `links`/`read` calls before it reports
-  `no_match`, so "zero extra calls" holds only for scans without any candidate
-  (N1). The exit codes of `--enforce-gates` have no automated test (N2).
-- **Stable root assumption.** Multi-page scans and enrichment assume the root
-  does not change mid-query; detected changes fail closed with `Incomplete`.
-- **Extra calls for candidate verification.** Verifying frontmatter status and
-  external disputes/supersession adds bounded `links` and frontmatter `read`
-  calls on candidate notes (typically +2 calls per inspected non-source note or
-  +1 for a source note, plus bounded checks on separate endorsing, alias,
-  replacing, or positively-linked notes; 0 extra calls on no-match queries,
-  including holdout `synonym` and `unavailable`; mean 3.0–5.0 calls on
-  answerable development classes and 2.5–3.0 on holdout classes with returned
-  candidates).
-- **Not a full authority resolver.** `current_answer` stays `null`; use
-  `examples/current-answer/` when you need full temporal/authority resolution.
+A dispute is dropped only when its line has ended or was replaced, or when its
+note is out of force by the two rules above. If that cannot be checked, the
+dispute is kept and its entry says why under `unchecked`.
+
+**No first answer is given in two cases, and `outcome` says which.**
+
+- `"nothing_found"`: a complete scan found no line, or every line it found is
+  ruled out. `ruled_out` lists up to five of them, each with the reason. This is a
+  negative result.
+- `"incomplete"`: the reading did not finish, and `first_choice.missing` says
+  where. The frontmatter of a candidate's note is not plain `key: value` lines,
+  a read ended before a line that the scan returned, the note that replaces a
+  candidate or its alias lies outside a scan narrowed with `--project`, a
+  replacement chain broke, or an answer changed, was cut or went over a limit.
+  `candidates` then holds what the scan found, unchecked, and `incomplete` is
+  true. This is missing data and not a negative result.
+
+### Reading the answer
+
+1. A non-zero exit means that the scan itself did not finish, or that the query
+   or path is invalid. Nothing is printed. This is missing data too.
+2. Read `outcome`. With `"found"`, `first` is the line to read first.
+   `first_choice.reason` is `"kept"` when it is also the first candidate of
+   the scan, and `"moved_up"` when lines ahead of it were ruled out of that
+   place. `first_choice.passed_over` lists up to five of those, each with what
+   cost it the place: `status`, `replacement`, `project`, or `alias status` and
+   `alias replacement` when the vocabulary that matched it no longer counts. A
+   line passed over for its project, or one that still matches without that
+   vocabulary, stays among `competing`.
+3. Read `first_choice.doubts` before acting on `first`, and `competing` when
+   `ambiguous` is true. `candidates` is `first` followed by `competing`, five
+   at most, and holds no line that is ruled out.
+4. Verify `first` with `read` or the [current-answer example](../current-answer/)
+   before relying on it. `current_answer` stays null.
+
+Python callers choose. `find(search, question)` gives the candidates of one
+scan and makes no other call, as [project vocabulary](../project-vocabulary/)
+needs it. `decide(search, question)` gives the answer above. Both take
+`include_context=False`.
+
+### What it reads, and its limits
+
+- For each candidate, in order, until five stand: the first 20 lines of its
+  note for the frontmatter (more in pieces of 20, up to 100, if the frontmatter
+  is longer) and one `links` call for the relations of the note. A source has
+  no frontmatter of its own and costs the `links` call alone. A note that its
+  status rules out costs no `links` call. The note that declares an alias, a
+  note named as a replacement and the note of a contradicting line are read in
+  the same way. A question without candidates makes no further call.
+- At most 16 such calls follow the scan, within the same 1 MiB of answers.
+  Beyond that the outcome is `incomplete`.
+- Every answer is held to the scan: the same list of vaults, the same checksum
+  for each note, and the shape of the contract. `links` leaves out what the
+  reader may not see, so a private line cannot rule anything out, dispute
+  anything or be named.
+- The frontmatter is read as plain and quoted `key: value` lines. A flow
+  mapping, a tag, an anchor, a merge key, a value over several lines for
+  `status` or `type`, or either key twice gives `incomplete`, because any of
+  them can hide a status.
+- **A word that is also the name of a directory is read as that project.** In
+  a vault with `medlar/` and `tansy/`, `tansy bundles top shelf` puts a line in
+  `tansy/` ahead of a line in `medlar/` that is about tansy bundles. A test
+  pins this. Name the project with `--project` to avoid it.
+- A category is part of what a line says and rules nothing out: a
+  `[rejected]` line is the record of a rejection. Only the frontmatter of the
+  note and a relation between notes do.
+- An unfinished reading costs a first answer that `find` would have given. The
+  second set has no such case. The tests show each of them.
+- `status` is no key of the [contract](../../docs/CONTRACT.md#41-notes), which
+  reads `title`, `type` and `author`. It is a convention of the notes, and a
+  vault that does not use it gets no help from the first rule.
 
 ## Measurements
 
-The [development cases](cases.tsv) are independent of
-[#393](../../eval/paraphrase/). This change is a fix to existing candidate
-ranking behavior in `examples/decision-recall/` (under the `CONTRIBUTING.md`
-evaluation-rule exception for behavior fixes backed by failing regression
-tests; aggregate holdout totals do not claim an individual recovered holdout
-question). Rules, fixtures, tests and gates were frozen at `1cce91653` before
-aggregate holdout scoring. Follow-up fixes at `15a9bca7d` and after independent
-review hardened shared-directory tokens, candidate and supporting-note status
-checks, external dispute/supersession enrichment, bounded frontmatter parsing
-and paging, unresolved anchor penalties, nested checksum checks, and
-per-question safety gating. After the adjudication of the pull request, the
-remaining fixes and one new public case were frozen again at `98831a059`, and
-the holdout was scored once more, in aggregate. All holdout score counts
-(`R@1`, `R@5`, wrong first, FP, abstain) remained identical on every replay,
-with 0 extra calls on no-match classes (`synonym`, `unavailable`) and +0.5 to
-+1.0 calls (+35 to +69 bytes) on holdout classes that returned candidates.
+The sections [Development](#development) and [Holdout](#holdout) measure
+`find` and are history: they are as they were before `decide` existed.
+[Second set](#second-set) and [Second holdout](#second-holdout) measure the
+first answer.
 
-To reproduce the five-way comparison with unmodified
-[#874](https://github.com/bigthonk/exograph/pull/874) (`c49f3686a`) and
-[#911](https://github.com/bigthonk/exograph/pull/911) (`24766bd6f`) from a
-clone with that history, use the portable binary above and a fresh test home:
+The [development cases](cases.tsv) are independent of
+[#393](../../eval/paraphrase/). The finder, fixtures and gate were frozen at
+`d67d38115` before aggregate scoring. The tables show the replay at
+`a29885d0e` after review. That revision preserves independent hits beside
+broken chains and excludes importing #874 from the timer. The scores,
+bytes and call counts were identical to the first run. Replays at
+`c681cd635` and `2699e58e9` after checking dates before forks and alias
+selection also preserved these results. Both gates passed with the same
+scores, bytes and call counts at `a0d77afa9` with context on by default.
+To run the comparison with the
+unmodified [#874 finder](https://github.com/bigthonk/exograph/pull/874)
+from a clone with that history, use the portable binary above and a fresh
+test home.
 
 ```sh
 mkdir -p target/review
 git show c49f3686a:examples/decision-recall/recall.py > target/review/finder874.py
-git show 24766bd6f:examples/decision-recall/recall.py > target/review/finder911.py
 (
   export PYTHONPATH="$PWD/target/review" HOME="$(mktemp -d)" GIT_CONFIG_NOSYSTEM=1
-  trap 'rm -rf "$HOME"' EXIT
-  python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --with-874 --with-911 --enforce-gates
-  python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --with-874 --with-911 --holdout --enforce-gates
+  python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --with-874
+  python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --with-874 --holdout
 )
 ```
 
-Measured on Linux (Python 3.12, Git 2.43) using the debug portable binary built
-from the merge of `98831a059` with main at `35b7eba25`. `R@1` is correct first
-(`first` selected and matching the pinned location). `R@5` is top-five recall
-across returned candidates (`candidates[:5]`). `Wrong first` counts selected first choices that do not
-match the pin on answerable questions. `FP` counts any returned candidate
-(including `competing`) on unavailable questions. `Abstain` counts queries with
-`first: null`. The last three columns are per-question means for MCP text
-payload bytes (UTF-8 counted once), MCP tool calls, and elapsed milliseconds
-including local ranking, excluding setup and handshake. The harness never
-passes answer labels or pins to retrieval.
+One Linux run on the debug portable binary from `c42d6ea9d`.
+Literal is substring search. Strict words discards responses marked
+`match: partial` as in #393. Recall checks the pinned vault, path and line.
+Wrong first counts nonempty results with a different first location on
+answerable questions. FP counts any result on unavailable questions.
+Abstention means an empty list. The last three columns are per-question
+means for MCP text payload bytes (UTF-8 counted once), search calls and
+elapsed milliseconds including local ranking, excluding setup and handshake.
+Timing varies. The harness passes only the question and optional development
+directory to retrieval. It keeps labels and pins for scoring.
 
-Three gates run: the original vocabulary `Recall gate` against strict words,
-the `Rename gate` against strict words and `#874`, and the
-`First-decision safety gate` requiring strictly fewer total wrong-first hits
-than strict words and `#911` (labeled `words baseline only` when `--with-911`
-is omitted) without losing any previously correct first answer, introducing any
-new wrong first hit, losing any rename top-five hit, losing any exact/acronym
-hit, or adding any unavailable false positive (all checked per question).
+The original gate checks vocabulary gain against strict words. The rename
+gate requires top-five rename recall to beat #874 and at least match words.
+Against each baseline, every exact and acronym hit must survive at its
+cutoff (first and top five) and no class may gain wrong first hits or false
+positives.
 
 ### Development
 
 | Class | Method | R@1 | R@5 | Wrong first | FP | Abstain | Bytes | Calls | ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| exact | literal | 4/4 | 4/4 | 0 | 0 | 0 | 358 | 1.0 | 1.85 |
-| exact | words | 4/4 | 4/4 | 0 | 0 | 0 | 528 | 1.0 | 1.93 |
-| exact | #874 | 3/4 | 3/4 | 1 | 0 | 0 | 5968 | 1.0 | 2.89 |
-| exact | #911 | 4/4 | 4/4 | 0 | 0 | 0 | 5968 | 1.0 | 2.89 |
-| exact | finder | 4/4 | 4/4 | 0 | 0 | 0 | 8189 | 3.0 | 6.05 |
-| synonym | literal | 0/1 | 0/1 | 0 | 0 | 1 | 68 | 1.0 | 1.28 |
-| synonym | words | 0/1 | 0/1 | 0 | 0 | 1 | 356 | 1.0 | 2.30 |
-| synonym | #874 | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 3.10 |
-| synonym | #911 | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 3.10 |
-| synonym | finder | 1/1 | 1/1 | 0 | 0 | 0 | 9855 | 5.0 | 8.58 |
-| acronym | literal | 0/2 | 0/2 | 0 | 0 | 2 | 68 | 1.0 | 1.21 |
-| acronym | words | 0/2 | 0/2 | 0 | 0 | 2 | 352 | 1.0 | 2.19 |
-| acronym | #874 | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.57 |
-| acronym | #911 | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.56 |
-| acronym | finder | 2/2 | 2/2 | 0 | 0 | 0 | 6542 | 3.0 | 5.46 |
-| rename | literal | 0/4 | 0/4 | 2 | 0 | 2 | 236 | 1.0 | 1.29 |
-| rename | words | 1/4 | 4/4 | 3 | 0 | 0 | 1250 | 1.0 | 2.11 |
-| rename | #874 | 1/4 | 1/4 | 1 | 0 | 2 | 7350 | 1.0 | 3.23 |
-| rename | #911 | 3/4 | 4/4 | 1 | 0 | 0 | 7350 | 1.0 | 3.25 |
-| rename | finder | 4/4 | 4/4 | 0 | 0 | 0 | 10491 | 3.5 | 7.09 |
-| distractor | literal | 1/6 | 2/6 | 2 | 0 | 3 | 261 | 1.0 | 1.37 |
-| distractor | words | 1/6 | 6/6 | 5 | 0 | 0 | 673 | 1.0 | 1.98 |
-| distractor | #874 | 1/6 | 6/6 | 5 | 0 | 0 | 15495 | 1.0 | 5.50 |
-| distractor | #911 | 1/6 | 6/6 | 5 | 0 | 0 | 15495 | 1.0 | 5.54 |
-| distractor | finder | 6/6 | 6/6 | 0 | 0 | 0 | 17486 | 4.5 | 10.43 |
-| unavailable | literal | - | - | 0 | 0 | 6 | 68 | 1.0 | 1.22 |
-| unavailable | words | - | - | 0 | 1 | 5 | 277 | 1.0 | 2.10 |
-| unavailable | #874 | - | - | 0 | 1 | 5 | 6313 | 1.0 | 2.93 |
-| unavailable | #911 | - | - | 0 | 0 | 6 | 6313 | 1.0 | 2.93 |
-| unavailable | finder | - | - | 0 | 0 | 6 | 6313 | 1.0 | 3.04 |
-
-Development gates: **Recall gate PASS**, **Rename gate PASS**,
-**First-decision safety gate PASS** (`--enforce-gates` exits 0). Wrong first
-dropped from 6 (`#911`) and 8 (`words`) to 0, while correct first rose from 11
-(`#911`) and 6 (`words`) to 17. The sixth `distractor` case
-(`visitor lanyards front desk`) was added after the adjudication: strict words,
-`#874` and `#911` all put the pinned line first, and the finder as it was at
-`acd0fd7f4` abstained on it with `tied_evidence`. Tied cross-project queries
-(`photo proof refunds`, `BTA approval`), active disputes (`Lantern shifts`,
-`overnight`), and future replacements are verified separately in
-`test_recall.py`.
+| exact | literal | 4/4 | 4/4 | 0 | 0 | 0 | 358 | 1.0 | 2.02 |
+| exact | words | 4/4 | 4/4 | 0 | 0 | 0 | 528 | 1.0 | 1.68 |
+| exact | #874 | 3/4 | 3/4 | 1 | 0 | 0 | 5504 | 1.0 | 2.78 |
+| exact | finder | 4/4 | 4/4 | 0 | 0 | 0 | 5504 | 1.0 | 2.99 |
+| synonym | literal | 0/1 | 0/1 | 0 | 0 | 1 | 68 | 1.0 | 1.00 |
+| synonym | words | 0/1 | 0/1 | 0 | 0 | 1 | 356 | 1.0 | 1.70 |
+| synonym | #874 | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 3.06 |
+| synonym | finder | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 3.11 |
+| acronym | literal | 0/2 | 0/2 | 0 | 0 | 2 | 68 | 1.0 | 0.98 |
+| acronym | words | 0/2 | 0/2 | 0 | 0 | 2 | 352 | 1.0 | 1.65 |
+| acronym | #874 | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.73 |
+| acronym | finder | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.54 |
+| rename | literal | 0/3 | 0/3 | 1 | 0 | 2 | 211 | 1.0 | 1.05 |
+| rename | words | 1/3 | 3/3 | 2 | 0 | 0 | 1337 | 1.0 | 1.80 |
+| rename | #874 | 1/3 | 1/3 | 0 | 0 | 2 | 7062 | 1.0 | 3.59 |
+| rename | finder | 3/3 | 3/3 | 0 | 0 | 0 | 7062 | 1.0 | 3.40 |
+| unavailable | literal | - | - | 0 | 0 | 6 | 68 | 1.0 | 1.83 |
+| unavailable | words | - | - | 0 | 1 | 5 | 277 | 1.0 | 1.79 |
+| unavailable | #874 | - | - | 0 | 1 | 5 | 6313 | 1.0 | 3.43 |
+| unavailable | finder | - | - | 0 | 0 | 6 | 6313 | 1.0 | 3.10 |
 
 ### Holdout
 
 | Class | Method | R@1 | R@5 | Wrong first | FP | Abstain | Bytes | Calls | ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| synonym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 0.96 |
-| synonym | words | 0/6 | 0/6 | 0 | 0 | 6 | 276 | 1.0 | 1.31 |
-| synonym | #874 | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 5.92 |
-| synonym | #911 | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 5.97 |
-| synonym | finder | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 6.30 |
-| acronym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 0.76 |
-| acronym | words | 0/6 | 0/6 | 0 | 0 | 6 | 380 | 1.0 | 1.37 |
-| acronym | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.93 |
-| acronym | #911 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.95 |
-| acronym | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13490 | 3.0 | 7.04 |
-| rename | literal | 0/6 | 0/6 | 2 | 0 | 4 | 128 | 1.0 | 0.79 |
-| rename | words | 1/6 | 2/6 | 2 | 0 | 3 | 363 | 1.0 | 1.23 |
-| rename | #874 | 1/6 | 1/6 | 2 | 0 | 3 | 13421 | 2.0 | 5.91 |
-| rename | #911 | 1/6 | 2/6 | 2 | 0 | 3 | 13421 | 2.0 | 5.94 |
-| rename | finder | 1/6 | 2/6 | 2 | 0 | 3 | 13456 | 2.5 | 6.64 |
-| exact | literal | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 0.88 |
-| exact | words | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 1.08 |
-| exact | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.95 |
-| exact | #911 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.95 |
-| exact | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13490 | 3.0 | 7.08 |
-| distractor | literal | 4/6 | 5/6 | 2 | 0 | 0 | 309 | 1.0 | 0.91 |
-| distractor | words | 4/6 | 5/6 | 2 | 0 | 0 | 462 | 1.0 | 1.20 |
-| distractor | #874 | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 5.95 |
-| distractor | #911 | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 5.96 |
-| distractor | finder | 3/6 | 5/6 | 1 | 0 | 2 | 13490 | 3.0 | 7.11 |
-| unavailable | literal | - | - | 0 | 0 | 4 | 68 | 1.0 | 0.78 |
-| unavailable | words | - | - | 0 | 0 | 4 | 226 | 1.0 | 1.28 |
-| unavailable | #874 | - | - | 0 | 0 | 4 | 13421 | 2.0 | 5.96 |
-| unavailable | #911 | - | - | 0 | 0 | 4 | 13421 | 2.0 | 6.11 |
+| synonym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 1.30 |
+| synonym | words | 0/6 | 0/6 | 0 | 0 | 6 | 276 | 1.0 | 1.77 |
+| synonym | #874 | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 7.24 |
+| synonym | finder | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 8.64 |
+| acronym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 0.99 |
+| acronym | words | 0/6 | 0/6 | 0 | 0 | 6 | 380 | 1.0 | 1.57 |
+| acronym | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.74 |
+| acronym | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.95 |
+| rename | literal | 0/6 | 0/6 | 2 | 0 | 4 | 128 | 1.0 | 0.98 |
+| rename | words | 1/6 | 2/6 | 2 | 0 | 3 | 363 | 1.0 | 1.48 |
+| rename | #874 | 1/6 | 1/6 | 2 | 0 | 3 | 13421 | 2.0 | 6.76 |
+| rename | finder | 1/6 | 2/6 | 2 | 0 | 3 | 13421 | 2.0 | 6.95 |
+| exact | literal | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 0.93 |
+| exact | words | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 1.15 |
+| exact | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.70 |
+| exact | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.44 |
+| distractor | literal | 4/6 | 5/6 | 2 | 0 | 0 | 309 | 1.0 | 1.16 |
+| distractor | words | 4/6 | 5/6 | 2 | 0 | 0 | 462 | 1.0 | 1.42 |
+| distractor | #874 | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 6.55 |
+| distractor | finder | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 7.13 |
+| unavailable | literal | - | - | 0 | 0 | 4 | 68 | 1.0 | 0.86 |
+| unavailable | words | - | - | 0 | 0 | 4 | 226 | 1.0 | 1.36 |
+| unavailable | #874 | - | - | 0 | 0 | 4 | 13421 | 2.0 | 6.37 |
 | unavailable | finder | - | - | 0 | 0 | 4 | 13421 | 2.0 | 6.27 |
 
-Holdout gates: **Recall gate PASS**, **Rename gate PASS**,
-**First-decision safety gate FAIL** (`--enforce-gates` exits 1). **Keep this
-experimental.** Exact (6/6), acronym (6/6), rename top-five coverage (2/6), and
-unavailable abstentions (4/4, 0 FP) all stayed intact. Total wrong first is 3
-against 4 for strict words and `#911` (`distractor` wrong first 1 against 2),
-while `distractor` correct first is 3/6 against 4/6 (`R@5` 5/6 for all), with 2
-abstentions, and `rename` wrong first stayed at 2.
+**Both gates passed. Keep this experimental.** The finder restored top-five
+rename recall from 1/6 to 2/6, level with strict words. Only one rename was
+first. All six exact and six acronym hits stayed first. Wrong first hits
+stayed at four and unavailable false positives at zero. Synonyms stayed
+at 0/6. A pinned line counts even as same-note context. Rerunning the
+[same questions without that context](../project-vocabulary/README.md#the-questions-of-874)
+brings top-five rename recall back to 1/6. The aggregate scores do not tell
+us why four renames missed even with context. The scan still costs two calls and 13,421
+bytes per question, the same as #874 and considerably more than strict
+words. These results support an opt-in trial only.
 
-Every count in this table (`R@1`, `R@5`, wrong first, FP, abstain) is the same
-as at `acd0fd7f4`, before the adjudicated fixes. The rule added for the public
-`ivory` case did not recover the hidden holdout first. The holdout questions,
-notes and per-question results were not read to choose that rule, and it was
-not changed after this run. What the aggregate columns show without them: each
-holdout query with candidates costs one call beyond the scan, which is the
-`links` call of a single `sources/` note, so the two abstentions are ties
-between plain lines of one note that carry no status, project or relation
-signal, and the strict literal baseline finds a line for all six `distractor`
-queries. The run rule orders only lines that hold all words without holding
-the phrase. It does not apply when both tied lines hold the query as a phrase,
-and no other rule here orders such a pair.
+### The ranking that was not merged
+
+[#1003](https://github.com/bigthonk/exograph/pull/1003) reordered the candidates
+by status, project fit and supporting relations and abstained on a tie, a
+dispute or a tentative line. It was scored on the holdout above after its rule
+was frozen at `98831a059`, and it is not merged. These are its numbers beside
+those of `find`, as history. The holdout is used up: it was scored several
+times and its results by class are known. Nothing here was tuned on it, and
+`decide` was not run on it.
+
+| Holdout class | Method | R@1 | R@5 | Wrong first | FP | Abstain | Bytes | Calls |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| synonym | `find` / #1003 | 0/6 / 0/6 | 0/6 / 0/6 | 0 / 0 | 0 / 0 | 6 / 6 | 13421 / 13421 | 2.0 / 2.0 |
+| acronym | `find` / #1003 | 6/6 / 6/6 | 6/6 / 6/6 | 0 / 0 | 0 / 0 | 0 / 0 | 13421 / 13490 | 2.0 / 3.0 |
+| rename | `find` / #1003 | 1/6 / 1/6 | 2/6 / 2/6 | 2 / 2 | 0 / 0 | 3 / 3 | 13421 / 13456 | 2.0 / 2.5 |
+| exact | `find` / #1003 | 6/6 / 6/6 | 6/6 / 6/6 | 0 / 0 | 0 / 0 | 0 / 0 | 13421 / 13490 | 2.0 / 3.0 |
+| distractor | `find` / #1003 | 4/6 / 3/6 | 5/6 / 5/6 | 2 / 1 | 0 / 0 | 0 / 2 | 13421 / 13490 | 2.0 / 3.0 |
+| unavailable | `find` / #1003 | - | - | 0 / 0 | 0 / 0 | 4 / 4 | 13421 / 13421 | 2.0 / 2.0 |
+
+Wrong first answers fell from 4 to 3. Right first answers on distractors fell
+from 4 of 6 to 3 of 6, because two ties became abstentions. That is the reason
+for the rule of `decide`: a tie is doubt about the first answer and does not
+take it away.
+
+### Second set
+
+[`development/`](development/) is a second public set with made-up projects of
+its own: [35 questions](development/cases.tsv) over five directories, one
+source and one private vault. `decide` was developed on it alone. `finder` is
+`find`, which gives the same answers, bytes and calls as on main.
+
+```sh
+python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --second --enforce-gates
+```
+
+"Right first" and "Wrong first" compare the first answer with the pinned line:
+the first hit, the first candidate of `find`, or `first` of `decide`. "In first
+five" looks at `candidates`, which for `decide` leaves out what is ruled out.
+"FP" is any candidate for a question without an answer. "Abstain" is no first
+answer, and "Unfinished" those of them with an incomplete reading. "Doubted"
+counts the first answers that `decide` marked as doubtful, right ones and wrong
+ones apart. One Linux run on the debug portable binary. Timing varies.
+
+| Class | Method | Right first | In first five | Wrong first | FP | Abstain | Unfinished | Doubted right | Doubted wrong | Bytes | Calls | ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| exact | literal | 1/5 | 1/5 | 0 | 0 | 4 | 0 | - | - | 116 | 1.0 | 2.29 |
+| exact | words | 5/5 | 5/5 | 0 | 0 | 0 | 0 | - | - | 547 | 1.0 | 2.90 |
+| exact | finder | 5/5 | 5/5 | 0 | 0 | 0 | 0 | - | - | 10600 | 1.0 | 5.31 |
+| exact | decide | 5/5 | 5/5 | 0 | 0 | 0 | 0 | 3 | 0 | 12813 | 3.0 | 9.27 |
+| synonym | literal | 0/3 | 0/3 | 0 | 0 | 3 | 0 | - | - | 67 | 1.0 | 1.78 |
+| synonym | words | 0/3 | 0/3 | 0 | 0 | 3 | 0 | - | - | 344 | 1.0 | 3.49 |
+| synonym | finder | 2/3 | 2/3 | 0 | 0 | 1 | 0 | - | - | 10337 | 1.0 | 5.19 |
+| synonym | decide | 2/3 | 2/3 | 0 | 0 | 1 | 0 | 0 | 0 | 12204 | 4.0 | 10.70 |
+| acronym | literal | 0/3 | 0/3 | 0 | 0 | 3 | 0 | - | - | 67 | 1.0 | 1.78 |
+| acronym | words | 0/3 | 0/3 | 0 | 0 | 3 | 0 | - | - | 257 | 1.0 | 3.38 |
+| acronym | finder | 3/3 | 3/3 | 0 | 0 | 0 | 0 | - | - | 10575 | 1.0 | 5.25 |
+| acronym | decide | 3/3 | 3/3 | 0 | 0 | 0 | 0 | 0 | 0 | 12706 | 3.0 | 9.19 |
+| rename | literal | 0/4 | 0/4 | 3 | 0 | 1 | 0 | - | - | 343 | 1.0 | 1.93 |
+| rename | words | 0/4 | 4/4 | 4 | 0 | 0 | 0 | - | - | 1039 | 1.0 | 3.01 |
+| rename | finder | 3/4 | 4/4 | 1 | 0 | 0 | 0 | - | - | 12645 | 1.0 | 5.89 |
+| rename | decide | 3/4 | 4/4 | 1 | 0 | 0 | 0 | 1 | 0 | 16660 | 3.0 | 10.49 |
+| distractor | literal | 2/13 | 8/13 | 7 | 0 | 4 | 0 | - | - | 383 | 1.0 | 2.01 |
+| distractor | words | 3/13 | 13/13 | 10 | 0 | 0 | 0 | - | - | 799 | 1.0 | 3.02 |
+| distractor | finder | 4/13 | 13/13 | 9 | 0 | 0 | 0 | - | - | 21171 | 1.2 | 9.19 |
+| distractor | decide | 9/13 | 13/13 | 4 | 0 | 0 | 0 | 1 | 3 | 24373 | 4.4 | 15.41 |
+| unavailable | literal | - | - | 0 | 1 | 6 | 0 | - | - | 103 | 1.0 | 1.83 |
+| unavailable | words | - | - | 0 | 5 | 2 | 0 | - | - | 478 | 1.0 | 3.02 |
+| unavailable | finder | - | - | 0 | 3 | 4 | 0 | - | - | 10252 | 1.0 | 5.13 |
+| unavailable | decide | - | - | 0 | 0 | 7 | 0 | 0 | 0 | 10587 | 1.7 | 6.40 |
+
+Two gates compare `decide` with `finder`, question by question. **Nothing
+lost** passes: no right first answer is lost in any class, no pinned line
+leaves the first five, and no wrong first answer or false positive is new.
+**Fewer wrong** passes: 5 wrong first answers and false positives against 13.
+Five wrong first answers became right ones (three by status, one by a
+replacement between notes, one by the named project), and three false
+positives went, because the only matching line was archived, a draft or
+replaced.
+
+Five wrong first answers stay, and nothing that rules a line out speaks
+against them. They are left first on purpose:
+
+| Question | First answer | Why it stays | Doubt shown |
+|---|---|---|---|
+| `Smew ledger closes` | the rule under the old name | The rename is told in a `[note]` line, and no line replaces the old rule. | none |
+| `ramp inspection weekly` | another decision with the same words | Both lines stand in one note. | `tied` |
+| `dock gate closes` | the earlier note | The later line is endorsed. An endorsement of one line does not rule another out. | `tied` |
+| `harbour customs seal` | the source line | The decision that cites the source holds the words apart. A source is not ruled out by a line that cites it. | none |
+| `conveyor belt speed` | a `[proposal]` marked `#hunch` | A category is part of what the line says. | `tied`, `tentative` |
+
+Of the five wrong first answers that stay, three are marked as doubtful. Of
+the 22 right ones, five are: two ties that the scan happens to order well,
+two replacements that start in 2099, and one dispute. The doubt separates
+right from wrong only in part, and two wrong answers carry none.
+
+On the first set `decide` gives the candidates and the first answer of `find`
+for every question, as no note there says anything of its standing. It costs
+3.0 to 5.0 calls where `find` costs 1.0, and 1,600 to 3,000 bytes more.
+
+### Second holdout
+
+Not scored at this commit. A second holdout is written by someone who has not
+seen the rule, and is scored once after the rule is frozen.

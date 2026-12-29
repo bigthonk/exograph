@@ -1,4 +1,4 @@
-"""Measure literal, strict words and decision recall. Print aggregates only."""
+"""Measure literal, strict words, the finder and its first answer. Print aggregates only."""
 
 import argparse
 from collections import defaultdict
@@ -12,26 +12,46 @@ import subprocess
 import sys
 import tempfile
 from time import perf_counter
+import tomllib
 
-from recall import HERE, Incomplete, Search, find, session
+from recall import HERE, Incomplete, Search, decide, find, session
 
 READER = ["--as", "agent:quill", "--for", "person:ira"]
-METHODS = ("literal", "words", "finder")
+# `finder` is `find`, one scan, as before. `decide` is the same scan and the first answer.
+METHODS = ("literal", "words", "finder", "decide")
+SECOND = HERE / "development"  # The second public set, on which `decide` was developed.
 
 
-def development():
-    with (HERE / "cases.tsv").open(encoding="utf-8", newline="") as f:
+def read_cases(path):
+    """Class, question, directory and pinned place of each row. `note` and `vault` are optional."""
+    with path.open(encoding="utf-8", newline="") as f:
         for row in csv.DictReader(f, delimiter="\t"):
             project = None if row["project"] == "-" else row["project"]
             pin = None
             if row["line"] != "-":
-                note = row.get("note") or (project + "/rules.md")
-                pin = ("org", note, int(row["line"]))
+                note = row.get("note") or project + "/rules.md"
+                pin = (row.get("vault") or "org", note, int(row["line"]))
             yield row["class"], row["query"], project, pin
 
 
+def development():
+    return read_cases(HERE / "cases.tsv")
+
+
+def reader_of(root):
+    """The one agent of a set and its owner, as identity flags."""
+    with (root / "exograph.toml").open("rb") as f:
+        agents = tomllib.load(f).get("agents", {})
+    if len(agents) != 1:
+        raise RuntimeError("the set needs exactly one agent, or pass --as and --for")
+    (name, agent), = agents.items()
+    return ["--as", f"agent:{name}", "--for", agent["owner"]]
+
+
 @contextmanager
-def corpus(binary, holdout=False):
+def corpus(binary, holdout=False, where=None, reader=None):
+    """A synced copy of one set: the first public one, #393's holdout, or a directory
+    laid out as `development/` (`cases.tsv`, `exograph.toml`, `vaults/`)."""
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         if holdout:
@@ -41,6 +61,11 @@ def corpus(binary, holdout=False):
             shutil.copytree(run.HERE / "vaults", root / "vaults")
             cases = [(q["class"], q["query"], None, pin) for q, pin in run.cases()]
             flags = ["--as", "agent:scout", "--for", "person:lee"]
+        elif where:
+            shutil.copy2(where / "exograph.toml", root / "exograph.toml")
+            shutil.copytree(where / "vaults", root / "vaults")
+            cases = list(read_cases(where / "cases.tsv"))
+            flags = reader or reader_of(root)
         else:
             shutil.copytree(HERE / "fixture", root, dirs_exist_ok=True)
             cases = list(development())
@@ -54,99 +79,111 @@ def corpus(binary, holdout=False):
 
 
 def measure(server, question, project, method):
+    """Locations in order, bytes, calls, milliseconds, and what the method puts first.
+
+    The last member tells an unfinished reading and a doubted first answer apart from
+    a plain one. Only `decide` names a first answer of its own and can doubt it. For the
+    other methods an unfinished reading raises `Incomplete`, as it leaves nothing to score.
+    """
     if method == "#874":
         # The unmodified module exported from git, see README.
         import finder874
-    elif method == "#911":
-        # The unmodified #911 module exported from git, see README.
-        import finder911
 
     start = perf_counter()
-    if method == "#874":
-        search = finder874.Search(server, project)
-        hits = finder874.find(search, question)["candidates"]
-        first = hits[0]["loc"] if hits else None
-        locs = [hit["loc"] for hit in hits]
-    elif method == "#911":
-        search = finder911.Search(server, project)
-        answer = finder911.find(search, question)
-        if answer.get("incomplete"):
-            raise Incomplete
+    search = (finder874.Search if method == "#874" else Search)(server, project)
+    state = {"incomplete": False, "doubtful": False}
+    if method == "decide":
+        answer = decide(search, question)
         hits = answer["candidates"]
-        first = hits[0]["loc"] if hits else None
-        locs = [hit["loc"] for hit in hits]
-    elif method == "finder":
-        search = Search(server, project)
-        answer = find(search, question)
-        if answer.get("incomplete"):
-            raise Incomplete
-        first = answer["first"]["loc"] if answer["first"] else None
-        locs = [hit["loc"] for hit in answer["candidates"]]
+        first = answer["first"]
+        state["incomplete"] = answer["outcome"] == "incomplete"
+        state["doubtful"] = bool(first) and answer["first_choice"]["doubtful"]
     else:
-        search = Search(server, project)
-        hits = search.hits(question, method)
-        first = hits[0]["loc"] if hits else None
-        locs = [hit["loc"] for hit in hits]
+        if method == "finder":
+            answer = find(search, question)
+            if answer.get("incomplete"):
+                raise Incomplete
+            hits = answer["candidates"]
+        elif method == "#874":
+            hits = finder874.find(search, question)["candidates"]
+        else:
+            hits = search.hits(question, method)
+        first = hits[0] if hits else None
     elapsed = 1000 * (perf_counter() - start)
-    return locs, search.size, search.calls, elapsed, first
+    return ([hit["loc"] for hit in hits], search.size, search.calls, elapsed,
+            first and first["loc"], state)
 
 
-def compare(binary, holdout, with_874=False, with_911=False):
+def compare(binary, holdout=False, with_874=False, where=None, reader=None):
     groups = defaultdict(list)
-    extra = []
-    if with_874:
-        extra.append("#874")
-    if with_911:
-        extra.append("#911")
-    methods = (*METHODS, *extra)
-    with corpus(binary, holdout) as (root, flags, cases), session(binary, root, flags) as server:
+    methods = (*METHODS, "#874") if with_874 else METHODS
+    with (corpus(binary, holdout, where, reader) as (root, flags, cases),
+          session(binary, root, flags) as server):
         if holdout:
             from paraphrase import run
+            place = run.location
+        else:
+            def place(loc):
+                return loc["vault"], loc["note"], loc.get("lines", [None])[0]
         for kind, question, project, pin in cases:
             for method in methods:
-                locs, size, calls, ms, first = measure(server, question, project, method)
-                if any(loc["vault"] != "org" for loc in locs) or (first and first["vault"] != "org"):
+                try:
+                    locs, size, calls, ms, first, state = measure(server, question, project, method)
+                except Incomplete:
+                    # No list to score. It is counted as an unfinished reading, with no
+                    # bytes or calls, so that one question cannot void a set scored once.
+                    locs, size, calls, ms, first = [], 0, 0, 0.0, None
+                    state = {"incomplete": True, "doubtful": False}
+                if any(loc["vault"] != "org" for loc in [*locs, *([first] if first else [])]):
                     raise RuntimeError("unexpected private result")
-                if holdout:
-                    places = [run.location(loc) for loc in locs]
-                    first_place = run.location(first) if first else None
-                else:
-                    places = [(loc["vault"], loc["note"], loc.get("lines", [None])[0])
-                              for loc in locs]
-                    first_place = ((first["vault"], first["note"], first.get("lines", [None])[0])
-                                   if first else None)
-                in_top5 = pin is not None and pin in places[:5]
-                correct_first = pin is not None and first_place == pin
-                wrong_first = first_place is not None and pin is not None and first_place != pin
-                fp = bool(places) and pin is None
-                abstain = first_place is None
+                places = [place(loc) for loc in locs]
+                first = place(first) if first else None
+                right = pin is not None and first == pin
+                wrong = pin is not None and first is not None and first != pin
                 groups[kind, method].append((
-                    correct_first, in_top5, wrong_first, fp, abstain, size, calls, ms))
+                    right, pin is not None and pin in places[:5], wrong,
+                    bool(places) and pin is None, first is None, size, calls, ms,
+                    state["incomplete"], state["doubtful"] and right,
+                    state["doubtful"] and wrong))
     return groups
 
 
 def report(groups):
-    print("class\tmethod\tR@1\tR@5\twrong1\tFP\tabstain\tmean bytes\tcalls\tms")
+    """Print one row for each class and method, then the gates. True if all of them pass."""
+    print("class\tmethod\tR@1\tR@5\twrong1\tFP\tabstain\tincomplete\tdoubted right\t"
+          "doubted wrong\tmean bytes\tcalls\tms")
     for (kind, method), rows in groups.items():
-        one, five, wrong, fp, abstain, sizes, calls, ms = zip(*rows)
+        one, five, wrong, fp, abstain, sizes, calls, ms, unread, doubt_right, doubt_wrong = zip(*rows)
         recall = ["-", "-"] if kind == "unavailable" else [
             f"{sum(r)}/{len(rows)}" for r in (one, five)]
-        print(kind, method, *recall, sum(wrong), sum(fp), sum(abstain),
+        doubts = [sum(doubt_right), sum(doubt_wrong)] if method == "decide" else ["-", "-"]
+        print(kind, method, *recall, sum(wrong), sum(fp), sum(abstain), sum(unread), *doubts,
               f"{mean(sizes):.0f}", f"{mean(calls):.1f}", f"{mean(ms):.2f}", sep="\t")
 
-    ok = passes(groups)
-    print("Recall gate", "PASS" if ok else "FAIL")
+    results = [("Recall gate", passes(groups))]
     if ("rename", "#874") in groups:
-        ren_ok = rename_passes(groups)
-        print("Rename gate", "PASS" if ren_ok else "FAIL")
-        ok = ok and ren_ok
-    safe_ok = safety_passes(groups)
-    if ("exact", "#911") in groups:
-        print("First-decision safety gate", "PASS" if safe_ok else "FAIL")
-    else:
-        print("First-decision safety gate (words baseline only)",
-              "PASS" if safe_ok else "FAIL")
-    return ok and safe_ok
+        results.append(("Rename gate", rename_passes(groups)))
+    results.append(("Nothing lost gate", nothing_lost(groups)))
+    before, after = (sum(row[k] for (_, name), rows in groups.items() if name == method
+                         for row in rows for k in (2, 3)) for method in ("finder", "decide"))
+    results.append((f"Fewer wrong gate ({after} wrong first or false positive, finder {before})",
+                    after < before))
+    for name, ok in results:
+        print(name, "PASS" if ok else "FAIL")
+    return all(ok for _, ok in results)
+
+
+def nothing_lost(groups):
+    """Question by question against `finder`: no right first answer is lost in any class,
+    no line leaves the first five, and no wrong first answer or false positive is new."""
+    for (kind, method), rows in groups.items():
+        if method != "decide":
+            continue
+        for old, new in zip(groups[kind, "finder"], rows, strict=True):
+            if any(old[k] and not new[k] for k in (0, 1)) or any(
+                    new[k] and not old[k] for k in (2, 3)):
+                return False
+    return True
 
 
 def rename_passes(groups):
@@ -167,46 +204,6 @@ def rename_passes(groups):
     return found >= count("rename", "words", 1) and found > count("rename", "#874", 1)
 
 
-def safety_passes(groups):
-    """Require fewer wrong first results without hiding correct first answers."""
-    def count(kind, method, column):
-        return sum(row[column] for row in groups[kind, method])
-
-    def total(method, column):
-        return sum(row[column] for (_, name), rows in groups.items()
-                   if name == method for row in rows)
-
-    baselines = ["words"]
-    if ("exact", "#911") in groups:
-        baselines.append("#911")
-
-    for baseline in baselines:
-        for kind in ("exact", "acronym"):
-            pairs = zip(groups[kind, baseline], groups[kind, "finder"], strict=True)
-            if any(old[k] and not new[k] for old, new in pairs for k in (0, 1)):
-                return False
-        for kind, method in groups:
-            if method != "finder":
-                continue
-            pairs = zip(groups[kind, baseline], groups[kind, "finder"], strict=True)
-            # Per-question preservation: never hide a correct first, add a new wrong first,
-            # or add an unavailable FP.
-            if kind != "unavailable":
-                if any((old[0] and not new[0]) or (not old[2] and new[2]) for old, new in pairs):
-                    return False
-            else:
-                if any(not old[3] and new[3] for old, new in pairs):
-                    return False
-        rename_pairs = zip(groups["rename", baseline], groups["rename", "finder"], strict=True)
-        if any(old[1] and not new[1] for old, new in rename_pairs):
-            return False
-        if total("finder", 2) >= total(baseline, 2):
-            return False
-    if ("unavailable", "finder") in groups and count("unavailable", "finder", 3) > 0:
-        return False
-    return True
-
-
 def passes(groups):
     """A distractor win cannot compensate for unchanged vocabulary recall."""
     def count(method, column, changed=False):
@@ -220,15 +217,29 @@ def passes(groups):
     return kept and improved and safe
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
-    parser.add_argument("--holdout", action="store_true", help="only after freezing the finder")
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--holdout", action="store_true",
+                       help="#393's holdout, on which the finder of #911 was scored")
+    which.add_argument("--second", action="store_true",
+                       help="the second public set, in development/")
+    which.add_argument("--set", type=Path, metavar="DIRECTORY",
+                       help="a set laid out as development/, scored once after a freeze")
+    parser.add_argument("--as", dest="caller",
+                        help="the reader of --set, when its config has more than one agent")
+    parser.add_argument("--for", dest="principal", action="append", default=[])
     parser.add_argument("--with-874", action="store_true", help="compare with finder874 on PYTHONPATH")
-    parser.add_argument("--with-911", action="store_true", help="compare with finder911 on PYTHONPATH")
     parser.add_argument("--enforce-gates", action="store_true",
-                        help="exit non-zero if any reported gate fails")
-    args = parser.parse_args()
-    all_ok = report(compare(args.binary, args.holdout, args.with_874, args.with_911))
-    if args.enforce_gates and not all_ok:
-        sys.exit(1)
+                        help="exit with 1 if a printed gate fails")
+    args = parser.parse_args(argv)
+    where = SECOND if args.second else args.set
+    reader = args.caller and ["--as", args.caller] + [
+        x for who in args.principal for x in ("--for", who)]
+    ok = report(compare(args.binary, args.holdout, args.with_874, where, reader))
+    return 1 if args.enforce_gates and not ok else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
