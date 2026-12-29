@@ -169,8 +169,13 @@ def choose(env, read=observe_queue):
         return []
 
 
+def encode(chosen):
+    """',rust,web0,': each name between commas, as the runs-on conditions look for it."""
+    return "," + ",".join(chosen) + "," if chosen else ""
+
+
 if __name__ == "__main__":
     chosen = choose(os.environ)
     print("Self-hosted jobs: " + (", ".join(chosen) or "none"))
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        print("self_hosted=" + ("," + ",".join(chosen) + "," if chosen else ""), file=output)
+        print("self_hosted=" + encode(chosen), file=output)

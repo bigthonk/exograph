@@ -24,13 +24,13 @@ permissions:
 
 # Where jobs run. The heavy jobs (the Cargo suites and Web) can move to the self-hosted
 # runners labelled rattle-builder. The scope job chooses which ones by the queue it sees
-# (scripts/ci-scope/placement.py). Each runs-on checks the same conditions again:
-# - the repository variable SELF_HOSTED_CI_RUNNERS is set to the number of runners in use
-#   (unset, empty or 0 keeps every job on GitHub's hosted runners);
-# - the run is a push to main or a pull request from a branch of this repository,
-#   started by the repository owner.
-# Pull requests from forks, manual runs and all other runs use GitHub's hosted runners,
-# as before. See scripts/ci-scope/README.md.
+# (scripts/ci-scope/placement.py), and chooses none unless the repository variable
+# SELF_HOSTED_CI_RUNNERS is a number from 1 to 99, the runners in use. Each runs-on
+# also requires that variable to be on and the run to be a push to main or a pull
+# request from a branch of this same user's repository, started by its owner.
+# Pull requests from forks and manual runs keep their usual hosted runners. Because a
+# pull request can edit this file, the runners themselves enforce the same limits with
+# scripts/ci-scope/runner-gate.sh. See scripts/ci-scope/README.md.
 
 jobs:
   # No workflow path filter. Compare the PR merge to its base. A push to main
@@ -41,7 +41,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      # To read the unfinished jobs of other CI runs.
+      # To read the unfinished jobs of other CI runs, which anyone can read for a
+      # public repository. It grants no write.
       actions: read
     outputs:
       route: ${{ steps.range.outputs.route }}
@@ -58,10 +59,11 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python3 scripts/ci-scope/scope.py
       - id: place
+        if: vars.SELF_HOSTED_CI_RUNNERS != '' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner))
         env:
           ROUTE: ${{ steps.range.outputs.route }}
           SLOTS: ${{ vars.SELF_HOSTED_CI_RUNNERS }}
-          TRUSTED: ${{ github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) }}
+          TRUSTED: "true"
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-scope/placement.py
 
@@ -108,6 +110,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.route != 'full'
     runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.scope.outputs.self_hosted, ',content,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-24.04"') }}
+    timeout-minutes: 30
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
