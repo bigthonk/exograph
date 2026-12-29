@@ -18,7 +18,12 @@ const STATE_WORDS = {
 } as const;
 
 function Figure({ value }: { value: Value }) {
-  if (value.state === 'unavailable') return <p className="text-lg text-fg-muted">Not known</p>;
+  if (
+    value.state === 'unavailable' ||
+    value.reasons.some((reason) => reason.kind === 'outside' && reason.feed === 'calls')
+  ) {
+    return <p className="text-lg text-fg-muted">Not known</p>;
+  }
   if (value.state === 'estimate') {
     const { low, high, basis } = value;
     return (
@@ -146,7 +151,18 @@ export function ValueView({
 }
 
 /** The records of a window, measured and shown. */
-export function ActivityValue({ input, wordsOf }: { input: ValueInput; wordsOf?: WordsOf }) {
-  const report = useMemo(() => measureValue(input), [input]);
+export function ActivityValue({
+  input,
+  wordsOf,
+  onlyRecallAndCitations = false,
+}: {
+  input: ValueInput;
+  wordsOf?: WordsOf;
+  onlyRecallAndCitations?: boolean;
+}) {
+  const report = useMemo(
+    () => measureValue(input, onlyRecallAndCitations),
+    [input, onlyRecallAndCitations],
+  );
   return <ValueView report={report} {...(wordsOf ? { wordsOf } : {})} />;
 }

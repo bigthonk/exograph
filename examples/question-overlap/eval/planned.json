@@ -1,0 +1,118 @@
+{
+  "coverage": "complete",
+  "candidates": [
+    {
+      "request": {
+        "version": 1,
+        "id": "planned-northstar-retry-dup",
+        "question": "When an acknowledgement is dropped after saving a decision and the client retries once, does durable storage retain two copies?",
+        "decision_refs": [
+          "org/decisions/northstar-writes.md#^100000000001"
+        ],
+        "evidence_refs": [
+          "ns1"
+        ],
+        "hypotheses": [
+          "A single retry after acknowledgement loss writes a second durable copy.",
+          "Durable storage keeps one copy and only the client view duplicates it."
+        ],
+        "test_id": "ack_drop_dup_check",
+        "outcome_rules": {
+          "duplicate_save": "supported",
+          "single_save": "refuted"
+        },
+        "max_attempts": 1
+      },
+      "novelty_reason": "Already planned under Northstar to check retry idempotency after acknowledgement loss.",
+      "estimated_resources": {
+        "minutes": 6
+      },
+      "stop_condition": "Stop after one trial or 6 minutes, whichever comes first."
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": "planned-harbor-mobile-retry",
+        "question": "Save one decision, drop its acknowledgement and retry the same write once. Are there two durable copies?",
+        "decision_refs": [
+          "org/decisions/harbor-mobile.md#^200000000002"
+        ],
+        "evidence_refs": [
+          "hb1"
+        ],
+        "hypotheses": [
+          "The retry saves the same decision twice.",
+          "Only the display duplicates it. Storage contains one decision."
+        ],
+        "test_id": "mobile_retry_after_ack_loss",
+        "outcome_rules": {
+          "duplicate_save": "supported",
+          "single_save": "refuted"
+        },
+        "max_attempts": 1
+      },
+      "novelty_reason": "Already planned under Harbor for the mobile offline storage cohort.",
+      "estimated_resources": {
+        "minutes": 6
+      },
+      "stop_condition": "Stop after one trial or 6 minutes, whichever comes first."
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": "planned-cedar-retry-threshold",
+        "question": "After dropping an acknowledgement and retrying one decision save, do at least three durable copies appear?",
+        "decision_refs": [
+          "org/decisions/cedar-replication.md#^300000000003"
+        ],
+        "evidence_refs": [
+          "cd1"
+        ],
+        "hypotheses": [
+          "The retry fans out into three or more durable copies.",
+          "Storage stays below three durable copies."
+        ],
+        "test_id": "retry_fanout_copy_count",
+        "outcome_rules": {
+          "three_or_more_copies": "supported",
+          "under_three_copies": "refuted"
+        },
+        "max_attempts": 1
+      },
+      "novelty_reason": "Already planned under Cedar with a stricter fanout threshold on the same durable copy count.",
+      "estimated_resources": {
+        "minutes": 6
+      },
+      "stop_condition": "Stop after one trial or 6 minutes, whichever comes first."
+    },
+    {
+      "request": {
+        "version": 1,
+        "id": "planned-beacon-missing-threshold",
+        "question": "Check durable copies after a single retry following acknowledgement loss.",
+        "decision_refs": [
+          "org/decisions/beacon-writes.md#^400000000004"
+        ],
+        "evidence_refs": [
+          "bc1"
+        ],
+        "hypotheses": [
+          "The retry creates extra durable copies.",
+          "Storage keeps one durable copy."
+        ],
+        "test_id": "beacon_retry_copy_check",
+        "outcome_rules": {
+          "duplicate_save": "supported",
+          "single_save": "refuted"
+        },
+        "max_attempts": 1
+      },
+      "novelty_reason": "Draft planned check under Beacon whose decision threshold is not yet declared.",
+      "estimated_resources": {
+        "minutes": 6
+      },
+      "stop_condition": "Stop after one trial or 6 minutes, whichever comes first."
+    }
+  ],
+  "prior": []
+}

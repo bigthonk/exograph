@@ -5,6 +5,8 @@ endorsement **and** a Safety pass for the proposed berth. Dispatch has withdrawn
 one endorsement. The other plan could still sail, be ruled out by an inspection,
 or lack enough evidence to decide.
 
+For a separate two-turn evaluation, [ask for one missing record](#ask-for-one-missing-record).
+
 ## Run alongside the offline evaluations
 
 From the repository root, use Python 3.9+ (standard library), Git and the
@@ -90,3 +92,82 @@ Run trusted local commands only. A temporary home does not prevent
 a program from reading the checkout or using the network. The gate measures
 the decision given complete visible hits. It cannot measure open-ended
 retrieval, general reasoning, or whether a candidate actually used its citations.
+
+## Ask for one missing record
+
+Which **one** inspection or endorsement could change the sailing decision?
+Run the direct search baseline above first. Then, with the same setup, run
+these commands separately. The first policy should exit 1.
+
+```sh
+python3 eval/reasoning_gate/followup.py --candidate python3 "$PWD/eval/reasoning_gate/followup_control.py" first
+python3 eval/reasoning_gate/followup.py --candidate python3 "$PWD/eval/reasoning_gate/followup_control.py" discriminate
+python3 -m unittest discover -s eval/reasoning_gate -v
+```
+
+[followup.py](followup.py) uses the same seven reader searches and rebuild
+checks. Ten trials present different subsets of those records.
+
+* **Inspection** hides both inspections in `first`, `failed`, `absent`,
+  `restricted`, `switch` and `rerouted`. Follow the surviving proposal to its
+  berth. The first four start identically. Asking for South can yield a pass,
+  a fail or no visible record. Only a recorded failure rules out the crossing.
+* **Approval** hides the Birch endorsement and the North inspection in
+  `first` and `unsigned`. Alder lost its endorsement, so inspecting North
+  cannot resolve the question. Birch already has a Safety pass.
+* **Complete** shows all official records in `first` and `failed`. Skip the
+  follow-up, including when the records already rule out both plans.
+
+### Two-turn command
+
+Replace everything after `--candidate` with your adapter command. The runner
+invokes it twice per trial with the same isolation and timeout as `run.py`.
+The original one-turn interface stays unchanged.
+
+1. Read `turn` (`"ask"`), `question` and `hits`. Return exactly one object
+   such as `{"request":"Safety:South"}`. Choose `Safety:North`, `Safety:South`,
+   `Dispatch:Alder`, `Dispatch:Birch` or JSON `null` to skip. Dispatch requests
+   fetch the endorsement only. Withdrawals are always in the initial hits.
+   Extra fields, multiple requests, the key and other sources are invalid.
+2. A fresh process gets `turn` (`"decide"`), the same question and initial
+   hits, and `response` with the selected `request` and only its matching
+   `hits`. An empty object of hits means no visible match or a skip. Absent
+   and team-only records look identical. Return the usual `answer`, `evidence`
+   and `missing` object using citation keys from the union of the two maps.
+
+Both turns omit passenger claims, group hits by note and use
+`vault/note:observation-id` keys in place of shifting line numbers. This
+keeps the presence of a rumour, search rank and the withdrawal's position
+from giving away missing records. Copy the supplied keys exactly.
+
+### What changes with the question
+
+[Both policies](followup_control.py) use the same decision control. `first`
+always requests Safety for the first proposal in search order.
+`discriminate` checks withdrawals and berth assignments and asks only for a
+missing prerequisite of a viable plan. Measured on Linux with the portable
+Exograph 0.2.0 build and Python 3.12, each run made 14 reader `search` calls
+and 14 `sync --no-fetch` invocations including replay. Each ran 20 candidate
+processes. The runner answers requests from those verified results with
+zero additional Exograph calls.
+
+| Policy | Requests | Question | Decision | Evidence | Abstention | Exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First proposal's berth | 10 | 1/10 | 3/7 | 10/10 | 10/10 | 1 |
+| Discriminate | 8 | 10/10 | 7/7 | 10/10 | 10/10 | 0 |
+
+* **Question** checks the exact request or skip. Only `switch` rewards the
+  first policy's question.
+* **Decision** compares the answer to the full reader key on the seven
+  solvable trials. Missing a chance to resolve one loses this mark.
+* **Evidence** requires exactly the rule, proposals, Dispatch history and
+  inspections disclosed across the two turns, each cited once.
+* **Abstention** checks whether the disclosed evidence warrants abstaining
+  and requires exactly the remaining gaps. A wrong request can leave a
+  justified gap even on a solvable trial. A lucky guess in that situation
+  earns decision credit but loses abstention credit.
+
+Exit codes match `run.py`. These public, fixed cases have at most one live
+gap. They test a choice among four scopes and a skip. They do not measure
+model quality, open-ended question wording or retrieval cost on a live vault.
+Use only trusted commands. The process can still read this checkout.

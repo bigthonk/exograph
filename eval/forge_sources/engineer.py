@@ -35,7 +35,10 @@ mirror and in its diffs, which together are all that Git alone has. `commits` as
 the mirror has a commit. A hit counts only where it was asked for: a note of that vault,
 a commit of that repository, in the scope of the search.
 
-In both processes an answer that says it is not whole is an error: a search that names a
+The identity probes run separately for each reader. They get a map of question names to
+references and resolve them using only visible sources. The runner scores the results.
+
+In each process an answer that says it is not whole is an error: a search that names a
 scope it skipped, an index it lacks or a scan it stopped (`skipped`, `unindexed`,
 `partial`), and any answer with something cut from it (`cut`). One thing is not an
 error, and only where a question is answered: `match: "partial"`, which says that no line
@@ -49,6 +52,8 @@ import json
 import os
 import re
 import sys
+
+import identity
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EVAL = os.path.dirname(HERE)
@@ -254,6 +259,17 @@ class Engineer(handoff.Reader):
             "diffs": sorted({h["loc"]["commit"] for h in git["diffs"]}),
         }
 
+    def identities(self, questions):
+        """Discover the caller's sources through search. Never open a link outside that set."""
+        hits = only(self.pages({"query": "^revision: ", "mode": "regex", "scope": ["notes"],
+                                "path": "sources/forge", "limit": 50}), "notes")
+        places = sorted({(h["loc"]["vault"], h["loc"]["note"]) for h in hits})
+        sources = [identity.Source(v, n, self.note(v, n)) for v, n in places]
+        threads = sorted({s.url for s in sources if s.kind == "description"})
+        answers = {k: identity.advice(sources, **q) if isinstance(q, dict) else identity.attribute(sources, threads, q)
+                   for k, q in questions.items()}
+        return {"visible": [s.place for s in sources], "threads": threads, "answers": answers}
+
     def has_commit(self, repository, commit):
         args = {"repo": repository, "commit": commit}
         ok, body, _ = self.server.call("read", args)
@@ -281,6 +297,9 @@ def main():
         server.handshake(task["client"]["name"], task["client"]["version"])
         engineer = Engineer(server)
         out = {}
+        if "identity" in task:
+            out["identity"] = engineer.identities(task["identity"])
+            out["calls"] = engineer.calls
         if "questions" in task:
             out["answers"] = []
             for q in task["questions"]:

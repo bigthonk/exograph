@@ -1,10 +1,14 @@
 """What both commands share: the local opt-in file, a session with the server, and how a
 line's own words are told apart from its anchors, links and stamps."""
+from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import sys
+import tempfile
 import threading
 
 REPO = Path(__file__).resolve().parents[2]
@@ -49,6 +53,57 @@ def load(path=None):
 
 def private(vault):
     return vault.startswith(("person/", "agent/"))
+
+
+def which(path, there):
+    """Which directory a memory is, from its real path and what the system says is there."""
+    return [path, there.st_dev, there.st_ino]
+
+
+def same_dir(path, directory):
+    """Whether `path` still resolves to the exact directory inode recorded in `directory`."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    return (st.st_dev, st.st_ino) == (directory[1], directory[2])
+
+
+@contextmanager
+def pinned(config):
+    """Route the session through a temporary marker and record the opened directory's identity.
+
+    The server makes its root absolute when it starts and opens every file by path, so a
+    working directory would not hold it. Its root is a link of our own instead, by way of an
+    empty directory with a random name, made inside the open one: <memory>/<random>/..
+    If another directory put at <memory> lacks that marker, the link leads nowhere, and
+    the server can neither open nor create anything through it.
+
+    One gap is left, some milliseconds long, plus a local-filesystem copy race: the server opens
+    files by pathname and has no client-supplied root-inode precondition. A local actor with write
+    permission on the parent directory who copies the live memory (including `.save-...`), swaps
+    the copy into place after the pre-append identity check, and restores the original before
+    `note_append` returns can still race the write."""
+    path = os.path.realpath(config["root"])
+    try:
+        held = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        raise Stop("The memory at root cannot be read.") from None
+    try:
+        name = ".save-" + secrets.token_hex(16)
+        try:
+            os.mkdir(name, 0o700, dir_fd=held)
+        except OSError:
+            raise Stop("The memory at root cannot be written to.") from None
+        try:
+            with tempfile.TemporaryDirectory(prefix="exograph-save-") as own:
+                root = os.path.join(own, "memory")
+                os.symlink(os.path.join(path, name, os.pardir), root)
+                yield dict(config, root=root), which(path, os.fstat(held))
+        finally:
+            os.rmdir(name, dir_fd=held)
+    finally:
+        os.close(held)
 
 
 class Session:
@@ -121,10 +176,22 @@ class Session:
 
     def head(self):
         """The commit the project is indexed at."""
-        for repo in self.repos():
+        status, value = self.head_lookup()
+        if status == "ok":
+            return value
+        raise Stop(value + "." if not value.endswith(".") else value)
+
+    def head_lookup(self):
+        """The commit the project is indexed at: ('ok', commit), ('missing', reason), or ('error', reason)."""
+        ok, body = self.call("status", verbosity="detailed")
+        if not ok:
+            return "error", "status: %s" % body["error"]["message"]
+        if body.get("cut"):
+            return "missing", "The server could not list every repository"
+        for repo in body["repos"]:
             if repo["repo"] == self.repo and repo.get("indexed"):
-                return repo["indexed"]
-        raise Stop("%s is not indexed in this memory." % self.repo)
+                return "ok", repo["indexed"]
+        return "missing", "%s is not indexed in this memory" % self.repo
 
     def pages(self, tool, key, **args):
         """Every item, or a stop: half a list must not pass for all of it."""
@@ -139,15 +206,26 @@ class Session:
             args["cursor"] = body["cursor"]
         raise Stop("There is more to read than this looks at.")
 
-    def note(self, vault, path):
-        """A whole note: checksum, text by line, typed lines. None when there is none."""
+    def note_lookup(self, vault, path):
+        """Reads a whole note, returning ('ok', note), ('missing', None), ('ambiguous', message), or ('error', message).
+        Absent notes and notes outside this session's access boundary both return ('missing', None)."""
         body, text, lines, span = None, [], [], None
         while True:
-            last, body = body, self.found("read", vault=vault, note=path, lines=span, verbosity="detailed")
-            if body is None and last is None:
-                return None
-            if body is None or body.get("cut") or (last and last["loc"]["checksum"] != body["loc"]["checksum"]):
-                raise Stop("%s changed or came shortened while it was read. Try again." % path)
+            last = body
+            ok, body = self.call("read", vault=vault, note=path, lines=span, verbosity="detailed")
+            if not ok:
+                err = body["error"]
+                if err["code"] == "not_found" and last is None:
+                    return "missing", None
+                if err["code"] == "ambiguous" and last is None:
+                    return "ambiguous", err["message"]
+                if last is not None:
+                    return "error", "%s changed or came shortened while it was read. Try again." % path
+                return "error", "read: %s" % err["message"]
+            if (body.get("cut")
+                    or (last and (last["loc"]["checksum"] != body["loc"]["checksum"]
+                                  or last["loc"]["note"] != body["loc"]["note"]))):
+                return "error", "%s changed or came shortened while it was read. Try again." % path
             text += body["text"].splitlines()
             lines += [dict(line, text=None) for line in body.get("lines") or []]
             if not body["truncated"]:
@@ -155,21 +233,47 @@ class Session:
             span = body["next"]
         for line in lines:
             line["text"] = text[line["loc"]["lines"][0] - 1]
-        return {"path": body["loc"]["note"], "checksum": body["loc"]["checksum"], "text": text, "lines": lines}
+        return "ok", {"path": body["loc"]["note"], "checksum": body["loc"]["checksum"], "text": text, "lines": lines}
+
+    def note(self, vault, path):
+        """A whole note: checksum, text by line, typed lines. None when there is none."""
+        status, value = self.note_lookup(vault, path)
+        if status == "ok":
+            return value
+        if status == "missing":
+            return None
+        raise Stop(value if status == "error" else "read: %s" % value)
+
+    def code_lookup(self, target, commit):
+        """Reads `path`, `path#symbol` or `path#L1-L9` at a commit, returning ('ok', code),
+        ('missing', None), ('ambiguous', message), or ('error', message)."""
+        ok, first = self.call("read", anchor=self.anchor(target, commit), max_lines=2000, verbosity="detailed")
+        if not ok:
+            err = first["error"]
+            if err["code"] == "not_found":
+                return "missing", None
+            if err["code"] == "ambiguous":
+                return "ambiguous", err["message"]
+            return "error", "read: %s" % err["message"]
+        body, text = first, first["text"]
+        while body["truncated"] or body.get("cut"):
+            if body.get("cut") or not body.get("next"):
+                return "error", "%s is too long to be served whole. Name a symbol or a few lines of it." % target
+            ok, body = self.call("read", repo=self.repo, path=first["loc"]["path"], as_of=commit,
+                                 lines=body["next"], max_lines=2000)
+            if not ok:
+                return "error", "read: %s" % body["error"]["message"]
+            text += body["text"]
+        return "ok", {"loc": first["loc"], "text": text, "cited_by": first.get("cited_by") or []}
 
     def code(self, target, commit):
         """What `path`, `path#symbol` or `path#L1-L9` holds at a commit, or None."""
-        first = body = self.found("read", anchor=self.anchor(target, commit), max_lines=2000, verbosity="detailed")
-        if body is None:
+        status, value = self.code_lookup(target, commit)
+        if status == "ok":
+            return value
+        if status == "missing":
             return None
-        text = body["text"]
-        while body["truncated"] or body.get("cut"):
-            if body.get("cut") or not body.get("next"):
-                raise Stop("%s is too long to be served whole. Name a symbol or a few lines of it." % target)
-            body = self.must("read", repo=self.repo, path=first["loc"]["path"], as_of=commit,
-                             lines=body["next"], max_lines=2000)
-            text += body["text"]
-        return {"loc": first["loc"], "text": text, "cited_by": first.get("cited_by") or []}
+        raise Stop(value if status == "error" else "read: %s" % value)
 
     def is_file(self, path, commit):
         return bool(path) and self.found("read", repo=self.repo, path=path, as_of=commit, max_lines=1) is not None

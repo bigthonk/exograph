@@ -1,0 +1,6 @@
+{
+  "as": "person:jo",
+  "for": [],
+  "readable": ["org", "person/jo", "team/keys"],
+  "hidden": ["team/support"]
+}

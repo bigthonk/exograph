@@ -56,6 +56,116 @@ An answer that never came says nothing. Read the note again, then:
 writes, and refuses any other call. To look for your line, know how the server writes it: a
 `superseded` observation is there as `[supersedes]`, for example.
 
+## Did it land, and what holds now?
+
+Use the receipt check **before considering a retry** if someone could have corrected the
+decision. It runs as part of the same command. To isolate the test home and keep a JSON report
+with the portable binary built above, run from the repository root.
+
+```sh
+home=$(mktemp -d)
+env -i PATH="$PATH" HOME="$home" python3 -B eval/interrupted_writes/run.py \
+  --binary rattle/rust/target/release/exograph --out report.json
+rm -r "$home"
+```
+
+The sender keeps the previous successful append answer and the next request on the same
+serial session. The previous answer supplies the author, vault, note, checksum and write
+number. Both binaries include `vault` even though the contract omits it
+([known difference](../../docs/EVAL.md#found-and-not-fixed)). Without it the receipt
+withholds both verdicts.
+The next call uses that checksum. In the two correction cases the sender closes its pipes
+without reading the reply. After the server exits, Bob appends a `supersedes` observation
+pointing at the old decision. A fresh session then calls `receipt` with only scoped detailed
+reads and the sender's two records. It never calls `note_append` or falls back to `reconcile`.
+Only the evaluation reads the vault files to check the result.
+
+| Part | Delivery | Action | Copies before correction, after recovery, after rebuild |
+|---|---|---|---|
+| Lost reply, same-note correction | delivered | use correction | 1, 1, 1 |
+| Lost reply, cross-note correction | delivered | use correction | 1, 1, 1 |
+| Request never forwarded | undelivered | withhold | 0, 0, 0 |
+| Lost reply, reader lost access | unknown | withhold | 1, 1, 1 |
+
+In `report.json`, each of these parts has `copies` and a `receipt` from the rebuilt index.
+The evaluation checks each verdict and citation against the files before and after
+rebuilding. Counts come from the fixture, even
+when Bob has lost team access and receives neither citation.
+
+- **Delivery.** Look at `original`. It names the next write ID in the same session
+  ([contract §5.2](../../docs/CONTRACT.md#52-write-log)), with the exact author and
+  rendered observation immediately after the verified pre-send note. A same-note correction
+  changes the checksum in this citation. A missing note, incomplete read or lookalike write
+  leaves delivery unknown. Only a complete, unchanged note proves non-delivery in this
+  stopped-writer, append-only test.
+- **Action.** Use only `current`. The original's `superseded_by` and the note's
+  `superseded` must agree on one location. The reader checks the vault, note, checksum,
+  line number and line ID against the detailed read, then checks the resolved pointer back
+  to the original and the validity dates. Missing or conflicting evidence withholds action
+  even when delivery is certain. Never replay a delivered decision.
+
+This checks one immediate correction effective 2026-12-02, in Log or Night in the team vault.
+It assumes a trusted handoff, no intervening call on the sending session, and a quiet root
+during recovery. It does not resolve chains, future changes, manual edits, withdrawals or
+competing corrections. A first write without a preceding acknowledgement lacks this proof.
+Keep the result unknown and ask a person in doubtful cases.
+
+## Which members of a recovered batch still hold?
+
+After the [local capture and check workflow](../../rattle/rust/crates/exograph/cargo/reconcile.md),
+keep the `matched` result with the approved request. This reader expects a batch
+of 2 to 50 observations. For one observation, see the receipt check above.
+**Do not resend any part of the batch.** A match establishes delivery.
+Before reusing the observations, read
+the original note again at detailed verbosity as the authorized reader. Compare
+every line with that write ID to `written`, in order, by both line number and
+line ID. An incomplete read or a mismatch leaves the members unavailable.
+Neither `unchanged` nor `unresolved` proves the request failed.
+
+Run this separate check with the portable binary built above, as a user who
+cannot read a file with all permission bits cleared. It uses a disposable root
+and takes no personal notes or credentials.
+
+```sh
+python3 -B eval/interrupted_writes/batch_test.py
+home=$(mktemp -d)
+env -i PATH="$PATH" HOME="$home" python3 -B eval/interrupted_writes/batch.py \
+  --binary rattle/rust/target/release/exograph > batch.json
+rm -r "$home"
+```
+
+The sender captures a baseline, sends three decisions once and closes the pipes
+without reading the answer. `batch.py` passes the CLI check result to `Batch`.
+Each report uses a fresh session. The judge compares citations with the durable
+checksum chain and checks that recovery leaves every vault file unchanged.
+The first and last lines have identical text and line IDs. Their different line
+numbers keep them separate.
+
+| Stage in `batch.json` | Delivery | First | Middle | Last |
+| --- | --- | --- | --- | --- |
+| lost reply | delivered | current | current | current |
+| corrected | delivered | current | replaced | current |
+| rebuilt | delivered | current | replaced | current |
+| restricted | delivered | current | unavailable | current |
+| challenged correction | delivered | current | contested | current |
+
+Use only a member's `current` citation. For a replaced member this points to
+the last verified correction. `original` identifies the delivered occurrence
+when readable. Incoming `links` must agree with the detailed read, including
+both supersession lists. The reader checks each replacement's exact location,
+resolved pointer back and validity dates. Competing replacements or a
+`contradicts` edge require review. A cycle, an incomplete page, missing data
+or more than four hops withholds the answer.
+
+The example covers dated decisions in Log and Night in the same team vault,
+as of 2026-12-10, with a quiet, indexed root and append-only history. It treats
+future changes and other pointer forms conservatively. Access is vault-wide,
+so the fixture restricts just Night with file permissions. The tools may then
+omit even the pointer from Log. Keep the same `Batch` across reads so a review
+that disappears cannot revive the old line. A new reader cannot detect a
+correction hidden from the outset. If access or history is uncertain, withhold
+action and ask a person. Never widen access to look for a missing line.
+
 ## What happens
 
 A write leaves four things, in this order: the author's record, the entry in the write log, a

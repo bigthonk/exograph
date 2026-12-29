@@ -269,14 +269,15 @@ class Remote(Case):
     def write(self, *args, **more):
         return self.check("--allow-writes", "--disposable-vault", "team/smoke", *args, **more)
 
-    def files(self):
+    def files(self, service=None):
+        service = service or self.service
         found = {}
-        for folder, folders, files in os.walk(os.path.join(self.service.root, "vaults")):
+        for folder, folders, files in os.walk(os.path.join(service.root, "vaults")):
             for name in files:
                 path = os.path.join(folder, name)
                 if "/.git/" not in path and "/.exograph/" not in path:
                     with open(path, "rb") as file:
-                        found[os.path.relpath(path, self.service.root)] = file.read()
+                        found[os.path.relpath(path, service.root)] = file.read()
         return found
 
     # ---- what is allowed ----
@@ -332,6 +333,317 @@ class Remote(Case):
         _, verdict = self.probe("--expect-checksum", newer, visibility="pass", revision="fail")
         self.assertFailed(verdict, "read", "wrong_answer", "another_revision", "B")
         self.assertEqual(self.probe(visibility="pass")[0], 0)
+
+    def observation(self, note, category, text, previous=None, date="2020-01-01", service=None):
+        """Seed the temporary service outside the probe, retaining the acknowledged line id."""
+        service = service or self.service
+        args = {"vault": "team/smoke", "note": note, "observations": [
+            dict(category=category, text=text, date=date, provenance="stated", unsourced="invented")]}
+        if previous:
+            args["expected_checksum"] = previous["checksum"]
+        else:
+            args["title"] = note.removesuffix(".md").title()
+        author = "person:ben" if note == "review.md" else "person:ada"
+        answer = subprocess.check_output([BINARY, "call", "--root", service.root, "--as", author,
+                                          "note_append", json.dumps(args)], env=service.env)
+        result = json.loads(answer)
+        return dict(result, id=result["written"][0]["line_id"])
+
+    def baseline(self, checksum):
+        version = subprocess.check_output([BINARY, "--version"], env=self.service.env, text=True).split()[1]
+        return ["--expect-actor", "agent:smoke-reader", "--expect-protocol", "2025-11-25",
+                "--expect-version", version, "--reference", "team/smoke", "rota.md",
+                "--expect-checksum", checksum]
+
+    def repeat(self, count, *args):
+        self.proxy.seen.clear()
+        before = self.files()
+        code, verdict = self.check("--repeat", str(count), *args)
+        self.assertIn("comparison", verdict, self.output)
+        self.assertEqual(len(verdict["observations"]), count)
+        self.assertLessEqual(len(self.proxy.seen), 30 * count)
+        self.assertLessEqual(len(self.proxy.tools("search")), 2 * count)
+        self.assertLessEqual(len(self.proxy.tools("read")), count)
+        self.assertTrue(all(s["token"] == self.tokens["B"] for s in self.proxy.tools("read")))
+        self.assertEqual(len(self.proxy.tools("note_append")), 0)
+        self.assertTrue(before == self.files())
+        sessions = [s["session"] for s in self.proxy.seen if s["http"] == "DELETE"]
+        self.assertEqual(len(set(sessions)), len(sessions))
+        self.assertEqual(len(sessions), sum(o["sessions_closed"] for o in verdict["observations"]))
+        for private in ("localhost", "team/smoke", "rota.md", "sha256:", "agent:smoke", "person:", "Handoff",
+                        "1.2.3", "1.2.4", "2025-06-18", "2025-03-26", "2025-11-25", *sessions):
+            self.assertNotIn(private, self.output)
+        return code, verdict
+
+    def test_repeat_alternating_backends_then_convergence(self):
+        # Same credentials, independent temporary homes, processes and vaults.
+        other = LocalRoot(BINARY)
+        self.addCleanup(other.remove)
+        os.mkdir(other.root, 0o700)
+        shutil.copy(os.path.join(self.service.root, "exograph.toml"), other.root)
+        shutil.copytree(os.path.join(self.service.root, "credentials"), os.path.join(other.root, "credentials"))
+        old = self.observation("rota.md", "decision", "Handoff is Monday", service=other)
+        current = self.observation("rota.md", "decision", "Handoff is Tuesday")
+        left, right = other.serve(), self.upstream
+        other_path = os.path.join(other.root, "vaults/team/smoke/rota.md")
+        args = [*self.baseline(current["checksum"]), "--previous-checksum", old["checksum"]]
+
+        def route(*targets):
+            pending = iter(targets)
+            before = self.files(other)
+
+            def answer(seen):
+                if not seen["token"] and seen["host"] != smoke.FOREIGN_HOST:
+                    self.proxy.upstream = next(pending)
+
+            self.proxy.answer = answer
+            code, verdict = self.repeat(len(targets), *args)
+            self.assertEqual(len(self.proxy.seen), 30 * len(targets))
+            self.assertEqual(len({s["session"] for s in self.proxy.tools("read")}), len(targets))
+            for key in ("actor", "protocol", "version"):
+                self.assertEqual(verdict["comparison"][key], "stable")
+            self.assertTrue(before == self.files(other))
+            return code, verdict["comparison"]["revision"], verdict["observations"]
+
+        code, change, observations = route(left, right, left, right, right)
+        self.assertEqual((code, change), (19, "changing"))
+        self.assertEqual([o["view"]["revision"] for o in observations],
+                         ["previous", "expected", "previous", "expected", "expected"])
+        self.assertEqual(route(left, left)[:2], (19, "persistent_mismatch"))
+        self.assertEqual(route(left, right, right)[:2], (19, "monotonic_update"))
+        # Converge the two fixtures offline and repeat the same routing.
+        other.process.send_signal(signal.SIGTERM)
+        self.assertEqual(other.process.wait(30), 0)
+        shutil.copyfile(os.path.join(self.service.root, "vaults/team/smoke/rota.md"), other_path)
+        left = other.serve()
+        self.assertEqual(route(left, right, left, right)[:2], (0, "stable"))
+
+    def test_repeat_request_budget_includes_authenticated_foreign_host_ping(self):
+        args = self.baseline(self.observation("rota.md", "decision", "Handoff is Tuesday")["checksum"])
+        for status, count in ((401, 30), (403, 29)):
+            self.proxy.answer = lambda s: (refused(status, {"WWW-Authenticate": "Bearer"})
+                                           if s["host"] == smoke.FOREIGN_HOST and not s["token"] else None)
+            self.assertEqual(self.repeat(2, *args)[0], 0)
+            self.assertEqual(len(self.proxy.seen), 2 * count)
+            foreign = [bool(s["token"]) for s in self.proxy.seen if s["host"] == smoke.FOREIGN_HOST]
+            self.assertEqual(foreign, [False, True] * 2 if status == 401 else [False] * 2)
+
+    def test_repeat_compares_values_even_when_both_miss_the_baseline(self):
+        args = self.baseline("sha256:" + "0" * 64)
+        for field, key, values in (("actor", "chain", [["person:ada"], ["person:ben"]]),
+                                   ("version", "version", ["1.2.3", "1.2.4"])):
+            changes = iter(values)
+
+            def change(seen, body):
+                if seen["token"] == self.tokens["B"] and seen["tool"] == "status":
+                    body["server"][key] = next(changes)
+
+            self.proxy.change = change
+            code, verdict = self.repeat(2, *args)
+            self.assertEqual((code, verdict["comparison"][field]), (15, "changing"))
+            self.assertEqual(verdict["comparison"]["revision"], "unknown")
+            self.assertEqual(self.proxy.tools("read"), [])
+            changes = iter([values[0]] * 2)
+            code, verdict = self.repeat(2, *args)
+            self.assertEqual((code, verdict["comparison"][field]), (15, "persistent_mismatch"))
+            self.assertEqual(self.proxy.tools("read"), [])
+        versions = iter(["2025-06-18", "2025-03-26"])
+        self.proxy.change = lambda s, b: (s["method"] == "initialize" and s["token"] == self.tokens["B"]
+                                           and b.update(protocolVersion=next(versions)))
+        code, verdict = self.repeat(2, *args)
+        self.assertEqual((code, verdict["comparison"]["protocol"]), (13, "changing"))
+        self.assertEqual(self.proxy.tools("read"), [])
+        versions = iter(["2025-06-18"] * 2)
+        code, verdict = self.repeat(2, *args)
+        self.assertEqual((code, verdict["comparison"]["protocol"]), (13, "persistent_mismatch"))
+        self.assertEqual(self.proxy.tools("read"), [])
+        self.proxy.change = lambda *_: None
+        self.observation("rota.md", "decision", "Handoff is Tuesday")
+        code, verdict = self.repeat(2, *args, "--previous-checksum", "sha256:" + "1" * 64)
+        self.assertEqual((code, verdict["comparison"]["revision"]), (19, "persistent_mismatch"))
+        self.assertEqual([o["view"]["revision"] for o in verdict["observations"]], ["other_1"] * 2)
+
+    def test_repeat_login_failure_and_missing_evidence(self):
+        args = self.baseline(self.observation("rota.md", "decision", "Handoff is Tuesday")["checksum"])
+        logins = iter([refused(401), None])
+        self.proxy.answer = lambda s: next(logins) if (
+            s["method"] == "initialize" and s["token"] == self.tokens["B"]) else None
+        code, verdict = self.repeat(2, *args)
+        self.assertEqual((code, set(verdict["comparison"].values())), (13, {"unknown"}))
+        first, second = verdict["observations"]
+        self.assertEqual(first["failures"][0]["reason"], "token_refused")
+        self.assertEqual((first["sessions_closed"], second["sessions_closed"]), (1, 2))
+        self.assertEqual([o["view"]["revision"] for o in (first, second)], [None, "expected"])
+        self.assertEqual(len(self.proxy.tools("read")), 1)
+        self.proxy.answer = lambda *_: None
+        for tool, reason, visibility in (("search", "not_indexed", "unknown"),
+                                         ("read", "not_found", "unknown"), ("read", "refused", "fail")):
+            self.proxy.change = lambda s, b: s["tool"] == tool and b.update(error=dict(code=reason))
+            code, verdict = self.repeat(2, *args)
+            self.assertEqual(code, 16 if tool == "search" else 19)
+            self.assertEqual(verdict["comparison"]["revision"], "unknown")
+            self.assertEqual([o["layers"]["visibility"] for o in verdict["observations"]], [visibility] * 2)
+            if tool == "search":
+                self.assertEqual(len(self.proxy.tools("search")), 2)
+        self.proxy.change = lambda *_: None
+        code, verdict = self.repeat(2, *args, "--reference", "person/ada", "rota.md")
+        self.assertEqual((code, verdict["comparison"]["revision"]), (19, "unknown"))
+        self.assertEqual(self.proxy.tools("read"), [])
+
+    def test_repeat_interrupt_during_second_observation(self):
+        args = self.baseline(self.observation("rota.md", "decision", "Handoff is Tuesday")["checksum"])
+        self.proxy.answer = lambda s: time.sleep(5) if s["tool"] == "status" and self.proxy.tools("read") else None
+
+        def stop(command):
+            wait_for(lambda: len(self.proxy.tools("status")) == 3)
+            command.send_signal(signal.SIGTERM)
+
+        code, verdict = self.check("--repeat", "3", *args, meanwhile=stop)
+        self.assertEqual(code, 130)
+        self.assertEqual([o["sessions_closed"] for o in verdict["observations"]], [2, 2])
+        self.assertEqual(verdict["comparison"]["revision"], "unknown")
+        self.assertEqual(len(self.proxy.tools("read")), 1)
+        self.assertEqual(self.proxy.tools("note_append"), [])
+
+    def test_repeat_interrupt_during_cleanup_stops_after_closing_both_sessions(self):
+        args = self.baseline(self.observation("rota.md", "decision", "Handoff is Tuesday")["checksum"])
+        release = threading.Event()
+
+        def pause(seen):
+            if seen["http"] == "DELETE":
+                release.wait(3)
+
+        def stop(command):
+            wait_for(lambda: any(s["http"] == "DELETE" for s in self.proxy.seen))
+            command.send_signal(signal.SIGTERM)
+            release.set()
+
+        self.proxy.answer = pause
+        code, verdict = self.check("--repeat", "2", *args, meanwhile=stop)
+        self.assertEqual(code, 130)
+        self.assertEqual([o["sessions_closed"] for o in verdict["observations"]], [2])
+        self.assertEqual(len(self.proxy.tools("read")), 1)
+        self.assertEqual(self.proxy.tools("note_append"), [])
+
+    def test_repeat_requires_bounded_read_only_baseline(self):
+        args = self.baseline("sha256:" + "0" * 64)
+        for extra in (["--repeat", "1"], ["--repeat", "9"], [], ["--repeat", "2", "--allow-writes",
+                      "--disposable-vault", "team/smoke"], ["--repeat", "2", "--previous-checksum", args[-1]],
+                      ["--repeat", "2", "--decision", "0123456789ab", "review.md", "fedcba987654"]):
+            self.assertEqual(self.check(*args, *extra)[0], 2)
+        for start, end in ((0, 2), (2, 4), (4, 6), (6, 9), (9, 11)):
+            self.assertEqual(self.check("--repeat", "2", *args[:start], *args[end:])[0], 2)
+        self.assertEqual(self.smoke("--repeat", "2")[0], 2)
+        self.assertEqual(self.proxy.seen, [])
+
+    def decision(self, rule, approval, outcome):
+        self.proxy.seen.clear()
+        code, verdict = self.probe("--decision", rule["id"], "review.md", approval["id"],
+                                   "--expect-checksum", rule["checksum"], decision=outcome,
+                                   visibility="pass", revision="pass")
+        for private in ("review.md", "Alder", "approved", "other.md", rule["id"], approval["id"]):
+            self.assertNotIn(private, self.output)
+        self.assertTrue(self.phase(verdict, "tools")["evidence"]["search_answers"])
+        for call in self.proxy.tools("read") + self.proxy.tools("links"):
+            self.assertTrue(call["token"] == self.tokens["B"])
+            self.assertEqual(call["arguments"]["vault"], "team/smoke")
+        self.assertEqual(code, 0 if outcome == "pass" else 19)
+        return verdict
+
+    def test_decision_requires_the_selected_current_endorsement(self):
+        old = self.observation("rota.md", "decision", "Alder uses gate one.")
+        approval = self.observation("review.md", "endorsed", "Alder approved [[Rota#^%s]]" % old["id"])
+        rule = self.observation("rota.md", "supersedes", "Alder uses gate two [[Rota#^%s]]" % old["id"], old)
+        code, _ = self.probe("--expect-checksum", rule["checksum"], visibility="pass", revision="pass")
+        self.assertEqual(code, 0)
+        verdict = self.decision(rule, approval, "fail")
+        self.assertFailed(verdict, "read", "decision", "different_target", "B")
+        verdict = self.decision(dict(old, checksum=rule["checksum"]), approval, "fail")
+        self.assertFailed(verdict, "read", "decision", "decision_inactive", "B")
+        fresh = self.observation("review.md", "endorsed", "Alder approved [[Rota#^%s]]" % rule["id"], approval)
+        verdict = self.decision(rule, fresh, "pass")
+        self.assertEqual(verdict["verdict"], "pass_read_only")
+        self.assertEqual([s["arguments"]["note"] for s in self.proxy.tools("read")], ["rota.md", "review.md"])
+        self.assertEqual([s["arguments"]["line_id"] for s in self.proxy.tools("links")], [fresh["id"]])
+        self.assertFailed(self.decision(rule, approval, "fail"), "read", "decision", "different_target", "B")
+        self.observation("review.md", "supersedes", "Alder withdrawn [[Review#^%s]]" % fresh["id"], fresh)
+        self.assertFailed(self.decision(rule, fresh, "fail"), "read", "decision", "endorsement_inactive", "B")
+
+    def test_decision_and_review_in_one_note(self):
+        # Partial observation dates yield full validity dates in a detailed read.
+        original = self.observation("rota.md", "decision", "Alder uses gate one.", date="2020-01")
+        approval = self.observation("rota.md", "endorsed", "Alder approved [[Rota#^%s]]" % original["id"],
+                                    original, date="2021")
+        code, _ = self.probe("--decision", original["id"], "rota.md", approval["id"],
+                             visibility="pass", decision="pass")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.proxy.tools("read")), 1)
+        _, verdict = self.probe("--decision", original["id"], "rota.md", original["id"],
+                                visibility="pass", decision="fail")
+        self.assertFailed(verdict, "read", "decision", "wrong_category", "B")
+
+    def test_decision_missing_dependency_is_unknown(self):
+        rule = self.observation("rota.md", "decision", "Alder uses gate one.")
+        verdict = self.decision(rule, {"id": "0123456789ab"}, "unknown")
+        self.assertFailed(verdict, "read", "wrong_answer", "tool_not_found", "B")
+        self.assertEqual(self.proxy.tools("links"), [])
+        unresolved = self.observation("review.md", "endorsed", "Alder approved [[Rota#^0123456789ab]]")
+        self.assertFailed(self.decision(rule, unresolved, "unknown"), "read", "wrong_answer",
+                          "decision_unverified", "B")
+        self.assertEqual(self.proxy.tools("links"), [])
+        self.proxy.change = lambda s, b: (s["tool"] == "read" and s["arguments"]["note"] == "review.md"
+                                           and b.update(error={"code": "refused", "message": CANARY}))
+        self.assertFailed(self.decision(rule, unresolved, "unknown"), "read", "permission", "tool_refused", "B")
+
+    def test_decision_checks_the_note_even_when_line_ids_match(self):
+        rule = self.observation("rota.md", "decision", "Alder uses gate one.")
+        other = self.observation("other.md", "decision", "Alder uses gate one.")
+        self.assertEqual(rule["id"], other["id"])
+        approval = self.observation("review.md", "endorsed", "Alder approved [[Other#^%s]]" % other["id"])
+        self.assertFailed(self.decision(rule, approval, "fail"), "read", "decision", "different_target", "B")
+        self.assertEqual([s["arguments"]["note"] for s in self.proxy.tools("read")], ["rota.md", "review.md"])
+
+    def test_decision_requires_complete_consistent_evidence(self):
+        rule = self.observation("rota.md", "decision", "Alder uses gate one.")
+        approval = self.observation("review.md", "endorsed", "Alder approved [[Rota#^%s]]" % rule["id"])
+        self.decision(rule, approval, "pass")
+        for tool, change in [
+                ("read", lambda b: b["lines"].clear()),
+                ("read", lambda b: b["lines"].append(b["lines"][0])),
+                ("read", lambda b: b["lines"][0]["loc"].update(lines=[1, 1])),
+                ("read", lambda b: b["lines"][0].pop("valid")),
+                ("read", lambda b: b["lines"][0]["pointers"][0].update(resolved=False)),
+                ("links", lambda b: b.update(more=True)),
+                ("links", lambda b: b["edges"].clear()),
+                ("links", lambda b: b["edges"][0]["from"].update(note=CANARY)),
+                ("links", lambda b: b["edges"][0]["to"].update(checksum="sha256:" + "a" * 64)),
+                ("links", lambda b: b["edges"][0]["to"].update(vault="person/ada"))]:
+            self.proxy.change = lambda s, b: (s["tool"] == tool and s["arguments"]["note"] == "review.md"
+                                               and change(b))
+            self.assertFailed(self.decision(rule, approval, "unknown"), "read", "wrong_answer",
+                              "decision_unverified", "B")
+        self.proxy.change = lambda s, b: (s["tool"] == "read" and s["arguments"]["note"] == "rota.md"
+                                           and b["lines"][0]["loc"].update(note=CANARY))
+        self.assertFailed(self.decision(rule, approval, "unknown"), "read", "wrong_answer",
+                          "decision_unverified", "B")
+        today = time.strftime("%Y-%m-%d", time.gmtime())
+        self.proxy.change = lambda s, b: (s["tool"] == "read" and s["arguments"]["note"] == "rota.md"
+                                           and b["lines"][0]["valid"].update(to=today))
+        self.assertFailed(self.decision(rule, approval, "fail"), "read", "decision", "decision_inactive", "B")
+        self.proxy.change = lambda *_: None
+        future = self.observation("review.md", "endorsed", "Alder approved [[Rota#^%s]]" % rule["id"],
+                                  approval, date="2099-12-31")
+        self.assertFailed(self.decision(rule, future, "fail"), "read", "decision", "endorsement_inactive", "B")
+
+    def test_decision_does_not_disclose_paths_outside_receiver_access(self):
+        args = ("--decision", "0123456789ab", "review.md", "fedcba987654")
+        _, verdict = self.probe(*args, vault="person/ada", visibility="fail", decision="unknown")
+        self.assertFailed(verdict, "read", "permission", "vault_out_of_reach", "B")
+        _, verdict = self.probe(*args, "--expect-actor", "agent:smoke-writer",
+                                actor="fail", credential="fail", decision="unknown")
+        self.assertFailed(verdict, "status", "permission", "another_identity", "B")
+        self.assertEqual(self.proxy.tools("read") + self.proxy.tools("links"), [])
+        self.assertNotIn("review.md", self.output)
 
     def test_empty_and_missing_vault_lists_are_distinct(self):
         def change(seen, body):
@@ -472,6 +784,7 @@ class Remote(Case):
         self.assertEqual(self.proxy.tools("note_append"), [])
 
     def test_what_is_asked_for_wrongly_sends_nothing(self):
+        decision = ["--decision", "123456789abc", "review.md", "123456789abc"]
         loose = os.path.join(self.folder, "loose")
         with open(loose, "w") as file:
             file.write(self.tokens["A"])
@@ -490,6 +803,11 @@ class Remote(Case):
                      ["--expect-version", CANARY], ["--expect-checksum", "sha256:" + "0" * 64],
                      ["--reference", "team/*", "rota.md"], ["--reference", "org", "../rota.md"],
                      ["--reference", "team/pLatform", "rota.md"], ["--reference", "org", ".git/rota.md"],
+                     decision, ["--reference", "org", "rota.md", *decision[:-1]],
+                     ["--reference", "org", "rota.md", *decision, *decision],
+                     ["--reference", "org", "rota.md", *decision[:-1], CANARY],
+                     ["--reference", "org", "rota.md", "--decision", "123456789abc", "../x.md", "123456789abc"],
+                     ["--reference", "org", "rota.md", *decision, "--allow-writes", "--disposable-vault", "team/smoke"],
                      ["--reference", "org", "rota.md", "--expect-checksum", "sha256:" + "A" * 64],
                      ["--reference", "org", "rota.md", "--allow-writes", "--disposable-vault", "team/smoke"]):
             code, verdict = self.check(*args)

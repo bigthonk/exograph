@@ -718,13 +718,15 @@ const IDS: readonly ValueId[] = [
 ];
 
 /** What the records say memory was worth in the window, value by value. Pure. */
-export function measureValue(input: ValueInput): ValueReport {
+export function measureValue(input: ValueInput, onlyRecallAndCitations = false): ValueReport {
   const since = timeOf(input.window.since);
   const until = timeOf(input.window.until);
   if (since === undefined || until === undefined || since >= until) {
     return {
       window: input.window,
-      values: IDS.map((id) => unavailable(id, [{ kind: 'window' }])),
+      values: (onlyRecallAndCitations ? IDS.slice(0, 2) : IDS).map((id) =>
+        unavailable(id, [{ kind: 'window' }]),
+      ),
     };
   }
   const ctx: Context = {
@@ -735,6 +737,7 @@ export function measureValue(input: ValueInput): ValueReport {
     edges: edgesOf(input),
   };
   const reuse = reused(ctx);
+  if (onlyRecallAndCitations) return { window: input.window, values: [recalled(ctx), reuse] };
   return {
     window: input.window,
     values: [

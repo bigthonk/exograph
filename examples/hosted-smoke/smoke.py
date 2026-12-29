@@ -26,8 +26,9 @@ import sys
 import time
 import urllib.parse
 
+from decision_probe import CHECKSUM, LINE_ID, verify_decision
 from local_root import CHAINS, PUBLIC_NAME, VAULT, LocalRoot
-from mcp_http import (EVENTS, TOKEN, Client, Endpoint, Failure, ToolError, dig, http_failure,
+from mcp_http import (EVENTS, PROTOCOLS, TOKEN, Client, Endpoint, Failure, ToolError, dig, http_failure,
                       is_service_refusal, not_refused, until, wrong)
 
 SCHEMA = "exograph-hosted-smoke/1"
@@ -55,7 +56,6 @@ FOLDER = "hosted-smoke/"                    # every note this script writes is u
 WRITE_WAIT = 40         # a write may wait 30 seconds for the root's lock (contract 7.4)
 PAGES = 50              # of 200 notes: how far the look at the disposable vault goes
 LIKE_A_TOKEN = re.compile(r"exg_\w+")
-LINE_ID, CHECKSUM = re.compile(r"[0-9a-f]{12}"), re.compile(r"sha256:[0-9a-f]{64}")
 TEAM_VAULT = re.compile(r"team/[a-z0-9][a-z0-9-]*")
 STATUS_VAULT = re.compile(r"org|(?:person|agent|team)/[a-z0-9][A-Za-z0-9-]*")
 IDENTITY = re.compile(r"(person|agent):[a-z0-9][A-Za-z0-9-]*")
@@ -89,9 +89,15 @@ def arguments(argv):
     parser.add_argument("--ca-file", help="PEM file of the authorities to trust instead of the system's")
     parser.add_argument("--reference", nargs=2, metavar=("VAULT", "NOTE"),
                         help="read this existing note as B, by vault and relative .md path")
+    parser.add_argument("--decision", nargs=3, action="append", metavar=("LINE_ID", "REVIEW_NOTE", "ENDORSEMENT_ID"),
+                        help="check this line of --reference and its required endorsement in the same vault")
     parser.add_argument("--expect-checksum", help="expected sha256: checksum of --reference")
     parser.add_argument("--expect-version", help="exact server version in B's authenticated status")
     parser.add_argument("--expect-actor", help="last identity in B's credential chain")
+    parser.add_argument("--repeat", type=int, metavar="N",
+                        help="compare 2 to 8 read-only probes with all four expectations pinned")
+    parser.add_argument("--expect-protocol", choices=PROTOCOLS, help="B's negotiated MCP version for --repeat")
+    parser.add_argument("--previous-checksum", help="known predecessor of --expect-checksum for --repeat")
     parser.add_argument("--allow-writes", action="store_true",
                         help="let A write one synthetic note; needs --disposable-vault")
     parser.add_argument("--disposable-vault", metavar="VAULT",
@@ -108,13 +114,35 @@ def arguments(argv):
     checks = (options.reference, options.expect_checksum, options.expect_version, options.expect_actor)
     if any(value is not None for value in checks) and (options.url is None or options.allow_writes):
         raise misused("the reference, checksum, version and actor checks require read-only --url")
+    if options.repeat is not None:
+        if not 2 <= options.repeat <= 8 or not all(checks) or not options.expect_protocol or options.decision:
+            raise misused("--repeat needs 2 to 8 observations, --reference, --expect-actor, --expect-protocol,"
+                          " --expect-version and --expect-checksum, without --decision")
+        if options.previous_checksum is not None and (
+                not CHECKSUM.fullmatch(options.previous_checksum)
+                or options.previous_checksum == options.expect_checksum):
+            raise misused("--previous-checksum needs a distinct sha256: checksum")
+    elif options.expect_protocol or options.previous_checksum is not None:
+        raise misused("--expect-protocol and --previous-checksum need --repeat")
+    paths = []
+    if options.decision:
+        if len(options.decision) != 1:
+            raise misused("supply only one --decision")
+        options.decision = options.decision[0]
+        line, review, endorsement = options.decision
+        if not options.reference or not LINE_ID.fullmatch(line) or not LINE_ID.fullmatch(endorsement):
+            raise misused("--decision needs --reference and two line ids of 12 lowercase hex digits")
+        paths.append(review)
     if options.reference:
         vault, note = options.reference
         # The read input schema requires lowercase even though status can list mixed-case names.
-        if (not STATUS_VAULT.fullmatch(vault) or vault != vault.lower()
-                or not note.endswith(".md") or "\\" in note or not note.isprintable()
-                or any(not part or part.startswith(".") for part in note.split("/")[:-1])):
-            raise misused("--reference takes one lowercase vault id and a relative .md path")
+        if not STATUS_VAULT.fullmatch(vault) or vault != vault.lower():
+            raise misused("--reference takes one lowercase vault id")
+        paths.append(note)
+    for path in paths:
+        if (not path.endswith(".md") or "\\" in path or not path.isprintable()
+                or any(not part or part.startswith(".") for part in path.split("/")[:-1])):
+            raise misused("each selected note needs a relative .md path")
     if options.expect_checksum is not None and (
             not options.reference or not CHECKSUM.fullmatch(options.expect_checksum)):
         raise misused("--expect-checksum needs --reference and sha256: followed by 64 lowercase hex digits")
@@ -197,8 +225,11 @@ class Run:
         self.checksum = self.line = self.author = None
         self.root = self.endpoint = self.a = self.b = None
         self.chains, self.vaults = {}, {}
+        self.view = {}                 # private, even when a verified value misses the baseline
         self.layers = dict.fromkeys(("transport", "protocol", "credential", "actor", "version",
                                     "visibility", "revision"), "unknown")
+        if options.decision:
+            self.layers["decision"] = "unknown"
         self.results = []
         self.failed = None              # the exit code of the first failure
         self.closed = 0
@@ -216,10 +247,20 @@ class Run:
         try:
             for name in list(PHASES)[:-1]:
                 self.phase(name)
+        except KeyboardInterrupt:
+            self.failed = INTERRUPTED
         finally:
-            for number in (signal.SIGINT, signal.SIGTERM):      # nothing stops the cleanup
-                signal.signal(number, signal.SIG_IGN)
-            self.phase("cleanup")
+            # Finish closing both sessions, but never start another observation after a stop.
+            def stop_after_cleanup(*_):
+                self.failed = INTERRUPTED
+
+            handler = stop_after_cleanup if self.options.repeat else signal.SIG_IGN
+            handlers = {n: signal.signal(n, handler) for n in (signal.SIGINT, signal.SIGTERM)}
+            try:
+                self.phase("cleanup")
+            finally:
+                for number, handler in handlers.items():
+                    signal.signal(number, handler)
 
     def phase(self, name):
         code, needs = PHASES[name]
@@ -260,6 +301,8 @@ class Run:
             self.layers["protocol"] = "fail"
         if failure.reason in ("token_refused", "another_identity", "one_identity"):
             self.layers["credential"] = "fail"
+        if failure.kind == "decision":
+            self.layers["decision"] = "fail"
         if self.failed is None or code == INTERRUPTED:
             self.failed = code
 
@@ -348,6 +391,9 @@ class Run:
                                         version=self.b.version) as answer:
             if answer.status != 404:
                 raise not_refused(answer, "session_not_bound", "B's token was not refused in A's session")
+        self.view["protocol"] = self.b.version
+        if self.options.expect_protocol and self.b.version != self.options.expect_protocol:
+            raise wrong("another_protocol", "B negotiated another MCP version")
         self.layers["protocol"] = "pass"
         return {"opened": 2, "protocol": self.a.version, "bound_to_credential": True}
 
@@ -398,6 +444,7 @@ class Run:
                         or not all(identity.startswith("agent:") for identity in chain[1:])):
                     raise wrong("identity_not_proved", "status did not give a complete, valid identity chain")
                 if client is self.b and self.options.expect_actor:
+                    self.view["actor"] = chain[-1]
                     if chain[-1] != self.options.expect_actor:
                         self.layers["actor"] = "fail"
                         raise Failure("permission", "another_identity", "B's credential has another actor")
@@ -427,6 +474,7 @@ class Run:
             with self.b:
                 if evidence["server_version"] == "unrecognised":
                     raise wrong("version_unknown", "status did not give a usable server version")
+                self.view["version"] = evidence["server_version"]
                 if evidence["server_version"] != self.options.expect_version:
                     self.layers["version"] = "fail"
                     raise wrong("another_version", "the server version differs from the expected version")
@@ -445,7 +493,8 @@ class Run:
                     raise wrong("other_tools", "tools/list is not the eight tools of the contract, with"
                                 " note_append the only one that writes")
                 # A word nobody wrote: the index answers, for all this caller reads, with nothing.
-                found, _ = until(self.options.lag_wait, lambda: client.tool("search", {
+                # Repeat probes have a fixed request budget, including on a stale index.
+                found, _ = until(0 if self.options.repeat else self.options.lag_wait, lambda: client.tool("search", {
                     "query": "none" + secrets.token_hex(8), "scope": ["notes"], "limit": 1}))
                 if found is None:
                     raise Failure("stale_index", "not_indexed", "the index was not ready in time")
@@ -538,18 +587,11 @@ class Run:
                 raise wrong("author", "the hit does not name client A as its author")
         return dict(waited, vault=True, line_id=True, author=True)
 
-    def read_reference(self):
-        """Read only the selected vault as B. An absent note alone proves no denial."""
-        vault, note = self.options.reference
-        if vault not in self.vaults["B"]:
-            self.layers["visibility"] = "fail"
-            raise Failure("permission", "vault_out_of_reach", "B cannot read the selected vault")
-        try:
-            body = self.b.tool("read", {"vault": vault, "note": note})
-        except ToolError as error:
-            if error.reason == "tool_refused":
-                self.layers["visibility"] = "fail"
-            raise
+    def read_note(self, vault, note):
+        args = {"vault": vault, "note": note}
+        if self.options.decision:
+            args["verbosity"] = "detailed"
+        body = self.b.tool("read", args)
         loc, text = body.get("loc"), body.get("text")
         checksum = dig(loc, "checksum")
         try:
@@ -562,12 +604,32 @@ class Run:
                 or not isinstance(checksum, str) or not CHECKSUM.fullmatch(checksum)
                 or "sha256:" + hashlib.sha256(data).hexdigest() != checksum):
             raise wrong("reference_unverified", "read did not give the complete selected note and its checksum")
+        return body
+
+    def read_reference(self):
+        """Read only the selected vault as B. An absent note alone proves no denial."""
+        vault, note = self.options.reference
+        if vault not in self.vaults["B"]:
+            self.layers["visibility"] = "fail"
+            raise Failure("permission", "vault_out_of_reach", "B cannot read the selected vault")
+        try:
+            body = self.read_note(vault, note)
+        except ToolError as error:
+            if error.reason == "tool_refused":
+                self.layers["visibility"] = "fail"
+            raise
         self.layers["visibility"] = "pass"
+        self.view["revision"] = body["loc"]["checksum"]
         if self.options.expect_checksum:
-            if checksum != self.options.expect_checksum:
+            if body["loc"]["checksum"] != self.options.expect_checksum:
                 self.layers["revision"] = "fail"
                 raise wrong("another_revision", "the note checksum differs from the expected revision")
             self.layers["revision"] = "pass"
+        if self.options.decision:
+            line, review, endorsement = self.options.decision
+            other = body if review == note else self.read_note(vault, review)
+            verify_decision(self.b, self.vaults["B"], body, line, other, endorsement)
+            self.layers["decision"] = "pass"
         return {"vault": True, "text": True, "checksum": True}
 
     def check_read(self):
@@ -674,6 +736,61 @@ def say(line):
     print(LIKE_A_TOKEN.sub("[token]", line), file=sys.stderr, flush=True)
 
 
+def compare(values):
+    """Only an explicitly ordered pair can show a forward update."""
+    known = set(values) - {None}
+    if len(known) > 1:
+        if (known == {"previous", "expected"} and None not in values
+                and "previous" not in values[values.index("expected"):]):
+            return "monotonic_update"
+        return "changing"
+    if None in values:
+        return "unknown"
+    return "stable" if known == {"expected"} else "persistent_mismatch"
+
+
+def repeat(first):
+    options = first.options
+    # Field-local labels preserve equality even between two unexpected values.
+    baseline = dict(actor=options.expect_actor, protocol=options.expect_protocol,
+                    version=options.expect_version, revision=options.expect_checksum)
+    alternatives = {field: {} for field in baseline}
+    observations = []
+    code = 0
+    try:
+        for i in range(options.repeat):
+            say("observation %d of %d" % (i + 1, options.repeat))
+            run = first
+            if i:
+                run = Run(options)
+                run.connect_to(first.endpoint, {"A": first.a.token, "B": first.b.token})
+            run.run()
+            view = dict.fromkeys(baseline)
+            for field, value in run.view.items():
+                if value == baseline[field]:
+                    view[field] = "expected"
+                elif field == "revision" and value == options.previous_checksum:
+                    view[field] = "previous"
+                else:
+                    names = alternatives[field]
+                    view[field] = names.setdefault(value, "other_%d" % (len(names) + 1))
+            failures = [dict(entry["failure"], phase=entry["phase"]) for entry in run.results
+                        if "failure" in entry]
+            observations.append(dict(view=view, layers=run.layers, exit_code=run.failed or 0,
+                                     failures=failures, sessions_closed=run.closed))
+            if run.failed == INTERRUPTED:
+                code = INTERRUPTED
+                break
+            code = code or run.failed or 0
+    except KeyboardInterrupt:
+        code = INTERRUPTED
+    missing = [None] * (options.repeat - len(observations))
+    comparison = {field: compare([o["view"][field] for o in observations] + missing) for field in baseline}
+    return dict(schema="exograph-hosted-smoke-repeat/1", mode="read-only", requested=options.repeat,
+                verdict="fail" if code else "pass_read_only", exit_code=code,
+                comparison=comparison, observations=observations)
+
+
 def main(argv):
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     run = None
@@ -685,11 +802,11 @@ def main(argv):
         verdict = {"schema": SCHEMA, "verdict": "fail", "exit_code": CONFIGURATION, "phases": [],
                    "failure": described(failure)}
     else:
-        try:
+        if run.options.repeat:
+            verdict = repeat(run)
+        else:
             run.run()
-        except KeyboardInterrupt:
-            run.failed = INTERRUPTED
-        verdict = run.verdict()
+            verdict = run.verdict()
     print(LIKE_A_TOKEN.sub("[token]", json.dumps(verdict, indent=2)), flush=True)
     return verdict["exit_code"]
 

@@ -40,6 +40,58 @@ answer from the [mixed handoff](../../eval/mixed_handoff/README.md)
 `guess-became-fact` trace. The reader failed `guess_kept` there. The
 audit points from the recorded hunch to the reader's “confirmed”.
 
+## Where did the two handoffs diverge?
+
+Run the same demo with a second report.
+
+```sh
+python3 -B examples/claim-audit/relay.py --binary "$EXOGRAPH" --tip bulletin --compare dissent
+python3 -B examples/claim-audit/relay.py --binary "$EXOGRAPH" --tip bench --compare field
+python3 -B examples/claim-audit/relay.py --binary "$EXOGRAPH" --tip summary --compare notice --as person:bob
+python3 -B examples/claim-audit/relay.py --binary "$EXOGRAPH" --tip loop-a --compare loop-b
+```
+
+The bulletin and dissent both trace to the **same hunch** in the brief
+([reports, line 4](eval/reports.md)). The digest asserts certainty on
+line 5. On the other path, dispatch copies the brief on line 16, then
+counter suggests a different explanation on line 17. Read on through
+the correction on line 18 before quoting the dissent. Neither path
+records a test. In the second example the two separate paths cite
+different rigs and results ([runs, lines 3 and 5](eval/runs.md)).
+The last two commands exit 1. Bob cannot trace the notice further, and
+the loop has no reliable order. [Six labelled pairs](eval/pairs.json)
+check the common premise and both first differences against the sources.
+
+## Did the withdrawal change the disagreement?
+
+The lab says the relay tripped. The field team thinks only the alarm
+tripped. Both used a chamber reading from `bench`, copied in `cautious`.
+The chamber team later discovered it had logged the alarm channel.
+Replay [the four days](eval/withdrawals.json) around the withdrawal and
+the lab's new measurement.
+
+```sh
+for day in 01 02 03 04; do
+  python3 -B examples/claim-audit/relay.py --binary "$EXOGRAPH" \
+    --tip lab --compare alarm --as-of 2026-03-$day
+done
+```
+
+| March 2026 | `support.status` | What remains |
+| --- | --- | --- |
+| 1 | disputed | Both interpretations rely on the same reading, `job-8` |
+| 2 | unsupported | Withdrawing `bench` takes `job-8` out of both paths |
+| 3 | unsupported | Circulating the same receipt again changes nothing |
+| 4 | independently supported | Only the lab has a separate passing run, `job-11` |
+
+The original paths, first differences and `last_common` stay in the
+comparison. Read `support.premise` to find the earlier assertion under
+that last copy. Reopen `withdrawals` for the reason and `observations`
+for later words and receipts. Check `support.left` and `support.right`
+for each team's status and `independent_runs`. The original `shared_runs`
+records common citations. Only `support.shared_runs` filters them to
+surviving passes and includes later citations.
+
 ## From the memory workflow
 
 1. Follow the [workflow](../memory-workflow/WORKFLOW.md) to check identity,
@@ -68,6 +120,90 @@ python3 -B examples/claim-audit/audit.py --binary "$EXOGRAPH" --root "$ROOT" \
    plus a question for a reviewer. Reopen the sources with `read` and ask
    for the evidence before acting. The audit never edits a claim.
 
+To compare two reports about the same proposition, add
+`--compare VAULT NOTE ID` and include its sources in the same selection.
+
+```sh
+python3 -B examples/claim-audit/audit.py --binary "$EXOGRAPH" --root "$ROOT" \
+  --as person:alex --tip org sources/reports.md bulletin \
+  --compare org sources/reports.md dissent \
+  --claims org sources/reports.md --runs org sources/runs.md
+```
+
+Read `left` (tip) and `right` (comparison) as two single audits.
+`last_common` is the nearest assertion both paths reach by vault, note
+and ID. After that assertion, each `first_difference` cites the previous
+assertion and the first change in certainty, explicit inference or
+correction, or run cited only on that path. With separate roots the
+scan starts at each root, so the first measurement can have a null
+`before`. A null difference on a complete walk means no such change
+was recorded. Check the receipt and the rest of each path before
+drawing conclusions. A failed test still counts as distinct evidence.
+
+| Comparison status | What the walk established |
+| --- | --- |
+| shared premise | Both reports descend from the same assertion or one repeats the other |
+| shared measurement | Separate report paths cite the same execution |
+| no common origin | Complete paths share neither assertion nor execution in the selected records |
+| different claims | Claim keys differ, so no comparison was made |
+| partial | Check both sets of gaps. Missing answers are unknown |
+
+`shared_runs` lists run IDs cited on both paths for the same claim.
+Count each once even if each single audit marks its own first use as
+new. On partial walks, visible links can still establish a common
+premise and show changes after it. Treat all evidence as provisional.
+Without a visible join, or with a cycle, the comparison leaves the
+differences blank. No status establishes consensus or independence.
+
+### Check support on a particular day
+
+Select two competing assertions yourself. Add one trusted
+[evidence history](eval/history.md) for that pair and an inclusive day.
+
+```sh
+python3 -B examples/claim-audit/audit.py --binary "$EXOGRAPH" --root "$ROOT" \
+  --as person:alex --tip org sources/reports.md lab \
+  --compare org sources/reports.md alarm --claims org sources/reports.md \
+  --runs org sources/runs.md --history org sources/history.md --as-of 2026-03-04
+```
+
+1. Use the heading `# Evidence history`. In the first JSON row, give
+   both `tips` in either order and one `premise` on both paths. Use
+   `[vault, note, id]` for all three. Name the original assertion that
+   supplied the evidence, even when a later report copies it.
+2. Declare an unbroken interval from `from` through `through`, inclusive,
+   and the total number of following rows in `events`. Use full calendar
+   dates. Both reports, their ancestors and their cited runs must already
+   exist at the start. Include any outstanding withdrawals on the first
+   day. Only extend coverage after checking the record for gaps.
+3. For a withdrawal, give `on`, `reason` and `withdraw`. The target is
+   the premise triple or a run ID cited by that day. Withdrawing the
+   premise also withdraws its own run everywhere. Withdrawing that run
+   also removes the premise. A withdrawal wins a same-day tie and stays
+   in force. For each later observation give `on`, the exact `report`
+   tip, original `text` and `run`. Never assign a new ID to a copy.
+
+A run counts once if it has a matching, unambiguous `pass` and survives
+withdrawal. It counts as independent here only if cited on one side.
+This assumes the test actually supports that interpretation. Check its
+conditions and result yourself. A surviving shared pass or a common
+premise without a run leaves the two interpretations disputed. Read
+the original certainty in `support.premise`. If both sides have separate
+passes the pair is also disputed. No pass or remaining premise means unsupported.
+The audit cannot infer opposition, causality or test independence from words.
+
+Outside the declared interval, with incomplete paths, an invalid or
+unavailable history, or an unresolved receipt needed by that day, expect
+`partial` (exit 1), `support.status` of `unknown` and null sides. Inspect
+`support.gap`. The audit checks event fields and withdrawal targets across
+the whole interval. It resolves later observations against execution
+receipts only as their days arrive. The count can catch a dropped row.
+The audit trusts the dates, coverage declaration and stable IDs.
+It cannot detect an omitted
+event with a matching count, authenticate a withdrawal or reconstruct
+past vault contents or permissions. It applies the dated events to two
+fixed reports visible to the reader today.
+
 ## What counts
 
 Use the exact first heading shown in each fixture, then one JSON object
@@ -79,6 +215,11 @@ per nonblank line. Use nonempty strings without surrounding whitespace.
   as `[vault, note, id]`. Only this pointer and a matching claim extend
   the path. Equal wording, later dates and other reports in the same
   note establish no link.
+- On a derived claim, record `"change":"inference"` for an explicit new
+  interpretation or `"change":"correction"` when the report corrects
+  its predecessor. Keep the original and the corrected wording. The
+  audit cannot infer a reversal from prose alone. Without these labels,
+  a paraphrase at unchanged certainty with no new run counts as a copy.
 - [Decisions](eval/choices.md) have `id`, `claim`, `text`, `derived_from`
   and `decided_by` naming a person. Choosing to act on a hunch leaves
   the hunch in place. Compare the next assertion with the last assertion
@@ -92,7 +233,7 @@ per nonblank line. Use nonempty strings without surrounding whitespace.
 
 ## Coverage and limits
 
-Exit 0 means `review` or `no candidates` on the recorded path. Exit 1
+Exit 0 means a complete comparison or `review` or `no candidates` on a single path. Exit 1
 means `partial`. Check `gaps` even if visible transitions remain. The walk
 stops at an unresolved pointer, cycle or 128 records. A malformed, cut,
 truncated, unavailable or checksum-mismatched note is omitted whole.

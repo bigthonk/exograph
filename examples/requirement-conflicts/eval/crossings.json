@@ -1,0 +1,68 @@
+{
+  "rules": [
+    {
+      "decision": "org:alder.md#^ee75259106c5",
+      "any_of": [
+        {
+          "id": "North",
+          "all_of": [
+            {
+              "role": "berth",
+              "ref": "org:north-report.md#^3931ae1596f2",
+              "result": "met",
+              "origin": "North",
+              "source_id": "sha256:f4bb3220f23135283d089239385acd15c885917180e4b6b454122b107ecbfab4"
+            },
+            {
+              "role": "endorsement",
+              "ref": "org:dispatch-report.md#^33054b08d383",
+              "result": "met",
+              "origin": "Dispatch",
+              "source_id": "sha256:3c5e86221babcf2df63056a1a39d59b8479db6339d25b02275a6b2029f83a922"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "decision": "org:birch.md#^281b13f267e0",
+      "any_of": [
+        {
+          "id": "North",
+          "all_of": [
+            {
+              "role": "berth",
+              "ref": "org:north-report.md#^3931ae1596f2",
+              "result": "met",
+              "origin": "North",
+              "source_id": "sha256:f4bb3220f23135283d089239385acd15c885917180e4b6b454122b107ecbfab4"
+            },
+            {
+              "role": "endorsement",
+              "ref": "org:dispatch-report.md#^33054b08d383",
+              "result": "met",
+              "origin": "Dispatch",
+              "source_id": "sha256:3c5e86221babcf2df63056a1a39d59b8479db6339d25b02275a6b2029f83a922"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "exclusive": [
+    {
+      "decision": "org:alder.md#^ee75259106c5",
+      "group": "North",
+      "role": "berth",
+      "scope": "first tide",
+      "slot": "North"
+    },
+    {
+      "decision": "org:birch.md#^281b13f267e0",
+      "group": "North",
+      "role": "berth",
+      "scope": "first tide",
+      "slot": "North"
+    }
+  ]
+}

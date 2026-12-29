@@ -153,6 +153,110 @@ describe('the example', () => {
   });
 });
 
+describe('what a retry measured', () => {
+  const conditions = 'operation=note_append scope=team/yard revision=v2';
+  const prediction = {
+    id: A,
+    text: text(`[prediction] Retrying adds a second line. ${conditions}`, '2026-06-01'),
+  };
+  const measured = (fields: string, target = A) => ({
+    id: B,
+    text: text(
+      `[outcome] not fulfilled: retry left one copy. ${fields} for [[yard#^${target}]]`,
+      '2026-07-02',
+    ),
+  });
+  const open = /^Prediction: outcome not known: Retrying/;
+  const counted = /^Prediction: recorded as not fulfilled: Retrying/;
+
+  it('shows both sets of conditions and counts only the matching measurement', () => {
+    showLines([
+      prediction,
+      measured(conditions),
+      {
+        id: C,
+        text: text(
+          `[outcome] fulfilled: retry made two files. operation=file_create scope=team/yard revision=v2 for [[yard#^${A}]]`,
+          '2026-07-03',
+        ),
+      },
+    ]);
+    for (const side of [0, 1]) {
+      expect(fact(counted, 'Operation', side)).toBe('note_append');
+      expect(fact(counted, 'Scope', side)).toBe('team/yard');
+      expect(fact(counted, 'Revision', side)).toBe('v2');
+    }
+    expect(fact(counted, 'Operation', 2)).toBe('file_create');
+    card(counted).getByText('Not counted: different operation.');
+  });
+
+  it.each([
+    ['operation', 'note_append', 'file_create'],
+    ['scope', 'team/yard', 'team/Yard'],
+    ['revision', 'v2', 'v20'],
+  ])('leaves the prediction open on a different %s', (field, from, to) => {
+    showLines([prediction, measured(conditions.replace(from, to))]);
+    card(open).getByText(`Not counted: different ${field}.`);
+    card(open).getByText('Not counted as an outcome');
+  });
+
+  it('leaves a missing condition unknown even when the link label and source name it', () => {
+    showLines([
+      prediction,
+      measured(
+        'operation=note_append scope=team/yard [[Test|revision=v2]] src:[[Log revision=v2 here]]',
+      ),
+    ]);
+    expect(fact(open, 'Revision', 1)).toBe('Unknown');
+    card(open).getByText('Not counted: some measurement conditions are unknown.');
+  });
+
+  it('keeps the provenance of a mismatched control explicit', () => {
+    const wrong = measured(conditions.replace('note_append', 'file_create'));
+    showLines([prediction, { ...wrong, text: wrong.text.replace('#stated', '#hunch') }]);
+    card(open).getByText('Not counted: different operation. Its writer marked it as a hunch.');
+  });
+
+  it('does not match by topic or conditions when the referenced prediction is missing', () => {
+    showLines([prediction, measured(conditions, C)]);
+    card(open).getByText('No outcome is among the lines read.');
+    screen.getByText('These outcome lines name no prediction among the lines read:');
+  });
+
+  it('keeps a backdated control visible until the matching correction is recorded', () => {
+    const wrong = measured(conditions.replace('note_append', 'file_create'));
+    const fix = (stamp: string) => ({
+      id: C,
+      text: text(
+        `[supersedes] not fulfilled: one line. ${conditions}, replaces [[yard#^${B}]]`,
+        '2026-07-03',
+        '#stated',
+        stamp,
+      ),
+    });
+    const before = showLines([prediction, wrong, fix('2026-10-21')]);
+    screen.getByText(`Outcome recording cutoff: ${TODAY} (inclusive).`);
+    card(open).getByText('Not counted: different operation.');
+    before.unmount();
+    showLines([prediction, wrong, fix(TODAY)]);
+    expect(fact(counted, 'Operation', 1)).toBe('note_append');
+    expect(card(counted).queryByText('file_create')).toBeNull();
+  });
+
+  it('compares the correction itself and does not borrow the old measurement', () => {
+    const correction = {
+      id: C,
+      text: text(
+        `[supersedes] fulfilled: two files. operation=file_create scope=team/yard revision=v3, replaces [[yard#^${B}]]`,
+        '2026-07-05',
+      ),
+    };
+    showLines([prediction, measured(conditions), correction]);
+    card(open).getByText('Not counted: different operation, revision.');
+    expect(fact(open, 'Revision', 1)).toBe('v3');
+  });
+});
+
 describe('the words of a card', () => {
   const before = { id: A, text: text('[decision] Paint it red', '2026-01-02') };
   const after = (more: Partial<Made> = {}) => ({

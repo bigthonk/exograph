@@ -1,7 +1,7 @@
 name: Web
 
 # CI calls the complete matrix for UI and full runs. Keep the choice in the caller
-# so no condition can drop an individual shard. The caller owns PR concurrency too.
+# so no condition can drop an individual shard. The caller owns concurrency too.
 on:
   workflow_call:
   # Run by hand from the Actions tab, on any branch.

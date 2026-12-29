@@ -9,11 +9,11 @@ import { AuthorChip, ProvenanceChip, anchorSpans, currentDay, parseLine } from '
 import { currentText } from '../provenance/plain';
 import { hitReplaced, hitReplacements } from '../search/filters';
 import { draftOwner } from './access';
+import { DISPLAY_LIMIT as SHOW } from './decision-revision';
 import { MAX_TEXT, textLength, type Draft } from './draft';
 import type { Composer } from './useComposer';
 
 const LIMIT = 20;
-const SHOW = 3;
 const TIMEOUT_MS = 4000;
 
 // Evidence can differ even for the same decision. Keep the original for
@@ -77,6 +77,7 @@ function compare(answer: SearchResult, text: string, vaults: string[]) {
       !line ||
       !loc?.line_id ||
       !loc.note ||
+      !loc.checksum ||
       !raw ||
       hit.cut ||
       line.cut ||
@@ -86,6 +87,7 @@ function compare(answer: SearchResult, text: string, vaults: string[]) {
       hit.loc.vault !== loc.vault ||
       hit.loc.note !== loc.note ||
       hit.loc.line_id !== loc.line_id ||
+      hit.loc.checksum !== loc.checksum ||
       !vaults.includes(loc.vault) ||
       (answer.vaults && !answer.vaults.includes(loc.vault))
     ) {
@@ -106,11 +108,13 @@ function compare(answer: SearchResult, text: string, vaults: string[]) {
     // Corrections are filed as supersedes. Keep the decision as history
     // and cite the replacement without treating its old text as current.
     const by = hitReplacements(hit);
-    const replacements = by
-      .filter((r) => !r.cut && r.vault === loc.vault && r.note && r.line_id)
-      .slice(0, SHOW);
-    if (replacements.length !== by.length) incomplete = true;
-    return [{ exact, score, body, raw, loc, line, superseded, later, replacements }];
+    // Only the citations on screen are capped. Retain every ID for the save check.
+    const replacements = by.filter(
+      (r) => !r.cut && r.vault === loc.vault && r.note && r.line_id && r.checksum,
+    );
+    const reviewable = replacements.length === by.length;
+    if (!reviewable || replacements.length > SHOW) incomplete = true;
+    return [{ exact, score, body, raw, loc, line, superseded, later, replacements, reviewable }];
   });
   candidates.sort((a, b) => Number(a.superseded) - Number(b.superseded) || b.score - a.score);
   return {
@@ -139,13 +143,77 @@ export function DecisionCheck({
 }) {
   const session = useReadySession();
   const { caller, vaults, cut } = session;
+  const { update } = decision;
+  const comparison = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (update) comparison.current?.focus();
+  }, [update]);
+  if (update) {
+    const { previous, current, corrections } = update;
+    return (
+      <section
+        aria-label="Updated comparison"
+        ref={comparison}
+        tabIndex={-1}
+        className="flex flex-col gap-2 rounded-md border border-line p-3 break-words text-md"
+      >
+        <h3 role="alert" className="font-medium">
+          {current
+            ? 'The compared decision changed.'
+            : 'The compared decision is no longer in this note.'}
+        </h3>
+        <p className="text-sm text-fg-muted">
+          {previous.loc.vault} · {previous.loc.note} · {previous.loc.line_id}
+        </p>
+        <p>Previously reviewed</p>
+        <p>{previous.raw}</p>
+        {current ? (
+          <>
+            {current.raw !== previous.raw ? <p>{current.raw}</p> : null}
+            {update.removed.map((by) => (
+              <p key={JSON.stringify(by)}>
+                Replacement no longer listed · {by.note} · {by.line_id}
+              </p>
+            ))}
+            {corrections.length === 0 ? <p>No replacement is listed now.</p> : null}
+            {current.replacements.slice(0, SHOW).map((by, i) => (
+              <div key={JSON.stringify(by)}>
+                <p className="text-sm text-fg-muted">
+                  Replacement · {by.note} · {by.line_id}
+                </p>
+                <p>{corrections[i]}</p>
+              </div>
+            ))}
+            {current.replacements.length > SHOW ? (
+              <p>Only the first three replacements are shown.</p>
+            ) : null}
+          </>
+        ) : null}
+        <p>Your draft, still unsaved</p>
+        <p>{draft.text}</p>
+        <Button
+          disabled={busy}
+          onClick={() => {
+            decision.accept();
+            field.current?.focus();
+          }}
+        >
+          {current ? 'Use updated comparison' : 'Continue without this comparison'}
+        </Button>
+      </section>
+    );
+  }
   if (
     draft.kind !== 'new' ||
     draft.category.trim() !== 'decision' ||
     !draft.text.trim() ||
     textLength(draft.text) > MAX_TEXT
   )
-    return null;
+    return decision.selected ? (
+      <p className="text-sm text-fg-muted">
+        The decision you opened will still be checked before saving.
+      </p>
+    ) : null;
 
   if (cut || caller.cut || vaults.cut || !vaults.read.length) {
     return (
@@ -270,38 +338,48 @@ function Lookup({ text, decision, field, busy }: ReviewProps & { text: string })
       </p>
       {matches.length > 0 ? (
         <ul aria-label="Related decisions" className="flex w-full flex-col gap-2">
-          {matches.map(({ exact, body, raw, loc, line, later, superseded, replacements }, i) => (
-            <li key={JSON.stringify(loc)} className="rounded-md border border-line p-3 break-words">
-              <p className="font-medium">{exact ? 'Same wording' : 'Possible overlap'}</p>
-              {exact && body !== text ? <p>Code anchors differ.</p> : null}
-              {superseded ? <p className="font-medium">Replaced decision</p> : null}
-              <p className="text-md text-fg">{body}</p>
-              {line.valid ? (
-                <p>
-                  Recorded dates · {currentText({ ...line, superseded_by: replacements }, { raw })}
-                </p>
-              ) : null}
-              {later ? <p>Will be replaced from {later}</p> : null}
-              <p>
-                {loc.vault} · {loc.note} · {loc.line_id}
-              </p>
-              {replacements.map((by) => (
-                <p key={JSON.stringify(by)}>
-                  Replacement · {by.vault} · {by.note} · {by.line_id}
-                </p>
-              ))}
-              <Button
-                disabled={busy}
-                onClick={() => {
-                  onUnmount.current = decision.back;
-                  setIndex(i);
-                  decision.open();
-                }}
+          {matches.map(
+            ({ exact, body, raw, loc, line, later, superseded, replacements, reviewable }, i) => (
+              <li
+                key={JSON.stringify(loc)}
+                className="rounded-md border border-line p-3 break-words"
               >
-                Open decision
-              </Button>
-            </li>
-          ))}
+                <p className="font-medium">{exact ? 'Same wording' : 'Possible overlap'}</p>
+                {exact && body !== text ? <p>Code anchors differ.</p> : null}
+                {superseded ? <p className="font-medium">Replaced decision</p> : null}
+                <p className="text-md text-fg">{body}</p>
+                {line.valid ? (
+                  <p>
+                    Recorded dates ·{' '}
+                    {currentText({ ...line, superseded_by: replacements }, { raw })}
+                  </p>
+                ) : null}
+                {later ? <p>Will be replaced from {later}</p> : null}
+                <p>
+                  {loc.vault} · {loc.note} · {loc.line_id}
+                </p>
+                {replacements.slice(0, SHOW).map((by) => (
+                  <p key={JSON.stringify(by)}>
+                    Replacement · {by.vault} · {by.note} · {by.line_id}
+                  </p>
+                ))}
+                {reviewable ? (
+                  <Button
+                    disabled={busy}
+                    onClick={() => {
+                      onUnmount.current = decision.back;
+                      setIndex(i);
+                      decision.open({ loc, raw, replacements });
+                    }}
+                  >
+                    Open decision
+                  </Button>
+                ) : (
+                  <p>Cannot compare because replacement details are incomplete.</p>
+                )}
+              </li>
+            ),
+          )}
         </ul>
       ) : null}
       {selected && decision.comparing
@@ -331,13 +409,16 @@ function Lookup({ text, decision, field, busy }: ReviewProps & { text: string })
                   <ProvenanceChip provenance={selected.line.provenance} />
                 </p>
                 <p className="font-mono text-mono">{selected.raw}</p>
-                {selected.replacements.map((by) => (
+                {selected.replacements.slice(0, SHOW).map((by) => (
                   <p key={JSON.stringify(by)}>
                     Replacement · {by.vault} · {by.note} · {by.line_id}
                   </p>
                 ))}
+                {selected.replacements.length > SHOW ? (
+                  <p>Only three replacements are shown. All will be checked.</p>
+                ) : null}
                 <p className="text-sm text-fg-muted">
-                  From your last check. Run it again for recent changes.
+                  From your last check. This decision will be checked again before saving.
                 </p>
               </div>
               <div className="border-t border-line px-6 py-4">

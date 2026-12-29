@@ -205,8 +205,8 @@ class Portable(unittest.TestCase):
             env = {"HOME": directory, "PATH": os.environ["PATH"]}
             relay.seed(binary, root, env)
 
-            def read(actor, tip, expected):
-                proc = subprocess.run(relay.command(binary, root, actor, tip),
+            def read(actor, tip, expected, other=None):
+                proc = subprocess.run(relay.command(binary, root, actor, tip, other),
                                       env=env, capture_output=True, text=True)
                 self.assertEqual(proc.stderr, "")
                 self.assertEqual(proc.returncode, expected)
@@ -224,12 +224,22 @@ class Portable(unittest.TestCase):
             self.assertEqual(before["loc"]["vault"], "person/alex")
             hidden = read("person:bob", "notice", 1)
             self.assertEqual(json.loads(hidden)["status"], "partial")
+            compared = read("person:alex", "summary", 0, "notice")
+            self.assertEqual(json.loads(compared)["last_common"]["id"], "estimate")
+            restricted = read("person:bob", "summary", 1, "notice")
+            self.assertEqual(json.loads(restricted)["status"], "partial")
+            self.assertIsNone(json.loads(restricted)["last_common"])
             for secret in ("person/alex", "bridge.md", before["text"], before["loc"]["checksum"]):
                 self.assertNotIn(secret, hidden)
+                self.assertNotIn(secret, restricted)
             rebuild()
             self.assertEqual(full, read("person:alex", "notice", 0))
             self.assertEqual(hidden, read("person:bob", "notice", 1))
+            self.assertEqual(compared, read("person:alex", "summary", 0, "notice"))
+            self.assertEqual(restricted, read("person:bob", "summary", 1, "notice"))
             (root / "vaults" / PRIVATE[0] / PRIVATE[1]).unlink()
             rebuild()
             self.assertEqual(hidden, read("person:bob", "notice", 1))
             self.assertEqual(hidden, read("person:alex", "notice", 1))
+            for actor in ("person:alex", "person:bob"):
+                self.assertEqual(restricted, read(actor, "summary", 1, "notice"))

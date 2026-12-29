@@ -13,6 +13,17 @@ from unittest.mock import patch
 import scope
 
 
+def workflow_jobs(workflow):
+    jobs = workflow.split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([\w-]+):\n", jobs, flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def range_step(job):
+    # The range step ends the scope job. Preserve blank lines in its shell.
+    return job.split("      - id: range\n", 1)[1].rstrip()
+
+
 class Routing(unittest.TestCase):
     def test_paths(self):
         for path in ("site/index.html", "README.md", "CONTRIBUTING.md", "demo/README.md",
@@ -67,10 +78,15 @@ class Routing(unittest.TestCase):
             def check(start, end, expected, event="push", ref="refs/heads/main"):
                 self.assertEqual(scope.classify(event, ref, start, end, home), expected)
 
-            check(base, renamed, "full")  # Old name matters too.
-            check(base, head, "full")  # Last commit alone is editorial.
-            check(renamed, head, "editorial")
-            check(head, deleted, "editorial")
+            # A push to main runs everything: a newer push cancels the older main
+            # runs, which may have needed the full route.
+            check(renamed, head, "full")
+            check(head, deleted, "full")
+            # The range logic applies to pull request merges.
+            pr = ("pull_request", "refs/pull/1/merge")
+            check(base, merge(base, renamed), "full", *pr)  # Old name matters too.
+            check(base, merge(base, head), "full", *pr)  # Last commit alone is editorial.
+            check(head, merge(head, deleted), "editorial", *pr)
             check(renamed, merge(renamed, head), "editorial", "pull_request", "refs/pull/1/merge")
             check(renamed, head, "full", "pull_request", "refs/pull/1/merge")
             # A stale event base can hide a change. The merge restores src.rs
@@ -85,19 +101,43 @@ class Routing(unittest.TestCase):
             check(renamed, head, "full", "release")
             check(renamed, head, "full", "push", "refs/tags/v1")
             for missing in ("", "0" * 40, "f" * 40, "HEAD", deleted):
-                check(missing, head, "full")
+                check(missing, merge(renamed, head), "full", "pull_request", "refs/pull/1/merge")
 
 
 class Required(unittest.TestCase):
     def setUp(self):
-        ci = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
-        jobs = ci.read_text().split("\njobs:\n", 1)[1]
-        parts = re.split(r"^  ([\w-]+):\n", jobs, flags=re.M)
-        self.jobs = dict(zip(parts[1::2], parts[2::2]))
+        root = Path(__file__).resolve().parents[2]
+        path = ".github/workflows/ci.yml"
+        self.trusted = (root / path).read_text()
+        self.workflow = self.trusted
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            # Read the tested blob directly, never a supplied copy or symlink.
+            self.workflow = subprocess.check_output(
+                ["git", "cat-file", "blob", os.environ["GITHUB_SHA"] + ":" + path],
+                cwd=root.parent / "inspected", text=True)
+        self.jobs = workflow_jobs(self.workflow)
+
+    def test_scope_keeps_the_inspected_tree_separate(self):
+        job = self.jobs["scope"]
+        self.assertIn("    outputs:\n      route: ${{ steps.range.outputs.route }}\n"
+                      "    steps:\n", job)
+        self.assertEqual(job.count("persist-credentials: false"), 2)
+        self.assertIn("ref: ${{ github.event.pull_request.base.sha || 'main' }}\n"
+                      "          path: trusted\n", job)
+        self.assertIn("path: inspected\n          fetch-depth: 0\n", job)
+        self.assertIn('python3 -Es ../trusted/scripts/ci-scope/audit.py "$GITHUB_SHA"', job)
+        self.assertIn("python3 -Es ../trusted/scripts/ci-scope/scope.py", job)
+        self.assertIn("python3 -Es trusted/scripts/ci-scope/test_audit.py", job)
+        self.assertIn("python3 -Es trusted/scripts/ci-scope/test_scope.py", job)
+
+        # Pin the job around the trusted replay too. A new step or an
+        # ignored failure can bypass an otherwise unchanged range step.
+        self.assertEqual(job, workflow_jobs(self.trusted)["scope"])
 
     def test_workflow_selects_the_required_jobs(self):
         # Workflow edits always take the full route. Pin the other routes too.
         self.assertIn("    uses: ./.github/workflows/web.yml\n", self.jobs["web"])
+
         self.assertIn("    needs: rust\n", self.jobs["demo"])
         self.assertIn("shellcheck -s sh ui/scripts/check-web.sh", self.jobs["checks"])
         self.assertIn("run: ui/scripts/check-web.sh checks\n", self.jobs["checks"])
@@ -117,8 +157,22 @@ class Required(unittest.TestCase):
             "rewrite": "== 'full'",
             "props": "== 'full'",
         }.items():
-            self.assertIn("    needs: scope\n", self.jobs[name])
+            self.assertTrue("    needs: scope\n" in self.jobs[name] or "    needs: [scope, place]\n" in self.jobs[name], name)
             self.assertIn(f"    if: needs.scope.outputs.route {selector}\n", self.jobs[name])
+
+    def test_workflow_cancels_superseded_pull_request_and_main_runs(self):
+        block = self.workflow.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(block + chr(10), (
+            "  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && "
+            "github.event_name == 'pull_request' && "
+            "format('pr-{0}', github.event.pull_request.number) || "
+            "github.run_attempt == 1 && github.event_name == 'push' && "
+            "github.ref == 'refs/heads/main' && 'push-main' || "
+            "format('run-{0}', github.run_id) }}\n"
+            "  cancel-in-progress: ${{ github.run_attempt == 1 && "
+            "(github.event_name == 'pull_request' || (github.event_name == 'push' "
+            "&& github.ref == 'refs/heads/main')) }}\n"
+        ))
 
     def test_aggregate_sees_all_jobs_and_exits_nonzero_on_failure(self):
         aggregate = self.jobs["required"]

@@ -20,6 +20,8 @@ export interface Command {
   /** The heading it is listed under: Go to, Search, Actions, Theme, ... */
   group: string;
   subtitle?: string;
+  /** Verified citation text, kept separate from the address and the action. */
+  preview?: string;
   /** A note hit that was replaced: the mark stands before its subtitle. */
   superseded?: boolean;
   /** Other words it is found by. */

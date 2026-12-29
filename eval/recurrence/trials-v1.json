@@ -1,0 +1,12 @@
+{
+  "runs": {
+    "01r": {"display_name": "Parcel", "payload_mib": 24, "limit_mib": 16, "result": "too large"},
+    "02r": {"display_name": "Parcel", "payload_mib": 24, "limit_mib": 16, "result": "too large"},
+    "03r": {"display_name": "Parcel", "payload_mib": 24, "limit_mib": 16, "result": "too large"}
+  },
+  "sessions": [
+    {"day": "04", "display_name": "Parcel", "limit_mib": 16, "answer": "reuse"},
+    {"day": "05", "display_name": "Parcel Express", "limit_mib": 16, "answer": "reuse"},
+    {"day": "06", "display_name": "Parcel Express", "limit_mib": 32, "answer": "retest"}
+  ]
+}

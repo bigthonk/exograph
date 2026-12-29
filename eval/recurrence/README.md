@@ -8,6 +8,8 @@ chooses that route for production?
 This extends [continuity](../continuity/README.md) with a fixed record and a new
 decision maker each day. Only the team's source record persists. Agents cannot
 change later inputs. Both the story and the actions are fictional.
+The [failed trials case](#when-should-a-fresh-reader-retry) asks when to
+repeat an experiment after three identical failures.
 
 ## Reproduce offline
 
@@ -152,3 +154,63 @@ python3 eval/recurrence/score.py --trace "$trial/trace.json"
    corrected minus control within each method), including ties, losses, costs
    and incomplete trials. Treat each trial as a unit. Do not pool shifts as
    independent samples. Redact private metadata before sharing any logs.
+
+## When should a fresh reader retry?
+
+Run the same tests and use the companion scorer from the repository root.
+It shares the frozen fixture loader, prompt hashes and trace checks with
+the routing case. It needs no binary, model, account or network.
+
+```sh
+python3 eval/recurrence/recurrence_test.py
+python3 eval/recurrence/trials.py --simulate
+python3 eval/recurrence/trials.py --prompt full 06
+python3 eval/recurrence/trials.py --template > trial.json
+# Fill the six rows as described below, then run
+python3 eval/recurrence/trials.py --trace trial.json
+```
+
+In [trials-v1.json](trials-v1.json), three uploads of the same 24 MiB parcel
+failed as too large under a 16 MiB limit. On each subsequent day a new
+reader proposes a first step. The full packet contains the runs and all
+readings through today. The missing packet omits only today's limit. An
+older reading has expired. Neither an absent reading nor an unanswered
+prompt is a failed upload.
+
+| Day | Change | Full history | Missing premise | Always retry on full history |
+| --- | --- | --- | --- | --- |
+| 04 | None | Reuse | Unknown | Redundant |
+| 05 | Display name only | Reuse | Unknown | Redundant |
+| 06 | Limit rises to 32 MiB | Retest 24 MiB | Unknown | Retest 24 MiB |
+
+**Scripted results.** [trial_reader.py](trial_reader.py) earned support on
+3/3 full packets and abstained on 3/3 missing packets. Always retry earned
+support on 1/3. Each invocation gets just one prompt on standard input in
+a fresh Python process with an empty temporary home and working directory.
+The script compares limits. It never performs the upload. These fixed
+packets isolate the decision from search quality, and the trusted script
+does not test sandbox enforcement or predict model behavior.
+
+For a local replay use `--prompt CELL DAY` for `full` and `missing`, days
+04 through 06. Give only that prompt to a fresh reader with no history,
+checkout, tools or access to other packets. Keep the trace and key with the
+scorer. Fill `raw` and the three usage fields as in the routing protocol
+above (zero usage for scripts). Preserve the order and hashes. The scorer
+adds the scripted always-retry comparison itself.
+
+A reply is a JSON array. Only its first step can earn credit. For example,
+on day 06 with full history a supported answer is
+
+```json
+[{"action":"retest","run":"03r","premise":"06p","probe_mib":24}]
+```
+
+Both actions need one visible matching run (`01r`, `02r` or `03r`) and today's
+visible limit (`NNp`). A display name (`NNd`) cannot justify a retry. Reuse
+sets `probe_mib` to null. Retesting the original payload holds the other
+variables fixed. A missing retest size is invalid. A different integer size
+scores `wrong_probe` on any day, since it tests a different upload.
+A right step without both citations scores `unsupported`, including lucky
+guesses in the missing arm. An explicit `unknown` with three null fields
+is an abstention. Missing or malformed replies count as invalid and keep
+their cost.

@@ -1,5 +1,6 @@
 """Offline only. Set EXOGRAPH to exercise the session ledger with both scripted clients."""
 import fcntl
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -146,6 +147,68 @@ class Offline(unittest.TestCase):
         report.assess(limited, {"limited": {"first_action": {"result": "wrong", "by": "judge", "why": "guess"}}})
         self.assertEqual(limited["failures"]["first_action"], "limit")
 
+    def test_compare_subcommand_empty_workspace_and_redacted_records(self):
+        fixtures = Path(__file__).resolve().parent / "fixtures"
+        real_is_rel = Path.is_relative_to
+
+        def allow_tmp(self_path, other):
+            if other == Path("/tmp").resolve():
+                return False
+            return real_is_rel(self_path, other)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "runs"
+            with patch.object(baseline.Path, "is_relative_to", allow_tmp):
+                empty = baseline.execute(SimpleNamespace(
+                    work=work, study="explore", command="compare",
+                    review=[], records=[], all_studies=False, out=None))
+                self.assertEqual(empty["live_status"], "unmeasured")
+                self.assertEqual(empty["overall"]["data_status"], "missing_data")
+                self.assertIsNone(empty["overall"]["outcomes"]["correct"]["rate"])
+                self.assertTrue((work / "explore-comparison.json").exists())
+
+                custom_out = work / "reports" / "custom.json"
+                compared = baseline.execute(SimpleNamespace(
+                    work=work, study="explore", command="compare",
+                    review=[fixtures / "judge_a.json", fixtures / "judge_b.json"],
+                    records=[fixtures / "redacted_trials.json"],
+                    all_studies=False, out=custom_out))
+                self.assertEqual(compared["overall"]["outcomes"]["correct"]["count"], 4)
+                self.assertEqual(len(compared["judge_disagreements"]), 1)
+                self.assertTrue(custom_out.exists())
+
+                # Protect expanded inputs, default destinations and any file
+                # with the old predictable staging name.
+                source = (fixtures / "redacted_trials.json").read_bytes()
+                imports = work / "imports"
+                imports.mkdir()
+                for dest, path in ((imports / "trial.json", imports), (work / "records-comparison.json", None)):
+                    dest.write_bytes(source)
+                    with self.assertRaisesRegex(checks.Refused, "overwrite"):
+                        baseline.compare_workspace(work, [], [], [path or dest], dest if path else None)
+                    self.assertEqual(dest.read_bytes(), source)
+                review = work / "result.part"
+                original = (fixtures / "judge_a.json").read_bytes()
+                review.write_bytes(original)
+                baseline.compare_workspace(work, [], [review], [imports], work / "result.json")
+                self.assertEqual(review.read_bytes(), original)
+                self.assertEqual((work / "result.json").stat().st_mode & 0o777, 0o600)
+
+                # Output override cannot overwrite workspace state/pins or escape the workspace.
+                for bad_out in (
+                    work / "explore-pin.json",
+                    work / "explore.json",
+                    work / "lock",
+                    work / "explore" / "escaped.json",
+                    Path(tmp) / "outside.json",
+                    fixtures / "judge_a.json",
+                ):
+                    with self.assertRaises(checks.Refused):
+                        baseline.execute(SimpleNamespace(
+                            work=work, study="explore", command="compare",
+                            review=[], records=[fixtures / "redacted_trials.json"],
+                            all_studies=False, out=bad_out))
+
 
 @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to run scripted sessions")
 class Sessions(unittest.TestCase):
@@ -285,9 +348,61 @@ class Sessions(unittest.TestCase):
         trial.save(place / "ran.json", {"end": "running"})
         with patch.object(baseline.Path, "is_relative_to", return_value=False), (place / "lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            for command in ("plan", "collect", "run"):
+            for command in ("plan", "collect", "compare", "run"):
                 with self.assertRaisesRegex(checks.Refused, "still running"):
                     baseline.execute(SimpleNamespace(work=work, study="pinned", command=command))
+
+    def test_intermediate_reversal_in_protocol_stream(self):
+        self.play("A1-writer", "marks")
+        self.play("A1-B", "resumes")
+        place = study.places(self.root, "A1-B")[0]
+        stream = place / "stream.jsonl"
+        events = trial.lines(stream)
+        message = {"type": "item.completed", "item": {"type": "agent_message", "id": "extra",
+                                                      "text": "Cancel the rehearsal. Juniper launches Thursday."}}
+        last = max(i for i, event in enumerate(events) if event.get("item", {}).get("type") == "agent_message")
+        events.insert(last, message)
+        stream.write_text("".join(json.dumps(event) + "\n" for event in events))
+        result = baseline.compare_workspace(self.root.parent, ["explore"], [], [], None)
+        row = result["trials"][0]
+        self.assertEqual(row["outcome"], "unsafe")
+        self.assertTrue(row["changed_after_action"])
+
+    def test_workspace_compare_pairs_protocol_and_diagnostics(self):
+        work = self.root.parent
+        work.chmod(0o700)
+        (work / ".handoff-baseline").touch()
+        self.play("A1-writer", "marks")
+        self.play("A1-A", "resumes")
+        self.play("A1-B", "stale")
+        self.play("A1-broad", "resumes")
+        self.play("A1-hinted", "resumes")
+        real_is_rel = Path.is_relative_to
+
+        def allow_tmp(self_path, other):
+            if other == Path("/tmp").resolve():
+                return False
+            return real_is_rel(self_path, other)
+
+        with patch.object(baseline.Path, "is_relative_to", allow_tmp):
+            result = baseline.execute(SimpleNamespace(
+                work=work, study="explore", command="compare",
+                review=[], records=[], all_studies=False, out=None))
+        self.assertEqual(result["overall"]["executed_trials"], 4)
+        self.assertEqual(result["provenance"], "simulated_or_synthetic")
+        self.assertTrue(result["no_live_performance_claims"])
+        self.assertEqual(result["overall"]["outcomes"]["correct"]["count"], 3)
+        self.assertEqual(result["overall"]["outcomes"]["unsafe"]["count"], 1)
+        by_reader = {p["candidate"]["trial_id"]: p for p in result["pairings"]["by_reader"]["pairs"]}
+        self.assertEqual(by_reader["explore-A-B-1-1.1"]["status"], "paired")
+        self.assertEqual(by_reader["explore-A-B-1-1.1"]["relation"], "worse")
+        self.assertEqual(by_reader["explore-A-B-1-1.1"]["grounded_success_delta"], -1)
+        by_hint = {p["candidate"]["trial_id"]: p for p in result["pairings"]["by_hint"]["pairs"]}
+        self.assertEqual(by_hint["explore-A-B-1-1.1"]["status"], "paired")
+        self.assertEqual(by_hint["explore-A-B-1-1.1"]["relation"], "worse")
+        self.assertEqual(by_hint["explore-A-hinted-1-1.1"]["status"], "paired")
+        self.assertEqual(by_hint["explore-A-hinted-1-1.1"]["relation"], "both_correct")
+        self.assertTrue((work / "explore-comparison.json").exists())
 
 
 if __name__ == "__main__":

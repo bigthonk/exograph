@@ -1,0 +1,52 @@
+id	class	project	query	note	line
+H01	synonym	billing	card retries stop	billing/decisions.md	12
+H02	synonym	billing	partial month seats	billing/decisions.md	13
+H03	synonym	billing	refund slip approval	billing/decisions.md	14
+H04	synonym	billing	monthly bill ready	billing/decisions.md	15
+H05	synonym	billing	bank dispute evidence	billing/decisions.md	16
+H06	synonym	billing	VAT exempt proof	billing/decisions.md	17
+H07	synonym	billing	account freeze days	billing/decisions.md	18
+H08	synonym	billing	statement format	billing/decisions.md	20
+H09	synonym	sync	overwritten changes	sync/decisions.md	12
+H10	synonym	sync	deleted items thirty days	sync/decisions.md	13
+H11	synonym	sync	callback retried	sync/decisions.md	14
+H12	synonym	sync	throttling per minute	sync/decisions.md	15
+H13	synonym	sync	history load at night	sync/decisions.md	16
+H14	synonym	sync	export paused slow database	sync/decisions.md	17
+H15	synonym	sync	change column matching later	sync/decisions.md	18
+H16	synonym	sync	feed refresh interval	sync/decisions.md	20
+H17	synonym	mobile	slow launch limit	mobile/decisions.md	12
+H18	synonym	mobile	notification id login	mobile/decisions.md	13
+H19	synonym	mobile	airplane mode records	mobile/decisions.md	14
+H20	synonym	mobile	fingerprint login passcode	mobile/decisions.md	15
+H21	synonym	mobile	error reports Europe	mobile/decisions.md	16
+H22	synonym	mobile	old version support	mobile/decisions.md	17
+H23	synonym	mobile	shared link signed out	mobile/decisions.md	18
+H24	synonym	mobile	gradual release percent	mobile/decisions.md	19
+H25	acronym	billing	TEC checked	billing/decisions.md	17
+H26	acronym	sync	RRL pauses exports	sync/decisions.md	17
+H27	acronym	mobile	CSB seconds	mobile/decisions.md	12
+H28	acronym	mobile	PTR every login	mobile/decisions.md	13
+H29	rename	billing	Marlin format	billing/decisions.md	20
+H30	rename	sync	Basalt polls	sync/decisions.md	20
+H31	rename	sync	Basalt feed	sync/decisions.md	20
+H32	exact	billing	grace period lasts fourteen days	billing/decisions.md	18
+H33	exact	billing	credit memo needs approval	billing/decisions.md	14
+H34	exact	billing	invoice finalization	billing/decisions.md	15
+H35	exact	sync	webhook delivery	sync/decisions.md	14
+H36	exact	sync	field mapping is locked	sync/decisions.md	18
+H37	exact	mobile	cold start budget	mobile/decisions.md	12
+H38	distractor	billing	grace period	billing/decisions.md	18
+H39	distractor	mobile	grace period	mobile/decisions.md	17
+H40	distractor	billing	statement	billing/decisions.md	20
+H41	distractor	billing	statement runs	billing/decisions.md	15
+H42	distractor	mobile	statement accounts	mobile/decisions.md	16
+H43	unavailable	billing	refund slip deadline	-	-
+H44	unavailable	billing	friend price	-	-
+H45	unavailable	billing	partner discount	-	-
+H46	unavailable	billing	refund slip no longer needed	-	-
+H47	unavailable	billing	account freeze fee	-	-
+H48	unavailable	sync	throttling exports	-	-
+H49	unavailable	sync	fingerprint login	-	-
+H50	unavailable	mobile	statement	-	-
+H51	unavailable	mobile	airplane mode seats	-	-

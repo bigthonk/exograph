@@ -26,10 +26,16 @@ def seed(binary, root, env):
     sync(binary, root, env)
 
 
-def command(binary, root, actor, tip):
-    note = "sources/choices.md" if tip == "shutdown" else "sources/reports.md"
+def command(binary, root, actor, tip, compare=None, as_of=None):
+    def report(name):
+        note = "sources/choices.md" if name == "shutdown" else "sources/reports.md"
+        return ["org", note, name]
+
+    other = ["--compare", *report(compare)] if compare is not None else []
+    if as_of is not None:
+        other.extend(["--as-of", as_of, "--history", "org", "sources/history.md"])
     return [sys.executable, "-B", HERE / "audit.py", "--binary", binary, "--root", root,
-            "--as", actor, "--tip", "org", note, tip,
+            "--as", actor, "--tip", *report(tip), *other,
             "--claims", "org", "sources/reports.md", "--claims", "person/alex", "sources/bridge.md",
             "--decisions", "org", "sources/choices.md", "--runs", "org", "sources/runs.md"]
 
@@ -40,8 +46,13 @@ if __name__ == "__main__":
     parser.add_argument("--as", dest="actor", choices=["person:alex", "person:bob"],
                         default="person:alex")
     parser.add_argument("--tip", default="bulletin")
+    parser.add_argument("--compare")
+    parser.add_argument("--as-of", metavar="YYYY-MM-DD")
     args = parser.parse_args()
+    if args.as_of is not None and args.compare is None:
+        parser.error("--as-of requires --compare")
     with tempfile.TemporaryDirectory() as directory:
         env = {"HOME": directory, "PATH": os.environ["PATH"]}
         seed(args.binary, Path(directory), env)
-        sys.exit(subprocess.call(command(args.binary, directory, args.actor, args.tip), env=env))
+        cmd = command(args.binary, directory, args.actor, args.tip, args.compare, args.as_of)
+        sys.exit(subprocess.call(cmd, env=env))
