@@ -1,8 +1,9 @@
 """The private receipt of `verify.py --receipt`: what the last check with it found, row by row.
 
 It is bound to one manifest, one service address, one receiver and the importer expected of
-it. The manifest names the organisation and the vault, so its digest stands for them. Beside
-those four it holds, for each row of the report, the last result and whether the row was ever
+it. The manifest names the organisation and the vault, so its digest stands for them. The
+address is kept as a digest too, so that nothing a URL may carry is in the file. Beside those
+four it holds, for each row of the report, the last result and whether the row was ever
 retained. No text, path, key, line id or checksum of the hosted vault is in it, and nothing in
 it can make a row pass: verify.py reads every row again, and the receipt only says how the new
 result differs from the last.
@@ -20,15 +21,16 @@ VERSION = 1
 RESULTS = ("retained", "changed", "unverified")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # What ties a receipt to one check, and what a run for anything else is told. Fixed words only.
-BOUND = {"manifest": "it is for another manifest", "url": "it is for another service address",
+BOUND = {"manifest": "it is for another manifest", "service": "it is for another service address",
          "receiver": "it is for another receiver", "importer": "it expects another importer"}
+SPARE = 1 << 16         # bytes read beyond the longest receipt of this check, to tell what another one is for
 UNREADABLE = "it cannot be read"
 PRIVATE = "it must be a regular file that only its owner can read (chmod 600)"
 FOREIGN = "it is not as verify.py wrote it for this manifest"
 FOLDER = "its folder cannot be written"
 MOVED = "it changed while this check ran"
 NEW, MISSING, REGRESSED = "newly accessible", "still missing", "regressed"
-AGAIN, WAS_CHANGED = "retained again", "was changed"
+AGAIN, WAS_CHANGED, WAS_UNVERIFIED = "retained again", "was changed", "was unverified"
 
 
 class Refused(Exception):
@@ -40,19 +42,26 @@ def address(endpoint):
     return "%s://%s%s" % ("https" if endpoint.tls else "http", endpoint.authority, endpoint.path)
 
 
+def service(endpoint):
+    """What a receipt keeps of the address. A path may hold what should not lie in a second file."""
+    return manifest.digest(address(endpoint).encode())
+
+
 def differs(before, passed, now):
     """How a row's result differs from the receipt's, or None when it is the same answer again.
 
     `before` is the last result and `passed` whether any earlier run retained the row. A row
-    that was ever retained and is not now has regressed, whatever the run between found.
+    that was ever retained and is not now has regressed, whatever the run between found. Only a
+    retained row is called accessible: a row is found changed without opening all it cites.
     """
-    if before == now == "retained":
-        return None
+    if before == now:
+        return {"retained": None, "changed": REGRESSED if passed else None,
+                "unverified": REGRESSED if passed else MISSING}[now]
     if passed:
         return AGAIN if now == "retained" else REGRESSED
     if before == "unverified":
-        return MISSING if now == "unverified" else NEW
-    return None if now == "changed" else WAS_CHANGED
+        return NEW if now == "retained" else WAS_UNVERIFIED
+    return WAS_CHANGED
 
 
 class Receipt:
@@ -60,6 +69,8 @@ class Receipt:
 
     def __init__(self, path, bound, shape):
         self.path, self.bound, self.shape = path, bound, shape
+        # More than a receipt of this check can take, by SPARE. A file is read that far and no further.
+        self.most = SPARE + len(manifest.spell(bound)) + 64 * (sum(shape) + len(shape))
         self.folder = os.path.dirname(os.path.abspath(path))
         self.data = self.read()         # None: there is no receipt yet, and this run starts one
         if not os.path.isdir(self.folder) or not os.access(self.folder, os.W_OK | os.X_OK):
@@ -81,12 +92,14 @@ class Receipt:
             about = os.fstat(handle)
             if not stat.S_ISREG(about.st_mode) or about.st_mode & 0o077:
                 raise Refused(PRIVATE)
-            data = b""
-            while True:
-                part = os.read(handle, 1 << 16)
+            parts, left = [], self.most + 1
+            while left:
+                part = os.read(handle, min(left, 1 << 16))
                 if not part:
-                    return data
-                data += part
+                    break
+                parts.append(part)
+                left -= len(part)
+            return b"".join(parts)
         except OSError:
             raise Refused(UNREADABLE) from None
         finally:
@@ -95,7 +108,7 @@ class Receipt:
     def check(self, data):
         """The rows of a receipt that this script wrote for this very check, or a refusal."""
         try:
-            value = json.loads(data)
+            value = json.loads(data)        # a longer file was cut, and so is not spelled as a receipt is
         except (ValueError, RecursionError):
             raise Refused(FOREIGN) from None
 
@@ -108,8 +121,8 @@ class Receipt:
 
         if not (isinstance(value, dict) and value.keys() == {"version", "rows", "passed", *BOUND}
                 and type(value["version"]) is int and value["version"] == VERSION
-                and isinstance(value["manifest"], str) and DIGEST.fullmatch(value["manifest"])
-                and isinstance(value["url"], str) and chain(value["receiver"]) and chain(value["importer"])
+                and all(isinstance(value[name], str) and DIGEST.fullmatch(value[name]) for name in ("manifest", "service"))
+                and chain(value["receiver"]) and chain(value["importer"])
                 and table(value["rows"], lambda member: isinstance(member, str) and member in RESULTS)
                 and table(value["passed"], lambda member: type(member) is bool)
                 and manifest.spell(value) == data):
@@ -130,7 +143,9 @@ class Receipt:
         return differs(self.rows[i - 1][j - 1], self.passed[i - 1][j - 1], now)
 
     def save(self, results):
-        """Keeps this run's results, of every row. Never over a file that is not the one it read."""
+        """Keeps this run's results, of every row. A new receipt never takes the place of another
+        file. A later one is not replaced when it is no longer the file that this run read; the
+        look comes just before the replacement, and is no lock."""
         rows = [[results[i, j] for j in range(1, count + 1)] for i, count in enumerate(self.shape, 1)]
         passed = [[result == "retained" or bool(self.passed and self.passed[i][j]) for j, result in enumerate(row)]
                   for i, row in enumerate(rows)]
@@ -162,4 +177,7 @@ class Receipt:
             raise Refused(FOLDER) from None
         finally:
             if temp:
-                os.unlink(temp)
+                try:
+                    os.unlink(temp)
+                except OSError:
+                    pass            # the folder went away with it; no error of this may name a path

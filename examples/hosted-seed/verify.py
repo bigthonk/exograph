@@ -164,7 +164,7 @@ def main(argv=None):
         where = apply.endpoint(args.url, args.ca_file)
         client = Client("Verify", where, smoke.token(args.token, "--token"), args.timeout)
         kept = None if args.receipt is None else receipt.Receipt(
-            args.receipt, {"manifest": args.digest, "url": receipt.address(where), "receiver": args.receiver,
+            args.receipt, {"manifest": args.digest, "service": receipt.service(where), "receiver": args.receiver,
                            "importer": args.importer}, [len(note["lines"]) for note in value["notes"]])
     except receipt.Refused as why:
         print("verify: the receipt cannot be used: %s. The host was not contacted and no file was changed." % why,

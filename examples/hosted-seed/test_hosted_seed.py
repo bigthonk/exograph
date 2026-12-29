@@ -985,8 +985,10 @@ class Applying(unittest.TestCase):
         ok, body = session.ask("read", vault=TEAM, note=note, verbosity="detailed")
         self.assertTrue(ok, body)
         ident = body["lines"][row]["loc"]["line_id"]
-        ok, answer = session.ask("note_append", vault=TEAM, note="reviews/change.md", title="Correction", observations=[
-            {"category": "supersedes", "text": "Tamarind [[%s#^%s]]" % (note, ident), "provenance": "stated", "unsourced": "a test"}])
+        ok, there = session.ask("read", vault=TEAM, note="reviews/change.md")
+        ok, answer = session.ask("note_append", vault=TEAM, note="reviews/change.md", observations=[
+            {"category": "supersedes", "text": "Tamarind [[%s#^%s]]" % (note, ident), "provenance": "stated", "unsourced": "a test"}],
+            **({"expected_checksum": there["loc"]["checksum"]} if ok else {"title": "Correction"}))
         self.assertTrue(ok and "unresolved" not in answer, answer)
         return ident
 
@@ -996,7 +998,7 @@ class Applying(unittest.TestCase):
         with open(path, "rb") as f:
             found = f.read()
         self.assertEqual(found, manifest.spell({
-            "version": 1, "manifest": manifest.digest(data or self.data), "url": url, "receiver": [receiver],
+            "version": 1, "manifest": manifest.digest(data or self.data), "service": manifest.digest(url.encode()), "receiver": [receiver],
             "importer": ["person:dana"], "rows": [row.split() for row in rows], "passed": passed}))
         self.assertEqual([name for name in os.listdir(self.folder) if name.startswith(".")], [])
         return found.decode()
@@ -1046,12 +1048,55 @@ class Applying(unittest.TestCase):
         # A check without the receipt gives the same results, and leaves the receipt alone.
         self.assertEqual(self.verify(data=data, url=url), (1, re.sub(r", [a-z ]+$|^(Since|Receipt).*\n", "", third[1], flags=re.M)))
         self.assertEqual(texts[1], self.kept(kept, url, ["changed retained unverified retained"], [[True, True, False, True]], data=data))
+        self.assertEqual(before, self.truth())
+        # A line whose source is still missing is replaced. That is a result, and no access was gained.
+        other = self.replace(note["note"], 2)
+        before = self.truth()
+        fourth = self.verify(data=data, url=url, kept=kept)
+        self.assertEqual(fourth, (1, "1.1 changed (superseded), regressed\n1.2 retained\n"
+                                     "1.3 changed (superseded), was unverified\n1.4 retained\n"
+                                     "2 retained, 2 changed, 0 unverified\n"
+                                     "Since the receipt: 0 newly accessible, 0 still missing, 1 regressed\nReceipt replaced.\n"))
+        texts.append(self.kept(kept, url, ["changed retained changed retained"], [[True, True, False, True]], data=data))
         # No check sent a write: the one that the proxy counted is the import's. Nothing on the host changed.
         self.assertEqual(proxy.writes, 1)
         self.assertEqual(before, self.truth())
-        for secret in (*CANARIES, self.shared.reader, self.shared.token, ident, "Tamarind", "Quince", "Fact number", "sources/",
-                       "decisions/", "reviews/", "many", *sources, *(line["key"] for line in note["lines"]), TEAM, "acme"):
-            self.assertNotIn(secret, first[1] + second[1] + third[1] + "".join(texts))
+        for secret in (*CANARIES, self.shared.reader, self.shared.token, ident, other, "Tamarind", "Quince", "Fact number", "sources/",
+                       "decisions/", "reviews/", "many", *sources, *(line["key"] for line in note["lines"]), TEAM, "acme", "localhost"):
+            self.assertNotIn(secret, first[1] + second[1] + third[1] + fourth[1] + "".join(texts))
+
+    def test_receipt_when_part_of_what_passed_cannot_be_read(self):
+        self.assertEqual(self.apply()[0], 0)
+        kept = os.path.join(self.folder, "receipt.json")
+        whole = "".join("%s retained\n" % row for row in ("1.1", "1.2", "2.1", "2.2", "2.3", "2.4"))
+        self.assertEqual(self.verify(kept=kept), (0, whole + "6 retained, 0 changed, 0 unverified\n"
+                                                     "Receipt saved. There was none to compare with.\n"))
+        passed, before = [[True] * 2, [True] * 4], self.truth()
+        real = verify.Client.tool
+
+        def late(client, tool, args):
+            if tool == "read" and "verbosity" in args and args["note"] == "decisions/queue.md":
+                raise verify.Failure("transport", "timeout", "Tamarind")
+            return real(client, tool, args)
+        # The connection fails at the second note. What was read before it stands, and the rest is unknown.
+        with patch.object(verify.Client, "tool", late):
+            self.assertEqual(self.verify(kept=kept), (1, "1.1 retained\n1.2 retained\n" + "".join(
+                "2.%d unverified, regressed\n" % n for n in range(1, 5)) + "2 retained, 0 changed, 4 unverified\n"
+                "Since the receipt: 0 newly accessible, 0 still missing, 4 regressed\nReceipt replaced.\n"))
+        self.kept(kept, self.shared.url, ["retained retained", "unverified unverified unverified unverified"], passed)
+        self.assertEqual(self.verify(kept=kept), (0, "1.1 retained\n1.2 retained\n" + "".join(
+            "2.%d retained, retained again\n" % n for n in range(1, 5)) + "6 retained, 0 changed, 0 unverified\n"
+            "Since the receipt: 0 newly accessible, 0 still missing, 0 regressed\nReceipt replaced.\n"))
+        # The host loses a source that five of the lines cite. The sixth still passes.
+        os.remove(os.path.join(self.shared.vault, REVIEW))
+        before.pop(REVIEW)
+        lost = "".join("%s unverified (citation), regressed\n" % row for row in ("1.1", "1.2", "2.1", "2.2")) + (
+            "2.3 retained\n2.4 unverified (citation), regressed\n1 retained, 0 changed, 5 unverified\n"
+            "Since the receipt: 0 newly accessible, 0 still missing, 5 regressed\nReceipt replaced.\n")
+        self.assertEqual(self.verify(kept=kept), (1, lost))
+        self.assertEqual(self.verify(kept=kept), (1, lost))
+        self.kept(kept, self.shared.url, ["unverified unverified", "unverified unverified retained unverified"], passed)
+        self.assertEqual(before, self.truth())
 
     def member(self, teams):
         """Sets, on the host, the teams of a person who has a credential. Returns to a running server."""
@@ -1088,9 +1133,9 @@ class Applying(unittest.TestCase):
         self.member(["engineering"])
         proxy.to = self.shared.server.address
         now = ["retained, newly accessible"] * 6
-        now[2] = "changed (superseded), newly accessible"
+        now[2] = "changed (superseded), was unverified"
         passed = [True, True, False, True, True, True]
-        check(now, passed, since=(6, 0, 0))
+        check(now, passed, since=(5, 0, 0))
         # Nobody else can use the receipt, and with another credential nothing is established as Lee.
         code, text = self.verify(url=url, kept=kept)
         self.assertEqual((code, text), (2, "verify: the receipt cannot be used: it is for another receiver. "
@@ -1108,8 +1153,8 @@ class Applying(unittest.TestCase):
         self.member(["engineering"])
         proxy.to = self.shared.server.address
         now = ["retained, retained again"] * 6
-        now[2] = "changed (superseded), newly accessible"
-        check(now, passed, since=(1, 0, 0))
+        now[2] = "changed (superseded), was unverified"
+        check(now, passed, since=(0, 0, 0))
         self.assertEqual(proxy.writes, 0)
         self.assertEqual(before, self.truth())
         for secret in (*CANARIES, self.shared.reader, self.shared.token, lee, ident, "Tamarind", "Two workers", "sources/",
@@ -1158,7 +1203,7 @@ class Receipts(unittest.TestCase):
             ("changed", True): ("retained again", "regressed", "regressed"),
             ("unverified", True): ("retained again", "regressed", "regressed"),
             ("changed", False): ("was changed", None, "was changed"),
-            ("unverified", False): ("newly accessible", "newly accessible", "still missing"),
+            ("unverified", False): ("newly accessible", "was unverified", "still missing"),
         }
         for (before, passed), wanted in names.items():
             self.assertEqual(tuple(receipt.differs(before, passed, now) for now in receipt.RESULTS), wanted, before)
@@ -1228,7 +1273,7 @@ class Receipts(unittest.TestCase):
         rows, passed = value["rows"], value["passed"]
         cases = [kept + b" ", kept.replace(b"\n", b"\r\n"), kept[:-9], b"[1]", b"", b"\xff", self.data,
                  edited(version=2), edited(version=True), edited(version=1.0), edited(note="x"), edited(manifest="sha256:x"),
-                 edited(url=None), edited(receiver=[]), edited(importer="person:dana"), edited(receiver=[1]),
+                 edited(service=None), edited(service="http://127.0.0.1:9/mcp"), edited(url="http://127.0.0.1:9/mcp"), edited(receiver=[]), edited(importer="person:dana"), edited(receiver=[1]),
                  edited(rows=[rows[0], rows[1][:3]]), edited(rows=rows + [[]]), edited(rows=[rows[0] + rows[1]]),
                  edited(rows=[["passed", "unverified"], rows[1]]), edited(rows=[["retained", ["unverified"]], rows[1]]), edited(rows="retained"),
                  edited(passed=[passed[0], passed[1][:3]]), edited(passed=[[1, 0], passed[1]]), edited(passed=None),
@@ -1273,6 +1318,83 @@ class Receipts(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.folder)), ["approved.json", "real.json"])
         with open(real, "rb") as f:
             self.assertEqual(f.read(), kept)
+
+    def test_nothing_of_the_address_or_the_credential_is_kept(self):
+        token = "exg_%s_%s" % ("0" * 12, "0" * 64)
+        url = "https://memory.example.org:8443/%s/mcp" % token
+        for found, refuse in ((dict.fromkeys(self.ALL, "retained"), None), (None, verify.Failure("wrong_answer", "path_not_served", token))):
+            code, said = self.verify(found, refuse=refuse, **{"--url": url})
+            self.assertEqual(code, 0 if found else 1, said)
+            kept = self.read()
+            self.assertEqual(json.loads(kept)["service"], manifest.digest(url.encode()))
+            for secret in (token, "exg_", "memory", "example.org", "8443", "https", "mcp"):
+                self.assertNotIn(secret, said + kept.decode())
+            os.unlink(self.kept)
+
+    def test_a_file_too_long_for_a_receipt_is_not_read_to_its_end(self):
+        self.assertEqual(self.verify({})[0], 1)
+        kept = self.read()
+        bound = {name: json.loads(kept)[name] for name in receipt.BOUND}
+        most = receipt.SPARE + len(manifest.spell(bound)) + 64 * (6 + 2)
+        taken, real = [], os.read
+
+        def read(handle, size):
+            taken.append(real(handle, size))
+            return taken[-1]
+        foreign = (2, "verify: the receipt cannot be used: it is not as verify.py wrote it for this manifest. "
+                      "The host was not contacted and no file was changed.\n")
+        # A whole receipt with more after it, and a file of nothing: neither is taken, nor read past the longest receipt.
+        for found, size in ((kept + b" " * (most + 1 - len(kept)), most + 1), (kept + b"\n" * (1 << 20), len(kept) + (1 << 20)), (b"", 1 << 28)):
+            with open(self.kept, "wb") as f:
+                f.write(found)
+                f.truncate(size)
+            del taken[:]
+            with patch.object(receipt.os, "read", read):
+                self.assertEqual(self.verify(), foreign)
+            self.assertEqual((sum(map(len, taken)), os.stat(self.kept).st_size), (most + 1, size))
+        # A receipt whose chains are long is still read whole the next time.
+        os.unlink(self.kept)
+        long = {"--receiver": " > ".join(["person:%s" % ("a" * 900)] + ["agent:%s%d" % ("b" * 900, n) for n in range(99)])}
+        self.assertEqual(self.verify({}, **long)[0], 1)
+        self.assertGreater(len(self.read()), receipt.SPARE)
+        code, said = self.verify(dict.fromkeys(self.ALL, "retained"), **long)
+        self.assertEqual((code, said[-18:]), (0, "Receipt replaced.\n"), said[-300:])
+        long = self.read()
+        self.assertEqual(self.verify(dict.fromkeys(self.ALL, "retained"))[0], 2)     # for the short chain it is cut, and refused
+        self.assertEqual(self.read(), long)
+
+    def test_a_failed_save_says_fixed_words_and_names_no_path(self):
+        retained = dict.fromkeys(self.ALL, "retained")
+        self.kept = os.path.join(self.folder, "inner", "receipt.json")
+        inner, away = os.path.dirname(self.kept), os.path.join(self.folder, "away")
+        os.mkdir(inner)
+        self.assertEqual(self.verify({})[0], 1)
+        first = self.read()
+        rows = "".join("%d.%d retained, newly accessible\n" % row for row in self.ALL) + (
+            "6 retained, 0 changed, 0 unverified\nSince the receipt: 6 newly accessible, 0 still missing, 0 regressed\n")
+        said = "verify: the receipt was not saved: %s. The results above are of this run.\n"
+        made, real = [], tempfile.mkstemp
+
+        def moved(*args, **options):        # the folder gets another name while the new receipt is being written
+            made.append(real(*args, **options))
+            os.rename(inner, away)
+            return made[-1]
+        with patch.object(receipt.tempfile, "mkstemp", moved):
+            self.assertEqual(self.verify(retained), (1, rows + said % "it changed while this check ran"))
+        os.rename(away, inner)
+        self.assertEqual(self.read(), first)
+        os.unlink(made[0][1].replace(away, inner))
+        # The folder is gone before anything was written, or takes no more files.
+        self.assertEqual(self.verify(retained, during=lambda: os.rename(inner, away)), (1, rows + said % "its folder cannot be written"))
+        os.rename(away, inner)
+        with patch.object(receipt.tempfile, "mkstemp", side_effect=OSError(28, "No space left on device", self.kept)):
+            self.assertEqual(self.verify(retained), (1, rows + said % "its folder cannot be written"))
+        self.assertEqual((os.listdir(inner), self.read()), (["receipt.json"], first))
+        # A first receipt that cannot be written is said in the same words.
+        os.unlink(self.kept)
+        self.assertEqual(self.verify(retained, during=lambda: os.rename(inner, away)), (
+            1, "".join("%d.%d retained\n" % row for row in self.ALL) + "6 retained, 0 changed, 0 unverified\n" + said % "its folder cannot be written"))
+        self.assertEqual(os.listdir(away), [])
 
     @unittest.skipIf(os.geteuid() == 0, "root writes to any folder")
     def test_a_folder_that_takes_no_file_is_known_before_the_host_is_asked(self):
@@ -1518,7 +1640,7 @@ class Readme(unittest.TestCase):
                 code = f.read()
             for option in re.findall(r'add_argument\("(--[a-z-]+)"', code):
                 self.assertIn(option, text)
-        for name in (receipt.NEW, receipt.MISSING, receipt.REGRESSED, receipt.AGAIN, receipt.WAS_CHANGED):
+        for name in (receipt.NEW, receipt.MISSING, receipt.REGRESSED, receipt.AGAIN, receipt.WAS_CHANGED, receipt.WAS_UNVERIFIED):
             self.assertRegex(text, r"\n\| `%s` \|" % name)
 
     def test_the_demo(self):

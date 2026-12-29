@@ -286,30 +286,39 @@ Receipt replaced.
 |---|---|
 | `regressed` | An earlier check with this receipt retained the row, the last one or any before it, and this one finds it changed or unverified |
 | `retained again` | The row is retained after a regression |
-| `newly accessible` | No check retained the row, the last one found it unverified, and this one finds it retained or changed |
+| `newly accessible` | No check retained the row, the last one found it unverified, and this one finds it retained |
+| `was unverified` | No check retained the row, the last one found it unverified, and this one finds it changed |
 | `still missing` | No check retained the row, and the last one and this one both find it unverified |
 | `was changed` | No check retained the row, the last one found it changed, and this one finds it retained or unverified |
 | nothing | The row is retained as in the last check, or changed as in the last check and was never retained, or there was no receipt yet |
 
 - **The receipt never supplies a result.** A row is retained only when this
-  check, with this credential, was shown all of it. When the service refuses
-  the credential, the connection fails or another identity's credential is
-  used, every row is `unverified`, and `regressed` if it was retained before.
-  A fresh denial is incomplete evidence, however often the row passed.
-- **Read the result before the comparison.** `unverified` means that data is
-  missing, and `changed` is a negative result. Both `newly accessible` and
-  `regressed` can stand after either. A repair can reveal a replacement.
-- **It belongs to one check.** The receipt names the manifest digest, the
-  service address, the receiver's chain and the importer's. The manifest
+  check, with this credential, was shown all of it. Whatever this check
+  could not read is `unverified`, and `regressed` if the row was retained
+  before. That is every row when no session opens as the receiver, as with a
+  refused credential, a failed connection or another identity's credential.
+  When a later request fails or one source is gone, it is the rows that
+  needed it. A fresh denial is incomplete evidence, however often the row
+  passed.
+- **Read the result before the comparison.** `unverified` means that there
+  is no proof either way, most often because data is missing, and `changed`
+  is a negative result. `regressed` can stand after either. Only a retained
+  row is called `newly accessible`. A replacement is found before the sources
+  of a line are opened, so `changed (superseded), was unverified` says
+  nothing about whether access was repaired.
+- **It belongs to one check.** The receipt is for one manifest digest, one
+  service address, one receiver's chain and one importer's. The manifest
   names the organisation and the vault. A check for anything else is refused
   with exit 2 before the host is contacted, and the file stays as it is. After
   planning again, or for another teammate, start another receipt in a new file.
-- **It holds no content.** Beside those four names it keeps two facts for
-  each row: the last result as one of the three words, and whether the row
-  was ever retained. It has no text, path, key, line id, checksum, reason,
-  date, credential or server message. Like the report, it shows the shape of
-  the selection and the results, so keep it private with the manifest. A
-  receipt that others can read is refused until you `chmod 600` it.
+- **It holds no content.** The receipt keeps the manifest digest, a digest
+  of the service address in place of the URL, and the two chains. For each
+  row it keeps two facts: the last result as one of the three words, and
+  whether the row was ever retained. It has no text, path, key, line id,
+  checksum of a note or source, reason, date, credential or server message.
+  Like the report, it shows the shape of the selection and the results, so
+  keep it private with the manifest. A receipt that others can read is
+  refused until you `chmod 600` it.
 
 With a receipt, exit 1 also means that the receipt could not be saved. The
 results printed above that message still stand.
@@ -325,8 +334,9 @@ A receipt has these limits:
   let a holder of the receipt test a guess at it.
 - The file is not signed. Whoever can write it can change what the next check
   is compared with, though never a result.
-- Use it for one check at a time. If the file changed while a check ran, it
-  is not replaced.
+- Use it for one check at a time. A check looks at the file again just
+  before replacing it, and leaves it alone if it changed. That look is not a
+  lock: of two checks that end in the same instant, one result can be lost.
 - The service is known by its `--url`. The same service at another address
   needs another receipt.
 
