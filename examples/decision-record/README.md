@@ -191,11 +191,15 @@ alone creates only the sources and configuration.
   controls access. The directory narrows the results
   within it. The command calls only `search`, `read` and `links` as the named caller.
   The server still indexes and logs those reads.
-- All the words must occur together in one version of an option, in any order, ignoring
-  case and sentence punctuation. Record a rename with a `[supersedes]` pointer to the
-  old option. Either name then finds its history. There is no synonym or intent matching.
+- All the words must occur together in one version of an option or decision, in any
+  order, ignoring case and sentence punctuation. Record a change with a `[supersedes]`
+  pointer to the old version. Either name then finds its history. There is no synonym
+  or intent matching.
 - `recorded_as` describes the original entry. A stated `[rejected]` is `rejected`,
   other rejections are `unconfirmed`, and an `[alternative]` is only `discussed`.
+  A `[decision]` is `decision`. In the Juniper example, searching for either "Thursday"
+  or "Friday" returns both versions under `option`, with `latest` true only for Friday.
+  The reason stays with Thursday. The rejected option appears under `related_options`.
   Read the later versions too. Record a reopening or changed premise by correcting the
   affected line, or a condition for reconsidering it as a `[next]` pointing at the
   decision. `latest` means nothing replaced that line. Check `valid` for its recorded
@@ -225,14 +229,19 @@ alone creates only the sources and configuration.
   Incoming links from other projects are omitted. Use `show` on a note you can
   read to check for broken pointers.
 - JSON `found` (exit 0) returns up to five matches, stated rejections first, then in
-  path and line order. `more` means narrow the words. `no_match` (exit 1) means none in
-  the visible records matched. `unavailable` (exit 2) covers missing or inaccessible
+  path and line order. `more` means narrow the words. `no_match` (exit 1) means no
+  single version of a visible option or decision in the project holds all the words.
+  Words found only in a reason, question or next step still give `no_match`. Use
+  `show --find` for those. `unavailable` (exit 2) covers missing or inaccessible
   records, incomplete searches, ambiguous source titles and exceeded limits. It also
   covers a history in the answer that crosses the project boundary or a correction
   of two distinct parts. Unrelated histories can still be read. The same response
   for hidden and absent data avoids revealing which records exist. Check the
   identity, vault and directory or try a smaller project. The lookup is for small
   projects with up to 200 record search hits, 100 lines shown and 64 KiB of output.
+- If a note was written to disk outside the server since the last index run, the
+  original 0.1.0 build can miss it on the first lookup and find it on the second,
+  while the portable build finds it immediately.
 
 ## On a memory of your own: reading and previewing
 

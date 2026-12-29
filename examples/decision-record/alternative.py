@@ -8,6 +8,7 @@ import record
 MAX_MATCHES = 5
 MAX_BYTES = 64 * 1024
 CATEGORIES = record.CATEGORIES + ["contradiction"]
+PROPOSALS = ("alternative", "rejected", "decision")
 VAULT = re.compile(r"org|(?:team|person|agent)/[a-z0-9][a-z0-9-]*")
 DIRECTORY = re.compile(r"[\w-][\w.-]*(/[\w-][\w.-]*)*")
 
@@ -190,6 +191,8 @@ class Project(record.Memory):
 
 
 def recorded_as(first):
+    if first["category"] == "decision":
+        return "decision"
     if first["category"] == "alternative":
         return "discussed"
     return "rejected" if first["label"] == "stated" else "unconfirmed"
@@ -202,7 +205,7 @@ def lookup(client, vault, project, words):
     memory = Project(client, vault, project)
     found = set()
     for key, line in memory.lines.items():
-        if line["category"] not in ("alternative", "rejected", "supersedes"):
+        if line["category"] not in PROPOSALS and line["category"] != "supersedes":
             continue
         if asked <= set(record.question_words.words_of(record.fold(line["words"]))):
             if key not in memory.owners:
@@ -211,7 +214,7 @@ def lookup(client, vault, project, words):
                 raise record.Stop("no original for this correction")
             found.update(memory.owners[key])
     options = [part for key, part in memory.parts.items()
-               if key in found and part[0]["category"] in ("alternative", "rejected")]
+               if key in found and part[0]["category"] in PROPOSALS]
     options.sort(key=lambda part: recorded_as(part[0]) != "rejected")
     matches = [memory.match(part) for part in options[:MAX_MATCHES]]
     answer = {"status": "found" if matches else "no_match", "vault": vault, "project": project,

@@ -118,6 +118,44 @@ class Alternative(unittest.TestCase):
         self.assertNotIn("Spruce", json.dumps(match))
         self.assertEqual(self.lookup("new year")["matches"][0]["recorded_as"], "discussed")
 
+        answer = self.lookup("Thursday", caller=self.scenario["second"]["chain"])
+        self.assertEqual(answer["status"], "found")
+        self.assertEqual(self.lookup("Friday", caller=self.scenario["second"]["chain"]), answer)
+        decision, = answer["matches"]
+        self.assertEqual(decision["recorded_as"], "decision")
+        self.assertEqual(decision["option"], plan["versions"])
+        self.assertEqual(decision["questions"], plan["questions"])
+        self.assertEqual(decision["next"], plan["next"])
+        self.assertNotIn("Spruce", json.dumps(answer))
+        self.assertEqual(self.lookup("Saturday", code=1)["status"], "no_match")
+
+    def test_changed_decision_with_a_rejected_option(self):
+        run.seed(BINARY, self.root, self.scenario)
+        question = "- [question] How should we launch? #stated (2026-12-01)"
+        option = "- [rejected] One region after another #stated (2026-12-01)"
+        decision = "- [decision] Launch together [[Plan#^%s]] [[Plan#^%s]] #stated (2026-12-01)" % (
+            record.line_id(question), record.line_id(option))
+        link = "[[Plan#^%s]]" % record.line_id(decision)
+        self.note("decisions/plan.md", "Plan", question, option, decision,
+                  "- [reason] One announcement " + link + " #stated (unsourced - owner fiat, call with Alice) (2026-12-01)",
+                  "- [supersedes] Launch in two waves " + link + " #stated (2026-12-02)")
+        run.sync(BINARY, self.root)
+        for words in ("launch together", "two waves"):
+            with self.subTest(words=words):
+                match, = self.lookup(words)["matches"]
+                self.assertEqual(match["recorded_as"], "decision")
+                self.assertEqual(match["questions"][0]["text"], "How should we launch?")
+                old, new = match["option"]
+                self.assertEqual((old["text"], old["latest"]), ("Launch together", False))
+                reason, = old["reasons"]
+                self.assertEqual((reason["status"], reason["text"]), ("direct", "One announcement"))
+                self.assertEqual((new["text"], new["latest"]), ("Launch in two waves", True))
+                self.assertEqual(new["reasons"], [])
+                rejected, = match["related_options"]
+                self.assertEqual(rejected["recorded_as"], "rejected")
+                self.assertEqual(rejected["option"][0]["text"], "One region after another")
+        self.assertEqual(self.lookup("together waves", code=1)["status"], "no_match")
+
     def test_discussion_and_unavailable_data(self):
         run.seed(BINARY, self.root, self.scenario)
         self.note("decisions/options.md", "Options",
@@ -128,7 +166,8 @@ class Alternative(unittest.TestCase):
         match, = self.lookup("overnight")["matches"]
         self.assertEqual((match["recorded_as"], match["decisions"]), ("discussed", []))
         self.assertEqual(self.lookup("Saturday")["matches"][0]["recorded_as"], "unconfirmed")
-        self.assertEqual(self.lookup("unrelated", code=1)["status"], "no_match")
+        self.assertEqual(self.lookup("unrelated")["matches"][0]["recorded_as"], "decision")
+        self.assertEqual(self.lookup("Sunday", code=1)["status"], "no_match")
         self.assertEqual(self.lookup("overnight", project="missing", code=2)["status"], "unavailable")
         hidden = self.lookup("overnight", vault="person/bob", code=2)
         self.assertEqual(hidden, self.lookup("overnight", vault="person/nobody", code=2))
