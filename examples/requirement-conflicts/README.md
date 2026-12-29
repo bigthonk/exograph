@@ -136,7 +136,7 @@ from the rules gives `unresolved`.
 
 | Exit | Status | What to review |
 | --- | --- | --- |
-| 0 | `unchanged` | The current assignments work together. |
+| 0 | `unchanged` | `minimum_changes` is zero. The sole entry in `proposals` gives the current plan. |
 | 0 | `repairable` | `minimum_changes` counts switches. `proposals` lists every tied minimum in rule and group order. |
 | 1 | `no_repair` | No combination of the supplied permissions and rules can work, even allowing for gaps. |
 | 2 | `unresolved` | Evidence could change the minimum or add a tie, a limit was reached or the request could not be checked. No proposals are returned. |

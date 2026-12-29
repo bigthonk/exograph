@@ -1,4 +1,4 @@
-"""Find a smallest conflict among explicitly selected joint-evidence rules."""
+"""Find a smallest conflict or preview minimum permitted assignment changes."""
 
 import argparse
 from itertools import combinations, product
@@ -139,6 +139,7 @@ def permissions(paths, decisions):
 
 def authorized(report, slots, policy):
     """Return whole routes and the visible role changes for each permitted switch."""
+    decision = report["decision"]
     routes = options(report, slots)
     groups = {g["id"]: {r["role"]: r for r in g["requirements"]} for g in report["groups"]}
     require(isinstance(policy, dict) and set(policy) == {"current", "allowed", "protected"})
@@ -158,19 +159,23 @@ def authorized(report, slots, policy):
             continue
         after = groups[name]
         for role in policy["protected"]:
-            if role not in after:
+            if role not in after or (slots.get((decision, current, role))
+                                     != slots.get((decision, name, role))):
                 break
-            # An unavailable observation cannot establish equality or a change.
-            if "ref" not in before[role] or "ref" not in after[role]:
+            old, new = before[role], after[role]
+            if "ref" not in old or "ref" not in new:
                 status = "unknown"
-            elif before[role] != after[role]:
+            elif any(old[k] != new[k] for k in ("ref", "source_id", "origin", "result")):
                 break
+            elif old != new:
+                # Two reads of the same requirement can disagree, for
+                # example if a dispute arrived between the reads.
+                status = "unknown"
         else:
             permitted.append((name, status, occupied))
             roles = [dict(role=r, before=before.get(r), after=after.get(r))
                      for r in before | after if before.get(r) != after.get(r)]
-            changes[name] = {"decision": report["decision"], "from": current,
-                             "to": name, "roles": roles}
+            changes[name] = {"decision": decision, "from": current, "to": name, "roles": roles}
     return permitted, changes
 
 

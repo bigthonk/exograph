@@ -129,6 +129,11 @@ class Repairs(CrossingFixture):
         self.policy[self.a]["protected"] = ["endorsement"]
         self.routes[0]["any_of"][1]["all_of"].pop()
         self.assertEqual(self.preview()["status"], "no_repair")
+        # A different endorsement does not preserve the protected one.
+        other = self.evidence("endorsement", "Harbor", "Harbor approves the crossing.")
+        self.sync()
+        self.routes[0]["any_of"][1] = group("South", self.south, other)
+        self.assertEqual(self.preview()["status"], "no_repair")
 
     def test_unavailable_protected_requirement_cannot_be_replaced(self):
         self.policy[self.b]["allowed"] = []
@@ -136,6 +141,30 @@ class Repairs(CrossingFixture):
         report = self.preview()
         self.assertEqual(report["status"], "unresolved")
         self.assertEqual(report["proposals"], [])
+
+    def test_disputed_protected_requirement_keeps_a_possible_switch_open(self):
+        reports = self.check()["decisions"]
+        self.policy[self.b]["allowed"] = []
+        self.line("issue", "Review", "contradiction",
+                  "Disputed [[Dispatch report#^" + self.dispatch["ref"][-12:] + "]]")
+        self.sync()
+        report = self.preview()
+        self.assertEqual(report["status"], "unresolved")
+        for g in report["decisions"][0]["groups"]:
+            endorsement = g["requirements"][1]
+            self.assertEqual(endorsement["reason"], "disputed")
+            self.assertEqual(endorsement["ref"], self.dispatch["ref"])
+
+        # There is no common snapshot. Simulate the dispute arriving
+        # between reads of the same protected requirement.
+        reports[0]["groups"][1] = report["decisions"][0]["groups"][1]
+        _, slots = conflicts.parse(json.dumps(dict(rules=self.routes, exclusive=self.claims)),
+                                   list(self.policy))
+        for allowed in ([], ["South"]):
+            self.policy[self.b]["allowed"] = allowed
+            answer = conflicts.preview(reports, slots, self.policy)
+            self.assertEqual(answer["status"], "unresolved")
+            self.assertEqual(answer["proposals"], [])
 
     def test_second_conflict_outside_first_pair(self):
         fir = self.line("fir", "Fir", "decision", "Sail Fir on the next tide.")
