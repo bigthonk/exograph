@@ -127,6 +127,9 @@ type Notes = BTreeMap<String, Vec<u8>>;
 
 fn notes(root: &Root<'_>) -> Result<Notes> {
     let walk = walk_notes_within(&root.vault_dir(), 4096);
+    if walk.truncated {
+        return Err(LIMIT);
+    }
     if walk.unreadable != 0 || walk.internal_link {
         return Err(MISSING);
     }

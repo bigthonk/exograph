@@ -200,6 +200,7 @@ fn events(
     note: &str,
     plan: &Plan,
     write: &str,
+    order: u64,
     root: &Root<'_>,
 ) -> Result<Vec<Value>> {
     let index = new
@@ -272,6 +273,7 @@ fn events(
                 .field("project", &root.config.principal)
                 .field("scope", root.vault_id().to_string())
                 .field("write", write)
+                .field("commit", order)
                 .field("prior", prior.clone())
                 .field("revision", revision.clone())
                 .build();
@@ -302,22 +304,27 @@ pub(super) fn batch(
     order: u64,
     now: i64,
 ) -> Result<Option<Vec<u8>>> {
-    let log = scoped_log(root)?;
+    let mut log = scoped_log(root)?;
     let records = read_records(root).map_err(|_| MISSING)?;
+    // A refusal after logging can leave an abandoned entry whose session
+    // number was reused. Do not attribute evidence through an ambiguous id.
+    let mut orders = BTreeMap::new();
+    let mut ambiguous = BTreeSet::new();
+    for entry in &log.entries {
+        if entry.id == write || orders.insert(entry.id.clone(), entry.order).is_some() {
+            ambiguous.insert(entry.id.clone());
+        }
+    }
     let complete = log.damaged == 0
         && records.rejected.is_empty()
+        && ambiguous.is_empty()
         && log
             .entries
             .iter()
             .all(|e| records.valid.contains_key(&e.author));
     if !complete {
         gap(root, MISSING);
-    }
-    let mut orders = BTreeMap::new();
-    for entry in &log.entries {
-        if entry.id == write || orders.insert(entry.id.clone(), entry.order).is_some() {
-            return Err(MISSING);
-        }
+        log.entries.retain(|e| !ambiguous.contains(&e.id));
     }
     let scope = root.vault_id().to_string();
     let mut world = World::new(root.config);
@@ -341,7 +348,7 @@ pub(super) fn batch(
         .set_note(&scope, note, plan.content.clone())
         .map_err(|_| MISSING)?;
     let new = world.tables().map_err(|_| MISSING)?;
-    let events = events(&old, &new, note, plan, write, root)?;
+    let events = events(&old, &new, note, plan, write, order, root)?;
     if events.is_empty() {
         return Ok(None);
     }

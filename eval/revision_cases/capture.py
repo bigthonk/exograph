@@ -251,6 +251,45 @@ def recovery(binary, root, revisions):
     assert "write capture failed: revision case gap: private storage" in log
 
 
+def entry_caps(binary, root, revisions):
+    vault = root / "vaults/org"
+    pair = batches(root)
+    gap = root / STORE / "gap"
+    # Non-notes still cost traversal work, independently of the byte caps.
+    with tempfile.TemporaryDirectory(dir=vault / "sources") as work:
+        for i in range(4097):
+            (Path(work) / str(i)).touch()
+        maintenance(binary, root, b"capture limit")
+        assert "limit" in gap.read_text() and batches(root) == pair
+    writes = vault / ".exograph/writes"
+    with tempfile.TemporaryDirectory(dir=writes) as work:
+        for i in range(8193):
+            (Path(work) / str(i)).touch()
+        # Set a different diagnostic so this must be a fresh report.
+        config = (root / POLICY).read_bytes()
+        (root / POLICY).write_text("")
+        maintenance(binary, root, b"invalid")
+        (root / POLICY).write_bytes(config)
+        assert "invalid" in gap.read_text()
+        with probe.client(binary, root, "alex") as writer:
+            result = probe.call(writer, "note_append", **correction(revisions))
+        assert "limit" in gap.read_text() and batches(root) == pair
+    # An ambiguous journal id must neither poison further capture nor
+    # lend its evidence to the wrong write.
+    log = next(writes.glob("*/*.jsonl"))
+    entry = json.loads(log.read_bytes().splitlines()[0])
+    shutil.copyfile(log, log.parent / "duplicate.jsonl")
+    revisions["hall-2"] = result["written"][0]["line_id"], result["checksum"]
+    with probe.client(binary, root, "alex") as writer:
+        result = probe.call(writer, "note_append", **correction(revisions))
+    captured = batches(root)
+    assert captured[:2] == pair and len(captured) == 3
+    assert captured[-1]["write"] == result["write_id"]
+    before = captured[-1]["before"]
+    assert not before["complete"] and "missing" in gap.read_text()
+    assert all(w["write"] != entry["id"] for w in before["writes"])
+
+
 def gaps(binary, root, revisions):
     store = root / STORE
     policy = root / POLICY
@@ -349,8 +388,10 @@ def main():
     binary = args.binary.resolve()
     with tempfile.TemporaryDirectory() as work:
         path = os.environ["PATH"]
+        # Keep the server stamp date stable through the identical-byte retry.
+        zone = "UTC12" if time.gmtime().tm_hour >= 22 else "UTC"
         os.environ.clear()
-        os.environ.update(HOME=work, PATH=path, TZ="UTC", GIT_CONFIG_NOSYSTEM="1",
+        os.environ.update(HOME=work, PATH=path, TZ=zone, GIT_CONFIG_NOSYSTEM="1",
                           GIT_CONFIG_GLOBAL=os.devnull, GIT_AUTHOR_NAME="Test",
                           GIT_AUTHOR_EMAIL="test@example.test", GIT_COMMITTER_NAME="Test",
                           GIT_COMMITTER_EMAIL="test@example.test")
@@ -372,6 +413,8 @@ def main():
                 recovery(binary, other, replay(binary, other, True))
                 limited = Path(work) / "limits"
                 gaps(binary, limited, replay(binary, limited, True))
+                entries = Path(work) / "entries"
+                entry_caps(binary, entries, replay(binary, entries, True))
     print("PASS hall-before-v1 capture")
 
 

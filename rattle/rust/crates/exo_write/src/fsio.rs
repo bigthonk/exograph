@@ -648,6 +648,8 @@ pub struct NoteFile {
 pub struct Walk {
     /// The notes, in path order.
     pub files: Vec<NoteFile>,
+    /// The entry budget stopped a bounded walk before it finished.
+    pub truncated: bool,
     /// Links, plus non-UTF-8 names of regular .md files and non-dot directories.
     pub skipped: u64,
     /// The walk already counted a link at the vault's own .exograph entry.
@@ -665,7 +667,7 @@ pub fn walk_notes(vault: &Path) -> Walk {
     walk_notes_within(vault, usize::MAX)
 }
 
-/// As [`walk_notes`], counting a traversal cut short by the entry limit as unreadable.
+/// As [`walk_notes`], setting `truncated` if the entry limit cuts the walk short.
 pub fn walk_notes_within(vault: &Path, entries: usize) -> Walk {
     walk_from(vault.to_path_buf(), String::new(), entries)
 }
@@ -717,7 +719,7 @@ fn walk_from(start: PathBuf, prefix: String, mut left: usize) -> Walk {
         };
         for entry in entries {
             if left == 0 {
-                walk.unreadable += 1;
+                walk.truncated = true;
                 break 'walk;
             }
             left -= 1;

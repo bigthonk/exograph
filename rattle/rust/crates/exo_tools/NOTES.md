@@ -618,6 +618,10 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
    with a `supersedes`, `endorsed` or `contradiction` line it reads the notes again, as
    the session's next call would, and lists under `unresolved` the pointers that `read`
    gives as `resolved: false` and the lines without one. The reference says nothing.
+20. **An operator can opt in to correction cases** (issue #1076). The write
+    observer stages the scoped graph under the root lock and publishes after
+    note replacement. The indexer and sync check retention and recover interrupted
+    publication. The reference has no capture store. The tool response is unchanged.
 
 ## The differential harness
 

@@ -39,10 +39,12 @@ Do not include the private store in vault Git, exports or unmanaged backups.
 
 The service owns `ROOT/.revision-cases/` (0700, files 0600). Access belongs
 to the root administrator. A vault grant alone gives no case access. Stop
-writers and run the sync command before inspecting the store. If the service
-cannot verify the store, treat it as unavailable until a successful check.
-Inspect only unexpired pins listed in `head.json` matching the project and scope. Each
-pin's `id` is the SHA-256 hex digest and filename of an immutable JSON batch.
+writers and run the sync command before inspecting the store. Capture
+diagnostics go to standard error. Sync can exit successfully even when
+capture fails. If it reports a gap, investigate it and run sync again.
+Treat an unverifiable store as unavailable. Inspect only unexpired pins
+listed in `head.json` matching the project and scope. Each pin's `id` is the
+SHA-256 hex digest and filename of an immutable JSON batch.
 Verify the digest before use. A missing or damaged pin means a gap. Never
 read `next.json` as committed data.
 
@@ -57,7 +59,8 @@ project and before deleting underlying material.
 
 Look for `revision case gap` on service standard error and in the private
 `gap` file. The file holds only the last reason and stays until purge. Its
-presence means the history may be incomplete, even with no pins. When
+presence means the history may be incomplete, even with no pins. It can
+also indicate a failed attempt that never reached commit. When
 storage itself fails, only standard error may be available. Check permissions
 and space, stop writers and sync again. Missing targets, capture limits and
 failed publication leave the normal append result intact. A pending commit
@@ -67,9 +70,10 @@ An import, manual edit, deletion or write that bypassed capture leaves a
 gap. The next check keeps cases whose note versions are still present or
 connected to the present by logged appends. It removes cases that depended
 on lost versions. Invalid policy or a scan failure suspends capture while
-stored expiry still applies. A torn log line or rejected author leaves a
-gap and sets `before.complete` to false on later captures. This flag covers
-the log and author inputs to that snapshot only. External edits racing
+stored expiry still applies. Torn log lines, repeated write IDs and missing
+or rejected authors leave a gap and set `before.complete` to false on later
+captures. These snapshots omit evidence tied to ambiguous IDs. This flag
+covers the log and author inputs to that snapshot only. External edits racing
 service writes and independent clones merged later are unsupported. Edits
 made and undone between checks cannot be observed.
 
@@ -99,8 +103,9 @@ The snapshot retains unlinked decisions too. It contains no note bodies,
 bearer credentials or reviewer judgments.
 
 Each scoped append and maintenance pass scans at most 4096 vault entries
-and 8 MiB of notes. The ordinary vault exclusions apply, including symlinks.
-Maintenance also checks the retained digests. Corrections, crash recovery
+and 8 MiB of notes. Non-note entries count towards the traversal limit.
+The ordinary vault exclusions apply, including symlinks. Maintenance also
+checks the retained digests under the write lock on each pass. Corrections, crash recovery
 and external change checks may scan up to 8192 entries and 16 MiB under
 the write logs and authors. Plan for this limit before enabling capture.
 The log is append-only. Once it exceeds the limit, new cases stop even

@@ -343,7 +343,8 @@ fn a_bounded_walk_marks_a_cut_and_keeps_path_order() {
         kit.write(VAULT, name, "x");
     }
     let walk = crate::fsio::walk_notes_within(&kit.vault_dir(VAULT), 4);
-    assert_eq!(walk.unreadable, 1);
+    assert!(walk.truncated);
+    assert_eq!(walk.unreadable, 0);
     assert!(walk.files.len() <= 4);
     assert!(walk.files.windows(2).all(|pair| pair[0].rel < pair[1].rel));
 }
