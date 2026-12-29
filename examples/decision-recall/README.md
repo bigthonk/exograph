@@ -91,7 +91,9 @@ Its reason names the matching words and direct hit. It cannot lead, supply
 an alias or establish a rename. For example, `Swift badges` in Slate
 finds Swift first, followed by an unrelated Larkspur line sharing the
 word badges. `ambiguous` means more than one candidate, including context.
-Check the evidence even for a single result.
+Python callers such as [project vocabulary](../project-vocabulary/) can use
+`find(search, question, include_context=False)` to omit those extra lines
+before counting candidates. Check the evidence even for a single result.
 
 Deduplicate by final location. For equal evidence prefer the shorter path.
 Break ties between locations by vault, path and line. Return the first five
@@ -128,7 +130,8 @@ The [development cases](cases.tsv) are independent of
 broken chains and excludes importing #874 from the timer. The scores,
 bytes and call counts were identical to the first run. Replays at
 `c681cd635` and `2699e58e9` after checking dates before forks and alias
-selection also preserved these results.
+selection also preserved these results. Both gates passed with the same
+scores, bytes and call counts at `a0d77afa9` with context on by default.
 To run the comparison with the
 unmodified [#874 finder](https://github.com/bigthonk/exograph/pull/874)
 from a clone with that history, use the portable binary above and a fresh
@@ -219,8 +222,9 @@ positives.
 rename recall from 1/6 to 2/6, level with strict words. Only one rename was
 first. All six exact and six acronym hits stayed first. Wrong first hits
 stayed at four and unavailable false positives at zero. Synonyms stayed
-at 0/6. A pinned line counts even as same-note context. That could explain
-the gain. Aggregate scoring cannot tell us which path recovered a hit or
-why the other four renames missed. The scan still costs two calls and 13,421
+at 0/6. A pinned line counts even as same-note context. Rerunning the
+[same questions without that context](../project-vocabulary/README.md#the-questions-of-874)
+brings top-five rename recall back to 1/6. The aggregate scores do not tell
+us why four renames missed even with context. The scan still costs two calls and 13,421
 bytes per question, the same as #874 and considerably more than strict
 words. These results support an opt-in trial only.

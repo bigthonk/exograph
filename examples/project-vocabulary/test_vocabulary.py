@@ -42,6 +42,9 @@ class Portable(unittest.TestCase):
                     "D06": ["void manifest entry"],
                     "D11": ["fare class change", "standby queue"]}
         with session(BINARY, self.bare, self.reader) as bare:
+            # The baseline must not count the nearby "Zero fare ticket" as a fare class.
+            baseline = evaluate.ask(bare, "finder", "fare class", "booking")
+            self.assertEqual(spots(baseline["answer"]["candidates"]), [("booking/rules.md", 19)])
             for ident, kind, project, question, pin in self.cases:
                 with self.subTest(ident):
                     answer = self.ask(question, project)

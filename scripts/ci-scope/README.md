@@ -17,7 +17,7 @@ event file list, path filter or last-commit shortcut is involved.
 | --- | --- | --- |
 | `site/`, the root README, or [listed prose](scope.py) such as `docs/GUIDE.md` and `docs/BENCHMARKS.md` | editorial | Both site suites and the first prompt, Web checks and the local published quickstart |
 | Inspector sources, public assets, journeys or entry page (`ui/src/`, `ui/public/`, `ui/e2e/`, `ui/index.html`) | ui | The same Cargo content tests and all of Web |
-| Anything else, including a mix of the two rows | full | Both complete Cargo suites, audit properties, demo and all of Web |
+| Anything else, including a mix of the two rows | full | Both complete Cargo suites, audit properties, demo, the [example and evaluation tests](../example-tests/README.md) and all of Web |
 
 Every route runs the scope tests and build-input audit, installer ShellCheck, cargo-deny and the
 comparison job. Its `eval/compare/report_test.py` recomputes the published

@@ -1,0 +1,1162 @@
+{
+  "lines": {
+    "approval": "5cc514094670",
+    "confirmation": "191d9acf5f96",
+    "correction": "bc1b4e1d94af",
+    "proposal": "63caf206c5aa",
+    "question": "a01052a48cfe",
+    "report": "032fa04e8ba0"
+  },
+  "note": "projects/entrance.md",
+  "readings": {
+    "2026-03-09": {
+      "graph": [
+        {
+          "edges": [
+            {
+              "from": {
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "kind": "citation",
+              "to": {
+                "note": "sources/report.md",
+                "vault": "team/quay"
+              }
+            },
+            {
+              "from": {
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "kind": "citation",
+              "to": {
+                "note": "sources/approval.md",
+                "vault": "team/quay"
+              }
+            }
+          ],
+          "more": false,
+          "reefs": [],
+          "ticks": ["2026-01-09", "2026-01-10", "2026-01-11"],
+          "vaults": [
+            {
+              "folder_index": [
+                {
+                  "notes": 1,
+                  "path": "projects"
+                }
+              ],
+              "folders": [
+                {
+                  "notes": [
+                    {
+                      "anchored": false,
+                      "categories": ["decision", "endorsed", "question"],
+                      "cites": true,
+                      "drifted": 0,
+                      "kinds": {
+                        "ai": 1,
+                        "human": 2
+                      },
+                      "lines": 3,
+                      "path": "projects/entrance.md",
+                      "prov": {
+                        "hunch": 0,
+                        "inferred": 1,
+                        "none": 0,
+                        "stated": 2
+                      },
+                      "superseded": 0,
+                      "title": "Entrance",
+                      "valid_lines": 3,
+                      "vault": "team/quay"
+                    }
+                  ],
+                  "path": "projects"
+                }
+              ],
+              "id": "team/quay",
+              "notes": 1,
+              "sources": [
+                {
+                  "path": "sources/approval.md",
+                  "title": "Log approval"
+                },
+                {
+                  "path": "sources/report.md",
+                  "title": "Log report"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "reads": {
+        "projects/entrance.md": {
+          "drift": [],
+          "lines": [
+            {
+              "anchors": [],
+              "author": {
+                "actor": "person:nora",
+                "chain": ["person:nora"],
+                "id": "7fc97095",
+                "identity_trust": "local",
+                "kind": "human",
+                "origin": "implicit",
+                "owners": {}
+              },
+              "category": "question",
+              "date": "2026-01-09",
+              "loc": {
+                "checksum": "sha256:9992888d6023fc732c2d96093cd821929e9ecfe8b4ad06e0d52568821a668efc",
+                "line_id": "a01052a48cfe",
+                "lines": [12, 12],
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "pointers": [],
+              "provenance": "stated",
+              "sources": [],
+              "valid": {
+                "from": "2026-01-09"
+              },
+              "written": "2026-01-09"
+            },
+            {
+              "anchors": [],
+              "author": {
+                "actor": "agent:scout",
+                "chain": ["agent:scout"],
+                "id": "900548eb",
+                "identity_trust": "local",
+                "kind": "ai",
+                "origin": "implicit",
+                "owners": {}
+              },
+              "category": "decision",
+              "date": "2026-01-10",
+              "loc": {
+                "checksum": "sha256:9992888d6023fc732c2d96093cd821929e9ecfe8b4ad06e0d52568821a668efc",
+                "line_id": "032fa04e8ba0",
+                "lines": [13, 13],
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "pointers": [],
+              "provenance": "inferred",
+              "sources": [
+                {
+                  "at": "m1",
+                  "resolved": true,
+                  "target": "Log report"
+                }
+              ],
+              "valid": {
+                "from": "2026-01-10"
+              },
+              "written": "2026-01-10"
+            },
+            {
+              "anchors": [],
+              "author": {
+                "actor": "person:nora",
+                "chain": ["person:nora"],
+                "id": "7fc97095",
+                "identity_trust": "local",
+                "kind": "human",
+                "origin": "implicit",
+                "owners": {}
+              },
+              "category": "endorsed",
+              "date": "2026-01-11",
+              "loc": {
+                "checksum": "sha256:9992888d6023fc732c2d96093cd821929e9ecfe8b4ad06e0d52568821a668efc",
+                "line_id": "5cc514094670",
+                "lines": [14, 14],
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "pointers": [
+                {
+                  "line_id": "032fa04e8ba0",
+                  "resolved": true,
+                  "target": "Entrance",
+                  "type": "endorses"
+                }
+              ],
+              "provenance": "stated",
+              "sources": [
+                {
+                  "at": "m1",
+                  "resolved": true,
+                  "target": "Log approval"
+                }
+              ],
+              "valid": {
+                "from": "2026-01-11"
+              },
+              "written": "2026-01-12"
+            }
+          ],
+          "loc": {
+            "checksum": "sha256:9992888d6023fc732c2d96093cd821929e9ecfe8b4ad06e0d52568821a668efc",
+            "note": "projects/entrance.md",
+            "vault": "team/quay"
+          },
+          "text": "---\ntitle: Entrance\ntype: project\nderived: true\nauthor: nora\ncreated: 2026-01-01\n---\n# Entrance\n\n## Observations\n\n- [question] Is the turnstile open? #stated (by:nora 2026-01-09) (2026-01-09)\n- [decision] @effective:2026-01-10 The turnstile is open #inferred (by:scout 2026-01-10) src:[[Log report]] @m1 (2026-01-10)\n- [endorsed] @effective:2026-01-11 Confirmed open [[Entrance#^032fa04e8ba0]] #stated (by:nora 2026-01-12) src:[[Log approval]] @m1 (2026-01-11)\n",
+          "truncated": false,
+          "vaults": ["team/quay"]
+        }
+      },
+      "review": {
+        "drift": [
+          {
+            "items": [],
+            "more": false,
+            "total": 0
+          }
+        ],
+        "inference": [
+          {
+            "items": [],
+            "more": false,
+            "total": 0
+          }
+        ]
+      }
+    },
+    "2026-03-09 edited": {
+      "graph": [
+        {
+          "edges": [
+            {
+              "from": {
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "kind": "relation",
+              "name": "mentions",
+              "to": {
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              }
+            },
+            {
+              "from": {
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "kind": "citation",
+              "to": {
+                "note": "sources/report.md",
+                "vault": "team/quay"
+              }
+            },
+            {
+              "from": {
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "kind": "citation",
+              "to": {
+                "note": "sources/approval.md",
+                "vault": "team/quay"
+              }
+            }
+          ],
+          "more": false,
+          "reefs": [],
+          "ticks": ["2026-01-09", "2026-01-10", "2026-01-11", "2026-03-09"],
+          "vaults": [
+            {
+              "folder_index": [
+                {
+                  "notes": 1,
+                  "path": "projects"
+                }
+              ],
+              "folders": [
+                {
+                  "notes": [
+                    {
+                      "anchored": false,
+                      "categories": ["decision", "endorsed", "proposal", "question"],
+                      "cites": true,
+                      "drifted": 0,
+                      "kinds": {
+                        "ai": 2,
+                        "human": 2
+                      },
+                      "lines": 4,
+                      "path": "projects/entrance.md",
+                      "prov": {
+                        "hunch": 0,
+                        "inferred": 2,
+                        "none": 0,
+                        "stated": 2
+                      },
+                      "superseded": 0,
+                      "title": "Entrance",
+                      "valid_lines": 4,
+                      "vault": "team/quay"
+                    }
+                  ],
+                  "path": "projects"
+                }
+              ],
+              "id": "team/quay",
+              "notes": 1,
+              "sources": [
+                {
+                  "path": "sources/approval.md",
+                  "title": "Log approval"
+                },
+                {
+                  "path": "sources/report.md",
+                  "title": "Log report"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "reads": {
+        "projects/entrance.md": {
+          "drift": [],
+          "lines": [
+            {
+              "anchors": [],
+              "author": {
+                "actor": "agent:scout",
+                "chain": ["agent:scout"],
+                "id": "900548eb",
+                "identity_trust": "local",
+                "kind": "ai",
+                "origin": "implicit",
+                "owners": {}
+              },
+              "category": "proposal",
+              "date": "2026-03-09",
+              "loc": {
+                "checksum": "sha256:8de0d6cf04023b76f9e635dc70c7e880f2a693afe0b80d5bd39610e97d2bfc83",
+                "line_id": "63caf206c5aa",
+                "lines": [12, 12],
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "pointers": [],
+              "provenance": "inferred",
+              "sources": [],
+              "valid": {
+                "from": "2026-03-09"
+              },
+              "written": "2026-03-09"
+            },
+            {
+              "anchors": [],
+              "author": {
+                "actor": "person:nora",
+                "chain": ["person:nora"],
+                "id": "7fc97095",
+                "identity_trust": "local",
+                "kind": "human",
+                "origin": "implicit",
+                "owners": {}
+              },
+              "category": "question",
+              "date": "2026-01-09",
+              "loc": {
+                "checksum": "sha256:8de0d6cf04023b76f9e635dc70c7e880f2a693afe0b80d5bd39610e97d2bfc83",
+                "line_id": "a01052a48cfe",
+                "lines": [13, 13],
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "pointers": [],
+              "provenance": "stated",
+              "sources": [],
+              "valid": {
+                "from": "2026-01-09"
+              },
+              "written": "2026-01-09"
+            },
+            {
+              "anchors": [],
+              "author": {
+                "actor": "agent:scout",
+                "chain": ["agent:scout"],
+                "id": "900548eb",
+                "identity_trust": "local",
+                "kind": "ai",
+                "origin": "implicit",
+                "owners": {}
+              },
+              "category": "decision",
+              "date": "2026-01-10",
+              "loc": {
+                "checksum": "sha256:8de0d6cf04023b76f9e635dc70c7e880f2a693afe0b80d5bd39610e97d2bfc83",
+                "line_id": "032fa04e8ba0",
+                "lines": [14, 14],
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "pointers": [],
+              "provenance": "inferred",
+              "sources": [
+                {
+                  "at": "m1",
+                  "resolved": true,
+                  "target": "Log report"
+                }
+              ],
+              "valid": {
+                "from": "2026-01-10"
+              },
+              "written": "2026-01-10"
+            },
+            {
+              "anchors": [],
+              "author": {
+                "actor": "person:nora",
+                "chain": ["person:nora"],
+                "id": "7fc97095",
+                "identity_trust": "local",
+                "kind": "human",
+                "origin": "implicit",
+                "owners": {}
+              },
+              "category": "endorsed",
+              "date": "2026-01-11",
+              "loc": {
+                "checksum": "sha256:8de0d6cf04023b76f9e635dc70c7e880f2a693afe0b80d5bd39610e97d2bfc83",
+                "line_id": "5cc514094670",
+                "lines": [15, 15],
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "pointers": [
+                {
+                  "line_id": "032fa04e8ba0",
+                  "resolved": true,
+                  "target": "Entrance",
+                  "type": "endorses"
+                }
+              ],
+              "provenance": "stated",
+              "sources": [
+                {
+                  "at": "m1",
+                  "resolved": true,
+                  "target": "Log approval"
+                }
+              ],
+              "valid": {
+                "from": "2026-01-11"
+              },
+              "written": "2026-01-12"
+            }
+          ],
+          "loc": {
+            "checksum": "sha256:8de0d6cf04023b76f9e635dc70c7e880f2a693afe0b80d5bd39610e97d2bfc83",
+            "note": "projects/entrance.md",
+            "vault": "team/quay"
+          },
+          "text": "---\ntitle: Entrance\ntype: project\nderived: true\nauthor: nora\ncreated: 2026-01-01\n---\n# Entrance\n\n## Observations\n\n- [proposal] Fit a second turnstile beside [[Entrance#^032fa04e8ba0]] #inferred (by:scout 2026-03-09) (2026-03-09)\n- [question] Is the turnstile open? #stated (by:nora 2026-01-09) (2026-01-09)\n- [decision] @effective:2026-01-10 The turnstile is open #inferred (by:scout 2026-01-10) src:[[Log report]] @m1 (2026-01-10)\n- [endorsed] @effective:2026-01-11 Confirmed open [[Entrance#^032fa04e8ba0]] #stated (by:nora 2026-01-12) src:[[Log approval]] @m1 (2026-01-11)\n",
+          "truncated": false,
+          "vaults": ["team/quay"]
+        }
+      },
+      "review": {
+        "drift": [
+          {
+            "items": [],
+            "more": false,
+            "total": 0
+          }
+        ],
+        "inference": [
+          {
+            "items": [
+              {
+                "kind": "inference",
+                "line_id": "63caf206c5aa",
+                "note": "projects/entrance.md",
+                "provenance": "inferred",
+                "reason": "unreviewed #inferred",
+                "text": "- [proposal] Fit a second turnstile beside [[Entrance#^032fa04e8ba0]] #inferred (by:scout 2026-03-09) (2026-03-09)",
+                "vault": "team/quay"
+              }
+            ],
+            "more": false,
+            "total": 1
+          }
+        ]
+      }
+    },
+    "2026-03-10": {
+      "graph": [
+        {
+          "edges": [
+            {
+              "from": {
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "kind": "citation",
+              "to": {
+                "note": "sources/report.md",
+                "vault": "team/quay"
+              }
+            },
+            {
+              "from": {
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "kind": "citation",
+              "to": {
+                "note": "sources/approval.md",
+                "vault": "team/quay"
+              }
+            },
+            {
+              "from": {
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "kind": "citation",
+              "to": {
+                "note": "sources/correction.md",
+                "vault": "team/quay"
+              }
+            }
+          ],
+          "more": false,
+          "reefs": [],
+          "ticks": ["2026-01-09", "2026-01-10", "2026-01-11", "2026-02-16"],
+          "vaults": [
+            {
+              "folder_index": [
+                {
+                  "notes": 1,
+                  "path": "projects"
+                }
+              ],
+              "folders": [
+                {
+                  "notes": [
+                    {
+                      "anchored": false,
+                      "categories": ["decision", "endorsed", "question", "supersedes"],
+                      "cites": true,
+                      "drifted": 0,
+                      "kinds": {
+                        "ai": 2,
+                        "human": 2
+                      },
+                      "lines": 4,
+                      "path": "projects/entrance.md",
+                      "prov": {
+                        "hunch": 0,
+                        "inferred": 2,
+                        "none": 0,
+                        "stated": 2
+                      },
+                      "superseded": 1,
+                      "title": "Entrance",
+                      "valid_lines": 3,
+                      "vault": "team/quay"
+                    }
+                  ],
+                  "path": "projects"
+                }
+              ],
+              "id": "team/quay",
+              "notes": 1,
+              "sources": [
+                {
+                  "path": "sources/approval.md",
+                  "title": "Log approval"
+                },
+                {
+                  "path": "sources/correction.md",
+                  "title": "Log correction"
+                },
+                {
+                  "path": "sources/report.md",
+                  "title": "Log report"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "reads": {
+        "projects/entrance.md": {
+          "drift": [],
+          "lines": [
+            {
+              "anchors": [],
+              "author": {
+                "actor": "person:nora",
+                "chain": ["person:nora"],
+                "id": "7fc97095",
+                "identity_trust": "local",
+                "kind": "human",
+                "origin": "implicit",
+                "owners": {}
+              },
+              "category": "question",
+              "date": "2026-01-09",
+              "loc": {
+                "checksum": "sha256:824d83f95121435284190d0d82516097765a010208675449b7d086e48477f7b1",
+                "line_id": "a01052a48cfe",
+                "lines": [12, 12],
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "pointers": [],
+              "provenance": "stated",
+              "sources": [],
+              "valid": {
+                "from": "2026-01-09"
+              },
+              "written": "2026-01-09"
+            },
+            {
+              "anchors": [],
+              "author": {
+                "actor": "agent:scout",
+                "chain": ["agent:scout"],
+                "id": "900548eb",
+                "identity_trust": "local",
+                "kind": "ai",
+                "origin": "implicit",
+                "owners": {}
+              },
+              "category": "decision",
+              "date": "2026-01-10",
+              "loc": {
+                "checksum": "sha256:824d83f95121435284190d0d82516097765a010208675449b7d086e48477f7b1",
+                "line_id": "032fa04e8ba0",
+                "lines": [13, 13],
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "pointers": [],
+              "provenance": "inferred",
+              "sources": [
+                {
+                  "at": "m1",
+                  "resolved": true,
+                  "target": "Log report"
+                }
+              ],
+              "superseded_by": [
+                {
+                  "checksum": "sha256:824d83f95121435284190d0d82516097765a010208675449b7d086e48477f7b1",
+                  "line_id": "bc1b4e1d94af",
+                  "lines": [15, 15],
+                  "note": "projects/entrance.md",
+                  "vault": "team/quay"
+                }
+              ],
+              "valid": {
+                "from": "2026-01-10",
+                "to": "2026-02-16"
+              },
+              "written": "2026-01-10"
+            },
+            {
+              "anchors": [],
+              "author": {
+                "actor": "person:nora",
+                "chain": ["person:nora"],
+                "id": "7fc97095",
+                "identity_trust": "local",
+                "kind": "human",
+                "origin": "implicit",
+                "owners": {}
+              },
+              "category": "endorsed",
+              "date": "2026-01-11",
+              "loc": {
+                "checksum": "sha256:824d83f95121435284190d0d82516097765a010208675449b7d086e48477f7b1",
+                "line_id": "5cc514094670",
+                "lines": [14, 14],
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "pointers": [
+                {
+                  "line_id": "032fa04e8ba0",
+                  "resolved": true,
+                  "target": "Entrance",
+                  "type": "endorses"
+                }
+              ],
+              "provenance": "stated",
+              "sources": [
+                {
+                  "at": "m1",
+                  "resolved": true,
+                  "target": "Log approval"
+                }
+              ],
+              "valid": {
+                "from": "2026-01-11"
+              },
+              "written": "2026-01-12"
+            },
+            {
+              "anchors": [],
+              "author": {
+                "actor": "agent:scout",
+                "chain": ["agent:scout"],
+                "id": "900548eb",
+                "identity_trust": "local",
+                "kind": "ai",
+                "origin": "implicit",
+                "owners": {}
+              },
+              "category": "supersedes",
+              "date": "2026-02-16",
+              "loc": {
+                "checksum": "sha256:824d83f95121435284190d0d82516097765a010208675449b7d086e48477f7b1",
+                "line_id": "bc1b4e1d94af",
+                "lines": [15, 15],
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "pointers": [
+                {
+                  "line_id": "032fa04e8ba0",
+                  "resolved": true,
+                  "target": "Entrance",
+                  "type": "supersedes"
+                }
+              ],
+              "provenance": "inferred",
+              "sources": [
+                {
+                  "at": "m1",
+                  "resolved": true,
+                  "target": "Log correction"
+                }
+              ],
+              "valid": {
+                "from": "2026-02-16"
+              },
+              "written": "2026-03-10"
+            }
+          ],
+          "loc": {
+            "checksum": "sha256:824d83f95121435284190d0d82516097765a010208675449b7d086e48477f7b1",
+            "note": "projects/entrance.md",
+            "vault": "team/quay"
+          },
+          "superseded": [
+            {
+              "by": [
+                {
+                  "checksum": "sha256:824d83f95121435284190d0d82516097765a010208675449b7d086e48477f7b1",
+                  "line_id": "bc1b4e1d94af",
+                  "lines": [15, 15],
+                  "note": "projects/entrance.md",
+                  "vault": "team/quay"
+                }
+              ],
+              "line": 13
+            }
+          ],
+          "text": "---\ntitle: Entrance\ntype: project\nderived: true\nauthor: nora\ncreated: 2026-01-01\n---\n# Entrance\n\n## Observations\n\n- [question] Is the turnstile open? #stated (by:nora 2026-01-09) (2026-01-09)\n- [decision] @effective:2026-01-10 The turnstile is open #inferred (by:scout 2026-01-10) src:[[Log report]] @m1 (2026-01-10)\n- [endorsed] @effective:2026-01-11 Confirmed open [[Entrance#^032fa04e8ba0]] #stated (by:nora 2026-01-12) src:[[Log approval]] @m1 (2026-01-11)\n- [supersedes] @effective:2026-02-16 The turnstile is closed [[Entrance#^032fa04e8ba0]] #inferred (by:scout 2026-03-10) src:[[Log correction]] @m1 (2026-02-16)\n",
+          "truncated": false,
+          "vaults": ["team/quay"]
+        }
+      },
+      "review": {
+        "drift": [
+          {
+            "items": [],
+            "more": false,
+            "total": 0
+          }
+        ],
+        "inference": [
+          {
+            "items": [
+              {
+                "kind": "inference",
+                "line_id": "bc1b4e1d94af",
+                "note": "projects/entrance.md",
+                "provenance": "inferred",
+                "reason": "unreviewed #inferred",
+                "text": "- [supersedes] @effective:2026-02-16 The turnstile is closed [[Entrance#^032fa04e8ba0]] #inferred (by:scout 2026-03-10) src:[[Log correction]] @m1 (2026-02-16)",
+                "vault": "team/quay"
+              }
+            ],
+            "more": false,
+            "total": 1
+          }
+        ]
+      }
+    },
+    "2026-03-11": {
+      "graph": [
+        {
+          "edges": [
+            {
+              "from": {
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "kind": "citation",
+              "to": {
+                "note": "sources/report.md",
+                "vault": "team/quay"
+              }
+            },
+            {
+              "from": {
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "kind": "citation",
+              "to": {
+                "note": "sources/approval.md",
+                "vault": "team/quay"
+              }
+            },
+            {
+              "from": {
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "kind": "citation",
+              "to": {
+                "note": "sources/correction.md",
+                "vault": "team/quay"
+              }
+            },
+            {
+              "from": {
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "kind": "citation",
+              "to": {
+                "note": "sources/confirmation.md",
+                "vault": "team/quay"
+              }
+            }
+          ],
+          "more": false,
+          "reefs": [],
+          "ticks": ["2026-01-09", "2026-01-10", "2026-01-11", "2026-02-16"],
+          "vaults": [
+            {
+              "folder_index": [
+                {
+                  "notes": 1,
+                  "path": "projects"
+                }
+              ],
+              "folders": [
+                {
+                  "notes": [
+                    {
+                      "anchored": false,
+                      "categories": ["decision", "endorsed", "question", "supersedes"],
+                      "cites": true,
+                      "drifted": 0,
+                      "kinds": {
+                        "ai": 2,
+                        "human": 3
+                      },
+                      "lines": 5,
+                      "path": "projects/entrance.md",
+                      "prov": {
+                        "hunch": 0,
+                        "inferred": 2,
+                        "none": 0,
+                        "stated": 3
+                      },
+                      "superseded": 1,
+                      "title": "Entrance",
+                      "valid_lines": 4,
+                      "vault": "team/quay"
+                    }
+                  ],
+                  "path": "projects"
+                }
+              ],
+              "id": "team/quay",
+              "notes": 1,
+              "sources": [
+                {
+                  "path": "sources/approval.md",
+                  "title": "Log approval"
+                },
+                {
+                  "path": "sources/confirmation.md",
+                  "title": "Log confirmation"
+                },
+                {
+                  "path": "sources/correction.md",
+                  "title": "Log correction"
+                },
+                {
+                  "path": "sources/report.md",
+                  "title": "Log report"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "reads": {
+        "projects/entrance.md": {
+          "drift": [],
+          "lines": [
+            {
+              "anchors": [],
+              "author": {
+                "actor": "person:nora",
+                "chain": ["person:nora"],
+                "id": "7fc97095",
+                "identity_trust": "local",
+                "kind": "human",
+                "origin": "implicit",
+                "owners": {}
+              },
+              "category": "question",
+              "date": "2026-01-09",
+              "loc": {
+                "checksum": "sha256:730316824aba1000b04d552ba192e25618dab921496ca3e3aca2ca9f165c067d",
+                "line_id": "a01052a48cfe",
+                "lines": [12, 12],
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "pointers": [],
+              "provenance": "stated",
+              "sources": [],
+              "valid": {
+                "from": "2026-01-09"
+              },
+              "written": "2026-01-09"
+            },
+            {
+              "anchors": [],
+              "author": {
+                "actor": "agent:scout",
+                "chain": ["agent:scout"],
+                "id": "900548eb",
+                "identity_trust": "local",
+                "kind": "ai",
+                "origin": "implicit",
+                "owners": {}
+              },
+              "category": "decision",
+              "date": "2026-01-10",
+              "loc": {
+                "checksum": "sha256:730316824aba1000b04d552ba192e25618dab921496ca3e3aca2ca9f165c067d",
+                "line_id": "032fa04e8ba0",
+                "lines": [13, 13],
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "pointers": [],
+              "provenance": "inferred",
+              "sources": [
+                {
+                  "at": "m1",
+                  "resolved": true,
+                  "target": "Log report"
+                }
+              ],
+              "superseded_by": [
+                {
+                  "checksum": "sha256:730316824aba1000b04d552ba192e25618dab921496ca3e3aca2ca9f165c067d",
+                  "line_id": "bc1b4e1d94af",
+                  "lines": [15, 15],
+                  "note": "projects/entrance.md",
+                  "vault": "team/quay"
+                }
+              ],
+              "valid": {
+                "from": "2026-01-10",
+                "to": "2026-02-16"
+              },
+              "written": "2026-01-10"
+            },
+            {
+              "anchors": [],
+              "author": {
+                "actor": "person:nora",
+                "chain": ["person:nora"],
+                "id": "7fc97095",
+                "identity_trust": "local",
+                "kind": "human",
+                "origin": "implicit",
+                "owners": {}
+              },
+              "category": "endorsed",
+              "date": "2026-01-11",
+              "loc": {
+                "checksum": "sha256:730316824aba1000b04d552ba192e25618dab921496ca3e3aca2ca9f165c067d",
+                "line_id": "5cc514094670",
+                "lines": [14, 14],
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "pointers": [
+                {
+                  "line_id": "032fa04e8ba0",
+                  "resolved": true,
+                  "target": "Entrance",
+                  "type": "endorses"
+                }
+              ],
+              "provenance": "stated",
+              "sources": [
+                {
+                  "at": "m1",
+                  "resolved": true,
+                  "target": "Log approval"
+                }
+              ],
+              "valid": {
+                "from": "2026-01-11"
+              },
+              "written": "2026-01-12"
+            },
+            {
+              "anchors": [],
+              "author": {
+                "actor": "agent:scout",
+                "chain": ["agent:scout"],
+                "id": "900548eb",
+                "identity_trust": "local",
+                "kind": "ai",
+                "origin": "implicit",
+                "owners": {}
+              },
+              "category": "supersedes",
+              "date": "2026-02-16",
+              "loc": {
+                "checksum": "sha256:730316824aba1000b04d552ba192e25618dab921496ca3e3aca2ca9f165c067d",
+                "line_id": "bc1b4e1d94af",
+                "lines": [15, 15],
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "pointers": [
+                {
+                  "line_id": "032fa04e8ba0",
+                  "resolved": true,
+                  "target": "Entrance",
+                  "type": "supersedes"
+                }
+              ],
+              "provenance": "inferred",
+              "sources": [
+                {
+                  "at": "m1",
+                  "resolved": true,
+                  "target": "Log correction"
+                }
+              ],
+              "valid": {
+                "from": "2026-02-16"
+              },
+              "written": "2026-03-10"
+            },
+            {
+              "anchors": [],
+              "author": {
+                "actor": "person:nora",
+                "chain": ["person:nora"],
+                "id": "7fc97095",
+                "identity_trust": "local",
+                "kind": "human",
+                "origin": "implicit",
+                "owners": {}
+              },
+              "category": "endorsed",
+              "date": "2026-02-16",
+              "loc": {
+                "checksum": "sha256:730316824aba1000b04d552ba192e25618dab921496ca3e3aca2ca9f165c067d",
+                "line_id": "191d9acf5f96",
+                "lines": [16, 16],
+                "note": "projects/entrance.md",
+                "vault": "team/quay"
+              },
+              "pointers": [
+                {
+                  "line_id": "bc1b4e1d94af",
+                  "resolved": true,
+                  "target": "Entrance",
+                  "type": "endorses"
+                }
+              ],
+              "provenance": "stated",
+              "sources": [
+                {
+                  "at": "m1",
+                  "resolved": true,
+                  "target": "Log confirmation"
+                }
+              ],
+              "valid": {
+                "from": "2026-02-16"
+              },
+              "written": "2026-03-11"
+            }
+          ],
+          "loc": {
+            "checksum": "sha256:730316824aba1000b04d552ba192e25618dab921496ca3e3aca2ca9f165c067d",
+            "note": "projects/entrance.md",
+            "vault": "team/quay"
+          },
+          "superseded": [
+            {
+              "by": [
+                {
+                  "checksum": "sha256:730316824aba1000b04d552ba192e25618dab921496ca3e3aca2ca9f165c067d",
+                  "line_id": "bc1b4e1d94af",
+                  "lines": [15, 15],
+                  "note": "projects/entrance.md",
+                  "vault": "team/quay"
+                }
+              ],
+              "line": 13
+            }
+          ],
+          "text": "---\ntitle: Entrance\ntype: project\nderived: true\nauthor: nora\ncreated: 2026-01-01\n---\n# Entrance\n\n## Observations\n\n- [question] Is the turnstile open? #stated (by:nora 2026-01-09) (2026-01-09)\n- [decision] @effective:2026-01-10 The turnstile is open #inferred (by:scout 2026-01-10) src:[[Log report]] @m1 (2026-01-10)\n- [endorsed] @effective:2026-01-11 Confirmed open [[Entrance#^032fa04e8ba0]] #stated (by:nora 2026-01-12) src:[[Log approval]] @m1 (2026-01-11)\n- [supersedes] @effective:2026-02-16 The turnstile is closed [[Entrance#^032fa04e8ba0]] #inferred (by:scout 2026-03-10) src:[[Log correction]] @m1 (2026-02-16)\n- [endorsed] @effective:2026-02-16 Confirmed closed [[Entrance#^bc1b4e1d94af]] #stated (by:nora 2026-03-11) src:[[Log confirmation]] @m1 (2026-02-16)\n",
+          "truncated": false,
+          "vaults": ["team/quay"]
+        }
+      },
+      "review": {
+        "drift": [
+          {
+            "items": [],
+            "more": false,
+            "total": 0
+          }
+        ],
+        "inference": [
+          {
+            "items": [],
+            "more": false,
+            "total": 0
+          }
+        ]
+      }
+    }
+  },
+  "vault": "team/quay"
+}

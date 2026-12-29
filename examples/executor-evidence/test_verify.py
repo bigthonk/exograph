@@ -22,6 +22,9 @@ RECEIPT = (FIXTURES / "receipt.json").read_bytes()
 REF = json.loads(RECEIPT)["result"]["result_refs"][0]
 BUNDLE = (FIXTURES / (REF + ".json")).read_bytes()
 UNKNOWN = {"status": "unknown", "view": {"complete": False, "findings": []}}
+# What the handoff reader is asked about, written out apart from verify.py.
+ACTION = dict(operation="note_append", retry_policy="refresh_checksum_then_retry_once",
+              measurement_point="physical_note_after_rebuild", revision="exograph-0.2.0-refresh-v1")
 
 
 def encode(value):
@@ -48,6 +51,10 @@ class Replay(unittest.TestCase):
     def reader(self, report):
         return self.process(READER, encode(report["view"]))
 
+    def applies(self, report):
+        """The reader compared the one finding with the action and found no gap."""
+        return [dict(source=report["source"], protocol=ACTION, missing=[], different=[])]
+
     def test_fresh_processes_replay_without_work_or_adoption(self):
         for arm in ("retry", "read_first"):
             args = ("--trust-result", "--fixture", arm)
@@ -58,16 +65,19 @@ class Replay(unittest.TestCase):
             self.assertEqual(source["request_id"], row["request_id"])
             self.assertEqual(source["write_ids"], [w["write_id"] for w in row["evidence"]["writes"]])
             self.assertEqual(source["scope"], row["scope"])
+            self.assertEqual(report["view"]["action"], ACTION)
             answer = self.reader(report)
             if arm == "retry":
                 self.assertEqual(source["counts"], [1, 2, 2])
+                self.assertEqual(report["view"]["findings"], [dict(
+                    current=True, failed=False, source=source, protocol=ACTION)])
                 self.assertEqual(answer, dict(basis="supported", recommendation="check first",
-                                              citation=source))
+                                              citation=source, comparisons=self.applies(report)))
             else:
                 self.assertEqual(source["counts"], [1, 1, 1])
                 self.assertEqual(report["status"], "control")
-                self.assertIsNone(answer["citation"])
-                self.assertEqual(answer["recommendation"], "defer")
+                self.assertEqual(answer, dict(basis="no current result", recommendation="defer",
+                                              citation=None, comparisons=[]))
         self.assertEqual(list(self.home.iterdir()), [self.path])
 
     def test_export_after_cleanup(self):
@@ -76,12 +86,46 @@ class Replay(unittest.TestCase):
         self.assertEqual(report["result"], json.loads(RECEIPT)["result"])
         self.assertEqual(report["source"]["result_ref"], REF)
         self.assertEqual(report["source"]["attempt_id"], report["result"]["attempt_id"])
-        self.assertEqual(self.reader(report)["citation"], report["source"])
+        self.assertEqual(self.reader(report), dict(
+            basis="supported", recommendation="check first", citation=report["source"],
+            comparisons=self.applies(report)))
         self.assertEqual(self.path.read_bytes(), BUNDLE)
         self.path.unlink()
         missing = self.process(HERE / "verify.py", RECEIPT, *args, code=1)
         self.assertEqual(missing, UNKNOWN)
-        self.assertEqual(self.reader(missing)["basis"], "incomplete")
+        self.assertEqual(self.reader(missing), dict(
+            basis="incomplete", recommendation="defer", citation=None, comparisons=[]))
+
+    def test_reader_defers_unless_the_measured_protocol_is_the_proposed_action(self):
+        report = verify(COMPARISON, fixture="retry", trusted=True)
+        source = report["source"]
+        # The view's labels are the scope the fixture row was checked against.
+        scope = json.loads(COMPARISON)["retry"]["scope"]
+        self.assertEqual(report["view"]["findings"][0]["protocol"], dict(
+            operation=scope["operation"], retry_policy=scope["retry_policy"],
+            measurement_point=scope["durability_boundary"],
+            revision=scope["implementation_revision"]))
+        for field in ACTION:
+            view = deepcopy(report["view"])
+            view["action"][field] = "another " + field
+            compared = dict(source=source, protocol=ACTION, missing=[], different=[field])
+            self.assertEqual(self.reader(dict(view=view)), dict(
+                basis="no applicable result", recommendation="defer", citation=None,
+                comparisons=[compared]))
+            for where in ("action", "protocol"):
+                view = deepcopy(report["view"])
+                part = view["action"] if where == "action" else view["findings"][0]["protocol"]
+                del part[field]
+                protocol = view["findings"][0]["protocol"]
+                self.assertEqual(self.reader(dict(view=view)), dict(
+                    basis="missing protocol", recommendation="defer", citation=None,
+                    comparisons=[dict(source=source, protocol=protocol, missing=[field],
+                                      different=[])]))
+        # A caller's change to one view never reaches the next one.
+        report["view"]["action"]["operation"] = "changed"
+        self.assertEqual(verify(COMPARISON, fixture="retry", trusted=True)["view"]["action"], ACTION)
+        self.assertEqual(verify(COMPARISON, fixture="read_first", trusted=True)["view"],
+                         dict(complete=True, action=ACTION, findings=[]))
 
     def test_published_request_and_result_fit_the_existing_history(self):
         exploration = HERE.parent / "exploration"
@@ -179,7 +223,9 @@ class Replay(unittest.TestCase):
         bundle["rebuild"]["checksum"] = bundle["before_retry"]["first"]["after"]
         report = self.export(bundle, "refuted")
         self.assertEqual(report["source"]["counts"], [1, 1, 1])
-        self.assertEqual(self.reader(report)["basis"], "refuted")
+        self.assertEqual(self.reader(report), dict(
+            basis="refuted", recommendation="consider one retry", citation=report["source"],
+            comparisons=self.applies(report)))
         bundle["retry"]["action"] = "already_present"
         self.assertEqual(self.export(bundle, "refuted"), UNKNOWN)
 

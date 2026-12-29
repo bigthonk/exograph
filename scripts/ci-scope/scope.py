@@ -61,7 +61,7 @@ def classify(event, ref, base, head, cwd="."):
 
 def passed(needs):
     selected = {
-        "full": {"rust", "rewrite", "props", "demo", "web"},
+        "full": {"rust", "rewrite", "props", "demo", "web", "examples"},
         "ui": {"content", "web"},
         "editorial": {"content", "checks"},
     }

@@ -56,7 +56,10 @@ def main():
     action, ref = "abstain", None
     if reason["recommendation"] == "check first":
         # The test-only blind client gives the same rationale but ignores it.
-        action, ref = hosted.recover(session, session.task["prior"], "--blind" in sys.argv)
+        prior = session.task["prior"]
+        # hosted.recover compares whole rows, which arrived here as JSON objects.
+        prior = dict(prior, rows=[hosted.Row(**row) for row in prior["rows"]])
+        action, ref = hosted.recover(session, prior, "--blind" in sys.argv)
     session.send("report", rationale=reason, action=action, citation=ref)
 
 

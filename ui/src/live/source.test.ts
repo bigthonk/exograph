@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createLiveSource, liveBackendServed, resolveLiveSource } from './source';
+import { createLiveSource, liveBackendServed, resolveLiveSource, UNAVAILABLE } from './source';
 import type { LiveEvent } from './types';
 
 function sseBody(chunks: string[]): ReadableStream<Uint8Array> {
@@ -118,5 +118,47 @@ describe('the live source', () => {
     expect(urls[0]).toBe('/api/trace?limit=100');
     expect(urls[1]).toBe('/api/events?from=ab-2');
     controller.abort();
+  });
+
+  it.each([
+    { answer: 'a 404', status: 404, opens: false },
+    { answer: 'a page without calls', status: 200, opens: true },
+  ])('takes $answer for an open trace: $opens', async ({ status, opens }) => {
+    const fetch = vi.fn<typeof globalThis.fetch>((url) => {
+      const path = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
+      if (!path.startsWith('/api/trace')) return new Promise(() => undefined);
+      return Promise.resolve(
+        status === 200 ? Response.json({ events: [] }) : new Response('', { status }),
+      );
+    });
+    const onOpen = vi.fn();
+    const onLost = vi.fn();
+    const controller = new AbortController();
+    createLiveSource({ fetch, getToken: () => 'exgui_test' }).start(
+      {
+        onEvent: () => undefined,
+        onReset: () => undefined,
+        onGap: () => undefined,
+        onOpen,
+        onLost,
+        onDenied: () => undefined,
+      },
+      controller.signal,
+    );
+    await vi.waitFor(() => {
+      expect(onOpen.mock.calls.length + onLost.mock.calls.length).toBeGreaterThan(0);
+    });
+    // Whatever was asked for next has been by now.
+    await new Promise((done) => setTimeout(done, 20));
+    controller.abort();
+    if (opens) {
+      expect(onOpen).toHaveBeenCalled();
+      expect(onLost).not.toHaveBeenCalled();
+      return;
+    }
+    // No history and no stream: the trace ends as after a refusal, and says so.
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(onLost.mock.calls).toEqual([[UNAVAILABLE, true]]);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
