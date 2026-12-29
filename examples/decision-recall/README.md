@@ -238,12 +238,12 @@ raise `Incomplete` so missing data is never mistaken for a negative result.
 ### Known limitations
 
 - **Experimental status.** The first-decision safety gate passes on development
-  but fails on holdout (see Measurements below): on holdout, `distractor`
-  wrong-first fell from 2 to 1 (total wrong first from 4 to 3) and abstentions
-  rose from 0 to 2, while `distractor` R@1 moved from 4/6 to 3/6 (`R@5` stayed
-  5/6) and `rename` wrong-first stayed at 2. Aggregate holdout totals alone
-  cannot establish which individual question transitions or abstention reasons
-  caused those counts.
+  but fails on holdout (see Measurements below), before and after the fixes
+  that followed the adjudication: on holdout, `distractor` wrong first is 1
+  against 2 for the baselines (total wrong first 3 against 4) and abstentions
+  are 2 against 0, while `distractor` R@1 is 3/6 against 4/6 (`R@5` 5/6) and
+  `rename` wrong first stays at 2. One first answer that strict words and
+  `#911` get right is hidden by an abstention.
 - **Uninspected titles on non-matching notes.** Frontmatter `title` is read
   only for notes that already produced a candidate hit (not every note in the
   vault). A note whose path omits its project name can still be missed if its
@@ -290,10 +290,12 @@ aggregate holdout scoring. Follow-up fixes at `15a9bca7d` and after independent
 review hardened shared-directory tokens, candidate and supporting-note status
 checks, external dispute/supersession enrichment, bounded frontmatter parsing
 and paging, unresolved anchor penalties, nested checksum checks, and
-per-question safety gating; all holdout score counts (`R@1`, `R@5`, wrong
-first, FP, abstain) remained identical on replay, with 0 extra calls on
-no-match classes (`synonym`, `unavailable`) and +0.5 to +1.0 calls (+35 to +69
-bytes) on holdout classes that returned candidates.
+per-question safety gating. After the adjudication of the pull request, the
+remaining fixes and one new public case were frozen again at `98831a059`, and
+the holdout was scored once more, in aggregate. All holdout score counts
+(`R@1`, `R@5`, wrong first, FP, abstain) remained identical on every replay,
+with 0 extra calls on no-match classes (`synonym`, `unavailable`) and +0.5 to
++1.0 calls (+35 to +69 bytes) on holdout classes that returned candidates.
 
 To reproduce the five-way comparison with unmodified
 [#874](https://github.com/bigthonk/exograph/pull/874) (`c49f3686a`) and
@@ -308,14 +310,14 @@ git show 24766bd6f:examples/decision-recall/recall.py > target/review/finder911.
   export PYTHONPATH="$PWD/target/review" HOME="$(mktemp -d)" GIT_CONFIG_NOSYSTEM=1
   trap 'rm -rf "$HOME"' EXIT
   python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --with-874 --with-911 --enforce-gates
-  python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --with-874 --with-911 --holdout
+  python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --with-874 --with-911 --holdout --enforce-gates
 )
 ```
 
 Measured on Linux (Python 3.12, Git 2.43) using the debug portable binary built
-from `cd89b7ee9`. `R@1` is correct first (`first` selected and matching the
-pinned location). `R@5` is top-five recall across returned candidates
-(`candidates[:5]`). `Wrong first` counts selected first choices that do not
+from the merge of `98831a059` with main at `35b7eba25`. `R@1` is correct first
+(`first` selected and matching the pinned location). `R@5` is top-five recall
+across returned candidates (`candidates[:5]`). `Wrong first` counts selected first choices that do not
 match the pin on answerable questions. `FP` counts any returned candidate
 (including `competing`) on unavailable questions. `Abstain` counts queries with
 `first: null`. The last three columns are per-question means for MCP text
@@ -335,84 +337,100 @@ hit, or adding any unavailable false positive (all checked per question).
 
 | Class | Method | R@1 | R@5 | Wrong first | FP | Abstain | Bytes | Calls | ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| exact | literal | 4/4 | 4/4 | 0 | 0 | 0 | 358 | 1.0 | 1.97 |
-| exact | words | 4/4 | 4/4 | 0 | 0 | 0 | 528 | 1.0 | 2.02 |
-| exact | #874 | 3/4 | 3/4 | 1 | 0 | 0 | 5504 | 1.0 | 3.20 |
-| exact | #911 | 4/4 | 4/4 | 0 | 0 | 0 | 5504 | 1.0 | 3.22 |
-| exact | finder | 4/4 | 4/4 | 0 | 0 | 0 | 7644 | 3.0 | 6.19 |
-| synonym | literal | 0/1 | 0/1 | 0 | 0 | 1 | 68 | 1.0 | 2.00 |
-| synonym | words | 0/1 | 0/1 | 0 | 0 | 1 | 356 | 1.0 | 2.34 |
-| synonym | #874 | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 3.64 |
-| synonym | #911 | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 3.27 |
-| synonym | finder | 1/1 | 1/1 | 0 | 0 | 0 | 9855 | 5.0 | 8.63 |
-| acronym | literal | 0/2 | 0/2 | 0 | 0 | 2 | 68 | 1.0 | 1.24 |
-| acronym | words | 0/2 | 0/2 | 0 | 0 | 2 | 352 | 1.0 | 2.15 |
-| acronym | #874 | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.70 |
-| acronym | #911 | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.70 |
-| acronym | finder | 2/2 | 2/2 | 0 | 0 | 0 | 6542 | 3.0 | 5.48 |
-| rename | literal | 0/4 | 0/4 | 2 | 0 | 2 | 236 | 1.0 | 1.40 |
-| rename | words | 1/4 | 4/4 | 3 | 0 | 0 | 1250 | 1.0 | 2.28 |
-| rename | #874 | 1/4 | 1/4 | 1 | 0 | 2 | 7350 | 1.0 | 3.51 |
-| rename | #911 | 3/4 | 4/4 | 1 | 0 | 0 | 7350 | 1.0 | 3.47 |
-| rename | finder | 4/4 | 4/4 | 0 | 0 | 0 | 10491 | 3.5 | 7.74 |
-| distractor | literal | 1/5 | 2/5 | 2 | 0 | 2 | 299 | 1.0 | 1.37 |
-| distractor | words | 0/5 | 5/5 | 5 | 0 | 0 | 696 | 1.0 | 1.98 |
-| distractor | #874 | 0/5 | 5/5 | 5 | 0 | 0 | 17255 | 1.0 | 5.98 |
-| distractor | #911 | 0/5 | 5/5 | 5 | 0 | 0 | 17255 | 1.0 | 5.99 |
-| distractor | finder | 5/5 | 5/5 | 0 | 0 | 0 | 19475 | 4.8 | 11.58 |
-| unavailable | literal | - | - | 0 | 0 | 6 | 68 | 1.0 | 1.28 |
-| unavailable | words | - | - | 0 | 1 | 5 | 277 | 1.0 | 2.14 |
-| unavailable | #874 | - | - | 0 | 1 | 5 | 6313 | 1.0 | 3.01 |
-| unavailable | #911 | - | - | 0 | 0 | 6 | 6313 | 1.0 | 3.06 |
-| unavailable | finder | - | - | 0 | 0 | 6 | 6313 | 1.0 | 3.08 |
+| exact | literal | 4/4 | 4/4 | 0 | 0 | 0 | 358 | 1.0 | 1.85 |
+| exact | words | 4/4 | 4/4 | 0 | 0 | 0 | 528 | 1.0 | 1.93 |
+| exact | #874 | 3/4 | 3/4 | 1 | 0 | 0 | 5968 | 1.0 | 2.89 |
+| exact | #911 | 4/4 | 4/4 | 0 | 0 | 0 | 5968 | 1.0 | 2.89 |
+| exact | finder | 4/4 | 4/4 | 0 | 0 | 0 | 8189 | 3.0 | 6.05 |
+| synonym | literal | 0/1 | 0/1 | 0 | 0 | 1 | 68 | 1.0 | 1.28 |
+| synonym | words | 0/1 | 0/1 | 0 | 0 | 1 | 356 | 1.0 | 2.30 |
+| synonym | #874 | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 3.10 |
+| synonym | #911 | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 3.10 |
+| synonym | finder | 1/1 | 1/1 | 0 | 0 | 0 | 9855 | 5.0 | 8.58 |
+| acronym | literal | 0/2 | 0/2 | 0 | 0 | 2 | 68 | 1.0 | 1.21 |
+| acronym | words | 0/2 | 0/2 | 0 | 0 | 2 | 352 | 1.0 | 2.19 |
+| acronym | #874 | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.57 |
+| acronym | #911 | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.56 |
+| acronym | finder | 2/2 | 2/2 | 0 | 0 | 0 | 6542 | 3.0 | 5.46 |
+| rename | literal | 0/4 | 0/4 | 2 | 0 | 2 | 236 | 1.0 | 1.29 |
+| rename | words | 1/4 | 4/4 | 3 | 0 | 0 | 1250 | 1.0 | 2.11 |
+| rename | #874 | 1/4 | 1/4 | 1 | 0 | 2 | 7350 | 1.0 | 3.23 |
+| rename | #911 | 3/4 | 4/4 | 1 | 0 | 0 | 7350 | 1.0 | 3.25 |
+| rename | finder | 4/4 | 4/4 | 0 | 0 | 0 | 10491 | 3.5 | 7.09 |
+| distractor | literal | 1/6 | 2/6 | 2 | 0 | 3 | 261 | 1.0 | 1.37 |
+| distractor | words | 1/6 | 6/6 | 5 | 0 | 0 | 673 | 1.0 | 1.98 |
+| distractor | #874 | 1/6 | 6/6 | 5 | 0 | 0 | 15495 | 1.0 | 5.50 |
+| distractor | #911 | 1/6 | 6/6 | 5 | 0 | 0 | 15495 | 1.0 | 5.54 |
+| distractor | finder | 6/6 | 6/6 | 0 | 0 | 0 | 17486 | 4.5 | 10.43 |
+| unavailable | literal | - | - | 0 | 0 | 6 | 68 | 1.0 | 1.22 |
+| unavailable | words | - | - | 0 | 1 | 5 | 277 | 1.0 | 2.10 |
+| unavailable | #874 | - | - | 0 | 1 | 5 | 6313 | 1.0 | 2.93 |
+| unavailable | #911 | - | - | 0 | 0 | 6 | 6313 | 1.0 | 2.93 |
+| unavailable | finder | - | - | 0 | 0 | 6 | 6313 | 1.0 | 3.04 |
 
 Development gates: **Recall gate PASS**, **Rename gate PASS**,
-**First-decision safety gate PASS**. Wrong first dropped from 6 (`#911`) and 8
-(`words`) to 0, while correct first rose from 10 (`#911`) and 5 (`words`) to 16.
-Tied cross-project queries (`photo proof refunds`, `BTA approval`), active
-disputes (`Lantern shifts`, `overnight`), and future replacements are verified
-separately in `test_recall.py`.
+**First-decision safety gate PASS** (`--enforce-gates` exits 0). Wrong first
+dropped from 6 (`#911`) and 8 (`words`) to 0, while correct first rose from 11
+(`#911`) and 6 (`words`) to 17. The sixth `distractor` case
+(`visitor lanyards front desk`) was added after the adjudication: strict words,
+`#874` and `#911` all put the pinned line first, and the finder as it was at
+`acd0fd7f4` abstained on it with `tied_evidence`. Tied cross-project queries
+(`photo proof refunds`, `BTA approval`), active disputes (`Lantern shifts`,
+`overnight`), and future replacements are verified separately in
+`test_recall.py`.
 
 ### Holdout
 
 | Class | Method | R@1 | R@5 | Wrong first | FP | Abstain | Bytes | Calls | ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| synonym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 1.86 |
-| synonym | words | 0/6 | 0/6 | 0 | 0 | 6 | 276 | 1.0 | 1.55 |
-| synonym | #874 | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 6.11 |
-| synonym | #911 | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 6.25 |
-| synonym | finder | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 6.47 |
-| acronym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 0.84 |
-| acronym | words | 0/6 | 0/6 | 0 | 0 | 6 | 380 | 1.0 | 1.41 |
-| acronym | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.29 |
-| acronym | #911 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.20 |
-| acronym | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13490 | 3.0 | 7.17 |
-| rename | literal | 0/6 | 0/6 | 2 | 0 | 4 | 128 | 1.0 | 0.87 |
-| rename | words | 1/6 | 2/6 | 2 | 0 | 3 | 363 | 1.0 | 1.28 |
-| rename | #874 | 1/6 | 1/6 | 2 | 0 | 3 | 13421 | 2.0 | 6.00 |
-| rename | #911 | 1/6 | 2/6 | 2 | 0 | 3 | 13421 | 2.0 | 6.13 |
-| rename | finder | 1/6 | 2/6 | 2 | 0 | 3 | 13456 | 2.5 | 6.46 |
-| exact | literal | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 0.95 |
-| exact | words | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 1.13 |
-| exact | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.12 |
-| exact | #911 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.18 |
-| exact | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13490 | 3.0 | 7.13 |
-| distractor | literal | 4/6 | 5/6 | 2 | 0 | 0 | 309 | 1.0 | 1.07 |
-| distractor | words | 4/6 | 5/6 | 2 | 0 | 0 | 462 | 1.0 | 1.37 |
-| distractor | #874 | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 6.06 |
-| distractor | #911 | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 6.25 |
-| distractor | finder | 3/6 | 5/6 | 1 | 0 | 2 | 13490 | 3.0 | 7.28 |
-| unavailable | literal | - | - | 0 | 0 | 4 | 68 | 1.0 | 0.80 |
-| unavailable | words | - | - | 0 | 0 | 4 | 226 | 1.0 | 1.31 |
-| unavailable | #874 | - | - | 0 | 0 | 4 | 13421 | 2.0 | 5.88 |
-| unavailable | #911 | - | - | 0 | 0 | 4 | 13421 | 2.0 | 5.98 |
-| unavailable | finder | - | - | 0 | 0 | 4 | 13421 | 2.0 | 6.03 |
+| synonym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 0.96 |
+| synonym | words | 0/6 | 0/6 | 0 | 0 | 6 | 276 | 1.0 | 1.31 |
+| synonym | #874 | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 5.92 |
+| synonym | #911 | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 5.97 |
+| synonym | finder | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 6.30 |
+| acronym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 0.76 |
+| acronym | words | 0/6 | 0/6 | 0 | 0 | 6 | 380 | 1.0 | 1.37 |
+| acronym | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.93 |
+| acronym | #911 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.95 |
+| acronym | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13490 | 3.0 | 7.04 |
+| rename | literal | 0/6 | 0/6 | 2 | 0 | 4 | 128 | 1.0 | 0.79 |
+| rename | words | 1/6 | 2/6 | 2 | 0 | 3 | 363 | 1.0 | 1.23 |
+| rename | #874 | 1/6 | 1/6 | 2 | 0 | 3 | 13421 | 2.0 | 5.91 |
+| rename | #911 | 1/6 | 2/6 | 2 | 0 | 3 | 13421 | 2.0 | 5.94 |
+| rename | finder | 1/6 | 2/6 | 2 | 0 | 3 | 13456 | 2.5 | 6.64 |
+| exact | literal | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 0.88 |
+| exact | words | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 1.08 |
+| exact | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.95 |
+| exact | #911 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.95 |
+| exact | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13490 | 3.0 | 7.08 |
+| distractor | literal | 4/6 | 5/6 | 2 | 0 | 0 | 309 | 1.0 | 0.91 |
+| distractor | words | 4/6 | 5/6 | 2 | 0 | 0 | 462 | 1.0 | 1.20 |
+| distractor | #874 | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 5.95 |
+| distractor | #911 | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 5.96 |
+| distractor | finder | 3/6 | 5/6 | 1 | 0 | 2 | 13490 | 3.0 | 7.11 |
+| unavailable | literal | - | - | 0 | 0 | 4 | 68 | 1.0 | 0.78 |
+| unavailable | words | - | - | 0 | 0 | 4 | 226 | 1.0 | 1.28 |
+| unavailable | #874 | - | - | 0 | 0 | 4 | 13421 | 2.0 | 5.96 |
+| unavailable | #911 | - | - | 0 | 0 | 4 | 13421 | 2.0 | 6.11 |
+| unavailable | finder | - | - | 0 | 0 | 4 | 13421 | 2.0 | 6.27 |
 
 Holdout gates: **Recall gate PASS**, **Rename gate PASS**,
-**First-decision safety gate FAIL. Keep this experimental.** Exact (6/6),
-acronym (6/6), rename top-five coverage (2/6), and unavailable abstentions
-(4/4, 0 FP) all stayed intact. Total wrong first fell from 4 to 3 (`distractor`
-wrong first moved from 2 to 1 and `distractor` abstentions from 0 to 2), while
-`distractor` R@1 moved from 4/6 to 3/6 (`R@5` stayed 5/6) and `rename` wrong
-first stayed at 2. Aggregate holdout counts alone cannot establish individual
-per-question transitions or which abstention reasons fired.
+**First-decision safety gate FAIL** (`--enforce-gates` exits 1). **Keep this
+experimental.** Exact (6/6), acronym (6/6), rename top-five coverage (2/6), and
+unavailable abstentions (4/4, 0 FP) all stayed intact. Total wrong first is 3
+against 4 for strict words and `#911` (`distractor` wrong first 1 against 2),
+while `distractor` correct first is 3/6 against 4/6 (`R@5` 5/6 for all), with 2
+abstentions, and `rename` wrong first stayed at 2.
+
+Every count in this table (`R@1`, `R@5`, wrong first, FP, abstain) is the same
+as at `acd0fd7f4`, before the adjudicated fixes. The rule added for the public
+`ivory` case did not recover the hidden holdout first. The holdout questions,
+notes and per-question results were not read to choose that rule, and it was
+not changed after this run. What the aggregate columns show without them: each
+holdout query with candidates costs one call beyond the scan, which is the
+`links` call of a single `sources/` note, so the two abstentions are ties
+between plain lines of one note that carry no status, project or relation
+signal, and the strict literal baseline finds a line for all six `distractor`
+queries. The run rule orders only lines that hold all words without holding
+the phrase. It does not apply when both tied lines hold the query as a phrase,
+and no other rule here orders such a pair.
