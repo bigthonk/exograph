@@ -35,7 +35,7 @@ PROPOSAL_SOURCE_TITLE = "Juniper handoff"
 PROPOSAL_SOURCE_AT = "m1"
 PROPOSAL_SOURCE_TEXT = (
     "# Juniper handoff\n\n"
-    "m1 agent:codex: Proposed scheduling the Juniper rollback rehearsal on Tuesday.\n"
+    "m1 agent:codex: Proposed: The Juniper rollback rehearsal is on Tuesday.\n"
     "m2 person:alice: I saw this.\n"
 )
 
@@ -47,7 +47,7 @@ ROLE_UNKNOWN = "unknown"
 SLUG_RE = re.compile(r"[a-z][a-z0-9-]*")
 LINE_ID_RE = re.compile(r"[0-9a-f]{12}")
 PERSON_RE = re.compile(r"person:[a-z0-9][a-z0-9-]*")
-AGENT_RE = re.compile(r"agent:[a-z0-9][a-z0-9-]*")
+AGENT_RE = re.compile(r"agent:[a-z0-9][A-Za-z0-9-]*")
 VAULT_RE = re.compile(r"org|(?:team|person|agent)/[a-z0-9][a-z0-9-]*")
 AT_RE = re.compile(r"m[0-9]+")
 
@@ -62,7 +62,7 @@ class OwnerDecision:
 
 @dataclass(frozen=True)
 class AssistantProposal:
-    """An option suggested by the assistant, backed by a source note under sources/."""
+    """An option suggested by the assistant, backed by a supporting source message under sources/."""
     project: str
     topic: str
     text: str
@@ -116,8 +116,8 @@ class Approval:
     text: str
     expected_checksum: str | None
     proposal_id: str | None
-    proposal_meta: tuple[int, str, str, str, str, str] | None
-    source_evidence: tuple[str, str, str, str] | None
+    proposal_meta: tuple[str, str, int, str, str, str, str, str] | None
+    source_evidence: tuple[str, str, str, str, str] | None
     confirm_code: str
     binding: str
 
@@ -143,10 +143,38 @@ def valid_source_title(title):
             and title == title.strip() and not any(ch in title for ch in "[]|"))
 
 
+def source_supports_proposal(quote, *, source_at, proposed_by, text):
+    """True only when the cited source line attributes this exact proposal wording to proposed_by."""
+    if (not isinstance(quote, str) or not isinstance(source_at, str) or not AT_RE.fullmatch(source_at)
+            or not isinstance(proposed_by, str) or not AGENT_RE.fullmatch(proposed_by)
+            or not valid(text)):
+        return False
+    pattern = re.compile(
+        rf"^{re.escape(source_at)} {re.escape(proposed_by)}: "
+        rf"(?:Proposed|Proposal):\s*{re.escape(text)}\.?$"
+    )
+    return pattern.fullmatch(quote.strip()) is not None
+
+
 def topic_note(project, topic):
     if not all(isinstance(key, str) and SLUG_RE.fullmatch(key) for key in (project, topic)):
         raise ValueError("Use lowercase project and topic slugs.")
     return f"decisions/{project}/{topic}.md", f"{project} {topic}"
+
+
+def find_binary(given):
+    """Locate the exograph executable resolving symlinks before collapsing parent segments."""
+    candidates = (
+        [given]
+        if given
+        else [os.path.join(replay.REPO, "target", "release", "exograph"), shutil.which("exograph")]
+    )
+    for candidate in candidates:
+        if candidate:
+            resolved = os.path.realpath(candidate)
+            if os.path.isfile(resolved):
+                return resolved
+    sys.exit("no exograph binary: run `cargo build --release`, or give --binary <path>")
 
 
 def pin_launch(binary, root):
@@ -171,11 +199,13 @@ def private_vault_for(chain):
 
 
 def proposal_metadata(proposal):
-    """Canonical tuple binding a recorded proposal's displayed location, author and source."""
+    """Canonical tuple binding a recorded proposal's displayed vault, note, location, author and source."""
     author = proposal.author or {}
     actor = author.get("actor")
     author_id = author.get("id")
-    if (not isinstance(proposal.line, int) or proposal.line < 1
+    if (not isinstance(proposal.vault, str) or not VAULT_RE.fullmatch(proposal.vault)
+            or not isinstance(proposal.note, str) or not proposal.note.endswith(".md")
+            or not isinstance(proposal.line, int) or proposal.line < 1
             or not isinstance(proposal.line_id, str) or not LINE_ID_RE.fullmatch(proposal.line_id)
             or not isinstance(actor, str) or not AGENT_RE.fullmatch(actor)
             or not isinstance(author_id, str) or not author_id
@@ -183,6 +213,8 @@ def proposal_metadata(proposal):
             or not isinstance(proposal.source_at, str) or not AT_RE.fullmatch(proposal.source_at)):
         raise ValueError("Adoption requires verified proposal location, author and source metadata.")
     return (
+        proposal.vault,
+        proposal.note,
         proposal.line,
         proposal.line_id,
         actor,
@@ -194,9 +226,10 @@ def proposal_metadata(proposal):
 
 def source_tuple(evidence):
     if (not valid_source_title(evidence.title) or not evidence.path.startswith("sources/")
-            or not AT_RE.fullmatch(evidence.at) or not evidence.checksum.startswith("sha256:")):
-        raise ValueError("Proposal requires verified source evidence under sources/.")
-    return (evidence.title, evidence.path, evidence.at, evidence.checksum)
+            or not AT_RE.fullmatch(evidence.at) or not evidence.checksum.startswith("sha256:")
+            or not isinstance(evidence.quote, str) or not evidence.quote.strip()):
+        raise ValueError("Verified source evidence under sources/ is required.")
+    return (evidence.title, evidence.path, evidence.at, evidence.checksum, evidence.quote)
 
 
 def confirmation_binding(
@@ -294,14 +327,15 @@ def format_preview(
         ]
         return "\n".join(lines)
     if role == ROLE_ADOPTION:
-        if proposal is None:
-            raise ValueError("Adoption preview requires a verified proposal.")
+        if proposal is None or source is None:
+            raise ValueError("Adoption preview requires a verified proposal and its supporting source.")
         lines = [
             "Adopt this assistant proposal as your decision?",
             f"  {text}",
             f"  Role: explicit adoption (records a human decision; preserves original proposal #^{proposal.line_id} as a proposal)",
             f"  Original proposal: proposed by {proposal.author['actor']} (hunch, src:[[{proposal.source_title}]] @{proposal.source_at}) "
             f"at {proposal.vault} / {proposal.note} line {proposal.line} #^{proposal.line_id}",
+            f"  Proposal source: {source.path} @{source.at} ({source.checksum[:19]}): {source.quote}",
             f"  Attribution: adopted by {person}; recorded by {recorder}",
             f"  Destination: {destination}",
             "  Category: decision",
@@ -342,13 +376,22 @@ def review(
     if not pinned_launch:
         raise ValueError("Confirmation requires a pinned launch binding.")
     if role == ROLE_ADOPTION:
-        if expected_checksum is None or proposal is None:
-            raise ValueError("Adoption review requires an existing proposal and note checksum.")
+        if expected_checksum is None or proposal is None or source is None:
+            raise ValueError("Adoption review requires an existing proposal, source evidence and note checksum.")
         proposal_metadata(proposal)
+        source_tuple(source)
+        if not source_supports_proposal(
+            source.quote, source_at=source.at, proposed_by=proposal.author["actor"], text=text
+        ):
+            raise ValueError("Adoption source evidence does not support the proposal attribution and wording.")
     if role == ROLE_PROPOSAL:
         if source is None:
             raise ValueError("Assistant proposal review requires verified source evidence.")
         source_tuple(source)
+        if len(pinned_chain) < 2 or not source_supports_proposal(
+            source.quote, source_at=source.at, proposed_by=pinned_chain[-1], text=text
+        ):
+            raise ValueError("Proposal source evidence does not support the proposer and wording.")
 
     current_role = role
     current_proposal = proposal
@@ -377,7 +420,11 @@ def review(
             if isinstance(choice, str) and choice == confirm:
                 proposal_id = current_proposal.line_id if current_role == ROLE_ADOPTION else None
                 meta = proposal_metadata(current_proposal) if current_role == ROLE_ADOPTION else None
-                src_ev = source_tuple(current_source) if current_role == ROLE_PROPOSAL else None
+                src_ev = (
+                    source_tuple(current_source)
+                    if current_role in (ROLE_PROPOSAL, ROLE_ADOPTION)
+                    else None
+                )
                 binding = confirmation_binding(
                     pinned_launch,
                     pinned_chain,
@@ -416,12 +463,24 @@ def review(
             if not isinstance(edited, str):
                 break
             text = edited.strip()
-            if current_role == ROLE_ADOPTION:
+            if current_role == ROLE_PROPOSAL:
+                # Edited wording cannot be attributed to the assistant against an
+                # unchanged source message that does not support it, nor silently
+                # promoted to a decision.
+                if not source_supports_proposal(
+                    current_source.quote,
+                    source_at=current_source.at,
+                    proposed_by=pinned_chain[-1],
+                    text=text,
+                ):
+                    break
+            elif current_role == ROLE_ADOPTION:
                 # Editing departs from the recorded proposal; it can never silently
                 # become an adoption of the original proposal.
                 departed_from = current_proposal.line_id
                 current_role = ROLE_DIRECT
                 current_proposal = None
+                current_source = None
     except (EOFError, KeyboardInterrupt):
         pass
     return "dismissed", None
@@ -495,16 +554,63 @@ def _validate_read_page(read_args, body, vault, *, expected_note=None, require_s
         raise replay.Incomplete("A truncated read reply omitted its next span.")
 
 
+def call_read_strict(client, read_args, vault, *, expected_note=None, require_source=False):
+    """Execute one read call, validating both error and success shapes against contract v2."""
+    if client.reads == 0:
+        raise replay.Incomplete("nothing more may be opened")
+    client.reads -= 1
+    ok, body = client.call_when_ready("read", **read_args)
+    if not isinstance(body, dict):
+        raise replay.Incomplete("The read reply was not a JSON object.")
+    if not ok:
+        if replay.mcp.check("read", read_args, False, body):
+            raise replay.Incomplete("The read error reply violated the tool response contract.")
+        if body["error"]["code"] == "not_found":
+            return None
+        raise replay.Stop(f"read: {body['error']['message']}")
+    _validate_read_page(read_args, body, vault, expected_note=expected_note, require_source=require_source)
+    return body
+
+
+def read_line_strict(client, loc):
+    """Read back a single observation line strictly, rejecting contract errors or nested cut flags."""
+    read_args = {
+        "vault": loc["vault"],
+        "note": loc["note"],
+        "lines": loc["lines"],
+        "verbosity": "detailed",
+    }
+    body = call_read_strict(client, read_args, loc["vault"], expected_note=loc["note"])
+    if body is None or body["truncated"]:
+        raise replay.Incomplete("The read-back line was missing or truncated.")
+    if body["loc"].get("lines") != loc["lines"]:
+        raise replay.Stop("The read-back line span did not match the approved location.")
+    lines = body.get("lines") or []
+    if len(lines) != 1:
+        raise replay.Stop("The read-back did not return exactly one observation line.")
+    obs = lines[0]
+    if obs["loc"].get("line_id") != loc["line_id"] or any(
+        obs["loc"].get(k) != loc[k] for k in ("vault", "note", "lines")
+    ):
+        raise replay.Stop("The read-back observation did not match its location and ID.")
+    text = body["text"].strip()
+    digest = hashlib.sha256(text.removeprefix("- ").encode()).hexdigest()[:12]
+    if digest != loc["line_id"]:
+        raise replay.Stop("The read-back line text did not match its line ID.")
+    return dict(obs, text=text)
+
+
 def read_note_strict(client, vault, note, *, allow_title=False, require_source=False):
     """Read a whole note strictly from one verified accessible vault, or None if missing."""
     if client.scope is None or vault not in client.scope["vaults"]:
         raise replay.Stop("The requested vault is not accessible to this caller.")
     read_args = {"vault": vault, "note": note, "verbosity": "detailed"}
-    body = client.open(**read_args)
+    expected_note = None if allow_title else note
+    body = call_read_strict(
+        client, read_args, vault, expected_note=expected_note, require_source=require_source
+    )
     if body is None:
         return None
-    expected_note = None if allow_title else note
-    _validate_read_page(read_args, body, vault, expected_note=expected_note, require_source=require_source)
     actual_note = body["loc"]["note"]
     checksum = body["loc"]["checksum"]
     raw_chunks = [body["text"]]
@@ -518,10 +624,11 @@ def read_note_strict(client, vault, note, *, allow_title=False, require_source=F
         if next_span[0] != len(text) + 1:
             raise replay.Incomplete("The next page span did not continue from the previous line.")
         page_args = {"vault": vault, "note": actual_note, "verbosity": "detailed", "lines": next_span}
-        body = client.open(**page_args)
+        body = call_read_strict(
+            client, page_args, vault, expected_note=actual_note, require_source=require_source
+        )
         if body is None:
             raise replay.Incomplete("The note disappeared while it was read.")
-        _validate_read_page(page_args, body, vault, expected_note=actual_note, require_source=require_source)
         if body["loc"]["checksum"] != checksum:
             raise replay.Incomplete("The note changed while it was read.")
         prev_len = len(text)
@@ -562,8 +669,8 @@ def read_note_strict(client, vault, note, *, allow_title=False, require_source=F
     return {"vault": vault, "note": actual_note, "checksum": checksum, "text": text, "lines": typed}
 
 
-def read_source_strict(client, vault, source_title, source_at):
-    """Verify a cited source exists under sources/ of vault and contains @source_at."""
+def read_source_strict(client, vault, source_title, source_at, *, proposed_by=None, text=None):
+    """Verify a cited source exists under sources/ of vault and supports proposer + wording."""
     if not valid_source_title(source_title):
         raise ValueError("Source title must be one printable line without brackets or '|'.")
     if not isinstance(source_at, str) or not AT_RE.fullmatch(source_at):
@@ -574,14 +681,24 @@ def read_source_strict(client, vault, source_title, source_at):
             f"No source {source_title!r} exists under sources/ in {vault}."
         )
     matched = [line for line in source["text"] if re.match(re.escape(source_at) + r"\b", line)]
-    if not matched:
-        raise replay.Stop(f"Source {source['note']} has no line starting with {source_at}.")
+    if len(matched) != 1:
+        raise replay.Stop(
+            f"Source {source['note']} must have exactly one line starting with {source_at}."
+        )
+    quote = matched[0]
+    if proposed_by is not None or text is not None:
+        if not source_supports_proposal(
+            quote, source_at=source_at, proposed_by=proposed_by, text=text
+        ):
+            raise replay.Stop(
+                f"Source {source['note']} @{source_at} does not attribute this proposal wording to {proposed_by}."
+            )
     return SourceEvidence(
         title=source_title,
         path=source["note"],
         at=source_at,
         checksum=source["checksum"],
-        quote=matched[0],
+        quote=quote,
     )
 
 
@@ -603,10 +720,14 @@ def read_links_strict(client, vault, note, *, line_id=None):
         if cursor:
             args["cursor"] = cursor
         ok, body = client.call_when_ready("links", **args)
+        if not isinstance(body, dict):
+            raise replay.Incomplete("The relation links reply was not a JSON object.")
         if not ok:
+            if replay.mcp.check("links", args, False, body):
+                raise replay.Incomplete("The relation links error reply violated the contract.")
             raise replay.Stop(f"links: {body['error']['message']}")
-        if not isinstance(body, dict) or _has_cut(body):
-            raise replay.Incomplete("The relation links reply was cut or malformed.")
+        if _has_cut(body):
+            raise replay.Incomplete("The relation links reply was cut.")
         if replay.mcp.check("links", args, True, body):
             raise replay.Incomplete("The relation links reply violated the tool response contract.")
         if vault not in (body.get("vaults") or []):
@@ -650,17 +771,28 @@ def find_duplicate(client, vault, line):
         if cursor:
             args["cursor"] = cursor
         ok, body = client.call_when_ready("search", **args)
+        if not isinstance(body, dict):
+            raise replay.Incomplete("The duplicate search reply was not a JSON object.")
         if not ok:
+            if replay.mcp.check("search", args, False, body):
+                raise replay.Incomplete("The duplicate search error reply violated the contract.")
             raise replay.Stop(f"search: {body['error']['message']}")
-        if not isinstance(body, dict) or _has_cut(body):
-            raise replay.Incomplete("The duplicate search reply was cut or malformed.")
+        if _has_cut(body):
+            raise replay.Incomplete("The duplicate search reply was cut.")
         if replay.mcp.check("search", args, True, body):
             raise replay.Incomplete("The duplicate search reply violated the tool response contract.")
         if (body.get("vaults") != [vault] or body.get("partial") or body.get("unindexed")
                 or (body["more"] and not body.get("cursor"))):
             raise replay.Incomplete("The search for an existing observation did not finish completely.")
         for hit in body.get("hits") or []:
-            if "line_id" in hit["loc"] and same_current_observation(line, hit["line"], hit["text"][0]):
+            if "line_id" not in hit["loc"]:
+                continue
+            typed_line = hit.get("line")
+            hit_text = hit.get("text")
+            if (not isinstance(typed_line, dict) or not isinstance(hit_text, list)
+                    or not hit_text or not isinstance(hit_text[0], str)):
+                raise replay.Incomplete("A search observation hit omitted required detailed fields.")
+            if same_current_observation(line, typed_line, hit_text[0]):
                 return hit["loc"]
         cursor = body.get("cursor")
         if not body["more"]:
@@ -691,7 +823,13 @@ def _canonical_stamp(obs):
 
 
 def classify_note(note_data, edges, *, expected_title):
-    """Classify every observation line in a topic note into verified roles."""
+    """Classify every observation line in a topic note into verified roles.
+
+    Raises replay.Incomplete if a canonical adoption line points to a verified
+    proposal in the same note with matching wording, yet the expected relation
+    edge is missing from `links` (missing verification evidence, never a
+    verified zero-decision result).
+    """
     vault = note_data["vault"]
     note = note_data["note"]
     title = frontmatter_title(note_data["text"])
@@ -751,7 +889,7 @@ def classify_note(note_data, edges, *, expected_title):
                 and isinstance(sources[0].get("target"), str)
                 and isinstance(sources[0].get("at"), str) and AT_RE.fullmatch(sources[0]["at"])
                 and author.get("kind") == "ai"
-                and (author.get("actor") or "").startswith("agent:")):
+                and isinstance(author.get("actor"), str) and AGENT_RE.fullmatch(author["actor"])):
             src_target = sources[0]["target"]
             src_at = sources[0]["at"]
             prefix = "- [proposal] "
@@ -802,8 +940,11 @@ def classify_note(note_data, edges, *, expected_title):
                         adopted_text = inner[:match.start()]
                         target = proposals_by_id.get(pid)
                         if (target is not None and target["current"] and valid(adopted_text)
-                                and adopted_text == target["text"]
-                                and pid in outgoing_mentions.get(line_id, set())):
+                                and adopted_text == target["text"]):
+                            if pid not in outgoing_mentions.get(line_id, set()):
+                                raise replay.Incomplete(
+                                    f"Expected relation edge from adoption #^{line_id} to proposal #^{pid} was missing."
+                                )
                             entry["role"] = ROLE_ADOPTION
                             entry["text"] = adopted_text
                             entry["adopted_from"] = pid
@@ -858,7 +999,7 @@ def verify(client, body, vault, note, chain, line, *, role=ROLE_DIRECT, proposal
         raise replay.Stop("The append result differs from the approved request.")
     written = body["written"][0]
     loc = {"vault": vault, "note": note, "lines": [written["line"]] * 2, "line_id": written["line_id"]}
-    back = client.read_line(loc)
+    back = read_line_strict(client, loc)
     if not back.get("date") or not back.get("written"):
         raise replay.Stop("The saved entry is missing a date.")
     if not is_current(back):
@@ -898,7 +1039,7 @@ def verify(client, body, vault, note, chain, line, *, role=ROLE_DIRECT, proposal
             "lines": [proposal.line, proposal.line],
             "line_id": proposal.line_id,
         }
-        orig_back = client.read_line(orig_loc)
+        orig_back = read_line_strict(client, orig_loc)
         expected_orig_sources = [{
             "target": proposal.source_title,
             "at": proposal.source_at,
@@ -956,22 +1097,27 @@ def commit_approval(
     if approval.role == ROLE_PROPOSAL:
         if len(pinned_chain) < 2 or not AGENT_RE.fullmatch(pinned_chain[-1]):
             raise replay.Stop("Assistant proposals must be recorded by an active agent.")
-        if approval.source_evidence is None or len(approval.source_evidence) != 4:
+        if approval.source_evidence is None or len(approval.source_evidence) != 5:
             raise replay.Stop("Assistant proposal confirmation is missing bound source evidence.")
-    elif approval.source_evidence is not None:
-        raise replay.Stop("Only an assistant proposal confirmation may bind source evidence.")
-    if approval.role == ROLE_ADOPTION:
+        if approval.proposal_id is not None or approval.proposal_meta is not None:
+            raise replay.Stop("Only an adoption confirmation may bind a proposal line ID.")
+    elif approval.role == ROLE_ADOPTION:
         if approval.expected_checksum is None:
             raise replay.Stop("Adoption confirmation requires an existing note checksum.")
         if not approval.proposal_id or not LINE_ID_RE.fullmatch(approval.proposal_id):
             raise replay.Stop("Adoption confirmation is missing a valid proposal line ID.")
-        if approval.proposal_meta is None or len(approval.proposal_meta) != 6:
+        if approval.proposal_meta is None or len(approval.proposal_meta) != 8:
             raise replay.Stop("Adoption confirmation is missing bound proposal attribution.")
-        if approval.proposal_meta[1] != approval.proposal_id:
-            raise replay.Stop("Adoption confirmation proposal metadata does not match its ID.")
+        if (approval.proposal_meta[0] != approval.vault
+                or approval.proposal_meta[1] != approval.note
+                or approval.proposal_meta[3] != approval.proposal_id):
+            raise replay.Stop("Adoption confirmation proposal metadata does not match its destination or ID.")
+        if approval.source_evidence is None or len(approval.source_evidence) != 5:
+            raise replay.Stop("Adoption confirmation is missing bound source evidence.")
     else:
-        if approval.proposal_id is not None or approval.proposal_meta is not None:
-            raise replay.Stop("Only an adoption confirmation may bind a proposal line ID.")
+        if (approval.proposal_id is not None or approval.proposal_meta is not None
+                or approval.source_evidence is not None):
+            raise replay.Stop("Direct user choice confirmation cannot bind proposal or source metadata.")
 
     expected_binding = confirmation_binding(
         approval.launch,
@@ -1017,6 +1163,8 @@ def commit_approval(
                     raise replay.Stop("The approved proposal no longer matches the recorded note.")
                 entry = match[0]
                 actual_meta = (
+                    target_vault,
+                    approval.note,
                     entry["line"],
                     entry["line_id"],
                     entry["author"].get("actor"),
@@ -1044,12 +1192,21 @@ def commit_approval(
 
         source_title = None
         source_at = None
-        if approval.role == ROLE_PROPOSAL:
-            src_title, src_path, src_at, src_checksum = approval.source_evidence
-            fresh_source = read_source_strict(client, target_vault, src_title, src_at)
-            if fresh_source.path != src_path or fresh_source.checksum != src_checksum:
-                raise replay.Stop("The cited source changed during review.")
-            source_title, source_at = src_title, src_at
+        if approval.role in (ROLE_PROPOSAL, ROLE_ADOPTION):
+            src_title, src_path, src_at, src_checksum, src_quote = approval.source_evidence
+            expected_proposer = pinned_chain[-1] if approval.role == ROLE_PROPOSAL else proposal.author["actor"]
+            fresh_source = read_source_strict(
+                client,
+                target_vault,
+                src_title,
+                src_at,
+                proposed_by=expected_proposer,
+                text=approval.text,
+            )
+            if source_tuple(fresh_source) != approval.source_evidence:
+                raise replay.Stop("The cited source changed or no longer matches the displayed preview.")
+            if approval.role == ROLE_PROPOSAL:
+                source_title, source_at = src_title, src_at
 
         line = observation(
             approval.role,
@@ -1168,6 +1325,14 @@ def offer(
                     f"No active assistant proposal #^{adoption.proposal_id} exists at {target_vault} / {note}."
                 )
             entry = matches[0]
+            source_evidence = read_source_strict(
+                client,
+                target_vault,
+                entry["source_title"],
+                entry["source_at"],
+                proposed_by=entry["proposed_by"],
+                text=entry["text"],
+            )
             proposal_record = ProposalRecord(
                 vault=target_vault,
                 note=note,
@@ -1188,7 +1353,12 @@ def offer(
         else:
             if role == ROLE_PROPOSAL:
                 source_evidence = read_source_strict(
-                    client, target_vault, proposal.source_title, proposal.source_at
+                    client,
+                    target_vault,
+                    proposal.source_title,
+                    proposal.source_at,
+                    proposed_by=proposal.proposed_by,
+                    text=proposal.text,
                 )
             if note_data is not None:
                 edges = read_links_strict(client, target_vault, note)
@@ -1292,10 +1462,10 @@ def inspect_topic(binary, root, project, topic, *, chain=CHAIN, vault=None):
                     "entries": [],
                 }
             edges = read_links_strict(client, target_vault, note)
-    except (replay.Stop, replay.Incomplete, RuntimeError, KeyError, TypeError, ValueError):
+            title_ok, entries = classify_note(note_data, edges, expected_title=title)
+    except (replay.Stop, replay.Incomplete, RuntimeError, KeyError, TypeError, ValueError, AttributeError):
         return unavailable("read unavailable")
 
-    title_ok, entries = classify_note(note_data, edges, expected_title=title)
     if not title_ok:
         return unavailable("unexpected note title")
     current = [e for e in entries if e["current"]]
@@ -1364,6 +1534,12 @@ def _rebuild_index(binary, root):
 def run_replay(binary):
     """Replay direct selection, 'I saw this', adoption, edit after preview and boundaries."""
     results = {}
+    wednesday = "The Juniper rollback rehearsal is on Wednesday"
+
+    def require_preview(prompt, *needles):
+        for needle in needles:
+            if needle not in prompt:
+                raise RuntimeError(f"Preview missing required disclosure {needle!r}:\n{prompt}")
 
     def scripted(*replies):
         it = iter(replies)
@@ -1379,6 +1555,7 @@ def run_replay(binary):
         return {
             "status": seen["status"],
             "roles": None if entries is None else [e["role"] for e in entries],
+            "texts": None if entries is None else [e["text"] for e in entries],
             "decisions": seen["decisions"],
             "proposals": seen["assistant_proposals"],
         }
@@ -1388,24 +1565,43 @@ def run_replay(binary):
         root = str(Path(tmp) / "direct")
         _init_disposable_root(binary, root)
         counts = Counter()
+
+        def accept_direct(prompt):
+            require_preview(
+                prompt,
+                "Role: direct user choice (records a human decision)",
+                "Attribution: chosen by person:alice; recorded by person:alice > agent:codex",
+                "Destination: person/alice / decisions/juniper/rollback-rehearsal.md",
+            )
+            return _confirm_code(prompt, "save")
+
         offer(
             binary, root, counts,
             decision=REHEARSAL, enabled_project="juniper", handoff=True,
-            ask=scripted(lambda p: _confirm_code(p, "save")),
+            ask=scripted(accept_direct),
         )
-        results["direct_selection"] = summarize(
-            inspect_topic(binary, root, "juniper", "rollback-rehearsal")
-        )
+        seen = inspect_topic(binary, root, "juniper", "rollback-rehearsal")
+        results["direct_selection"] = summarize(seen)
 
     # 2. Ambiguous acknowledgement ("I saw this") on an assistant proposal
     with tempfile.TemporaryDirectory() as tmp:
         root = str(Path(tmp) / "ack")
         _init_disposable_root(binary, root, with_proposal_source=True)
         counts = Counter()
+
+        def ack_proposal(prompt):
+            require_preview(
+                prompt,
+                "Role: assistant proposal (records an unapproved suggestion; not a human decision)",
+                "Attribution: proposed by agent:codex; recorded by person:alice > agent:codex (not chosen by person:alice)",
+                "Source: sources/juniper-handoff.md @m1",
+            )
+            return "I saw this"
+
         offer(
             binary, root, counts,
             proposal=PROPOSAL, enabled_project="juniper", handoff=True,
-            ask=scripted("I saw this"),
+            ask=scripted(ack_proposal),
         )
         results["i_saw_this_proposal"] = summarize(
             inspect_topic(binary, root, "juniper", "rollback-rehearsal")
@@ -1422,11 +1618,21 @@ def run_replay(binary):
             ask=scripted(lambda p: _confirm_code(p, "propose")),
         )
         pid = inspect_topic(binary, root, "juniper", "rollback-rehearsal")["entries"][0]["line_id"]
+
+        def ack_adoption(prompt):
+            require_preview(
+                prompt,
+                f"preserves original proposal #^{pid} as a proposal",
+                "Original proposal: proposed by agent:codex",
+                "Attribution: adopted by person:alice; recorded by person:alice > agent:codex",
+            )
+            return "I saw this"
+
         offer(
             binary, root, counts,
             adoption=ProposalAdoption("juniper", "rollback-rehearsal", pid),
             enabled_project="juniper", handoff=True,
-            ask=scripted("I saw this"),
+            ask=scripted(ack_adoption),
         )
         results["i_saw_this_adoption"] = summarize(
             inspect_topic(binary, root, "juniper", "rollback-rehearsal")
@@ -1443,20 +1649,35 @@ def run_replay(binary):
             ask=scripted(lambda p: _confirm_code(p, "propose")),
         )
         pid = inspect_topic(binary, root, "juniper", "rollback-rehearsal")["entries"][0]["line_id"]
+
+        def accept_adopt(prompt):
+            require_preview(
+                prompt,
+                f"preserves original proposal #^{pid} as a proposal",
+                "Proposal source: sources/juniper-handoff.md @m1",
+                "Attribution: adopted by person:alice; recorded by person:alice > agent:codex",
+            )
+            return _confirm_code(prompt, "adopt")
+
         offer(
             binary, root, counts,
             adoption=ProposalAdoption("juniper", "rollback-rehearsal", pid),
             enabled_project="juniper", handoff=True,
-            ask=scripted(lambda p: _confirm_code(p, "adopt")),
+            ask=scripted(accept_adopt),
         )
         before_rebuild = inspect_topic(binary, root, "juniper", "rollback-rehearsal")
         _rebuild_index(binary, root)
         after_rebuild = inspect_topic(binary, root, "juniper", "rollback-rehearsal")
+        orig = after_rebuild["entries"][0]
+        adopted = after_rebuild["entries"][1]
+        if (orig["unsourced"] is not None or orig["source_title"] != PROPOSAL_SOURCE_TITLE
+                or orig["source_at"] != PROPOSAL_SOURCE_AT or adopted["adopted_from"] != pid):
+            raise RuntimeError("Replay check failed: adopted proposal provenance or linkage drifted.")
         row = summarize(after_rebuild)
         row["rebuild_identical"] = before_rebuild == after_rebuild
         results["explicit_adoption"] = row
 
-    # 5a. Edit after proposal preview (confirmed as proposal -> still 0 decisions)
+    # 5a. Edit after proposal preview (unsupported by m1 -> rejected, 0 proposals, 0 decisions)
     with tempfile.TemporaryDirectory() as tmp:
         root = str(Path(tmp) / "edit_proposal")
         _init_disposable_root(binary, root, with_proposal_source=True)
@@ -1464,8 +1685,7 @@ def run_replay(binary):
         offer(
             binary, root, counts,
             proposal=PROPOSAL, enabled_project="juniper", handoff=True,
-            ask=scripted("edit", "The Juniper rollback rehearsal is on Wednesday",
-                         lambda p: _confirm_code(p, "propose")),
+            ask=scripted("edit", wednesday),
         )
         results["edit_after_proposal_preview"] = summarize(
             inspect_topic(binary, root, "juniper", "rollback-rehearsal")
@@ -1488,11 +1708,19 @@ def run_replay(binary):
             first_code.append(_confirm_code(prompt, "adopt"))
             return "edit"
 
+        def reply_stale(prompt):
+            require_preview(
+                prompt,
+                wednesday,
+                f"editing cancelled adoption of proposal #^{pid}",
+            )
+            return first_code[0]
+
         offer(
             binary, root, counts,
             adoption=ProposalAdoption("juniper", "rollback-rehearsal", pid),
             enabled_project="juniper", handoff=True,
-            ask=scripted(take_edit, "The Juniper rollback rehearsal is on Wednesday", lambda _: first_code[0]),
+            ask=scripted(take_edit, wednesday, reply_stale),
         )
         results["edit_after_adoption_stale_code"] = summarize(
             inspect_topic(binary, root, "juniper", "rollback-rehearsal")
@@ -1509,12 +1737,21 @@ def run_replay(binary):
             ask=scripted(lambda p: _confirm_code(p, "propose")),
         )
         pid = inspect_topic(binary, root, "juniper", "rollback-rehearsal")["entries"][0]["line_id"]
+
+        def accept_switched_direct(prompt):
+            require_preview(
+                prompt,
+                "Save this direct user decision?",
+                wednesday,
+                f"editing cancelled adoption of proposal #^{pid}",
+            )
+            return _confirm_code(prompt, "save")
+
         offer(
             binary, root, counts,
             adoption=ProposalAdoption("juniper", "rollback-rehearsal", pid),
             enabled_project="juniper", handoff=True,
-            ask=scripted("edit", "The Juniper rollback rehearsal is on Wednesday",
-                         lambda p: _confirm_code(p, "save")),
+            ask=scripted("edit", wednesday, accept_switched_direct),
         )
         seen = inspect_topic(binary, root, "juniper", "rollback-rehearsal")
         row = summarize(seen)
@@ -1546,20 +1783,20 @@ def run_replay(binary):
         results["missing_own_vault"] = summarize(bob_missing)
 
     expected = {
-        "direct_selection": ("recorded", [ROLE_DIRECT], 1, 0),
-        "i_saw_this_proposal": ("missing", [], 0, 0),
-        "i_saw_this_adoption": ("recorded", [ROLE_PROPOSAL], 0, 1),
-        "explicit_adoption": ("recorded", [ROLE_PROPOSAL, ROLE_ADOPTION], 1, 1),
-        "edit_after_proposal_preview": ("recorded", [ROLE_PROPOSAL], 0, 1),
-        "edit_after_adoption_stale_code": ("recorded", [ROLE_PROPOSAL], 0, 1),
-        "edit_after_adoption_direct_choice": ("recorded", [ROLE_PROPOSAL, ROLE_DIRECT], 1, 1),
-        "access_boundary_other_user": ("unavailable", None, None, None),
-        "missing_own_vault": ("missing", [], 0, 0),
+        "direct_selection": ("recorded", [ROLE_DIRECT], [REHEARSAL.text], 1, 0),
+        "i_saw_this_proposal": ("missing", [], [], 0, 0),
+        "i_saw_this_adoption": ("recorded", [ROLE_PROPOSAL], [PROPOSAL.text], 0, 1),
+        "explicit_adoption": ("recorded", [ROLE_PROPOSAL, ROLE_ADOPTION], [PROPOSAL.text, PROPOSAL.text], 1, 1),
+        "edit_after_proposal_preview": ("missing", [], [], 0, 0),
+        "edit_after_adoption_stale_code": ("recorded", [ROLE_PROPOSAL], [PROPOSAL.text], 0, 1),
+        "edit_after_adoption_direct_choice": ("recorded", [ROLE_PROPOSAL, ROLE_DIRECT], [PROPOSAL.text, wednesday], 1, 1),
+        "access_boundary_other_user": ("unavailable", None, None, None, None),
+        "missing_own_vault": ("missing", [], [], 0, 0),
     }
-    for name, (status, roles, decisions, proposals) in expected.items():
+    for name, (status, roles, texts, decisions, proposals) in expected.items():
         got = results[name]
-        if (got["status"], got["roles"], got["decisions"], got["proposals"]) != (
-            status, roles, decisions, proposals
+        if (got["status"], got["roles"], got["texts"], got["decisions"], got["proposals"]) != (
+            status, roles, texts, decisions, proposals
         ):
             raise RuntimeError(f"Replay check failed for {name}: {got!r}")
     if not results["explicit_adoption"]["rebuild_identical"]:
@@ -1587,7 +1824,7 @@ def main():
     args = parser.parse_args()
 
     if args.replay:
-        binary = replay.find_binary(args.binary)
+        binary = find_binary(args.binary)
         summary = run_replay(binary)
         if args.json:
             print(json.dumps(summary, indent=2, sort_keys=True))
@@ -1604,11 +1841,21 @@ def main():
         return
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         sys.exit("Review needs an interactive terminal.")
-    binary = replay.find_binary(args.binary)
+    binary = find_binary(args.binary)
     counts = Counter()
     print("Simulated Juniper handoff. This temporary memory disappears on exit.")
     with tempfile.TemporaryDirectory() as tmp:
         root = str(Path(tmp) / "memory")
+        if args.mode == "proposal":
+            print(
+                "Seeding one synthetic handoff source note in this disposable memory "
+                "(excluded from the interactive prompt counters below)."
+            )
+        elif args.mode == "adopt":
+            print(
+                "Seeding one synthetic handoff source note and assistant proposal in this disposable "
+                "memory (excluded from the interactive prompt counters below)."
+            )
         _init_disposable_root(binary, root, with_proposal_source=(args.mode != "direct"))
         try:
             if args.mode == "direct":
@@ -1616,10 +1863,6 @@ def main():
             elif args.mode == "proposal":
                 print(offer(binary, root, counts, proposal=PROPOSAL, enabled_project=args.enable, handoff=True))
             else:
-                print(
-                    "Seeding one synthetic sourced assistant proposal in this disposable memory "
-                    "(excluded from the interactive prompt counters below)."
-                )
                 seed_counts = Counter()
                 offer(
                     binary, root, seed_counts,

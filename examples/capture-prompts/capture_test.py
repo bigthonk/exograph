@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import capture
 
-BINARY = capture.replay.find_binary(os.environ.get("EXOGRAPH_BINARY"))
+BINARY = capture.find_binary(os.environ.get("EXOGRAPH_BINARY"))
 EDIT = "Tuesday is the Juniper rollback rehearsal"
 WEDNESDAY = "The Juniper rollback rehearsal is on Wednesday"
 NOTE = "person/alice/decisions/juniper/rollback-rehearsal.md"
@@ -42,8 +42,8 @@ class Capture(unittest.TestCase):
         capture._init_disposable_root(BINARY, self.root)
         self.counts = Counter()
 
-    def seed_source(self, root=None):
-        capture._seed_proposal_source(BINARY, root or self.root)
+    def seed_source(self, root=None, content=capture.PROPOSAL_SOURCE_TEXT):
+        capture._seed_proposal_source(BINARY, root or self.root, content=content)
 
     def offer(self, *replies, **options):
         answers, prompts = iter(replies), []
@@ -125,7 +125,7 @@ class Capture(unittest.TestCase):
         with patch.object(capture.replay.Client, "call", record):
             self.offer("edit", EDIT, "dismiss")
             self.offer("I saw this", proposal=capture.PROPOSAL)
-            self.offer("edit", WEDNESDAY, "I saw this", proposal=capture.PROPOSAL)
+            self.offer("edit", WEDNESDAY, proposal=capture.PROPOSAL)
         self.assertEqual({tool for tool, _ in calls}, {"status", "read"})
         self.assertNotIn(capture.REHEARSAL.text, str(calls))
         self.assertNotIn(EDIT, str(calls))
@@ -170,25 +170,40 @@ class Capture(unittest.TestCase):
         self.assertEqual(seen["entries"][0]["recorded_by"], "agent:codex")
 
     def test_read_back_must_match(self):
-        read = capture.replay.Client.read_line
+        read_line = capture.read_line_strict
 
         def changed(client, loc):
-            return dict(read(client, loc), provenance="inferred")
+            return dict(read_line(client, loc), provenance="inferred")
 
-        with patch.object(capture.replay.Client, "read_line", changed):
+        with patch.object(capture, "read_line_strict", changed):
             with self.assertRaisesRegex(capture.replay.Stop, "differs"):
                 self.offer(accept)
         self.assertEqual(self.counts["saved"], 0)
         self.assertEqual(self.offer()[1], [])
 
     def test_read_back_future_effective_line_is_rejected(self):
-        read = capture.replay.Client.read_line
+        read_line = capture.read_line_strict
 
         def future_valid(client, loc):
-            return dict(read(client, loc), valid={"from": "2099-01-01"})
+            return dict(read_line(client, loc), valid={"from": "2099-01-01"})
 
-        with patch.object(capture.replay.Client, "read_line", future_valid):
+        with patch.object(capture, "read_line_strict", future_valid):
             with self.assertRaisesRegex(capture.replay.Stop, "not current"):
+                self.offer(accept)
+        self.assertEqual(self.counts["saved"], 0)
+
+    def test_read_back_nested_cut_observation_is_rejected(self):
+        real_call = capture.replay.Client.call_when_ready
+
+        def cut_read_back(client, tool, **args):
+            ok, body = real_call(client, tool, **args)
+            if tool == "read" and ok and args.get("lines") and body.get("lines"):
+                cut_lines = [dict(body["lines"][0], cut=True)]
+                body = dict(body, lines=cut_lines)
+            return ok, body
+
+        with patch.object(capture.replay.Client, "call_when_ready", cut_read_back):
+            with self.assertRaisesRegex(capture.replay.Incomplete, "cut"):
                 self.offer(accept)
         self.assertEqual(self.counts["saved"], 0)
 
@@ -207,12 +222,12 @@ class Capture(unittest.TestCase):
         self.assertEqual(self.counts["saved"], 1)
 
     def test_conflicting_write_id(self):
-        read = capture.replay.Client.read_line
+        read_line = capture.read_line_strict
 
         def changed(client, loc):
-            return dict(read(client, loc), write_id="000000000000.2")
+            return dict(read_line(client, loc), write_id="000000000000.2")
 
-        with patch.object(capture.replay.Client, "read_line", changed):
+        with patch.object(capture, "read_line_strict", changed):
             with self.assertRaisesRegex(capture.replay.Stop, "differs"):
                 self.offer(accept)
         self.assertEqual(self.counts["saved"], 0)
@@ -234,14 +249,14 @@ class Capture(unittest.TestCase):
         self.assertEqual(self.counts["saved"], 1)
 
     def test_missing_read_back_date(self):
-        read = capture.replay.Client.read_line
+        read_line = capture.read_line_strict
 
         def undated(client, loc):
-            line = read(client, loc)
+            line = read_line(client, loc)
             del line["date"]
             return line
 
-        with patch.object(capture.replay.Client, "read_line", undated):
+        with patch.object(capture, "read_line_strict", undated):
             with self.assertRaisesRegex(capture.replay.Stop, "date"):
                 self.offer(accept)
         self.assertEqual(self.counts["saved"], 0)
@@ -319,26 +334,26 @@ class Capture(unittest.TestCase):
         self.assertIn(EDIT, self.disk()[NOTE])
         self.assertNotIn(capture.REHEARSAL.text, self.disk()[NOTE])
 
-    # ---- assistant proposals (sourced under sources/, never unsourced/owner fiat)
+    # ---- assistant proposals (sourced under sources/, supporting proposer + wording)
 
-    def test_assistant_proposal_requires_verified_source_under_sources(self):
+    def test_assistant_proposal_requires_verified_supporting_source(self):
         # Without a source file under sources/, proposal capture fails closed.
         with self.assertRaisesRegex(capture.replay.Stop, "No source"):
             self.offer(accept_proposal, proposal=capture.PROPOSAL)
-        # Missing message anchor in an existing source also fails closed.
+
         self.seed_source()
-        missing_at = capture.AssistantProposal(
-            "juniper", "rollback-rehearsal", capture.PROPOSAL.text,
-            source_title=capture.PROPOSAL_SOURCE_TITLE, source_at="m99",
-        )
-        with self.assertRaisesRegex(capture.replay.Stop, "no line starting with m99"):
+        # Citing m2 ("person:alice: I saw this.") contradicts proposer and wording.
+        with self.assertRaisesRegex(capture.replay.Stop, "does not attribute this proposal wording"):
+            self.offer(accept_proposal, proposal=replace(capture.PROPOSAL, source_at="m2"))
+
+        # Missing message anchor in an existing source fails closed.
+        missing_at = replace(capture.PROPOSAL, source_at="m99")
+        with self.assertRaisesRegex(capture.replay.Stop, "exactly one line starting with m99"):
             self.offer(accept_proposal, proposal=missing_at)
+
         # Citing a derived note instead of sources/ fails closed.
         self.offer(accept, decision=capture.OwnerDecision("juniper", "other-topic", "Some note"))
-        derived_ref = capture.AssistantProposal(
-            "juniper", "rollback-rehearsal", capture.PROPOSAL.text,
-            source_title="decisions/juniper/other-topic.md", source_at="m1",
-        )
+        derived_ref = replace(capture.PROPOSAL, source_title="decisions/juniper/other-topic.md")
         with self.assertRaisesRegex(capture.replay.Stop, "not under sources/"):
             self.offer(accept_proposal, proposal=derived_ref)
 
@@ -358,7 +373,7 @@ class Capture(unittest.TestCase):
         self.assertRegex(
             lines[6],
             r"^  Source: sources/juniper-handoff\.md @m1 \(sha256:[0-9a-f]{12}\): "
-            r"m1 agent:codex: Proposed scheduling the Juniper rollback rehearsal on Tuesday\.$",
+            r"m1 agent:codex: Proposed: The Juniper rollback rehearsal is on Tuesday\.$",
         )
         self.assertEqual(lines[7], "  Uncertainty: hunch")
         self.assertIn("person/alice decisions/juniper/rollback-rehearsal.md line 12", result)
@@ -392,6 +407,72 @@ class Capture(unittest.TestCase):
         self.assertEqual(again_prompts, [])
         self.assertIn("Already at", again)
 
+    def test_mixed_case_agent_identity_handling(self):
+        # AGENT_RE, source_supports_proposal, proposal_metadata and classify_note
+        # all accept contract-valid mixed-case agent identities (eval/mcp.py AGENT_IDENTITY).
+        quote = f"m1 agent:codexA: Proposed: {capture.PROPOSAL.text}."
+        self.assertTrue(
+            capture.source_supports_proposal(
+                quote, source_at="m1", proposed_by="agent:codexA", text=capture.PROPOSAL.text,
+            )
+        )
+        prop_raw = (
+            f"- [proposal] {capture.PROPOSAL.text} #hunch (by:codexA@121ada94 2026-12-29) "
+            f"src:[[{capture.PROPOSAL_SOURCE_TITLE}]] @m1 (2026-12-29)"
+        )
+        pid = capture.hashlib.sha256(prop_raw.removeprefix("- ").encode()).hexdigest()[:12]
+        adopt_raw = (
+            f"- [decision] {capture.PROPOSAL.text} [[juniper rollback-rehearsal#^{pid}]] "
+            f"#stated (by:codexA@121ada94 2026-12-29) "
+            f"(unsourced - owner fiat, {capture.ADOPTION_SOURCE}) (2026-12-29)"
+        )
+        aid = capture.hashlib.sha256(adopt_raw.removeprefix("- ").encode()).hexdigest()[:12]
+        note_path = "decisions/juniper/rollback-rehearsal.md"
+        note_text = [
+            "---", "title: juniper rollback-rehearsal", "---",
+            prop_raw, adopt_raw,
+        ]
+        author = {
+            "origin": "record", "kind": "ai", "actor": "agent:codexA",
+            "id": "121ada94", "chain": ["person:alice", "agent:codexA"],
+        }
+        note_data = {
+            "vault": capture.VAULT, "note": note_path, "checksum": "sha256:" + "0" * 64,
+            "text": note_text,
+            "lines": [
+                {
+                    "loc": {"vault": capture.VAULT, "note": note_path, "lines": [4, 4], "line_id": pid},
+                    "category": "proposal", "provenance": "hunch", "author": author,
+                    "written": "2026-12-29", "date": "2026-12-29",
+                    "sources": [{"target": capture.PROPOSAL_SOURCE_TITLE, "at": "m1", "resolved": True}],
+                    "valid": {"from": "2026-12-29"},
+                },
+                {
+                    "loc": {"vault": capture.VAULT, "note": note_path, "lines": [5, 5], "line_id": aid},
+                    "category": "decision", "provenance": "stated", "author": author,
+                    "written": "2026-12-29", "date": "2026-12-29",
+                    "sources": [], "unsourced": capture.ADOPTION_SOURCE,
+                    "valid": {"from": "2026-12-29"},
+                },
+            ],
+        }
+        edges = [{
+            "kind": "relation", "name": "mentions",
+            "from": {"vault": capture.VAULT, "note": note_path, "line_id": aid},
+            "to": {"vault": capture.VAULT, "note": note_path, "line_id": pid},
+        }]
+        title_ok, entries = capture.classify_note(note_data, edges, expected_title="juniper rollback-rehearsal")
+        self.assertTrue(title_ok)
+        self.assertEqual([e["role"] for e in entries], [capture.ROLE_PROPOSAL, capture.ROLE_ADOPTION])
+        self.assertEqual(entries[0]["proposed_by"], "agent:codexA")
+        record = capture.ProposalRecord(
+            vault=capture.VAULT, note=note_path, title="juniper rollback-rehearsal",
+            line=4, line_id=pid, text=capture.PROPOSAL.text, author=author,
+            source_title=capture.PROPOSAL_SOURCE_TITLE, source_at="m1",
+            written="2026-12-29", date="2026-12-29",
+        )
+        self.assertEqual(capture.proposal_metadata(record)[4], "agent:codexA")
+
     def test_ambiguous_acknowledgements_cannot_save_or_adopt(self):
         self.seed_source()
         ambiguous = (
@@ -405,7 +486,6 @@ class Capture(unittest.TestCase):
         self.assertEqual(self.inspect()["status"], "missing")
         self.assertEqual(self.inspect()["decisions"], 0)
 
-        # Save the proposal explicitly, then verify ambiguous replies at adoption still leave 0 decisions.
         self.offer(accept_proposal, proposal=capture.PROPOSAL)
         pid = self.inspect()["entries"][0]["line_id"]
         disk_before = self.disk()
@@ -435,12 +515,20 @@ class Capture(unittest.TestCase):
             adoption=capture.ProposalAdoption("juniper", "rollback-rehearsal", pid),
         )
         self.assertEqual(len(prompts), 1)
-        self.assertEqual(prompts[0].splitlines()[:-1], [
+        lines = prompts[0].splitlines()[:-1]
+        self.assertEqual(lines[:4], [
             "Adopt this assistant proposal as your decision?",
             "  The Juniper rollback rehearsal is on Tuesday",
             f"  Role: explicit adoption (records a human decision; preserves original proposal #^{pid} as a proposal)",
             f"  Original proposal: proposed by agent:codex (hunch, src:[[Juniper handoff]] @m1) "
             f"at person/alice / decisions/juniper/rollback-rehearsal.md line 12 #^{pid}",
+        ])
+        self.assertRegex(
+            lines[4],
+            r"^  Proposal source: sources/juniper-handoff\.md @m1 \(sha256:[0-9a-f]{12}\): "
+            r"m1 agent:codex: Proposed: The Juniper rollback rehearsal is on Tuesday\.$",
+        )
+        self.assertEqual(lines[5:], [
             "  Attribution: adopted by person:alice; recorded by person:alice > agent:codex",
             f"  Destination: person/alice / decisions/juniper/rollback-rehearsal.md (revision {rev})",
             "  Category: decision",
@@ -449,7 +537,6 @@ class Capture(unittest.TestCase):
         ])
         self.assertIn("person/alice decisions/juniper/rollback-rehearsal.md line 13", result)
 
-        # Original proposal line stayed verbatim on disk.
         disk_lines = self.disk()[NOTE].splitlines()
         self.assertEqual(disk_lines[-2], original_line)
         self.assertIn(f"[[juniper rollback-rehearsal#^{pid}]]", disk_lines[-1])
@@ -481,6 +568,33 @@ class Capture(unittest.TestCase):
             [],
         )
 
+    def test_adoption_blocks_if_proposal_source_was_withdrawn_or_changed(self):
+        self.seed_source()
+        self.offer(accept_proposal, proposal=capture.PROPOSAL)
+        pid = self.inspect()["entries"][0]["line_id"]
+        adoption = capture.ProposalAdoption("juniper", "rollback-rehearsal", pid)
+
+        # Replace m1 with a withdrawal and sync without touching the destination note.
+        self.seed_source(
+            content="# Juniper handoff\n\nm1 agent:codex: Withdrew the Tuesday suggestion.\n"
+        )
+        with self.assertRaisesRegex(capture.replay.Stop, "does not attribute this proposal wording"):
+            self.offer(accept_adoption, adoption=adoption)
+        self.assertEqual(self.inspect()["decisions"], 0)
+
+        # Restore m1, start adoption review, then withdraw m1 while the prompt is open.
+        self.seed_source()
+
+        def withdraw_during_review(prompt):
+            self.seed_source(
+                content="# Juniper handoff\n\nm1 agent:codex: Withdrew the Tuesday suggestion.\n"
+            )
+            return accept_adoption(prompt)
+
+        with self.assertRaisesRegex(capture.replay.Stop, "does not attribute this proposal wording"):
+            self.offer(withdraw_during_review, adoption=adoption)
+        self.assertEqual(self.inspect()["decisions"], 0)
+
     def test_direct_human_adoption_of_assistant_proposal(self):
         self.seed_source()
         self.offer(accept_proposal, proposal=capture.PROPOSAL)
@@ -498,31 +612,17 @@ class Capture(unittest.TestCase):
         self.assertEqual(seen["entries"][1]["author"]["kind"], "human")
         self.assertEqual(seen["entries"][1]["author"]["chain"], ["person:alice"])
 
-    def test_edited_proposal_never_silently_becomes_decision(self):
+    def test_edited_proposal_unsupported_by_source_is_rejected_and_never_becomes_decision(self):
         self.seed_source()
-        # 1. Stale code after editing a proposal does not write.
-        first_code = []
-
-        def take_edit(prompt):
-            first_code.append(accept_proposal(prompt))
-            return "edit"
-
-        self.offer(take_edit, WEDNESDAY, lambda _: first_code[0], proposal=capture.PROPOSAL)
+        # Editing Tuesday to Wednesday against m1 (Tuesday) cancels without saving
+        # either a misattributed proposal or a decision.
+        result, prompts = self.offer("edit", WEDNESDAY, proposal=capture.PROPOSAL)
+        self.assertEqual(result, "Skipped.")
+        self.assertEqual(len(prompts), 2)  # initial preview + edit prompt; no second preview
         self.assertEqual(list(self.disk()), [SOURCE_FILE])
         self.assertEqual(self.inspect()["status"], "missing")
-
-        # 2. Confirming an edited proposal records a proposal (0 decisions), not a decision.
-        _, prompts = self.offer("edit", WEDNESDAY, accept_proposal, proposal=capture.PROPOSAL)
-        self.assertEqual(len(prompts), 3)  # preview 1, edit prompt, preview 2
-        self.assertIn("Save this assistant proposal (NOT a decision)?", prompts[-1])
-        self.assertIn(WEDNESDAY, prompts[-1])
-        self.assertIn("Type propose 2-", prompts[-1])
-        seen = self.inspect()
-        self.assertEqual(seen["status"], "recorded")
-        self.assertEqual(seen["decisions"], 0)
-        self.assertEqual(seen["assistant_proposals"], 1)
-        self.assertEqual(seen["entries"][0]["role"], capture.ROLE_PROPOSAL)
-        self.assertEqual(seen["entries"][0]["text"], WEDNESDAY)
+        self.assertEqual(self.inspect()["decisions"], 0)
+        self.assertEqual(self.inspect()["assistant_proposals"], 0)
 
     def test_edit_after_adoption_preview_cancels_adoption_and_requires_fresh_direct_confirmation(self):
         self.seed_source()
@@ -530,7 +630,6 @@ class Capture(unittest.TestCase):
         pid = self.inspect()["entries"][0]["line_id"]
         adoption = capture.ProposalAdoption("juniper", "rollback-rehearsal", pid)
 
-        # 1. Stale adopt code or ambiguous acknowledgement after edit writes nothing.
         stale = []
 
         def edit_with_capture(prompt):
@@ -542,8 +641,6 @@ class Capture(unittest.TestCase):
         self.assertEqual(self.inspect()["decisions"], 0)
         self.assertEqual(self.inspect()["assistant_proposals"], 1)
 
-        # 2. Explicitly confirming the switched direct-choice preview saves a direct choice,
-        #    NOT an adoption of the Tuesday proposal, while preserving the original proposal.
         _, prompts = self.offer("edit", WEDNESDAY, accept, adoption=adoption)
         self.assertIn("Save this direct user decision?", prompts[-1])
         self.assertIn(f"editing cancelled adoption of proposal #^{pid}", prompts[-1])
@@ -610,17 +707,22 @@ class Capture(unittest.TestCase):
             )
         self.assertEqual(self.disk(), {})
 
-    def test_adoption_binding_rejects_mismatched_original_proposer(self):
+    def test_adoption_binding_rejects_mismatched_original_proposer_note_and_source_quote(self):
         self.seed_source()
         self.offer(accept_proposal, proposal=capture.PROPOSAL)
         before = self.inspect()
         entry = before["entries"][0]
         note, title = capture.topic_note("juniper", "rollback-rehearsal")
         launch = capture.launch_binding(BINARY, self.root)
+        with capture.replay.Client(BINARY, self.root, capture.CHAIN) as client:
+            client.identify(capture.CHAIN)
+            real_source = capture.read_source_strict(
+                client, capture.VAULT, entry["source_title"], entry["source_at"],
+                proposed_by="agent:codex", text=entry["text"],
+            )
 
-        # Display a preview claiming agent:other proposed the option, then commit against
-        # the real note where agent:codex proposed it.
-        mismatched_record = capture.ProposalRecord(
+        # 1. Wrong displayed proposer (`agent:other`).
+        wrong_proposer_record = capture.ProposalRecord(
             vault=capture.VAULT,
             note=note,
             title=title,
@@ -633,6 +735,10 @@ class Capture(unittest.TestCase):
             written=entry["written"],
             date=entry["date"],
         )
+        other_source = replace(
+            real_source,
+            quote=f"m1 agent:other: Proposed: {entry['text']}.",
+        )
         response, approval = capture.review(
             note,
             entry["text"],
@@ -642,12 +748,67 @@ class Capture(unittest.TestCase):
             chain=capture.CHAIN,
             vault=capture.VAULT,
             expected_checksum=before["checksum"],
-            proposal=mismatched_record,
+            proposal=wrong_proposer_record,
+            source=other_source,
         )
         self.assertEqual(response, "accepted")
         with self.assertRaisesRegex(capture.replay.Stop, "attribution or location"):
             capture.commit_approval(
                 BINARY, self.root, self.counts, approval, title=title, expected_note=note,
+            )
+
+        # 2. Wrong displayed original note path (`decisions/juniper/other.md`).
+        wrong_note_record = capture.ProposalRecord(
+            vault=capture.VAULT,
+            note="decisions/juniper/other.md",
+            title=title,
+            line=entry["line"],
+            line_id=entry["line_id"],
+            text=entry["text"],
+            author=entry["author"],
+            source_title=entry["source_title"],
+            source_at=entry["source_at"],
+            written=entry["written"],
+            date=entry["date"],
+        )
+        response, approval_wrong_note = capture.review(
+            note,
+            entry["text"],
+            accept_adoption,
+            launch=launch,
+            role=capture.ROLE_ADOPTION,
+            chain=capture.CHAIN,
+            vault=capture.VAULT,
+            expected_checksum=before["checksum"],
+            proposal=wrong_note_record,
+            source=real_source,
+        )
+        self.assertEqual(response, "accepted")
+        with self.assertRaisesRegex(capture.replay.Stop, "destination or ID"):
+            capture.commit_approval(
+                BINARY, self.root, self.counts, approval_wrong_note, title=title, expected_note=note,
+            )
+
+        # 3. Genuine source checksum but substituted displayed quotation on a proposal preview.
+        substituted_quote = replace(
+            real_source,
+            quote=f"m1 agent:codex: Proposal: {entry['text']}",  # differs from real quote
+        )
+        response, approval_bad_quote = capture.review(
+            "decisions/juniper/other.md",
+            entry["text"],
+            accept_proposal,
+            launch=launch,
+            role=capture.ROLE_PROPOSAL,
+            chain=capture.CHAIN,
+            vault=capture.VAULT,
+            source=substituted_quote,
+        )
+        self.assertEqual(response, "accepted")
+        with self.assertRaisesRegex(capture.replay.Stop, "displayed preview"):
+            capture.commit_approval(
+                BINARY, self.root, self.counts, approval_bad_quote,
+                title="juniper other", expected_note="decisions/juniper/other.md",
             )
         self.assertEqual(self.inspect()["decisions"], 0)
 
@@ -696,6 +857,20 @@ class Capture(unittest.TestCase):
             self.assertEqual(capture.replay.on_disk(mem_b), {})
             self.assertEqual(capture.replay.on_disk(mem_c), {})
 
+    def test_find_binary_resolves_symlink_before_dotdot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dir_b = os.path.join(tmp, "b")
+            os.makedirs(os.path.join(dir_b, "sub"))
+            bin_b = os.path.join(dir_b, "exograph")
+            bin_sibling = os.path.join(tmp, "exograph")
+            for p in (bin_b, bin_sibling):
+                with open(p, "wb") as f:
+                    f.write(b"#!/bin/sh\n")
+            alias = os.path.join(tmp, "alias")
+            os.symlink(os.path.join(dir_b, "sub"), alias)
+            resolved = capture.find_binary(os.path.join(alias, "..", "exograph"))
+            self.assertEqual(resolved, os.path.realpath(bin_b))
+
     def test_mutable_chain_cannot_change_attribution_during_review(self):
         mutable_chain = ["person:alice", "agent:codex"]
 
@@ -724,6 +899,13 @@ class Capture(unittest.TestCase):
             written="2026-12-29",
             date="2026-12-29",
         )
+        fake_source = capture.SourceEvidence(
+            title=capture.PROPOSAL_SOURCE_TITLE,
+            path=capture.PROPOSAL_SOURCE_PATH,
+            at=capture.PROPOSAL_SOURCE_AT,
+            checksum="sha256:" + "0" * 64,
+            quote=f"m1 agent:codex: Proposed: {capture.PROPOSAL.text}.",
+        )
         with self.assertRaisesRegex(ValueError, "checksum"):
             capture.review(
                 note,
@@ -735,9 +917,11 @@ class Capture(unittest.TestCase):
                 vault=capture.VAULT,
                 expected_checksum=None,
                 proposal=fake_proposal,
+                source=fake_source,
             )
         code = "adopt 1-beef"
         meta = capture.proposal_metadata(fake_proposal)
+        src_ev = capture.source_tuple(fake_source)
         bad_approval = capture.Approval(
             launch=launch,
             chain=tuple(capture.CHAIN),
@@ -748,11 +932,11 @@ class Capture(unittest.TestCase):
             expected_checksum=None,
             proposal_id="0123456789ab",
             proposal_meta=meta,
-            source_evidence=None,
+            source_evidence=src_ev,
             confirm_code=code,
             binding=capture.confirmation_binding(
                 launch, capture.CHAIN, capture.ROLE_ADOPTION, capture.VAULT,
-                note, capture.PROPOSAL.text, None, "0123456789ab", meta, None, code,
+                note, capture.PROPOSAL.text, None, "0123456789ab", meta, src_ev, code,
             ),
         )
         with self.assertRaisesRegex(capture.replay.Stop, "checksum"):
@@ -769,16 +953,16 @@ class Capture(unittest.TestCase):
             accept_adoption,
             adoption=capture.ProposalAdoption("juniper", "rollback-rehearsal", pid),
         )
-        real_open = capture.replay.Client.open
+        real_call = capture.replay.Client.call_when_ready
 
         # Case 1: decision dropped from `lines` only.
-        def drop_decision_from_lines(client, **args):
-            body = real_open(client, **args)
-            if body and body.get("lines"):
+        def drop_decision_from_lines(client, tool, **args):
+            ok, body = real_call(client, tool, **args)
+            if tool == "read" and ok and isinstance(body, dict) and body.get("lines"):
                 body = dict(body, lines=[l for l in body["lines"] if l.get("category") == "proposal"])
-            return body
+            return ok, body
 
-        with patch.object(capture.replay.Client, "open", drop_decision_from_lines):
+        with patch.object(capture.replay.Client, "call_when_ready", drop_decision_from_lines):
             seen = self.inspect()
             self.assertEqual(seen["status"], "unavailable")
             self.assertIsNone(seen["decisions"])
@@ -786,42 +970,64 @@ class Capture(unittest.TestCase):
                 self.offer(accept, decision=capture.OwnerDecision("juniper", "rollback-rehearsal", WEDNESDAY))
 
         # Case 2: decision dropped from BOTH `text` and `lines` while retaining original checksum.
-        def drop_decision_from_text_and_lines(client, **args):
-            body = real_open(client, **args)
-            if body and body.get("lines"):
+        def drop_decision_from_text_and_lines(client, tool, **args):
+            ok, body = real_call(client, tool, **args)
+            if tool == "read" and ok and isinstance(body, dict) and body.get("lines"):
                 kept_text = "\n".join(body["text"].splitlines()[:-1]) + "\n"
                 body = dict(
                     body,
                     text=kept_text,
                     lines=[l for l in body["lines"] if l.get("category") == "proposal"],
                 )
-            return body
+            return ok, body
 
-        with patch.object(capture.replay.Client, "open", drop_decision_from_text_and_lines):
+        with patch.object(capture.replay.Client, "call_when_ready", drop_decision_from_text_and_lines):
             seen = self.inspect()
             self.assertEqual(seen["status"], "unavailable")
             self.assertIsNone(seen["decisions"])
             with self.assertRaisesRegex(capture.replay.Incomplete, "checksum"):
                 self.offer(accept, decision=capture.OwnerDecision("juniper", "rollback-rehearsal", WEDNESDAY))
 
-    def test_malformed_truncated_read_returns_unavailable(self):
+    def test_malformed_read_errors_and_non_object_replies_return_unavailable(self):
         self.offer(accept)
-        real_open = capture.replay.Client.open
+        real_call = capture.replay.Client.call_when_ready
 
-        def truncated_without_next(client, **args):
-            body = real_open(client, **args)
-            if body is not None:
+        # 1. Truncated read without `next`.
+        def truncated_without_next(client, tool, **args):
+            ok, body = real_call(client, tool, **args)
+            if tool == "read" and ok:
                 body = dict(body, truncated=True)
                 body.pop("next", None)
-            return body
+            return ok, body
 
-        with patch.object(capture.replay.Client, "open", truncated_without_next):
+        with patch.object(capture.replay.Client, "call_when_ready", truncated_without_next):
             seen = self.inspect()
         self.assertEqual(seen["status"], "unavailable")
         self.assertIsNone(seen["decisions"])
-        self.assertIsNone(seen["entries"])
 
-    def test_malformed_or_cut_links_returns_unavailable(self):
+        # 2. Malformed `not_found` error missing `message` must NOT become `missing`.
+        def malformed_not_found(client, tool, **args):
+            if tool == "read":
+                return False, {"error": {"code": "not_found"}}
+            return real_call(client, tool, **args)
+
+        with patch.object(capture.replay.Client, "call_when_ready", malformed_not_found):
+            seen = self.inspect()
+        self.assertEqual(seen["status"], "unavailable")
+        self.assertIsNone(seen["decisions"])
+
+        # 3. Non-object (JSON array) read reply returns `unavailable` instead of crashing.
+        def array_reply(client, tool, **args):
+            if tool == "read":
+                return True, []
+            return real_call(client, tool, **args)
+
+        with patch.object(capture.replay.Client, "call_when_ready", array_reply):
+            seen = self.inspect()
+        self.assertEqual(seen["status"], "unavailable")
+        self.assertIsNone(seen["decisions"])
+
+    def test_malformed_cut_or_empty_links_returns_unavailable(self):
         self.seed_source()
         self.offer(accept_proposal, proposal=capture.PROPOSAL)
         pid = self.inspect()["entries"][0]["line_id"]
@@ -831,7 +1037,7 @@ class Capture(unittest.TestCase):
         )
         real_call = capture.replay.Client.call_when_ready
 
-        # Missing `edges` key in links reply.
+        # 1. Missing `edges` key in links reply.
         def missing_edges(client, tool, **args):
             if tool == "links":
                 return True, {"vaults": [capture.VAULT], "more": False}
@@ -842,7 +1048,7 @@ class Capture(unittest.TestCase):
         self.assertEqual(seen["status"], "unavailable")
         self.assertIsNone(seen["decisions"])
 
-        # Nested `cut: true` inside an edge.
+        # 2. Nested `cut: true` inside an edge.
         def nested_cut_edge(client, tool, **args):
             ok, body = real_call(client, tool, **args)
             if tool == "links" and ok and body.get("edges"):
@@ -855,8 +1061,48 @@ class Capture(unittest.TestCase):
         self.assertEqual(seen["status"], "unavailable")
         self.assertIsNone(seen["decisions"])
 
+        # 3. Empty `edges=[]` despite a canonical adoption line -> unavailable (never decisions=0).
+        def empty_edges(client, tool, **args):
+            if tool == "links":
+                return True, {"vaults": [capture.VAULT], "more": False, "edges": []}
+            return real_call(client, tool, **args)
+
+        with patch.object(capture.replay.Client, "call_when_ready", empty_edges):
+            seen = self.inspect()
+        self.assertEqual(seen["status"], "unavailable")
+        self.assertIsNone(seen["decisions"])
+
+    def test_incomplete_search_hits_fail_closed_in_duplicate_check(self):
+        self.offer(accept, decision=capture.OwnerDecision("juniper", "other-topic", capture.REHEARSAL.text))
+        real_call = capture.replay.Client.call_when_ready
+
+        # 1. Search hit missing `line` raises Incomplete (not KeyError).
+        def drop_hit_line(client, tool, **args):
+            ok, body = real_call(client, tool, **args)
+            if tool == "search" and ok and body.get("hits"):
+                hit = dict(body["hits"][0])
+                hit.pop("line", None)
+                body = dict(body, hits=[hit])
+            return ok, body
+
+        with patch.object(capture.replay.Client, "call_when_ready", drop_hit_line):
+            with self.assertRaisesRegex(capture.replay.Incomplete, "detailed fields"):
+                self.offer(accept)
+
+        # 2. Search hit with empty `text` raises Incomplete (not IndexError).
+        def empty_hit_text(client, tool, **args):
+            ok, body = real_call(client, tool, **args)
+            if tool == "search" and ok and body.get("hits"):
+                hit = dict(body["hits"][0], text=[])
+                body = dict(body, hits=[hit])
+            return ok, body
+
+        with patch.object(capture.replay.Client, "call_when_ready", empty_hit_text):
+            with self.assertRaisesRegex(capture.replay.Incomplete, "detailed fields"):
+                self.offer(accept)
+        self.assertNotIn(NOTE, self.disk())
+
     def test_future_effective_observations_are_not_current(self):
-        # Future-effective decision does not count as current.
         with capture.replay.Client(BINARY, self.root, capture.CHAIN) as client:
             client.identify(capture.CHAIN)
             client.must(
@@ -877,7 +1123,6 @@ class Capture(unittest.TestCase):
         self.assertEqual(seen["decisions"], 0)
         self.assertFalse(seen["entries"][0]["current"])
 
-        # Future-effective proposal cannot be adopted prematurely.
         with tempfile.TemporaryDirectory() as tmp:
             root2 = os.path.join(tmp, "future-proposal")
             capture._init_disposable_root(BINARY, root2, with_proposal_source=True)
@@ -966,7 +1211,6 @@ class Capture(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wiki links"):
             self.offer(accept_proposal, proposal=capture.AssistantProposal("juniper", "rollback-rehearsal", smuggled))
 
-        # Write a proposal, then directly append a tampered adoption line whose text differs.
         self.offer(accept_proposal, proposal=capture.PROPOSAL)
         before = self.inspect()
         pid = before["entries"][0]["line_id"]
@@ -1076,14 +1320,18 @@ class Capture(unittest.TestCase):
             )
         summary = json.loads(run.stdout)
         self.assertEqual(summary["direct_selection"]["decisions"], 1)
+        self.assertEqual(summary["direct_selection"]["texts"], [capture.REHEARSAL.text])
         self.assertEqual(summary["i_saw_this_proposal"]["decisions"], 0)
         self.assertEqual(summary["i_saw_this_adoption"]["decisions"], 0)
         self.assertEqual(summary["explicit_adoption"]["decisions"], 1)
         self.assertTrue(summary["explicit_adoption"]["rebuild_identical"])
+        self.assertEqual(summary["edit_after_proposal_preview"]["status"], "missing")
         self.assertEqual(summary["edit_after_proposal_preview"]["decisions"], 0)
+        self.assertEqual(summary["edit_after_proposal_preview"]["proposals"], 0)
         self.assertEqual(summary["edit_after_adoption_stale_code"]["decisions"], 0)
         self.assertEqual(summary["edit_after_adoption_direct_choice"]["decisions"], 1)
         self.assertEqual(summary["edit_after_adoption_direct_choice"]["adopted_proposals"], 0)
+        self.assertEqual(summary["edit_after_adoption_direct_choice"]["texts"], [capture.PROPOSAL.text, WEDNESDAY])
         self.assertEqual(summary["access_boundary_other_user"]["status"], "unavailable")
         self.assertIsNone(summary["access_boundary_other_user"]["decisions"])
         self.assertIsNone(summary["access_boundary_other_user"]["roles"])

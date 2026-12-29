@@ -37,7 +37,7 @@ Save this assistant proposal (NOT a decision)?
   Attribution: proposed by agent:codex; recorded by person:alice > agent:codex (not chosen by person:alice)
   Destination: person/alice / decisions/juniper/rollback-rehearsal.md (new note)
   Category: proposal
-  Source: sources/juniper-handoff.md @m1 (sha256:11a5cf870f1b): m1 agent:codex: Proposed scheduling the Juniper rollback rehearsal on Tuesday.
+  Source: sources/juniper-handoff.md @m1 (sha256:11a5cf870f1b): m1 agent:codex: Proposed: The Juniper rollback rehearsal is on Tuesday.
   Uncertainty: hunch
 Type propose 1-4f92 to confirm saving this assistant proposal (not a decision), edit, dismiss [default], or annoying:
 ```
@@ -49,6 +49,7 @@ Adopt this assistant proposal as your decision?
   The Juniper rollback rehearsal is on Tuesday
   Role: explicit adoption (records a human decision; preserves original proposal #^703ddb20e46d as a proposal)
   Original proposal: proposed by agent:codex (hunch, src:[[Juniper handoff]] @m1) at person/alice / decisions/juniper/rollback-rehearsal.md line 12 #^703ddb20e46d
+  Proposal source: sources/juniper-handoff.md @m1 (sha256:11a5cf870f1b): m1 agent:codex: Proposed: The Juniper rollback rehearsal is on Tuesday.
   Attribution: adopted by person:alice; recorded by person:alice > agent:codex
   Destination: person/alice / decisions/juniper/rollback-rehearsal.md (revision sha256:a64383d405f3)
   Category: decision
@@ -88,14 +89,17 @@ access boundaries and missing-note checks.
 Try `edit`, type a new sentence, then type the fresh confirmation code shown on
 the revised preview. Each preview has a fresh code bound to the pinned memory
 root and executable, displayed attribution chain, role, text, destination,
-cited source or original proposal attribution, and displayed note revision, so
-a pasted second line saying `save`, an earlier code, or a reply such as
-`I saw this`, `ok`, `noted`, `thanks` or `yes` cannot approve a write or adopt
-a proposal. Editing a proposal keeps it a proposal (`propose`). Editing during
-an adoption preview cancels adoption of the original proposal and switches to a
-separate direct-choice preview (`save`) requiring fresh confirmation. Only the
-exact current code authorizes a write. Pressing Enter, losing input or typing
-anything unrecognized cancels. A pipe cannot approve an interactive prompt.
+cited source quotation and revision, original proposal location and
+attribution, and displayed note revision, so a pasted second line saying
+`save`, an earlier code, or a reply such as `I saw this`, `ok`, `noted`,
+`thanks` or `yes` cannot approve a write or adopt a proposal. Editing an
+assistant proposal rejects revised wording that the cited source message does
+not support (writing neither a misattributed proposal nor a decision). Editing
+during an adoption preview cancels adoption of the original proposal and
+switches to a separate direct-choice preview (`save`) requiring fresh
+confirmation. Only the exact current code authorizes a write. Pressing Enter,
+losing input or typing anything unrecognized cancels. A pipe cannot approve an
+interactive prompt.
 
 Each run starts fresh and deletes its temporary root on exit. The tests keep
 their temporary root across sessions to check repeats and `<root>/index`
@@ -147,21 +151,24 @@ identity to your trial before opting in.
 >   unsourced `the user, during this task`.
 > - Assistant proposal: category `proposal`, provenance `hunch`,
 >   `sources` citing a verified `sources/` note and message (`@m<n>`) in
->   `person/alice` (never `unsourced` / `owner fiat`). If no such source
->   exists, stop and say what is missing.
-> - Explicit adoption: category `decision`, provenance `stated`,
->   unsourced `user adopted assistant proposal, during review`, with
->   `[[juniper rollback-rehearsal#^<proposal-line-id>]]` appended to the
->   exact proposal text and `expected_checksum` pinned to the displayed
->   note revision.
+>   `person/alice` that attributes that exact proposal wording to the
+>   active proposing agent (never `unsourced` / `owner fiat`). If no such
+>   supporting source exists, stop and say what is missing.
+> - Explicit adoption: verify the proposal's cited source message still
+>   supports its proposer and wording, then preview category `decision`,
+>   provenance `stated`, unsourced `user adopted assistant proposal,
+>   during review`, with `[[juniper rollback-rehearsal#^<proposal-line-id>]]`
+>   appended to the exact proposal text and `expected_checksum` pinned to
+>   the displayed note revision.
 >
 > Offer the role-specific confirmation code (`save`, `propose`, or
 > `adopt`), `edit`, `dismiss`, or `annoying`. Wait for me. Never treat
 > dismissal, silence, or ambiguous acknowledgements (`I saw this`,
 > `noted`, `ok`, `thanks`, `yes`) as consent or adoption. Show the full
-> preview again with a fresh code after every edit. Editing a proposal
-> keeps it a proposal; editing during adoption cancels adoption of the
-> original proposal and requires a fresh direct-choice confirmation.
+> preview again with a fresh code after every edit. Editing an assistant
+> proposal cancels if the cited source does not support the revised
+> wording; editing during adoption cancels adoption of the original
+> proposal and requires a fresh direct-choice confirmation.
 >
 > Check identity, root and destination state again, search only the
 > private vault for current duplicates, and request approval for one

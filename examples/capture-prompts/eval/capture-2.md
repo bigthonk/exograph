@@ -17,7 +17,7 @@ through a fresh verified session.
 | Sourced assistant proposal, reply “I saw this” | `missing` | none | 0 | 0 |
 | Sourced assistant proposal confirmed with `propose` code, then “I saw this” at adoption | `recorded` | `assistant_proposal` | 0 | 1 |
 | Sourced assistant proposal confirmed, then explicitly adopted with `adopt` code (and after deleting `<root>/index` + `exograph sync`) | `recorded` | `assistant_proposal`, `adopted_proposal` | 1 | 1 |
-| Edit after proposal preview, confirmed with fresh `propose` code | `recorded` | `assistant_proposal` | 0 | 1 |
+| Edit after proposal preview (unsupported by cited source `m1`) | `missing` | none | 0 | 0 |
 | Edit after adoption preview, reply with stale `adopt` code or “I saw this” | `recorded` | `assistant_proposal` | 0 | 1 |
 | Edit after adoption preview, confirmed with fresh `save` code on switched direct preview | `recorded` | `assistant_proposal`, `direct_choice` | 1 | 1 |
 | Another user (`person:bob`) inspecting `person/alice` | `unavailable` | none (`null`) | `null` | `null` |
