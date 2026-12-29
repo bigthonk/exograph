@@ -5,7 +5,12 @@
 import type { GraphEdge } from '../../api/generated';
 import { isOwnCall } from '../../live/own';
 import { isPerson } from '../../provenance';
-import { buildDownstreamBreakdown } from './breakdown';
+import {
+  buildDownstreamBreakdown,
+  evaluateCitationEdge,
+  isCutObs,
+  type DestinationMeta,
+} from './breakdown';
 import {
   citeLine,
   coverageOf,
@@ -16,7 +21,6 @@ import {
   noteKey,
   placeKey,
   precedes,
-  precedesWrite,
   reads,
   timeOf,
   type Answer,
@@ -207,11 +211,11 @@ function reused(ctx: Context): Value {
   const tally = new Tally();
   for (const line of lines.all) {
     const { session } = line;
-    if (session === undefined) continue;
     const inside = isWithin(line.when, window);
     if (inside === 'no') continue;
     const served = edges.served(line);
     const named = edges.relations(line).filter(({ name }) => name !== 'src');
+    if (session === undefined && (served.size === 0 || named.length === 0)) continue;
     const about = new Map<string, NoteRef>();
     for (const key of served) {
       const [vault = '', note = ''] = key.split('\u0000');
@@ -219,67 +223,60 @@ function reused(ctx: Context): Value {
     }
     for (const { to } of named) about.set(noteKey(to), noteOf(to));
 
+    const dest: DestinationMeta = {
+      key: line.key,
+      place: line.place,
+      ...(session === undefined ? {} : { session }),
+      ...(line.obs.write_id === undefined ? {} : { write_id: line.obs.write_id }),
+      when: line.when,
+      isCut: isCutObs(line.obs),
+      hasLine: true,
+    };
+
     for (const [key, place] of about) {
-      const written = lines.of(place).filter((l) => l.session !== undefined && l.key !== line.key);
-      const others = written.filter((l) => l.session !== session);
-      const earlier = anyOf(others.map((l) => precedes(l, line)));
       const targets = named.filter(({ to }) => noteKey(to) === key);
-      const sameSessionOnNote = lines
-        .writesOf(place)
-        .filter((w) => w.session === session && w.write_id !== line.obs.write_id);
-      const ownsNote = sameSessionOnNote.some(
-        (w) =>
-          precedesWrite(w, {
-            session: line.session,
-            write_id: line.obs.write_id,
-            when: line.when,
-          }) !== 'no',
+      if (session === undefined && targets.length === 0) continue;
+      const written = lines.of(place).filter((l) => l.session !== undefined && l.key !== line.key);
+      const others = session === undefined ? [] : written.filter((l) => l.session !== session);
+      const earlier = anyOf(others.map((l) => precedes(l, line)));
+
+      // Use the shared eligibility evaluator so source-note counting and the downstream
+      // breakdown agree on every confirmed, excluded, and unresolved edge.
+      const outcomes = targets.map((edge) =>
+        evaluateCitationEdge(dest, edge, true, window, lines, can),
       );
-      const wholeCut =
-        targets.some(({ to }) => to.line_id === undefined) &&
-        !ownsNote &&
-        others.some((l) => Boolean(l.obs.cut || l.obs.loc.cut));
-      // It names a line that was not read or was shortened, so whose line it is stays open.
-      const unread =
-        wholeCut ||
-        targets.some(({ to }) => {
-          if (to.line_id === undefined) return false;
-          const target = lines.get(to);
-          return !target || Boolean(target.obs.cut || target.obs.loc.cut);
-        });
-      if (earlier === 'no' && !unread) continue;
-      const pointed = targets.flatMap(({ to }) => {
-        const target = to.line_id === undefined ? undefined : lines.get(to);
-        return target &&
-          !target.obs.cut &&
-          !target.obs.loc.cut &&
-          target.session !== undefined &&
-          target.session !== session
-          ? [target]
-          : [];
-      });
-      // A link to the whole note is a use of the other session's work only when this
-      // session had not written to the note itself.
-      const whole =
-        targets.some(({ to }) => to.line_id === undefined) && !ownsNote
-          ? others.filter((l) => !l.obs.cut && !l.obs.loc.cut)
-          : [];
-      const sources = [...pointed, ...whole];
-      const used = anyOf(sources.map((l) => precedes(l, line)));
+      const confirmed = outcomes.filter(
+        (o): o is Extract<(typeof outcomes)[number], { status: 'confirmed' }> =>
+          o.status === 'confirmed',
+      );
+      const unresolved = outcomes.filter(
+        (o): o is Extract<(typeof outcomes)[number], { status: 'unresolved' }> =>
+          o.status === 'unresolved',
+      );
+      if (earlier === 'no' && confirmed.length === 0 && unresolved.length === 0) continue;
+
+      const confirmedSources = confirmed.flatMap((o) => o.sources);
+      const unresolvedSources = unresolved.flatMap((o) => o.sources);
+      const hasUnresolvedLine = unresolved.some((o) => o.reason === 'line-missing');
+      const citedSources = confirmedSources.length > 0 ? confirmedSources : unresolvedSources;
       const cited = [
-        ...sources.filter((l) => precedes(l, line) === used).map((l) => citeLine('memory', l)),
-        citeLine(used === 'no' && !unread ? 'served' : 'used-in', line),
+        ...citedSources.map((l) => citeLine('memory', l)),
+        citeLine(confirmed.length === 0 && unresolved.length === 0 ? 'served' : 'used-in', line),
       ];
+
       if (!served.has(key)) {
-        if (used !== 'no' || unread) {
+        if (confirmed.length > 0 || unresolved.length > 0) {
           tally.add('aside', { key, place, miss: 'not-served', cited });
         }
-      } else if (unread && used !== 'yes') {
-        tally.add('undecided', { key, place, miss: 'line-missing', cited });
-      } else if (used !== 'no') {
-        const sure = used === 'yes' && inside === 'yes';
-        if (sure) tally.add('counted', { key, place, cited });
-        else tally.add('undecided', { key, place, miss: 'time-unknown', cited });
+      } else if (confirmed.length > 0) {
+        tally.add('counted', { key, place, cited });
+      } else if (unresolved.length > 0) {
+        tally.add('undecided', {
+          key,
+          place,
+          miss: hasUnresolvedLine ? 'line-missing' : 'time-unknown',
+          cited,
+        });
       } else if (inside === 'yes' && earlier === 'yes') {
         tally.add('missed', { key, place, miss: 'not-named', cited });
       } else {

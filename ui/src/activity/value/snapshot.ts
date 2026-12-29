@@ -56,7 +56,7 @@ async function citations(
   const lineGaps = new Set<Gap>();
   if (log.cut) writeGaps.add('cut');
   if (log.more) writeGaps.add('more');
-  const selected = new Map<string, { place: Required<PlaceRef>; write_id: string }>();
+  const selected = new Map<string, { place: Required<PlaceRef>; write_id: string; t: number }>();
   const notes = new Map<string, NoteRef>();
   const edges: Link[] = [];
   const writes = log.items.filter(
@@ -65,21 +65,24 @@ async function citations(
       Date.parse(w.t) > Date.parse(window.since) &&
       Date.parse(w.t) <= Date.parse(at),
   );
-  for (const { vault, note, write_id, lines } of writes) {
+  for (const { vault, note, write_id, lines, t } of writes) {
     if (!lines.length) writeGaps.add('failed');
+    const time = Date.parse(t);
     for (const { line_id } of lines) {
-      if (selected.size >= MAX_LINES) {
+      const place = { vault, note, line_id };
+      const key = placeKey(place);
+      const existing = selected.get(key);
+      if (!existing && selected.size >= MAX_LINES) {
         writeGaps.add('more');
         break;
       }
-      const place = { vault, note, line_id };
-      selected.set(placeKey(place), { place, write_id });
+      if (!existing || time < existing.t) selected.set(key, { place, write_id, t: time });
       notes.set(noteKey(place), { vault, note });
     }
   }
 
   // A missing page might contain the citation. Never score its evidence as a miss.
-  let complete = 0;
+  const linked = new Set<string>();
   for (const [key, { place }] of selected) {
     signal.throwIfAborted();
     const page = await api
@@ -93,7 +96,7 @@ async function citations(
       linkGaps.add(!page ? 'failed' : page.more ? 'more' : 'cut');
       continue;
     }
-    complete++;
+    linked.add(key);
     for (const edge of page.edges ?? []) {
       const { from, to } = edge;
       if (
@@ -112,7 +115,7 @@ async function citations(
       edges.push(edge);
     }
   }
-  if (selected.size && !complete) return { writes: SKIPPED, lines: SKIPPED, links: FAILED };
+  if (selected.size && !linked.size) return { writes: SKIPPED, lines: SKIPPED, links: FAILED };
 
   const visible = new Set<string>();
   const lines: ObsLine[] = [];
@@ -136,6 +139,10 @@ async function citations(
     for (const line of result.lines ?? []) {
       if (noteKey(line.loc) !== key) continue;
       if (line.cut) anyCut = true;
+      // Preserve the selected destination's verified write identity when repeated
+      // observations in the same note share a `line_id`.
+      const sel = selected.get(placeKey(line.loc));
+      if (sel && line.write_id !== sel.write_id) continue;
       lines.push(line);
     }
     if (anyCut) lineGaps.add('cut');
@@ -147,8 +154,9 @@ async function citations(
       )
       .map((line) => placeKey(line.loc)),
   );
+  const ready = new Set([...verified].filter((key) => linked.has(key)));
   if (verified.size < selected.size) lineGaps.add('failed');
-  if (selected.size && !verified.size) return NO_EVIDENCE;
+  if (selected.size && !ready.size) return NO_EVIDENCE;
 
   // The filtered log cannot date a different agent's source. Look up timestamps
   // once, without adding any destinations or following another page.
@@ -178,7 +186,7 @@ async function citations(
       gaps: [...linkGaps],
       records: edges.filter(
         ({ from, to }) =>
-          isNote(from) && verified.has(placeKey(from)) && isNote(to) && visible.has(noteKey(to)),
+          isNote(from) && ready.has(placeKey(from)) && isNote(to) && visible.has(noteKey(to)),
       ),
     },
   };

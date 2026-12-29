@@ -557,4 +557,172 @@ describe('Inspect recall and citations in the write log', () => {
       '/inspect?vault=org&note=berths.md&line=5a20de75421e',
     );
   });
+
+  it('preserves the verified destination write identity when an earlier unselected write shares a line_id', async () => {
+    const user = userEvent.setup();
+    const baseWrite = answers.activity.writes[0];
+    const berthRead = answers.reads.find((r) => r.loc.note === 'berths.md');
+    const craneRead = answers.reads.find((r) => r.loc.note === 'crane.md');
+    if (!baseWrite || !berthRead || !craneRead) throw new Error('missing captured fixtures');
+    const berthLine = berthRead.lines[0];
+    const craneLine = craneRead.lines[0];
+    if (!berthLine || !craneLine) throw new Error('missing captured lines');
+
+    // Source is written by scout (session ff83a7d384a9.1) at 08:00.
+    // Relay wrote the same decision line_id at 09:00, and scout repeated it at 10:00.
+    // Filtering to scout selects only scout's 10:00 write (same session as source -> 0 reuse).
+    const api = server((route, args) => {
+      const { agent, note } = args as { agent?: string; note?: string };
+      if (route === 'activity' && agent) {
+        return {
+          more: false,
+          writes: [
+            {
+              ...baseWrite,
+              author: berthLine.author,
+              note: 'crane.md',
+              write_id: 'ff83a7d384a9.2',
+              t: '2026-12-25T10:00:00Z',
+              lines: [
+                {
+                  line_id: craneLine.loc.line_id,
+                  category: 'decision',
+                  provenance: 'stated',
+                  text: '- [decision] Repeated by scout #stated',
+                },
+              ],
+            },
+          ],
+        };
+      }
+      if (route === 'activity' && !agent) {
+        return {
+          more: false,
+          writes: [
+            {
+              vault: 'org',
+              note: 'berths.md',
+              author: berthLine.author,
+              write_id: 'ff83a7d384a9.1',
+              lines: [],
+              t: '2026-12-25T08:00:00Z',
+            },
+            {
+              vault: 'org',
+              note: 'crane.md',
+              author: craneLine.author,
+              write_id: 'b6a299afd7b6.1',
+              lines: [],
+              t: '2026-12-25T09:00:00Z',
+            },
+            {
+              vault: 'org',
+              note: 'crane.md',
+              author: berthLine.author,
+              write_id: 'ff83a7d384a9.2',
+              lines: [],
+              t: '2026-12-25T10:00:00Z',
+            },
+          ],
+        };
+      }
+      if (route === 'links') {
+        const from = craneLine.loc;
+        return {
+          more: false,
+          edges: [
+            { from, to: { vault: 'org', note: 'berths.md' }, kind: 'evidence', depth: 1 },
+            { from, to: berthLine.loc, kind: 'relation', name: 'mentions', depth: 1 },
+          ],
+        };
+      }
+      if (route === 'read' && note === 'crane.md') {
+        return {
+          loc: { vault: 'org', note: 'crane.md' },
+          truncated: false,
+          lines: [
+            { ...craneLine, write_id: 'b6a299afd7b6.1' },
+            { ...craneLine, author: berthLine.author, write_id: 'ff83a7d384a9.2' },
+          ],
+        };
+      }
+      return undefined;
+    });
+
+    render(
+      signedIn(<ActivityPage />, {
+        api,
+        path: '/activity?agent=scout&vault=org&since=2026-12-25&until=2026-12-25',
+      }),
+    );
+    await user.click(await screen.findByRole('button', { name: /Inspect recall/ }));
+    const reuse = await screen.findByRole('article', { name: 'Reused across sessions' });
+    expect(reuse).toHaveAttribute('data-state', 'complete');
+    expect(reuse).toHaveTextContent('None in this window');
+    expect(within(reuse).getByRole('region', { name: 'Downstream breakdown' })).toHaveTextContent(
+      'None in this window: 0 cross-session citations',
+    );
+  });
+
+  it('returns Unavailable when no selected destination passes both links and read verification', async () => {
+    const user = userEvent.setup();
+    const baseWrite = answers.activity.writes[0];
+    const craneRead = answers.reads.find((r) => r.loc.note === 'crane.md');
+    if (!baseWrite || !craneRead) throw new Error('missing captured fixtures');
+    const craneLine = craneRead.lines[0];
+    if (!craneLine) throw new Error('missing captured line');
+    const idA = '875d751574ed';
+    const idB = '875d751574ee';
+
+    const api = server((route, args) => {
+      const { agent, note, line_id } = args as { agent?: string; note?: string; line_id?: string };
+      if (route === 'activity' && agent) {
+        return {
+          more: false,
+          writes: [
+            {
+              ...baseWrite,
+              note: 'a.md',
+              write_id: 'b6a299afd7b6.1',
+              lines: [{ line_id: idA, category: 'decision', provenance: 'stated', text: 'A' }],
+            },
+            {
+              ...baseWrite,
+              note: 'b.md',
+              write_id: 'b6a299afd7b6.2',
+              lines: [{ line_id: idB, category: 'decision', provenance: 'stated', text: 'B' }],
+            },
+          ],
+        };
+      }
+      if (route === 'links') {
+        if (line_id === idA) return { more: false, edges: [] };
+        return new Error('links failed for B');
+      }
+      if (route === 'read') {
+        if (note === 'a.md') return new Error('read failed for A');
+        if (note === 'b.md') {
+          return {
+            loc: { vault: 'org', note: 'b.md' },
+            truncated: false,
+            lines: [
+              {
+                ...craneLine,
+                loc: { vault: 'org', note: 'b.md', line_id: idB },
+                write_id: 'b6a299afd7b6.2',
+              },
+            ],
+          };
+        }
+      }
+      return undefined;
+    });
+
+    render(signedIn(<ActivityPage />, { api, path }));
+    await user.click(await screen.findByRole('button', { name: /Inspect recall/ }));
+    const reuse = await screen.findByRole('article', { name: 'Reused across sessions' });
+    expect(reuse).toHaveAttribute('data-state', 'unavailable');
+    expect(reuse).toHaveTextContent('Not known');
+    expect(within(reuse).queryByRole('region', { name: 'Downstream breakdown' })).toBeNull();
+  });
 });

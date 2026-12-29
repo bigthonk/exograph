@@ -608,4 +608,152 @@ describe('downstream decision breakdown', () => {
     expect(partial.state).toBe('partial');
     expect(partial.state === 'partial' && partial.breakdown?.citations).toBe(0);
   });
+
+  it('preserves whole-note ownership uncertainty when a target note has an earlier unidentified AI line', () => {
+    const mystery = written(at(BERTH.note, '111111111199'), `${S1}.9`, '2026-02-20T10:05:00Z', {
+      category: 'fact',
+    }).obs;
+    delete mystery.write_id;
+    const input = inputOf({
+      lines: [
+        written(BERTH, `${S1}.1`, '2026-02-20T10:00:00Z', { category: 'rule' }),
+        mystery,
+        written(PLAN, `${S2}.1`, '2026-03-04T09:10:00Z', { category: 'decision' }),
+      ],
+      links: [
+        link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+        link('relation', PLAN, { vault: VAULT, note: BERTH.note }, 'mentions'),
+      ],
+    });
+    const value = reusedOf(input);
+    expect(value.state).toBe('partial');
+    expect(value.state === 'partial' && value.count).toBe(0);
+    expect(value.state === 'partial' && value.missed).toEqual([]);
+    expect(value.state === 'partial' && value.undecided).toHaveLength(1);
+    const breakdown = breakdownOf(input);
+    expect(breakdown.citations).toBe(0);
+    expect(breakdown.decisions).toEqual([]);
+    expect(breakdown.unresolved.map((g) => [g.place, g.unresolvedReasons])).toEqual([
+      [PLAN, ['session-unknown']],
+    ]);
+  });
+
+  it('enforces whole-note ownership for earlier observations that lack loc.line_id', () => {
+    const s2NoLineId: ObsLine = {
+      ...written(at(BERTH.note, '111111111188'), `${S2}.1`, '2026-02-20T10:05:00Z', {
+        category: 'fact',
+      }).obs,
+      loc: { vault: VAULT, note: BERTH.note, checksum: loc(BERTH).checksum },
+    };
+    const input = inputOf({
+      lines: [
+        written(BERTH, `${S1}.1`, '2026-02-20T10:00:00Z', { category: 'rule' }),
+        s2NoLineId,
+        written(PLAN, `${S2}.2`, '2026-03-04T09:10:00Z', { category: 'decision' }),
+      ],
+      links: [
+        link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+        link('relation', PLAN, { vault: VAULT, note: BERTH.note }, 'mentions'),
+      ],
+    });
+    const value = reusedOf(input);
+    expect(value.state).toBe('complete');
+    expect(value.state === 'complete' && value.count).toBe(0);
+    const breakdown = breakdownOf(input);
+    expect(breakdown.citations).toBe(0);
+    expect(breakdown.decisions).toEqual([]);
+    expect(breakdown.unresolved).toEqual([]);
+  });
+
+  it('keeps an explicit citation to an unidentified AI line undecided in reused rather than a not-named miss', () => {
+    const mysteryPlace = at(BERTH.note, '111111111177');
+    const mystery = written(mysteryPlace, `${S1}.9`, '2026-02-20T10:05:00Z', {
+      category: 'fact',
+    }).obs;
+    delete mystery.write_id;
+    const input = inputOf({
+      lines: [
+        written(BERTH, `${S1}.1`, '2026-02-20T10:00:00Z', { category: 'rule' }),
+        mystery,
+        written(PLAN, `${S2}.1`, '2026-03-04T09:10:00Z', { category: 'decision' }),
+      ],
+      links: [
+        link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+        link('relation', PLAN, mysteryPlace, 'mentions'),
+      ],
+    });
+    const value = reusedOf(input);
+    expect(value.state).toBe('partial');
+    expect(value.state === 'partial' && value.missed).toEqual([]);
+    expect(value.state === 'partial' && value.of).toBe(0);
+    expect(value.state === 'partial' && value.undecided).toHaveLength(1);
+    const breakdown = breakdownOf(input);
+    expect(breakdown.citations).toBe(0);
+    expect(breakdown.unresolved.map((g) => [g.place, g.unresolvedReasons])).toEqual([
+      [PLAN, ['session-unknown']],
+    ]);
+  });
+
+  it('is permutation-invariant when tied source observations disagree on ownership', () => {
+    const s1 = written(BERTH, `${S1}.1`, '2026-03-04T08:00:00Z', { category: 'rule' });
+    const s2 = written(BERTH, `${S2}.1`, '2026-03-04T08:00:00Z', { category: 'rule' });
+    const dest = written(PLAN, `${S2}.2`, '2026-03-04T10:00:00Z', { category: 'decision' });
+    const make = (pair: readonly [typeof s1, typeof s2]) =>
+      inputOf({
+        lines: [...pair, dest],
+        links: [
+          link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+          link('relation', PLAN, BERTH, 'mentions'),
+        ],
+      });
+    const a = reusedOf(make([s1, s2]));
+    const b = reusedOf(make([s2, s1]));
+    expect(a).toEqual(b);
+    expect(a.state).toBe('partial');
+    expect(a.state === 'partial' && a.breakdown?.citations).toBe(0);
+    expect(a.state === 'partial' && a.breakdown?.unresolved[0]?.unresolvedReasons).toEqual([
+      'time-unknown',
+    ]);
+  });
+
+  it('applies definitive same-session and future exclusions before treating a cut source as unresolved', () => {
+    const sameSessionCut = written(
+      at('rules/own.md', 'f11111111111'),
+      `${S2}.1`,
+      '2026-03-04T08:00:00Z',
+      { category: 'rule' },
+    );
+    const futureCut = written(
+      at('rules/future.md', 'f22222222222'),
+      `${S1}.1`,
+      '2026-03-04T10:00:00Z',
+      { category: 'rule' },
+    );
+    const dest = written(PLAN, `${S2}.2`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const base = inputOf({
+      lines: [{ ...sameSessionCut.obs, cut: true }, { ...futureCut.obs, cut: true }, dest],
+      links: [
+        link('evidence', PLAN, { vault: VAULT, note: 'rules/own.md' }),
+        link('relation', PLAN, at('rules/own.md', 'f11111111111'), 'mentions'),
+        link('evidence', PLAN, { vault: VAULT, note: 'rules/future.md' }),
+        link('relation', PLAN, at('rules/future.md', 'f22222222222'), 'mentions'),
+      ],
+    });
+    const input: ValueInput = {
+      ...base,
+      writes:
+        base.writes.state === 'read'
+          ? {
+              ...base.writes,
+              records: [...base.writes.records, sameSessionCut.write, futureCut.write],
+            }
+          : base.writes,
+    };
+    const value = reusedOf(input);
+    expect(value.state).toBe('complete');
+    expect(value.state === 'complete' && [value.count, value.of]).toEqual([0, 0]);
+    const breakdown = breakdownOf(input);
+    expect(breakdown.citations).toBe(0);
+    expect(breakdown.unresolved).toEqual([]);
+  });
 });

@@ -1,10 +1,7 @@
-// Distinct downstream decision breakdown alongside cross-session citation counts.
+// Distinct downstream decision breakdown and shared cross-session citation eligibility.
 // Keyed by visible observation identity (vault, note, line_id), never by wording.
-// Confirmed citations always come from read destination observations and pass the same
-// strict cross-session eligibility rule as `reused` (read-set evidence, in-window timing,
-// distinct sessions, earlier non-cut source, and whole-note ownership across all visible
-// writes). Records whose eligibility or destination observation cannot be verified stay
-// in `unresolved` (grouped once per destination identity) and never inflate confirmed counts.
+// Both `reused` (measure.ts) and `buildDownstreamBreakdown` call `evaluateCitationEdge`
+// so source-note totals, confirmed citation totals, and unresolved items agree on every case.
 
 import type { ObsLine } from '../../api/generated';
 import {
@@ -54,7 +51,7 @@ interface WriteHint {
   session?: string;
 }
 
-interface DestinationMeta {
+export interface DestinationMeta {
   key: string;
   place: PlaceRef;
   session?: string;
@@ -64,10 +61,15 @@ interface DestinationMeta {
   hasLine: boolean;
 }
 
-type EdgeOutcome =
+export type EdgeOutcome =
   | { status: 'excluded' }
-  | { status: 'confirmed'; citation: DownstreamCitation }
-  | { status: 'unresolved'; reason: UnresolvedReason; citation: DownstreamCitation };
+  | { status: 'confirmed'; citation: DownstreamCitation; sources: readonly Line[] }
+  | {
+      status: 'unresolved';
+      reason: UnresolvedReason;
+      citation: DownstreamCitation;
+      sources: readonly Line[];
+    };
 
 function noteOf({ vault, note }: NoteRef): NoteRef {
   return { vault, note };
@@ -77,7 +79,7 @@ function anyOf(answers: readonly Answer[]): Answer {
   return answers.includes('yes') ? 'yes' : answers.includes('unsure') ? 'unsure' : 'no';
 }
 
-function isCutObs(obs: ObsLine): boolean {
+export function isCutObs(obs: ObsLine): boolean {
   return Boolean(obs.cut || obs.loc.cut);
 }
 
@@ -156,12 +158,61 @@ function buildTargetCitation(
 }
 
 /**
- * Shared cross-session citation eligibility rule for one outgoing non-`src` relation edge.
- * Applies the exact same requirements (read-set evidence, in-window timing, coherent
- * session identity, earlier non-cut source, and whole-note ownership over all visible
- * writes) to normal, cut, and missing destinations alike.
+ * Evaluate one candidate earliest observation for a line-level citation edge.
+ * Definitive exclusions (same session, human non-cut line, strictly later source) are
+ * applied before shortened-content (`cut`) or missing-session fallbacks.
  */
-function evaluateEdge(
+function evaluateLineCandidate(
+  dest: DestinationMeta,
+  inside: 'yes' | 'unsure',
+  targetLine: Line,
+  compareOrder: (source: {
+    session?: string | undefined;
+    write_id?: string | undefined;
+    when: Moment;
+  }) => Answer,
+  relation: string,
+  can: (vault: string | undefined) => boolean,
+): EdgeOutcome {
+  const citation = buildTargetCitation(relation, targetLine.place, targetLine, can);
+  const cut = isCutObs(targetLine.obs);
+
+  // Definitive exclusions first — even if the source observation was shortened (`cut`).
+  if (targetLine.session !== undefined && targetLine.session === dest.session) {
+    return { status: 'excluded' };
+  }
+  if (targetLine.session === undefined && targetLine.obs.author.kind === 'human' && !cut) {
+    return { status: 'excluded' };
+  }
+  const ordered = compareOrder({
+    session: targetLine.session,
+    write_id: targetLine.obs.write_id,
+    when: targetLine.when,
+  });
+  if (ordered === 'no') return { status: 'excluded' };
+
+  if (cut) {
+    return { status: 'unresolved', reason: 'line-missing', citation, sources: [] };
+  }
+  if (targetLine.session === undefined) {
+    return { status: 'unresolved', reason: 'session-unknown', citation, sources: [] };
+  }
+  if (ordered === 'unsure' || inside === 'unsure') {
+    return { status: 'unresolved', reason: 'time-unknown', citation, sources: [targetLine] };
+  }
+  return dest.hasLine
+    ? { status: 'confirmed', citation, sources: [targetLine] }
+    : { status: 'unresolved', reason: 'missing-line', citation, sources: [targetLine] };
+}
+
+/**
+ * Shared cross-session citation eligibility rule for one outgoing non-`src` relation edge.
+ * Applies identical rules (read-set evidence, in-window timing, coherent session identity,
+ * definitive exclusions before cut fallbacks, permutation-invariant tied-source handling,
+ * and whole-note ownership across all visible writes and unidentified observations) to
+ * both `reused` (measure.ts) and `buildDownstreamBreakdown`.
+ */
+export function evaluateCitationEdge(
   dest: DestinationMeta,
   edge: { name: string; to: PlaceRef },
   served: boolean,
@@ -180,6 +231,7 @@ function evaluateEdge(
       status: 'unresolved',
       reason: dest.isCut ? 'cut-destination' : 'missing-line',
       citation: baseCitation,
+      sources: [],
     };
   }
 
@@ -191,6 +243,7 @@ function evaluateEdge(
       status: 'unresolved',
       reason: dest.isCut ? 'cut-destination' : dest.hasLine ? 'session-unknown' : 'missing-line',
       citation: baseCitation,
+      sources: [],
     };
   }
 
@@ -201,36 +254,38 @@ function evaluateEdge(
     when: Moment;
   }): Answer => precedesWrite(source, destWrite);
 
-  // Line-level link.
+  // Line-level link: evaluate all earliest-tied observations for permutation invariance.
   if (edge.to.line_id !== undefined) {
-    if (!targetLine || isCutObs(targetLine.obs)) {
-      return { status: 'unresolved', reason: 'line-missing', citation: baseCitation };
+    const candidates = lines.earliestOf(edge.to);
+    if (candidates.length === 0) {
+      return { status: 'unresolved', reason: 'line-missing', citation: baseCitation, sources: [] };
     }
-    if (targetLine.session === undefined) {
-      if (targetLine.obs.author.kind === 'human') return { status: 'excluded' };
-      const ordered = compareOrder({ when: targetLine.when });
-      return ordered === 'no'
-        ? { status: 'excluded' }
-        : { status: 'unresolved', reason: 'session-unknown', citation: baseCitation };
+    const outcomes = candidates.map((cand) =>
+      evaluateLineCandidate(dest, inside, cand, compareOrder, edge.name, can),
+    );
+    if (outcomes.every((o) => o.status === 'excluded')) return { status: 'excluded' };
+    const confirmed = outcomes.filter(
+      (o): o is Extract<EdgeOutcome, { status: 'confirmed' }> => o.status === 'confirmed',
+    );
+    if (confirmed.length === outcomes.length && confirmed[0]) {
+      return {
+        status: 'confirmed',
+        citation: confirmed[0].citation,
+        sources: confirmed.flatMap((o) => o.sources),
+      };
     }
-    if (targetLine.session === dest.session) return { status: 'excluded' };
-    const ordered = compareOrder({
-      session: targetLine.session,
-      write_id: targetLine.obs.write_id,
-      when: targetLine.when,
-    });
-    if (ordered === 'no') return { status: 'excluded' };
-    if (ordered === 'unsure' || inside === 'unsure') {
-      return { status: 'unresolved', reason: 'time-unknown', citation: baseCitation };
-    }
-    return dest.hasLine
-      ? { status: 'confirmed', citation: baseCitation }
-      : { status: 'unresolved', reason: 'missing-line', citation: baseCitation };
+    const firstUnresolved = outcomes.find(
+      (o): o is Extract<EdgeOutcome, { status: 'unresolved' }> => o.status === 'unresolved',
+    );
+    if (firstUnresolved) return firstUnresolved;
+    // Mixed `confirmed` and `excluded` across tied earliest observations: first writer is ambiguous.
+    return { status: 'unresolved', reason: 'time-unknown', citation: baseCitation, sources: [] };
   }
 
-  // Whole-note link: check same-session ownership across ALL visible writes to the note
-  // (before line deduplication), matching `reused`.
+  // Whole-note link: check same-session ownership across ALL visible writes (including
+  // repeated observations and observations lacking `line_id`).
   const targetNote = noteOf(edge.to);
+  const noteCitation: DownstreamCitation = { relation: edge.name, target: targetNote };
   const sameSessionWrites = lines
     .writesOf(targetNote)
     .filter((w) => w.session === dest.session && w.write_id !== dest.write_id);
@@ -238,13 +293,19 @@ function evaluateEdge(
   if (sameSessionOrder === 'yes') return { status: 'excluded' };
 
   const allTargetLines = lines.of(targetNote);
-  const anyCutTarget = allTargetLines.some((l) => isCutObs(l.obs));
-  const unknownSessionSource = allTargetLines.some(
-    (l) =>
-      l.session === undefined &&
-      l.obs.author.kind !== 'human' &&
-      compareOrder({ when: l.when }) !== 'no',
-  );
+  // Only cut observations not definitively excluded (same session or strictly after dest)
+  // leave whole-note eligibility unresolved.
+  const anyRelevantCut = allTargetLines.some((l) => {
+    if (!isCutObs(l.obs) || l.key === dest.key) return false;
+    if (l.session !== undefined && l.session === dest.session) return false;
+    return compareOrder({ session: l.session, write_id: l.obs.write_id, when: l.when }) !== 'no';
+  });
+  // Unidentified non-human observations (including any lacking `line_id`) could belong to
+  // `dest.session` (disqualifying ownership) or to another session.
+  const unknownSessionOwnership = lines
+    .unidentifiedOf(targetNote)
+    .some((when) => compareOrder({ when }) !== 'no');
+
   const others = allTargetLines.filter(
     (l) =>
       l.session !== undefined &&
@@ -252,33 +313,62 @@ function evaluateEdge(
       l.key !== dest.key &&
       !isCutObs(l.obs),
   );
-  const otherOrder = anyOf(
-    others.map((l) => compareOrder({ session: l.session, write_id: l.obs.write_id, when: l.when })),
+  const otherOrders = others.map((l) =>
+    compareOrder({ session: l.session, write_id: l.obs.write_id, when: l.when }),
   );
-  const noteCitation: DownstreamCitation = { relation: edge.name, target: targetNote };
+  const otherOrder = anyOf(otherOrders);
+  const earlierOthers = others.filter((_, i) => otherOrders[i] === 'yes');
+  const unsureOthers = others.filter((_, i) => otherOrders[i] === 'unsure');
 
+  // Uncertain ownership (either a same-session write with unsure ordering or an earlier
+  // unidentified non-human observation) prevents confirming a whole-note citation.
   if (sameSessionOrder === 'unsure') {
-    return otherOrder === 'no' && !anyCutTarget && !unknownSessionSource
+    return otherOrder === 'no' && !anyRelevantCut && !unknownSessionOwnership
       ? { status: 'excluded' }
-      : { status: 'unresolved', reason: 'time-unknown', citation: noteCitation };
+      : {
+          status: 'unresolved',
+          reason: 'time-unknown',
+          citation: noteCitation,
+          sources: earlierOthers.length > 0 ? earlierOthers : unsureOthers,
+        };
+  }
+  if (unknownSessionOwnership) {
+    return {
+      status: 'unresolved',
+      reason: 'session-unknown',
+      citation: noteCitation,
+      sources: earlierOthers.length > 0 ? earlierOthers : unsureOthers,
+    };
   }
 
   if (otherOrder === 'yes') {
     if (inside !== 'yes') {
-      return { status: 'unresolved', reason: 'time-unknown', citation: noteCitation };
+      return {
+        status: 'unresolved',
+        reason: 'time-unknown',
+        citation: noteCitation,
+        sources: earlierOthers,
+      };
     }
     return dest.hasLine
-      ? { status: 'confirmed', citation: noteCitation }
-      : { status: 'unresolved', reason: 'missing-line', citation: noteCitation };
+      ? { status: 'confirmed', citation: noteCitation, sources: earlierOthers }
+      : {
+          status: 'unresolved',
+          reason: 'missing-line',
+          citation: noteCitation,
+          sources: earlierOthers,
+        };
   }
   if (otherOrder === 'unsure') {
-    return { status: 'unresolved', reason: 'time-unknown', citation: noteCitation };
+    return {
+      status: 'unresolved',
+      reason: 'time-unknown',
+      citation: noteCitation,
+      sources: unsureOthers,
+    };
   }
-  if (anyCutTarget) {
-    return { status: 'unresolved', reason: 'line-missing', citation: noteCitation };
-  }
-  if (unknownSessionSource) {
-    return { status: 'unresolved', reason: 'session-unknown', citation: noteCitation };
+  if (anyRelevantCut) {
+    return { status: 'unresolved', reason: 'line-missing', citation: noteCitation, sources: [] };
   }
   return { status: 'excluded' };
 }
@@ -351,7 +441,7 @@ export function buildDownstreamBreakdown(
     };
 
     for (const edge of named) {
-      const outcome = evaluateEdge(
+      const outcome = evaluateCitationEdge(
         dest,
         edge,
         served.has(noteKey(noteOf(edge.to))),
@@ -469,7 +559,7 @@ export function buildDownstreamBreakdown(
         isCut: false,
         hasLine: false,
       };
-      const outcome = evaluateEdge(
+      const outcome = evaluateCitationEdge(
         dest,
         { name: link.name, to: targetPlace },
         servedByLine.get(fromKey)?.has(noteKey(noteOf(targetPlace))) ?? false,
