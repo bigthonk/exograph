@@ -13,6 +13,53 @@ import demo
 import what_if
 
 
+class Discovery(unittest.TestCase):
+    def test_every_nonempty_family_of_routes_through_three_observations(self):
+        # Independent oracle: a bit per observation, including a direct route (0).
+        # Each route ends at the same source, even when reached by different copies.
+        def route(bits):
+            return [dict(loc=dict(note=f"{i}.md", line_id="a" * 12))
+                    for i in range(3) if bits & (1 << i)]
+
+        for family in range(1, 256):
+            routes = [bits for bits in range(8) if family & (1 << bits)]
+            paths = [[dict(loc={})] + route(bits) + [dict(loc=dict(note="sources/a.md"))]
+                     for bits in routes]
+            cuts = [mask for mask in range(8) if all(mask & bits for bits in routes)]
+            minimal = {m for m in cuts if not any(n != m and n & m == n for n in cuts)}
+            result = what_if.search(paths)
+            self.assertTrue(result["complete"])
+
+            def mask(row):
+                return sum(1 << int(result["candidates"][i]["note"][0]) for i in row["excluded"])
+
+            self.assertCountEqual(map(mask, result["minimal_sets"]), minimal, family)
+            for cut in result["minimal_sets"]:
+                m = mask(cut)
+                self.assertCountEqual(map(mask, cut["witnesses"]),
+                                      [n for n in range(m) if n & m == n])
+                for witness in cut["witnesses"]:
+                    self.assertFalse(routes[witness["path"]] & mask(witness))
+
+    def test_candidate_and_size_limits(self):
+        paths = [[dict(loc={}), dict(loc=dict(note=str(i), line_id="a" * 12)), dict(loc={})]
+                 for i in range(9)]
+        limited = what_if.search(paths)
+        self.assertFalse(limited["complete"])
+        self.assertEqual(limited["visited"], 510)
+        self.assertEqual(limited["minimal_sets"], [])
+        with patch.object(what_if, "MAX_COMBINATIONS", 6):
+            short = what_if.search(paths[:3])
+            self.assertFalse(short["complete"])
+            self.assertEqual(short["visited"], 6)
+            self.assertEqual(short["minimal_sets"], [])
+        with patch.object(what_if, "MAX_COMBINATIONS", 7):
+            full = what_if.search(paths[:3])
+            self.assertTrue(full["complete"])
+            self.assertEqual(full["visited"], 7)
+            self.assertEqual(len(full["minimal_sets"][0]["witnesses"]), 7)
+
+
 class Replay(unittest.TestCase):
     """Extend the public lineage transcript with scope and empty incoming pages."""
 
@@ -117,6 +164,83 @@ class Replay(unittest.TestCase):
         self.assertEqual(endorsed["remaining"][0][1]["via"], "endorses")
         self.assertEqual(endorsed["origins_remaining"], 1)
 
+    def test_direct_sources_prevent_observation_only_loss(self):
+        report = what_if.discover(self, "org", ("claims.md", "41dd9bed37a1"))
+        self.assertEqual(report["result"], "no observation cut")
+        self.assertEqual(report["search"]["minimal_sets"], [])
+        self.assertEqual(len(report["paths"]), 5)
+        self.assertEqual(report["origins_before"], 2)
+        self.hidden = "sources/notice.md"
+        partial = what_if.discover(self, "org", ("claims.md", "41dd9bed37a1"))
+        self.assertEqual(partial["result"], "unknown")
+        self.assertIsNone(partial["search"])
+        self.assertNotIn(self.hidden, json.dumps(partial))
+
+    def test_discovery_uses_the_same_calls_for_one_or_all_combinations(self):
+        claim, edges = self.claim_and_edges()
+        claim["sources"] = [s for s in claim["sources"] if s["target"] not in ("Notice", "Visit")]
+        edges[:] = [e for e in edges if not e["to"]["note"].startswith("sources/")]
+        decision = ("claims.md", "41dd9bed37a1")
+        with patch.object(self, "call", wraps=self.call) as calls:
+            with patch.object(what_if, "MAX_COMBINATIONS", 1):
+                short = what_if.discover(self, "org", decision)
+            first = calls.call_args_list
+            calls.reset_mock()
+            full = what_if.discover(self, "org", decision)
+            self.assertEqual(first, calls.call_args_list)
+        self.assertEqual(short["result"], "unknown")
+        self.assertEqual(short["search"]["minimal_sets"], [])
+        self.assertEqual(full["result"], "minimal sets found")
+        self.assertEqual(full["search"]["visited"], 7)
+        self.assertEqual(full["origins_before"], 1)
+        self.assertEqual(full["paths"], short["paths"])
+
+    def test_discovery_counts_incoming_reason_checks_against_walk_limit(self):
+        claim, _ = self.claim_and_edges()
+        mentions = [{"name": "mentions", "from": dict(claim["loc"], note=f"{i}.md")}
+                    for i in range(20)]
+
+        def incoming_edges(server, obs, incoming):
+            return mentions if obs == claim else []
+
+        with patch.object(what_if.lineage, "MAX_VISITS", 12), \
+                patch.object(what_if.why, "edges", incoming_edges), \
+                patch.object(what_if.lineage, "read", wraps=what_if.lineage.read) as read:
+            report = what_if.discover(self, "org", ("claims.md", "41dd9bed37a1"))
+        self.assertEqual(report["result"], "unknown")
+        self.assertEqual(report["walk"]["visits"], 12)
+        self.assertEqual(read.call_count, 13)  # plus the initial decision
+        self.assertIn("walk limit", {g["reason"] for g in report["unknowns"]})
+        self.assertIsNone(report["search"])
+
+    def test_overlapping_omissions_lose_each_path_once(self):
+        decision = ("claims.md", "41dd9bed37a1")
+        digest = ("digest.md", "59d8a6ff7488")
+        scout = ("scout.md", "a3247ed037ce")
+        paper = ("paper.md", "db64faaa580c")
+        report = what_if.compare(self, "org", decision, scout, paper, digest)
+        self.assertEqual(report["result"], "support remains")
+        self.assertIs(report["joint_loss"], False)
+        self.assertEqual([row["paths_remaining"] for row in report["single_omissions"]],
+                         [3, 4, 4])
+        self.assertEqual(len(report["lost"]), 3)  # Scout already goes through Digest.
+        self.assertEqual(report["origins_remaining"], 2)
+        self.assertEqual({p[-1]["loc"]["note"] for p in report["remaining"]},
+                         {"sources/notice.md", "sources/visit.md"})
+        self.assertEqual(report, what_if.compare(self, "org", decision, digest, scout, paper))
+
+    def test_invalid_sets_fail_before_reading(self):
+        with tempfile.TemporaryDirectory() as home:
+            base = demo.command("no-such-binary", home)
+            for extra in (["--discover"], ["--exclude", "dispatch.md", demo.line_id(demo.NOTICE)],
+                          ["--exclude", "route.md", demo.line_id(demo.CHOICE)],
+                          ["--exclude", "visit.md", "invalid"],
+                          [arg for i in range(8) for arg in ("--exclude", f"{i}.md", "0" * 12)]):
+                result = subprocess.run(base + extra, capture_output=True,
+                                        env={"HOME": home, "PATH": os.environ["PATH"]})
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertEqual(result.stdout, b"")
+
     def test_failed_origin_read_does_not_erase_other_paths(self):
         self.hidden = "sources/notice.md"
         report = self.compare()
@@ -198,10 +322,59 @@ class Portable(unittest.TestCase):
         self.assertEqual(dispute["name"], "contradicts")
         self.assertEqual(dispute["from"]["line_id"], demo.line_id(demo.OBJECTION))
         self.assertEqual(dispute["to"], report["decision"])
+        joint = self.run_case(extra_excludes=[("visit", demo.VISIT)])
+        discovery = self.run_case(discover=True)
+        self.assertEqual(discovery["result"], "minimal sets found")
+        self.assertEqual(discovery["reviews"], joint["reviews"])
+        self.assertEqual(discovery["paths"], joint["lost"])
+        self.assertEqual(discovery["origins_before"], 2)
+        search = discovery["search"]
+        cut, = search["minimal_sets"]
+        self.assertEqual([search["candidates"][i] for i in cut["excluded"]], joint["excluded"])
+        self.assertEqual(len(cut["witnesses"]), 3)
         shutil.rmtree(self.root / "index")
         subprocess.run([self.binary, "sync", "--root", self.root, "--no-fetch"], check=True,
                        env=self.env, stdout=subprocess.DEVNULL)
         self.assertEqual(self.run_case(), report)
+        self.assertEqual(self.run_case(extra_excludes=[("visit", demo.VISIT)]), joint)
+        self.assertEqual(self.run_case(discover=True), discovery)
+
+    def test_discover_two_minimal_sets_for_copies_with_the_same_line_id(self):
+        choice = "- [decision] Use the ramp. #stated src:[[Digest]] src:[[Paper]] (2026-03-20)"
+        self.seed(copies=("Copies", choice))
+        report = self.run_case(decision=("copies", choice), discover=True)
+        self.assertEqual(report["origins_before"], 1)
+        self.assertEqual(len(report["paths"]), 2)
+        search = report["search"]
+        self.assertTrue(search["complete"])
+        self.assertEqual([[search["candidates"][i]["note"] for i in cut["excluded"]]
+                          for cut in search["minimal_sets"]],
+                         [["dispatch.md"], ["digest.md", "paper.md"]])
+
+    def test_discovery_budget_preserves_a_proved_cut_without_claiming_completeness(self):
+        copies = {f"copy{i}": (f"Copy {i}", demo.report("Dispatch")) for i in range(13)}
+        choice = demo.report(*(title for title, _ in copies.values()))
+        self.seed(many=("Many", choice), **copies)
+        report = self.run_case(1, decision=("many", choice), discover=True)
+        self.assertTrue(report["walk"]["complete"])
+        self.assertIn("combination limit", {g["reason"] for g in report["unknowns"]})
+        search = report["search"]
+        self.assertFalse(search["complete"])
+        self.assertEqual(search["visited"], 4096)
+        cut, = search["minimal_sets"]
+        index, = cut["excluded"]
+        self.assertEqual(search["candidates"][index]["note"], "dispatch.md")
+
+    def test_unavailable_scope_and_uncited_choice_are_unknown(self):
+        choice = "- [decision] Use the ramp. #stated (2026-03-20)"
+        self.seed(uncited=("Uncited", choice))
+        report = self.run_case(1, decision=("uncited", choice), discover=True)
+        self.assertIsNone(report["search"])
+        self.assertEqual(report["paths"], [])
+        denied = self.run_case(1, actor="person:bob", vault="person/alex", discover=True)
+        self.assertIsNone(denied["paths"])
+        self.assertIsNone(denied["search"])
+        self.assertEqual(denied["walk"]["visits"], 0)
 
     def test_single_origin_and_unrelated_same_id(self):
         choice = demo.CHOICE.replace(" src:[[Visit]]", "")
@@ -216,6 +389,58 @@ class Portable(unittest.TestCase):
         self.assertEqual(len(other["remaining"]), 5)
         self.assertEqual(self.run_case(exclude=("objection", demo.OBJECTION))["reviews"],
                          other["reviews"])
+
+    def test_joint_loss_matches_both_singles_and_preserves_dissent(self):
+        self.seed()
+        dispatch = ("dispatch", demo.NOTICE)
+        visit = ("visit", demo.VISIT)
+        joint = self.run_case(extra_excludes=[visit])
+        self.assertEqual(joint["result"], "no remaining paths")
+        self.assertIs(joint["joint_loss"], True)
+        self.assertEqual(joint["remaining"], [])
+        self.assertEqual((joint["origins_before"], joint["origins_remaining"]), (2, 0))
+        self.assertEqual(len(joint["lost"]), 5)
+        objection, = joint["reviews"]
+        self.assertEqual(objection["name"], "contradicts")
+        self.assertEqual(objection["from"]["line_id"], demo.line_id(demo.OBJECTION))
+        self.assertEqual(joint, self.run_case(exclude=visit, extra_excludes=[dispatch]))
+        for index, (pair, paths_left) in enumerate(((dispatch, 1), (visit, 4))):
+            single = self.run_case(exclude=pair)
+            self.assertEqual(single["result"], "support remains")
+            self.assertEqual(len(single["remaining"]), paths_left)
+            self.assertEqual(single["origins_remaining"], 1)
+            self.assertEqual(joint["excluded"][index], single["excluded"])
+            self.assertEqual(joint["single_omissions"][index], dict(
+                excluded=single["excluded"], paths_remaining=len(single["remaining"]),
+                origins_remaining=single["origins_remaining"]))
+            self.assertEqual(joint["reviews"], single["reviews"])
+            self.assertCountEqual(joint["lost"], single["lost"] + single["remaining"])
+
+    def test_copies_share_one_origin_and_dispatch_alone_removes_it(self):
+        choice = "- [decision] Use the ramp. #stated src:[[Digest]] src:[[Paper]] (2026-03-20)"
+        self.seed(copies=("Copies", choice))
+        digest = ("digest", demo.report("Dispatch"))
+        paper = ("paper", digest[1])  # Identical line IDs in different notes.
+        report = self.run_case(decision=("copies", choice), exclude=digest, extra_excludes=[paper])
+        self.assertIs(report["joint_loss"], True)
+        self.assertEqual(report["origins_before"], 1)
+        self.assertEqual(len(report["lost"]), 2)
+        self.assertEqual([row["origins_remaining"] for row in report["single_omissions"]], [1, 1])
+        overlap = self.run_case(decision=("copies", choice), exclude=("dispatch", demo.NOTICE),
+                                extra_excludes=[digest])
+        self.assertEqual(overlap["result"], "no remaining paths")
+        self.assertIs(overlap["joint_loss"], False)
+        self.assertEqual([s["paths_remaining"] for s in overlap["single_omissions"]], [1, 0])
+
+    def test_eight_unrelated_observations_with_the_dispatch_id(self):
+        copies = {f"twin{i}": (f"Twin {i}", demo.NOTICE) for i in range(8)}
+        self.seed(**copies)
+        first, *others = [(name, demo.NOTICE) for name in copies]
+        report = self.run_case(exclude=first, extra_excludes=others)
+        self.assertEqual(report["result"], "unchanged")
+        self.assertEqual(len(report["single_omissions"]), 8)
+        self.assertEqual(len(report["remaining"]), 5)
+        self.assertEqual(report["origins_remaining"], 2)
 
     def test_cycle_and_invisible_origin_keep_partial_paths(self):
         choice = demo.CHOICE.replace("src:[[Visit]]", "src:[[Loop]] src:[[Hidden]]")
@@ -233,6 +458,29 @@ class Portable(unittest.TestCase):
         denied = self.run_case(1, actor="person:bob", vault="person/alex")
         self.assertIsNone(denied["remaining"])
 
+    def test_cycle_or_restricted_path_prevents_apparent_joint_loss(self):
+        loop = demo.CHOICE.replace(" #stated", " #stated src:[[Loop]]")
+        hidden = demo.CHOICE.replace(" #stated", " #stated src:[[Hidden]]")
+        self.seed(cyclic=("Cyclic", loop), restricted=("Restricted", hidden),
+                  loop=("Loop", demo.report("Back")), back=("Back", demo.report("Loop")),
+                  **{"person/alex/sources/secret": ("Hidden", "private field notes")})
+        for name, choice, reason in (("cyclic", loop, "cycle"),
+                                     ("restricted", hidden, "unresolved citation")):
+            discovery = self.run_case(1, decision=(name, choice), actor="person:bob", discover=True)
+            self.assertIsNone(discovery["search"])
+            self.assertIn(reason, {g["reason"] for g in discovery["unknowns"]})
+            self.assertFalse(discovery["walk"]["complete"])
+            for private in ("Hidden", "person/alex", "secret", "private field notes"):
+                self.assertNotIn(private, json.dumps(discovery))
+            joint = self.run_case(1, decision=(name, choice), actor="person:bob",
+                                  extra_excludes=[("visit", demo.VISIT)])
+            self.assertIsNone(joint["joint_loss"])
+            self.assertEqual(joint["remaining"], [])
+            self.assertEqual([s["paths_remaining"] for s in joint["single_omissions"]], [1, 4])
+            self.assertIn(reason, {gap["reason"] for gap in joint["unknowns"]})
+            for private in ("Hidden", "person/alex", "secret", "private field notes"):
+                self.assertNotIn(private, json.dumps(joint))
+
     def test_missing_and_ambiguous_exclusions_have_no_verdict(self):
         self.seed(twice=("Twice", demo.NOTICE + "\n" + demo.NOTICE))
         for name in ("absent", "twice"):
@@ -241,6 +489,11 @@ class Portable(unittest.TestCase):
             self.assertIsNone(report["remaining"])
             self.assertIsNone(report["excluded"])
             self.assertEqual(len(report["reviews"]), 1)
+            joint = self.run_case(1, extra_excludes=[(name, demo.NOTICE)])
+            self.assertIsNone(joint["joint_loss"])
+            self.assertIsNone(joint["single_omissions"])
+            self.assertIsNone(joint["remaining"])
+            self.assertEqual(joint["reviews"], report["reviews"])
 
     def test_ambiguous_derived_note_is_not_an_origin(self):
         self.seed(dispatch=("Dispatch", demo.NOTICE + "\n" + demo.VISIT))

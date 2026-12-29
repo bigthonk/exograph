@@ -82,10 +82,35 @@ to check the links and supporting lines again. Unavailable or changed lines
 cannot be dated here. Only records visible to you now can appear. Missing evidence tells us
 neither what a person saw nor whether they took reasonable care.
 
-The keyboard test adds an endorsement to a temporary copy of the
+### Check same-day order (#1330)
+
+In **Compare**, look above the cards for **Same-day order** when two or more
+lines share a full stamp date. **Now** compares the two decision lines
+alone. Choose a day to include endorsements. The
+heading gives the shared stamp, even when it falls after your cutoff.
+Tab to a line in the explanation and press Enter to inspect it on the chosen
+day. Use Back to return.
+
+Follow the references to see which line comes first. A replacement refers to
+the line it supersedes. An endorsement of that earlier line leaves its order
+relative to the replacement unknown, even when all three stamps match.
+An endorsement pointing directly at the replacement identifies that version.
+One endorsement may name both lines. The list order tells you nothing about
+which reviewer acted first, when a line reached the vault or what anyone saw.
+Only the references verified for these cards are compared. A vote with
+a complete pointer list can rule out a second target even when other votes
+are missing. When a second pointer could name that target but the reference
+cannot be confirmed, it stays **unverified**. A shortened or changed
+reference between the two decision lines can prevent checking their order.
+The comparison says so and keeps independently verified votes visible.
+Look under **Evidence** for details and retry failed checks there. A month, year,
+observation date or effective date cannot establish a shared stamp day.
+
+The keyboard test adds two endorsements to a temporary copy of the
 [Harbor exercise](../../../eval/time_axes/README.md). The endorsement of
 the €50 decision applies from 16 February but is stamped 10 March. It belongs
 under **Stamped later** on 20 February and **Stamped by** on 10 March.
+The other carries the same stamp and points directly at the €80 replacement.
 To check this by keyboard at 360 pixels in local and hosted modes, run from
 the repository root with the UI dependencies and Playwright Chromium installed.
 

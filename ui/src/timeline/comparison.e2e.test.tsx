@@ -443,8 +443,9 @@ const support = {
 function withReview(
   answer: ReadResult | Error,
   page: LinksResult = { more: false, edges: [support] },
+  note: ReadResult = HARBOR_READ,
 ) {
-  const client = harborClient(HARBOR_READ, { [REVIEW]: answer });
+  const client = harborClient(note, { [REVIEW]: answer });
   const call = client.call.bind(client);
   client.call = ((tool: string, args: LinksArgs, ...rest: unknown[]) =>
     tool === 'links' &&
@@ -503,6 +504,230 @@ it('separates a later endorsement from the original citation until its stamp day
   expect(before.queryByText(/Checked the original limit/)).toBeNull();
   expect(before.getByRole('button', { name: 'Harbor sync 2026-02-02' })).toBeVisible();
 });
+
+it('keeps a same-day vote on the earlier line separate from the correction', async () => {
+  const user = userEvent.setup();
+  renderApp(withReview(review), `/atlas?${NOTE}&compare=${PAIR}&as_of=2026-02-20`);
+  const panel = await comparison();
+  const order = await panel.findByRole('group', { name: 'Same-day order · 2026-03-10' });
+  expect(order).toHaveTextContent('Stamped later');
+  expect(order).toHaveTextContent('endorses the earlier line');
+  expect(order).toHaveTextContent('Order relative to the replacement is unknown');
+  expect(order).toHaveTextContent('does not establish approval of the replacement');
+  expect(order).not.toHaveTextContent('endorses the replacement');
+  const links = within(order);
+  links.getByRole('link', { name: /Endorsement in reviews\/harbor.md/ }).focus();
+  await user.tab();
+  const target = links.getByRole('link', { name: 'the earlier line' });
+  expect(target).toHaveFocus();
+  expect(target).toHaveAttribute(
+    'href',
+    `/inspect?vault=team%2Fharbor&note=${encodeURIComponent(HARBOR_NOTE)}&line=${HARBOR_LINES.first}&as_of=2026-02-20`,
+  );
+  await user.click(panel.getByRole('button', { name: /stamp of the replacement/ }));
+  expect(order).toHaveTextContent('Stamped by 2026-03-10');
+  await user.click(screen.getByRole('button', { name: 'Now' }));
+  expect(panel.queryByRole('group', { name: /Same-day order/ })).toBeNull();
+});
+
+it.each([false, true])(
+  'follows exact same-day references with responses reversed=%s',
+  async (reverse) => {
+    const directLoc = { ...reviewLoc, note: 'reviews/direct.md', line_id: '111122223333' };
+    const direct = {
+      ...review,
+      loc: directLoc,
+      text: review.text.replace('original', 'new').replace(HARBOR_LINES.first, HARBOR_LINES.late),
+      lines: [
+        {
+          ...endorsement,
+          loc: directLoc,
+          pointers: endorsement.pointers.map((p) => ({ ...p, line_id: HARBOR_LINES.late })),
+        },
+      ],
+    };
+    const both = withFirst(() => ({ written: '2026-03-10' }));
+    if (reverse) both.lines?.reverse();
+    const otherLoc = { ...reviewLoc, note: 'reviews/other.md', line_id: '555566667777' };
+    // A single vote citing both versions must not become two events.
+    const other = {
+      ...review,
+      loc: otherLoc,
+      text: review.text.replace(' #stated', ` [[Harbor refunds#^${HARBOR_LINES.late}]] #stated`),
+      lines: [
+        {
+          ...endorsement,
+          loc: otherLoc,
+          pointers: [...endorsement.pointers, ...direct.lines.flatMap((l) => l.pointers)],
+        },
+      ],
+    };
+    const client = harborClient(both, {
+      [REVIEW]: review,
+      [otherLoc.note]: other,
+      [directLoc.note]: direct,
+    });
+    const call = client.call.bind(client);
+    client.call = ((tool: string, args: LinksArgs, ...rest: unknown[]) => {
+      if (tool === 'links' && args.direction === 'in') {
+        const edges =
+          args.line_id === HARBOR_LINES.first
+            ? [support, { ...support, from: otherLoc }]
+            : [directLoc, otherLoc].map((from) => ({ ...support, from, to: lateLine().loc }));
+        return Promise.resolve({ more: false, edges: reverse ? edges.reverse() : edges });
+      }
+      return (call as (...all: unknown[]) => unknown)(tool, args, ...rest);
+    }) as typeof client.call;
+    renderApp(client, `/atlas?${NOTE}&compare=${PAIR}&as_of=2026-03-10`);
+    const order = await screen.findByRole('group', { name: 'Same-day order · 2026-03-10' });
+    await waitFor(() =>
+      expect(order).toHaveTextContent(
+        'Endorsement in reviews/other.md · line 7 endorses the earlier line and the replacement',
+      ),
+    );
+    expect(order).toHaveTextContent('Order among these endorsements is unknown');
+    expect(order).toHaveTextContent('The replacement supersedes the earlier line');
+    expect(order).toHaveTextContent(
+      'Endorsement in reviews/direct.md · line 7 endorses the replacement',
+    );
+    expect(order).toHaveTextContent(
+      'Endorsement in reviews/harbor.md · line 7 endorses the earlier line',
+    );
+    expect(order).toHaveTextContent('Order relative to the replacement is unknown');
+    expect(order).toHaveTextContent('does not establish approval of the replacement');
+    expect(
+      within(order)
+        .getAllByRole('link', { name: /^Endorsement/ })
+        .map((link) => link.textContent),
+    ).toEqual([
+      'Endorsement in reviews/direct.md · line 7',
+      'Endorsement in reviews/harbor.md · line 7',
+      'Endorsement in reviews/other.md · line 7',
+    ]);
+    const directVote = within(order).getByRole('link', {
+      name: /Endorsement in reviews\/direct.md/,
+    });
+    const sentence = directVote.closest('p');
+    if (!sentence) throw new Error('missing endorsement sentence');
+    expect(sentence).not.toHaveTextContent('unknown');
+    expect(within(sentence).getByRole('link', { name: 'the replacement' })).toHaveAttribute(
+      'href',
+      `/inspect?vault=team%2Fharbor&note=${encodeURIComponent(HARBOR_NOTE)}&line=${HARBOR_LINES.late}&as_of=2026-03-10`,
+    );
+  },
+);
+
+it.each(['before', 'after', 'complete', 'reversed'])(
+  'checks the same-day pair at Now with locator case %s',
+  async (mode) => {
+    const both = withFirst((line) => ({
+      written: '2026-03-10',
+      loc: mode === 'before' ? { ...line.loc, cut: true } : line.loc,
+    }));
+    if (mode === 'reversed') both.lines?.reverse();
+    if (mode === 'after') {
+      both.lines = (both.lines ?? []).map((line) =>
+        line.loc.line_id === HARBOR_LINES.late
+          ? { ...line, loc: { ...line.loc, cut: true } }
+          : line,
+      );
+    }
+    renderApp(harborClient(both), `/atlas?${NOTE}&compare=${PAIR}`);
+    const panel = await comparison();
+    if (mode === 'before' || mode === 'after') {
+      expect(await panel.findByText(/Same-day order cannot be checked/)).toBeVisible();
+      expect(panel.queryByRole('group', { name: /Same-day order/ })).toBeNull();
+    } else {
+      const order = await panel.findByRole('group', { name: 'Same-day order · 2026-03-10' });
+      expect(order).toHaveTextContent('The replacement supersedes the earlier line');
+      expect(order).not.toHaveTextContent('Stamped by');
+      expect(panel.getByText(/Choose a day on the scrubber/)).toBeVisible();
+    }
+  },
+);
+
+it.each(['cut', 'cut on the same day', 'imprecise', 'absent', 'another day'])(
+  'keeps the verified earlier-line vote when the replacement stamp or reference is %s',
+  async (mode) => {
+    const note = withFirst(() => ({ written: '2026-03-10' }));
+    note.lines = (note.lines ?? []).map((line) => {
+      if (line.loc.line_id !== HARBOR_LINES.late) return line;
+      if (mode === 'absent') return without(line, 'written');
+      if (mode === 'cut on the same day') return { ...line, loc: { ...line.loc, cut: true } };
+      return {
+        ...line,
+        written: mode === 'imprecise' ? '2026-03' : '2026-03-11',
+        loc: mode === 'cut' ? { ...line.loc, cut: true } : line.loc,
+      };
+    });
+    renderApp(
+      withReview(review, undefined, note),
+      `/atlas?${NOTE}&compare=${PAIR}&as_of=2026-03-10`,
+    );
+    const order = await screen.findByRole('group', { name: 'Same-day order · 2026-03-10' });
+    expect(order).toHaveTextContent('endorses the earlier line');
+    expect(order).toHaveTextContent('does not establish approval of the replacement');
+    expect(order).not.toHaveTextContent('supersedes');
+    if (mode === 'cut on the same day') {
+      expect(order).toHaveTextContent('Same-day order cannot be checked');
+      expect(within(order).queryByRole('link', { name: 'the replacement' })).toBeNull();
+    }
+  },
+);
+
+it.each(
+  ['failed', 'partial', 'pending'].flatMap((state) =>
+    [true, false].map((dual) => ({ state, dual })),
+  ),
+)(
+  'distinguishes a missing list from a missing pointer ($state, dual=$dual)',
+  async ({ state, dual }) => {
+    const client = withReview(
+      dual
+        ? {
+            ...review,
+            text: review.text.replace(
+              ' #stated',
+              ` [[Harbor refunds#^${HARBOR_LINES.late}]] #stated`,
+            ),
+            lines: [
+              {
+                ...endorsement,
+                pointers: [
+                  ...endorsement.pointers,
+                  ...endorsement.pointers.map((p) => ({ ...p, line_id: HARBOR_LINES.late })),
+                ],
+              },
+            ],
+          }
+        : review,
+    );
+    const call = client.call.bind(client);
+    client.call = ((tool: string, args: LinksArgs, ...rest: unknown[]) => {
+      if (tool === 'links' && args.direction === 'in' && args.line_id === HARBOR_LINES.late) {
+        if (state === 'failed') return Promise.reject(new Error('offline'));
+        if (state === 'pending') return new Promise(() => {});
+        return Promise.resolve({ more: true, edges: [] });
+      }
+      return (call as (...all: unknown[]) => unknown)(tool, args, ...rest);
+    }) as typeof client.call;
+    renderApp(client, `/atlas?${NOTE}&compare=${PAIR}&as_of=2026-03-10`);
+    const order = await screen.findByRole('group', { name: 'Same-day order · 2026-03-10' });
+    expect(order).toHaveTextContent(
+      state === 'pending' ? 'Still checking' : 'Some references may be missing',
+    );
+    expect(order).toHaveTextContent('endorses the earlier line');
+    if (dual) {
+      expect(order).toHaveTextContent('Whether it also endorses the replacement is unverified');
+      expect(order).toHaveTextContent('Their order is unknown');
+      expect(order).not.toHaveTextContent('does not establish approval');
+    } else {
+      expect(order).not.toHaveTextContent('unverified');
+      expect(order).toHaveTextContent('Order relative to the replacement is unknown');
+      expect(order).toHaveTextContent('does not establish approval of the replacement');
+    }
+  },
+);
 
 it('distinguishes a shortened citation from an unavailable source without opening a partial name', async () => {
   const client = harborClient(
@@ -576,6 +801,7 @@ it('separates imprecise and absent stamps from incomplete pages and unavailable 
   const before = await side(/^Before/);
   const unknown = within(await before.findByRole('group', { name: 'Timing unknown' }));
   expect(unknown.getByText(/Stamp 2026-02/)).toBeVisible();
+  expect(screen.queryByRole('group', { name: /Same-day order/ })).toBeNull();
   expect(unknown.getByText('Source unavailable')).toBeVisible();
   expect(before.getByText(/Only part of the list/)).toBeVisible();
   expect(before.queryByRole('group', { name: 'Stamped later' })).toBeNull();
@@ -595,6 +821,7 @@ it('withholds inaccessible endorsements without naming them or treating them as 
   expect(await before.findByText(/Supporting lines may be unavailable/)).toBeVisible();
   expect(before.queryByRole('group', { name: 'Stamped later' })).toBeNull();
   expect(before.queryByText(/private review|hidden.md|reviews\/harbor.md/)).toBeNull();
+  expect(screen.queryByRole('group', { name: /Same-day order/ })).toBeNull();
   expect(client.reads).not.toContain('hidden.md');
   expect(client.asked.map((a) => a.vault)).not.toContain(QUAY_VAULT);
 });

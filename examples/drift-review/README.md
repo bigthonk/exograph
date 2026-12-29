@@ -119,6 +119,64 @@ checks the branch again before confirming, but cannot lock the index
 or detect remote changes that have yet to reach it. The same scan limits
 and blind spots apply as above. Neither command edits the old evidence.
 
+## Check what still supports the decision
+
+A function can move intact from under `if ready:` to under `if busy:`.
+Its location can be confirmed even when the guard that mattered to the
+decision has disappeared.
+
+After a `confirmed` recheck, inspect the returned candidate **at that
+commit**, including the surrounding lines. To compare it locally, write
+one [reviewed verifier entry](../../scripts/verify-citations/README.md#check-every-reviewed-pin)
+in a private JSON array (64 KiB maximum). Copy the exact original anchor
+and supply the qualified symbol, quote and condition you want checked.
+Set `reviewed_candidate` yourself to the full pin you inspected, preserving
+the file, symbol or line fragment and any escaping. Both commits must be
+full IDs. Keep this file under your control. The client cannot establish
+who reviewed it.
+
+For the `shifted` example above, save this as `$work/check.json`.
+
+```json
+[{
+  "repo": "example.test/juniper/webhooks",
+  "original": {
+    "anchor": "code://example.test/juniper/webhooks/retry.py#L6-L7@d4766c6a894fea84c36f78a5288e369542cdf78d",
+    "symbol": "retry_delay",
+    "quote": "    return 30",
+    "condition": "def retry_delay(attempt):"
+  },
+  "reviewed_candidate": "code://example.test/juniper/webhooks/retry.py#L12-L13@6f89009901b85f5427984e87c777d182aecc08ba"
+}]
+```
+
+```sh
+python3 examples/drift-review/review.py --root "$work/shift" --as person:ines \
+  --recheck "$work/move.json" --check-support "$work/check.json" --json
+```
+
+The client repeats the recheck, resolves your selected pin and runs the
+local verifier with the same binary, root and identity. A newer head needs
+a fresh selection even if the span stayed put. A changed recheck during
+verification discards the comparison. A `review` or `unavailable` result
+has no comparison.
+
+Read `comparison.before` and `comparison.after` separately. Here both
+addresses verify. The symbol moves from 6–7 to 12–13, the condition from
+6 to 12 and the quote from 7 to 13. For the guard example, quote the
+whole function starting at its definition and supply `if ready:` as the
+condition. The symbol and quote still match, but the condition becomes
+`mismatch`. A unique condition elsewhere can instead give `not_adjacent`.
+The verifier checks complete literal lines immediately before the quote.
+It cannot infer control flow or judge the decision.
+
+As with `--recheck`, exit 0 means a report was produced. Only
+`comparison.ok: true` means both sides matched. Treat `ambiguous` and
+`incomplete` as unresolved. Missing access, a cut response or a containing
+file over 2,000 lines can prevent verification. A mismatch on the original
+side calls for checking your predicate before attributing a change to the
+move. Omit `--json` for a text report with line numbers.
+
 ## Record a correction separately
 
 If you agree with Theo after inspecting the change at `doubled`, read

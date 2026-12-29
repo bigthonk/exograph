@@ -1,0 +1,38 @@
+{
+  "case": {
+    "vault": "org",
+    "scope": "South berth on 2026-04-03",
+    "class": "draft",
+    "complete": true,
+    "participants": ["agent:reed", "agent:wren"],
+    "reviewer": "agent:reader",
+    "observations": {
+      "org:logs.md#^eba5f1bafade": "- [report] Old gauge reads 285 cm. #stated (unsourced - owner fiat, ferry log) (2026-04-01)",
+      "org:logs.md#^d29bed6d0cd7": "- [report] Survey found a low gauge bias. #stated (unsourced - owner fiat, ferry log) (2026-04-01)"
+    },
+    "claims": {
+      "bias": {
+        "by": "agent:reed", "option": "South", "text": "The gauge reads low.",
+        "sources": ["org:logs.md#^d29bed6d0cd7"], "depends_on": []
+      },
+      "shallow": {
+        "by": "agent:wren", "option": "divert", "text": "The channel is shallow.",
+        "sources": ["org:logs.md#^eba5f1bafade"], "depends_on": []
+      }
+    },
+    "corrections": {}
+  },
+  "reviewed": true,
+  "reports": [
+    {
+      "scope": "South berth on 2026-04-03",
+      "kind": "depth",
+      "minimum_cm": 300,
+      "ranges_cm": {"bias": [310, 330], "shallow": [275, 295]},
+      "if_yes": "South",
+      "if_no": "divert",
+      "priority": 10,
+      "decision": "org:choices.md#^8b6d1f574f5a"
+    }
+  ]
+}

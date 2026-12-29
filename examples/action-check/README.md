@@ -112,6 +112,69 @@ if the affected repository might be unrelated. A notes-only handoff does
 not depend on repository sync. No check fetches a remote or proves it has
 not changed since the server last checked it.
 
+## As an optional MCP tool
+
+Keep using the ordinary Exograph connection for `status`, `search` and
+`read`. To recheck before the **first** action, add a separate stdio server
+to the receiver's client. For a client launched from this checkout, use
+the following configuration. Otherwise give the script's absolute path.
+Supply `EXOGRAPH_TOKEN` to this process through the receiver's secret
+manager. Keep the launcher under the receiver's control and use one process
+per caller, vault and intended action.
+
+```json
+{
+  "mcpServers": {
+    "preflight": {
+      "command": "python3",
+      "args": ["examples/action-check/server.py",
+               "--server", "https://memory.example.org/mcp",
+               "--expect", "person:bob > agent:codex",
+               "--vault", "team/juniper",
+               "--scope", "schedule Juniper launch"]
+    }
+  }
+}
+```
+
+Send `initialize` (2025-06-18), wait for the response and send
+`notifications/initialized`. Then `tools/list` offers only `action_check`.
+Use the exact [hosted handoff](#on-a-shared-server) you saved earlier as
+`handoff`, the action you are about to take and the client's next request ID.
+
+```python
+request = {
+    "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+    "params": {
+        "name": "action_check",
+        "arguments": {"action": "schedule Juniper launch", "handoff": handoff},
+    },
+}
+```
+
+The action and saved scope must both match the launcher's `--scope`.
+The saved server URL is a comparison only. The launcher fixes the destination,
+expected caller and vault. The companion opens a fresh hosted session for
+each check and never falls back to local access. Send one UTF-8 JSON object
+per line (64 KiB including newline) and wait for the reply before sending the
+next call. Checks run serially without cancellation.
+
+Read `status` in `structuredContent` or the identical JSON text block.
+
+- On `proceed`, check the echoed `action` and `revisions` against your saved
+  references in order. This checks only the evidence supplied.
+- On `review`, stop. Read `changes` for the reasons, old references and any
+  direct replacement locations. For a revised file, `revisions` gives its
+  current checksum without claiming that the old line still exists there.
+  Repeat the search and read steps before deciding again.
+- On `unavailable` (`reason: cannot_verify`), an error or a missing reply,
+  stop. An incomplete check says nothing about whether the rule still holds.
+  The companion withholds partial results.
+
+The companion records no permission and cannot enforce that a client checks
+before acting. Discard the result after use or a delay. Remove the extra
+server entry to opt out.
+
 ## Limits
 
 - Each check accepts at most eight pins. Locally each pin takes a one-line
@@ -161,3 +224,8 @@ Bob's reach, revoke Bob's token
 while his local access still works, and check the configuration, credentials,
 vault files and write logs for changes around each hosted check. The server
 manages its own index and Git metadata.
+
+The `test_mcp.py` tests keep a stdio companion open across the linked
+correction and credential revocation. They inspect the hosted calls through
+the TLS proxy and check the same files around each tool call. To run only
+these tests, add `-p test_mcp.py` to the discovery command above.

@@ -1,10 +1,11 @@
 # Why was this approach rejected in review?
 
 Theo proposed doubling the wait before a failed webhook is tried again. Mara turned it down
-in review, then corrected a figure in her own comment. Theo pushed another commit over the
-first, rewrote the pull request's text, and Mara merged that. Ines was not there. Can she
-find out what was rejected and why, from the exact comment as it stood, and tell the
-proposals from what was decided? And how much of that could she get from Git alone?
+in review, then corrected the calculation and changed her recommended wait. Theo pushed
+another commit over the first, rewrote the pull request's text, and Mara merged that.
+Ines was not there. Can she find out what was rejected and why, from the exact comment as
+it stood, and tell the proposals from what was decided? And how much of that could she
+get from Git alone?
 
 This evaluation asks the real server. No model, no network, no account, a few seconds.
 The forge is three JSON files for two projects. The Git comparison uses one
@@ -80,8 +81,9 @@ Can a reader identify the source and the affected project separately?
 | Copied review | Webhooks PR 14, comment 3001 at 09:40 | Webhooks PR 14. Dispatch PR 14 quotes the earlier wording, even though the 10:12 correction is also visible. |
 
 Sam can read both team vaults. Lee can read only dispatch. Each gets the same six
-references from `case.json` in a fresh process. [The reader](identity.py) uses only
-sources returned by that person's search and read calls. It never opens a URL. The key
+references and three dated questions from `case.json` in a fresh process.
+[The reader](identity.py) uses only sources returned by that person's search and
+read calls. It never opens a URL. The key
 checks the complete set of visible files, including vault, forge, owner, repository,
 thread kind and number, item, revision and checksum. It also checks the affected
 thread's full URL. Joining on number alone keeps the exact citation but also matches
@@ -97,6 +99,114 @@ This is a scripted check of explicit links in these exports. It recognises the f
 one matching wording at the linked review comment. The check cannot authenticate a
 forge, infer a transfer from prose, or decide whether the projects share a policy.
 The combined report includes both readers' evidence. Use only these synthetic inputs.
+
+## Which wait applies after the original reviewer changes her advice?
+
+Use the same `run.py` command with `--out report.json`. Look under
+`result.identity.sam.identity.answers` for the three questions below. Each starts at
+Dispatch PR 14, comment 3101. The local quote stays at 45 seconds. Its citation and
+that of the original Webhooks comment at 09:40 stay fixed across all three answers.
+
+| Question | Cutoff (UTC) | Latest Webhooks recommendation | Recorded Dispatch decision |
+|---|---|---|---|
+| `quoted` | March 3 at 10:00 | 45 seconds | Unrecorded |
+| `corrected` | March 3 at 10:12 | 30 seconds | Unrecorded |
+| `overridden` | March 4 at noon | 30 seconds | 60 seconds, comment 2103 |
+
+`quote`, `original`, `upstream` and an adopted `local` wait each carry their own vault,
+path and checksum. A reader looking for Dispatch policy uses `local`. A copied
+recommendation alone leaves that policy unknown. The fixture treats only the receiving
+PR author's separate comment with the exact `Decision for <copy URL>` line and wait as
+adoption. This convention tests an explicit choice. It cannot establish authority on
+a real forge or tell whether the change shipped.
+
+These are inclusive cutoffs on writing and edit times in the imported sources. The
+reader sees the final inventory and filters it for each question. This does not
+reconstruct what a particular account could read on that date. The two questions
+about the correction set `require_edit` so that an old revision alone cannot answer
+them. They need the matching original and a later edit of the same review comment.
+Tied edit times, conflicting authors or an unrecognised latest recommendation withhold
+advice. The reader recognises only the fixture's “Keep the wait at … seconds” wording.
+An edit missing from all exports cannot be discovered this way.
+
+Under `result.identity.lee.identity.answers`, Lee can cite the local quote but gets
+`unavailable` for the chain, even after the local decision. Missing evidence says
+nothing about whether a decision was made. The `result.quote_only` control takes the
+wait from Lee's copy. It must agree with Sam's historical answer and fail on the
+corrected wait itself, even before comparing citations.
+
+## Did the Dispatch release ship the 60-second wait?
+
+After the two builds above, run the release case from the repository root.
+
+```sh
+python3 eval/forge_sources/release_test.py  # no binaries needed
+python3 eval/forge_sources/release.py > release-report.json
+```
+
+[`release.py`](release.py) runs the same forge evaluation, including the index
+rebuild, in a temporary home. It accepts the same `--binary` and `--tools` paths
+as `run.py`. A mismatch exits nonzero. On success the JSON groups answers by
+reader and tag. For Sam, all seven answers trace the 45-second quote back to
+Webhooks and cite the correction to 30 seconds.
+
+| Dispatch tag | Review cutoff (UTC) | Dispatch decision then | Original commit in history | Backport in history | Wait in tagged source |
+|---|---|---|---|---|---|
+| `dispatch-v1` | March 3 at 10:12 | Unrecorded | Absent | No claim | 20 s |
+| `dispatch-v2` | March 4 at noon | 60 s | Present | No claim | 60 s |
+| `dispatch-legacy` | March 4 at noon | 60 s | Absent | No claim | 15 s |
+| `dispatch-backport` | March 4 at noon | 60 s | Absent | Exact | 60 s |
+| `dispatch-guarded` | March 4 at noon | 60 s | Absent | Uncertain | 60 s if attempt > 1, otherwise 20 s |
+| `dispatch-reverted` | March 4 at noon | 60 s | Absent | Exact | 20 s |
+| `dispatch-unverified` | March 4 at noon | 60 s | Unknown | Unknown | Unknown |
+
+The cutoff selects an exact dated question about Dispatch PR 14, comment 3101.
+The 11:00 adoption comment cannot answer the first one. Each `review` keeps the
+original vault, revision path and checksum for each cited statement. Lee still
+gets only the Dispatch quote and `unavailable` for the chain. The synthetic Git
+repository and build records are public to both readers. The combined report
+contains both views and is for this invented case only.
+
+The build records in `BUILDS` supply a date and, when known, the full input
+commit. The matching lightweight tag in [`dispatch.fi`](fixture/dispatch.fi)
+must point to that commit. The script walks its history for the exact change
+and separately reads `retry.py` at the build commit. See `change_in_history`
+and the line pin in `code.anchor`. A missing build record, missing tag or
+disagreement with the tag leaves provenance unknown. Even though
+`dispatch-unverified` points at the same commit as v2, its build has no pin.
+An incomplete history can leave ancestry unknown even with readable code.
+
+To check a maintenance release, open `sam.dispatch-backport` in the same JSON.
+`review.local` cites the adoption in comment 2103. `change` names the original
+commit. The maintenance branch started at v1 and added its own release notes.
+`git cherry-pick -x` applied that change there under a new ID, cited in
+`backport_in_history.commit`. The test replays the pick on its parent and
+compares the entire resulting tree with the tag.
+
+The reader looks for a whole `(cherry picked from commit …)` line naming the
+full original ID, even if a sign-off follows. A single claiming commit is
+`exact` only when the complete Git change
+from the parent matches, including paths, modes and both old and new blob IDs.
+A wider change, a changed guard or multiple claiming commits leave the result
+`uncertain`. In the last case, `backport_in_history.commits` lists all of them.
+A complete walk with no such claim gives `not_declared`, even
+for identical code. Missing history leaves the comparison `unknown`.
+Neither a matching change nor a commit message grants review approval.
+
+Check `code` at the build's own `commit` to see what survived. The guarded
+pick has no single wait, so `seconds` is null and the citation spans both
+branches. The revert still cites the earlier pick but its tagged function
+returns 20. The reader does not interpret revert messages. If `code` is null,
+the shipped wait remains unknown even with an exact pick in history.
+The `review_only` control predicts 60 seconds for both v2 and the
+unrelated legacy branch from identical review evidence. It must fail on legacy.
+
+This check recognises only the fixture's constant and guarded functions.
+It can miss equivalent rewrites and unmarked picks. Even a clean pick can
+be uncertain if a maintenance-only comment elsewhere in `retry.py` changes
+the blob IDs. The check trusts the invented
+build records and dates, and cannot authenticate a commit message or a
+binary, prove semantic equivalence or establish what ran in production.
 
 ## What an answer cites
 

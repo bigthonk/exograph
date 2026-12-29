@@ -1,6 +1,7 @@
 """Review a report's certainty or compare two explicitly linked handoffs."""
 
 import argparse
+from datetime import date
 import hashlib
 import json
 from pathlib import Path
@@ -43,7 +44,7 @@ def valid(row, decision):
     return set(row) == fields
 
 
-def read(server, vault, note, decision):
+def source(server, vault, note, heading):
     """Check a complete source note before exposing even one of its records."""
     if (not note.startswith("sources/") or "\\" in note
             or any(part in ("", ".", "..") for part in note.split("/"))):
@@ -55,15 +56,24 @@ def read(server, vault, note, decision):
     if body["truncated"] or any(body["loc"].get(k) != v for k, v in loc.items()):
         raise ValueError("incomplete source")
     lines = text.split("\n")
-    if lines[0].rstrip("\r") != ("# Decisions" if decision else "# Claims"):
+    if lines[0].rstrip("\r") != heading:
         raise ValueError("unexpected note")
-    rows = {}
+    entries = []
     for number, line in enumerate(lines[1:], 2):
         if line.strip():
             row = json.loads(line, object_pairs_hook=check.unique_object)
-            if not valid(row, decision) or row["id"] in rows:
-                raise ValueError("invalid or duplicate record")
-            rows[row["id"]] = dict(row, loc=dict(loc, lines=[number, number]))
+            if not isinstance(row, dict) or "loc" in row:
+                raise ValueError("invalid record")
+            entries.append((row, dict(loc, lines=[number, number])))
+    return entries
+
+
+def read(server, vault, note, decision):
+    rows = {}
+    for row, loc in source(server, vault, note, "# Decisions" if decision else "# Claims"):
+        if not valid(row, decision) or row["id"] in rows:
+            raise ValueError("invalid or duplicate record")
+        rows[row["id"]] = dict(row, loc=loc)
     return rows
 
 
@@ -95,16 +105,23 @@ def chain(server, tip, claims, decisions, notes):
         tip = tuple(row["derived_from"])
 
 
-def measurement(step, entries, used, gap, complete):
+def receipt_for(entries):
     if not entries:
-        return "unresolved measurement"
+        return None
     first = entries[0]["record"]
     if any(check.measurement(e["record"]) != check.measurement(first) for e in entries[1:]):
+        return None
+    return entries[0]
+
+
+def measurement(step, entries, used, gap, complete):
+    receipt = receipt_for(entries)
+    if not receipt:
         return "unresolved measurement"
-    step["receipt"] = entries[0]
+    step["receipt"] = receipt
     if step["run"] in used:
         return "repeated measurement"
-    if first["result"] != "pass":
+    if receipt["record"]["result"] != "pass":
         return "non-passing measurement"
     if not complete:
         return "unresolved measurement"
@@ -183,7 +200,113 @@ def first_difference(path, common, shared_runs):
     return None
 
 
-def compare(server, tip, other, claims, decisions, runs):
+def day(value):
+    if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
+        raise ValueError("expected YYYY-MM-DD")
+    return value
+
+
+def history_events(entries, tips, common, baseline_runs):
+    """Validate the whole declared interval, including rows beyond the cutoff."""
+    if not entries:
+        raise ValueError("missing coverage")
+    (header, loc), *rows = entries
+    if (set(header) != {"from", "through", "events", "tips", "premise"}
+            or day(header["from"]) > day(header["through"])
+            or type(header["events"]) is not int or header["events"] != len(rows)
+            or tips[0] == tips[1] or header["tips"] not in (tips, tips[::-1])
+            or header["premise"] not in common):
+        raise ValueError("incomplete coverage")
+    events = []
+    for row, at in rows:
+        if not header["from"] <= day(row.get("on")) <= header["through"]:
+            raise ValueError("event outside coverage")
+        if "withdraw" in row:
+            if (set(row) != {"on", "withdraw", "reason"} or not check.label(row["reason"])
+                    or not (row["withdraw"] == header["premise"] or check.label(row["withdraw"]))):
+                raise ValueError("invalid withdrawal")
+        elif (set(row) != {"on", "report", "run", "text"} or row["report"] not in tips
+              or not check.label(row["run"]) or not check.label(row["text"])):
+            raise ValueError("invalid observation")
+        events.append(dict(row, loc=at))
+
+    # Validate references throughout the log. A withdrawal wins a same-day
+    # tie, so first collect all observations made that day.
+    events.sort(key=lambda e: (e["on"], "withdraw" in e))
+    cited = set(baseline_runs)
+    for event in events:
+        if "run" in event:
+            cited.add(event["run"])
+        elif event["withdraw"] != header["premise"] and event["withdraw"] not in cited:
+            raise ValueError("unknown withdrawal target")
+    return dict(header, loc=loc), events
+
+
+def unknown(as_of, gap, **evidence):
+    return dict(as_of=as_of, status="unknown", left=None, right=None, gap=gap, **evidence)
+
+
+def support_as_of(as_of, entries, left, right, receipts):
+    """Project later evidence onto two fixed reports without rewriting either path."""
+    paths = (left, right)
+    if any("certainty" not in path[-1] for path in paths):
+        raise ValueError("expected two assertions")
+    tips = [list(reference(path[-1])) for path in paths]
+    other = {reference(s) for s in right if "certainty" in s}
+    common = [list(reference(s)) for s in left if reference(s) in other]
+    evidence = {s["run"]: s["receipt"] for path in paths for s in path if "run" in s}
+    coverage, events = history_events(entries, tips, common, evidence)
+    if not coverage["from"] <= as_of <= coverage["through"]:
+        return unknown(as_of, "outside history coverage", coverage=coverage)
+    premise = next(s for s in left if list(reference(s)) == coverage["premise"])
+    matching = [r for r in receipts if r["record"]["claim"] == premise["claim"]]
+    by_run = check.index(matching, "run")
+    uses = [{s["run"] for s in path if "run" in s} for path in paths]
+    observations, withdrawals = [], []
+    withdrawn = set()
+    premise_active = "run" not in premise or premise["receipt"]["record"]["result"] == "pass"
+    for event in events:
+        if event["on"] > as_of:
+            break
+        if "withdraw" in event:
+            withdrawals.append(event)
+            if event["withdraw"] == coverage["premise"]:
+                premise_active = False
+                if "run" in premise:
+                    withdrawn.add(premise["run"])
+            else:
+                withdrawn.add(event["withdraw"])
+        else:
+            run = event["run"]
+            receipt = receipt_for(by_run.get(run))
+            observations.append(dict(event, receipt=receipt))
+            uses[tips.index(event["report"])].add(run)
+            evidence[run] = receipt
+
+    if premise.get("run") in withdrawn:
+        premise_active = False
+    trace = dict(coverage=coverage, premise=premise, premise_active=premise_active,
+                 withdrawals=withdrawals, withdrawn_runs=sorted(withdrawn), observations=observations)
+    if None in evidence.values():
+        return unknown(as_of, "unresolved observation", **trace)
+    passing = {run for run, entry in evidence.items()
+               if run not in withdrawn and entry["record"]["result"] == "pass"}
+    shared = uses[0] & uses[1] & passing
+
+    def side(runs):
+        independent = sorted((runs & passing) - shared)
+        status = ("independently supported" if independent else
+                  "disputed" if premise_active or shared else "unsupported")
+        return dict(status=status, independent_runs=independent)
+
+    a, b = map(side, uses)
+    remaining = [s["status"] for s in (a, b) if s["status"] != "unsupported"]
+    status = ("unsupported" if not remaining else
+              "disputed" if len(remaining) == 2 else remaining[0])
+    return dict(as_of=as_of, status=status, shared_runs=sorted(shared), left=a, right=b, **trace)
+
+
+def compare(server, tip, other, claims, decisions, runs, as_of=None, history=None):
     notes = {}
     claims, decisions = set(map(tuple, claims)), set(map(tuple, decisions))
     receipts, complete = check.collect(server, runs, True)
@@ -194,12 +317,16 @@ def compare(server, tip, other, claims, decisions, runs):
 
     left, right = review_tip(tip), review_tip(other)
     result = dict(status="partial", left=left, right=right, last_common=None, shared_runs=[])
+    if as_of is not None:
+        result["support"] = unknown(as_of, "incomplete comparison")
     a, b = left["path"], right["path"]
     if not a or not b or any("cycle" in side["gaps"] for side in (left, right)):
         return result
     partial = left["gaps"] or right["gaps"]
     if a[-1]["claim"] != b[-1]["claim"]:
-        if not partial:
+        if as_of is not None:
+            result["support"]["gap"] = "different claims"
+        elif not partial:
             result["status"] = "different claims"
         return result
 
@@ -215,6 +342,16 @@ def compare(server, tip, other, claims, decisions, runs):
     if common or not partial:
         for report in (left, right):
             report["first_difference"] = first_difference(report["path"], common, shared)
+    if as_of is not None and not partial:
+        try:
+            if not history:
+                raise ValueError("missing history")
+            entries = source(server, *history, "# Evidence history")
+            result["support"] = support_as_of(day(as_of), entries, a, b, receipts)
+        except (check.why.CannotInspect, ValueError, RecursionError):
+            result["support"]["gap"] = "incomplete evidence history"
+        if result["support"]["status"] == "unknown":
+            result["status"] = "partial"
     return result
 
 
@@ -227,17 +364,24 @@ def main():
     parser.add_argument("--tip", nargs=3, metavar=("VAULT", "NOTE", "ID"), required=True)
     parser.add_argument("--compare", nargs=3, metavar=("VAULT", "NOTE", "ID"),
                         help="compare the tip with this second report")
+    parser.add_argument("--as-of", type=day, metavar="YYYY-MM-DD",
+                        help="check remaining support through this day")
+    parser.add_argument("--history", nargs=2, metavar=("VAULT", "NOTE"),
+                        help="trusted evidence history for the two reports")
     for flag, help_text in [("--claims", "report log in scope"),
                             ("--decisions", "trusted human decision log"),
                             ("--runs", "trusted execution receipts")]:
         parser.add_argument(flag, nargs=2, metavar=("VAULT", "NOTE"), action="append",
                             default=[], help=help_text)
     args = parser.parse_args()
+    if (args.as_of or args.history) and not (args.as_of and args.history and args.compare):
+        parser.error("--as-of and --history require each other and --compare")
     caller = ["--as", args.actor] + [x for p in args.parents for x in ("--for", p)]
     try:
         with check.why.connect(args.binary, args.root, caller) as server:
             if args.compare:
-                result = compare(server, args.tip, args.compare, args.claims, args.decisions, args.runs)
+                result = compare(server, args.tip, args.compare, args.claims, args.decisions,
+                                 args.runs, args.as_of, args.history)
             else:
                 result = inspect(server, args.tip, args.claims, args.decisions, args.runs)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError, RecursionError):

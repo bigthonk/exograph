@@ -31,7 +31,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--root", default=os.path.join(REPO, "demo", ".root"))
     ap.add_argument("--exograph", "--binary", dest="exograph", default=os.environ.get("EXOGRAPH_BINARY") or
-                    os.path.join(REPO, "target", "release", "exograph"))
+                    os.path.join(REPO, "rattle", "rust", "target", "release", "exograph"))
     ap.add_argument("--chrome")
     ap.add_argument("--fps", type=int, default=15)
     ap.add_argument("--beats", default="1,2,3,4")

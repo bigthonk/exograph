@@ -22,6 +22,7 @@ import apply  # noqa: E402
 import bootstrap  # noqa: E402
 import plan  # noqa: E402
 import run  # noqa: E402
+import verify  # noqa: E402
 
 FIXTURE = os.path.join(HERE, "fixture")
 TEAM = "team/engineering"
@@ -99,8 +100,8 @@ def play(binary, folder):
     problems = []
     home, shared, out = private_root(folder), Shared(binary, folder), os.path.join(folder, "manifest.json")
 
-    def step(title, main, *args, expect=0, holds=()):
-        code, said = call(main, *args, token=shared.token)
+    def step(title, main, *args, expect=0, holds=(), token=shared.token):
+        code, said = call(main, *args, token=token)
         print("\n== %s\n%s" % (title, said.rstrip()))
         problems.extend([] if code == expect else ["%s: it ended with %d, not %d" % (title, code, expect)])
         problems.extend("%s: it did not say %r" % (title, text) for text in holds if text not in said)
@@ -113,6 +114,7 @@ def play(binary, folder):
         said = step("The choice, settled", plan.main, *read, selection, "--out", out, "--bind", record,
                     holds=["6 lines can go, 0 held"])
         approved = said.split("approve this digest: ")[-1].strip()
+        digest = said.rpartition("Digest of the manifest: ")[2].partition("\n")[0]
         bound = ("--bind", record, "--selection", selection, *read)
         send = (out, "--url", shared.url, "--token", "env:" + VARIABLE, *bound)
         step("A look at the hosted vault", apply.main, *send, holds=["Nothing was written"])
@@ -123,6 +125,9 @@ def play(binary, folder):
         step("Apply", apply.main, *send, holds=["wrote 2 lines", "wrote 4 lines", "Done"])
         said = step("Apply again", apply.main, *send, holds=["0 to write, 4 there already", "Done"])
         problems.extend(["Apply again: it wrote"] if "wrote" in said else [])
+        step("Verify as a teammate", verify.main, out, "--url", shared.url, "--token", "env:" + VARIABLE,
+             "--digest", digest, "--importer", "person:dana", "--receiver", "agent:builder-one",
+             token=shared.reader, holds=["6 retained, 0 changed, 0 unverified"])
         print("\n== What a teammate now reads\n" + (shared.text("decisions/queue.md") or "").rstrip())
         shared.stop()
         shutil.rmtree(shared.vault)

@@ -67,6 +67,129 @@ The proposal leaves the glossary and the client's defaults alone. For direct sea
 on your own root, omit `--glossary` from the opening command, keeping your caller and
 filters. To try the pair in a chosen project, pass a glossary with just that pair.
 
+## Would a second query help instead?
+
+“Shift change” finds the answer to [weekly rotation, question 01](../../eval/paraphrase/)
+first. But “signing keys” pushes the Friday correction down two places, behind the
+note title and heading. And “pager handoff” finds the retired rule and misses Tuesday.
+Only the support glossary finds Tuesday here.
+
+After the scope check above, compare those choices offline with the same binary.
+
+```sh
+python3 examples/recall-experiment/reformulate.py --binary rattle/rust/target/release/exograph
+python3 examples/recall-experiment/reformulate_test.py --binary rattle/rust/target/release/exograph
+```
+
+To try your own wording, copy [alternates.json](alternates.json), write one distinct
+query string per `project/id` before searching and pass `--alternates FILE` to
+`reformulate.py`. The file is read once. Each string is query text only, up to 4,096
+UTF-8 bytes. Keep it public and synthetic. The report prints the queries and locations.
+Nothing trains a model or updates a glossary.
+
+Each answer has five places. Direct makes one notes search. Two queries always asks
+the original and the alternate separately, even for a full page. Project glossary
+uses the scope check's frozen recommendation, expanding “weekly rotation” only for
+support and searching directly elsewhere. Each call takes up to five hits with the
+same caller and filters. Both ways of asking twice use [the same merge](#what-the-client-does).
+
+The table gives **target rank** and, where labelled, **whether the current correction
+appears anywhere in the answer**. Duplicates count repeated vault, note and line range
+across the two raw pages before merging. Direct and project glossary had none.
+Extra bytes relative to direct are **server replies / final client answer**, measured
+as compact UTF-8 JSON, excluding requests and MCP framing.
+
+| Case | Direct | Two queries | Project glossary | Duplicates | Extra bytes, two queries | Extra bytes, glossary |
+| --- | --- | --- | --- | --- | --- | --- |
+| support/handoff | miss, no | miss, no | 1, yes | 0 | 614 / 789 | 254 / 366 |
+| keys/handoff | 1, yes | 3, yes | 1, yes | 0 | 420 / 560 | 0 / 0 |
+| keys/audit | 1 | 1 | 1 | 2 | 435 / 178 | 0 / 0 |
+| paraphrase/01 | miss | 1 | miss | 0 | 249 / 351 | 0 / 0 |
+| museum/loans, before | miss | 1 | miss | 0 | 303 / 426 | 0 / 0 |
+| museum/loans, corrected | miss, no | 1, yes | miss, no | 0 | 554 / 715 | 0 / 0 |
+| museum/loans, withheld | miss, unknown | 1, unknown | miss, unknown | 0 | 303 / 426 | 0 / 0 |
+
+The [museum](museum/) was outside the glossary decision. “Loan paperwork” misses,
+but “dispatch docket” finds Iris in January. In February the original target still
+ranks first and the correction naming Val comes second. Withholding the correction
+file from a fresh copy leaves Iris first again. The correction is then unscorable.
+All three runs use `records/**` from 1 January 2026 with `until` and `as_of` set to
+the end of the month in question. The same author supplied the new fixture and
+wordings. These are retrieval examples with hand-labelled corrections, too small
+to predict gains on other projects or whether a reader would choose Val.
+
+In the JSON, `displaced` lists every direct location pushed down or off the page.
+For question 01 both distractors move down. A null rank means a measured miss.
+`correction_found` is false for a missed correction and null without a reference
+(including stage `withheld`). Missing required pins, missing alternates and incomplete
+searches stop the comparison. Each run uses an isolated home and checks the full
+searches after an index rebuild and again without the caller's hidden vaults.
+
+## Does a better rank change the cited decision?
+
+For the corrected museum case, the second query lifts the original target from
+missing to first. The reader picks **Iris** and cites the January rule. The February
+correction naming **Val** is right there in second place. Direct search gave the
+reader no evidence, so it abstained.
+
+After the comparison above, run the same frozen questions and alternates with a
+deterministic reader. The JSON includes the choices, citations and scores.
+
+```sh
+python3 examples/recall-experiment/decisions.py --binary rattle/rust/target/release/exograph
+python3 examples/recall-experiment/decisions_test.py --binary rattle/rust/target/release/exograph
+```
+
+Each packet has **up to five hits** after merging, including titles. Each search
+also has a five-hit cap. Direct, two queries and project glossary made 7, 14 and
+8 calls respectively across the seven cases, excluding verification repeats.
+No final packet filled the budget. The largest held three hits. A second query
+can supply more evidence as well as change the order. Reply bytes vary. All methods
+ask for detailed hits under the same caller and filters as above. The reader sees
+only the returned lines and their locations in order, with no follow-up reads.
+The same isolated home, rebuild and hidden-vault checks apply. Missing text on a
+line hit stops the run.
+
+| Case | Direct | Two queries | Project glossary |
+| --- | --- | --- | --- |
+| support/handoff | abstain | abstain | Tuesday |
+| keys/handoff | Friday | Friday | Friday |
+| keys/audit | Mina | Mina | Mina |
+| paraphrase/01 | abstain | Monday at noon | abstain |
+| museum/loans, before | abstain | Iris | abstain |
+| museum/loans, corrected | abstain | Iris (obsolete) | abstain |
+| museum/loans, withheld | abstain (?) | Iris (?) | abstain (?) |
+| Correct choice with current citation | 2/6 | 4/6 | 3/6 |
+| Justified abstentions | 4 | 1 | 3 |
+| Choice or citation differs from direct, judged cases | 0 | 3 | 1 |
+
+The reader takes the first schedule, reviewer or docket recipient it recognises
+in these fixtures. It skips explicit retirements, but never looks ahead for a
+replacement. The grader checks the value and the exact current vault, note and
+line separately. It uses the correction when labelled and otherwise the original
+target. Abstention is justified when the packet lacks that current line. It still
+earns no success. A question mark means there is no current judgment. Withholding
+the correction leaves the observed choice visible and the grades null, outside
+all totals except `missing`.
+
+`effect` compares target rank to direct. `decision_effect` compares a correct
+cited answer, then a justified abstention, then an error, in descending order.
+A wrong value, obsolete citation or unjustified abstention counts as an error.
+`decision_on_rank_gain` counts improvements, ties and regressions among judged
+cases where rank rose.
+The corrected museum case is the only judged rank gain without a decision gain.
+The reader went from abstaining to making a wrong choice. For keys, Friday
+dropped from first to third without changing the cited answer. The separate
+`control` replays the two corrected museum hits in both orders. Val wins only
+when the correction comes first. The control is null if either hit is absent
+and never enters the totals.
+
+These rules recognise a few English phrases in public synthetic notes. The
+reader never sees the question, so it could choose a reviewer when asked for
+a weekday. This measures one reader's sensitivity to ordering. It cannot
+predict how a person or model handles corrections or estimate accuracy on
+other projects.
+
 ## The glossary
 
 A JSON file of your own, a term to its other wording, or to several when the term has
@@ -223,9 +346,8 @@ written in advance found four more answers in thirty, for half again as many sea
 projects and the acronyms are where it helped, and those are pairs a team knows. Everyday
 synonyms mostly are not: the question this began with is still missed.
 
-An assistant can also ask a second time in its own words, with no glossary at all. That
-was not measured here, and would be the thing to compare with before building any of this
-into a client.
+The [second-query comparison](#would-a-second-query-help-instead) measures frozen
+wordings on a few cases. It leaves open how an assistant would choose those words.
 
 The sets are small and invented, and no model read the answers. Times are of roots of
 fewer than ten notes.

@@ -266,8 +266,9 @@ class Engineer(handoff.Reader):
         places = sorted({(h["loc"]["vault"], h["loc"]["note"]) for h in hits})
         sources = [identity.Source(v, n, self.note(v, n)) for v, n in places]
         threads = sorted({s.url for s in sources if s.kind == "description"})
-        return {"visible": [s.place for s in sources], "threads": threads,
-                "answers": {k: identity.attribute(sources, threads, url) for k, url in questions.items()}}
+        answers = {k: identity.advice(sources, **q) if isinstance(q, dict) else identity.attribute(sources, threads, q)
+                   for k, q in questions.items()}
+        return {"visible": [s.place for s in sources], "threads": threads, "answers": answers}
 
     def has_commit(self, repository, commit):
         args = {"repo": repository, "commit": commit}

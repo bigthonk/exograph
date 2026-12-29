@@ -10,6 +10,10 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "why"))
 import why  # noqa: E402
 
+PROTOCOL = ("measurement_point", "retry_policy", "operation")
+SETS = ("conditions", "fixtures", "assumptions")
+CONTROLS = PROTOCOL + ("test", "unit") + SETS
+
 
 def unique_object(pairs):
     obj = dict(pairs)
@@ -27,11 +31,11 @@ def valid(row, runs):
         return False
     if runs:
         required = {"claim", "run", "test", "result", "fixtures", "assumptions"}
-        if set(row) - {"unit", "conditions"} != required:
+        if set(row) - {"unit", "conditions", *PROTOCOL} != required:
             return False
-        if "unit" in row and not label(row["unit"]):
+        if any(k in row and not label(row[k]) for k in ("unit", *PROTOCOL)):
             return False
-        for field in ("fixtures", "assumptions", "conditions"):
+        for field in SETS:
             if field not in row:
                 continue
             if not isinstance(row[field], list) or not all(map(label, row[field])):
@@ -107,11 +111,13 @@ def shared(executions, field):
 
 def comparison_key(row):
     """Within one claim, compare only like tests and recorded inputs."""
-    def labels(field):
-        return tuple(sorted(set(row[field]))) if field in row else None
+    return tuple(tuple(sorted(set(row[k]))) if k in SETS and k in row else row.get(k)
+                 for k in CONTROLS)
 
-    return (row["test"], row.get("unit"), labels("conditions"),
-            labels("fixtures"), labels("assumptions"))
+
+def controls(key):
+    return {k: list(v) if isinstance(v, tuple) else v for k, v in zip(CONTROLS, key)
+            if k not in PROTOCOL or v is not None}
 
 
 def measurement(row):
@@ -126,18 +132,114 @@ def comparisons(executions, receipts):
         outcomes.setdefault(row["result"], {})[run] = [e["loc"] for e in receipts[run]]
 
     result = []
-    for (test, unit, conditions, fixtures, assumptions), outcomes in groups.items():
+    for key, outcomes in groups.items():
         if len(outcomes) > 1:
             status = "disputed"
         elif sum(len(runs) for runs in outcomes.values()) > 1:
             status = "consistent"
         else:
             status = "single"
-        result.append(dict(test=test, unit=unit, fixtures=list(fixtures),
-                           assumptions=list(assumptions),
-                           conditions=list(conditions) if conditions is not None else None,
-                           outcomes=outcomes, status=status))
+        result.append(dict(controls(key), outcomes=outcomes, status=status))
     return result
+
+
+def matched_rerun(baseline, differences):
+    """Vary one recorded factor, preferring the observation point."""
+    field = next(field for field in CONTROLS if field in differences)
+    change = differences[field]
+    before, after = change["left"], change["right"]
+    if field in SETS:
+        # Even if many inputs differ, substitute at most one item.
+        remove = sorted(set(before) - set(after))[:1]
+        add = sorted(set(after) - set(before))[:1]
+        after = sorted((set(before) - set(remove)) | set(add))
+    return dict(baseline=baseline, change_only=field, before=before, after=after)
+
+
+def explain(claims, claim, left, right):
+    """Select only unambiguous receipts already visible within this claim."""
+    group = claims.get(claim)
+    if not group or any(run not in group["executions"] for run in (left, right)):
+        return dict(status="unavailable", distinct_runs=None, rerun=None)
+
+    def side(run):
+        entries = group["receipts"][run]
+        row = entries[0]["record"]
+        source = dict(run=run, result=row["result"], locations=[e["loc"] for e in entries])
+        return source, controls(comparison_key(row))
+
+    first, a = side(left)
+    second, b = side(right)
+    differences, missing = {}, {}
+    for field in CONTROLS:
+        x, y = a.get(field), b.get(field)
+        if field == "unit" and x is None and y is None:
+            continue  # Unitless categorical results.
+        if x is None or y is None:
+            missing[field] = [name for name, value in (("left", x), ("right", y))
+                              if value is None]
+        elif x != y:
+            differences[field] = dict(left=x, right=y)
+
+    rerun = None
+    if left == right:
+        status = "same execution"
+    elif differences:
+        status = "incomparable"
+        if not missing:
+            rerun = matched_rerun(left, differences)
+    elif missing:
+        status = "unknown"
+    elif first["result"] != second["result"]:
+        status = "disputed"
+    else:
+        status = "consistent"
+    return dict(claim=claim, left=first, right=second, distinct_runs=len({left, right}),
+                status=status, differences=differences, missing=missing, rerun=rerun)
+
+
+def retest(result, allowed, expected=None):
+    """Offer at most one new run, with the left receipt as the control."""
+    pair = result["pair"]
+    if pair["status"] == "unavailable":
+        return dict(status="unavailable", proposal=None, reason="need two unambiguous receipts")
+    if pair["missing"]:
+        return dict(status="unavailable", proposal=None, reason="need complete controls")
+    if not result["complete"]:
+        return dict(status="unavailable", proposal=None, reason="need complete inputs")
+
+    def blocked(reason):
+        return dict(status="blocked", proposal=None, reason=reason)
+
+    if pair["distinct_runs"] != 2:
+        return blocked("need a second execution beyond copies of this run")
+    differences = pair["differences"]
+    if not differences:
+        return blocked("no factor differs")
+    if len(differences) > 1:
+        return blocked("match all but one of " + ", ".join(differences))
+    factor, = differences
+    if factor not in PROTOCOL:
+        return blocked("keep " + factor + " fixed")
+    left, right = pair["left"], pair["right"]
+    if left["result"] == right["result"]:
+        return blocked("need distinct predictions")
+    before, after = differences[factor]["left"], differences[factor]["right"]
+    if [factor, before, after] not in allowed:
+        return blocked("transition absent from allowlist")
+
+    row = result["claims"][pair["claim"]]["receipts"][left["run"]][0]["record"]
+    fixed = controls(comparison_key(row))
+    del fixed[factor]
+    proposal = dict(claim=pair["claim"], max_runs=1, baseline=left, comparison=right,
+                    fixed=fixed, change=dict(factor=factor, before=before, after=after),
+                    predictions=dict(unchanged=left["result"], follows_change=right["result"]))
+    # Both sets of locations include the checksums of the whole source notes.
+    encoded = json.dumps(proposal, sort_keys=True).encode()
+    fingerprint = "sha256:" + hashlib.sha256(encoded).hexdigest()
+    if expected is not None and expected != fingerprint:
+        return dict(status="stale", proposal=None, reason="proposal or source version changed")
+    return dict(status="proposed", proposal=proposal, fingerprint=fingerprint)
 
 
 def compare(runs, reports):
@@ -211,18 +313,44 @@ def main():
     parser.add_argument("--root", required=True)
     parser.add_argument("--as", dest="actor", required=True)
     parser.add_argument("--for", dest="parents", action="append", default=[])
+    parser.add_argument("--compare", nargs=3, metavar=("CLAIM", "LEFT_RUN", "RIGHT_RUN"),
+                        help="explain a pair of executions in one claim")
+    parser.add_argument("--allow-trial", nargs=3, action="append", default=[],
+                        metavar=("FACTOR", "BEFORE", "AFTER"),
+                        help="limit --compare to a matched retest (repeat for alternatives)")
+    parser.add_argument("--verify-retest", metavar="FINGERPRINT",
+                        help="require the same proposal from fresh reads")
     for flag in ("--runs", "--reports"):
         parser.add_argument(flag, nargs=2, metavar=("VAULT", "NOTE"),
-                            action="append", required=True)
+                            action="append", required=flag == "--runs", default=[])
     args = parser.parse_args()
+    if args.allow_trial and not args.compare:
+        parser.error("--allow-trial requires --compare")
+    if args.verify_retest is not None and not args.allow_trial:
+        parser.error("--verify-retest requires --allow-trial")
+    for factor, before, after in args.allow_trial:
+        if factor not in PROTOCOL or not label(before) or not label(after) or before == after:
+            parser.error("expected a protocol factor and two distinct settings")
+    if not args.reports and not args.compare:
+        parser.error("--reports is required unless comparing a pair")
     caller = ["--as", args.actor] + [x for p in args.parents for x in ("--for", p)]
     try:
         with why.connect(args.binary, args.root, caller) as server:
             result = inspect(server, args.runs, args.reports)
+        if args.compare:
+            pair = explain(result["claims"], *args.compare)
+            result["pair"] = pair
+            if pair["status"] == "unavailable" or pair.get("missing"):
+                result["complete"] = False
+            if args.allow_trial:
+                pair["rerun"] = None  # Never offer the unconstrained hint in this mode.
+                result["retest"] = retest(result, args.allow_trial, args.verify_retest)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError):
         print("Unavailable. Check the server and inputs.", file=sys.stderr)
         return 2
     print(json.dumps(result, sort_keys=True, indent=2))
+    if args.verify_retest is not None and result["retest"]["proposal"] is None:
+        return 1
     return 0 if result["complete"] else 1
 
 
