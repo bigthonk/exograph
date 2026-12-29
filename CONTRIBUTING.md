@@ -81,10 +81,11 @@ write `#[expect(lint, reason = "why")]`. In the root workspace, Clippy rejects
 `#[allow]` and lint suppressions without a reason. An expectation that suppresses
 nothing is a warning.
 
-The web UI is built with Node 22.12 or later, in `ui/` (`ui/README.md`):
+Use Node 22.12 or later in `ui/` (`ui/README.md`). The check lints, typechecks,
+tests and builds the UI into `ui/dist` before Cargo embeds it.
 
 ```sh
-(cd ui && npm ci && npm run check)  # lint, typecheck, test, build into ui/dist
+(cd ui && npm ci && npm run check)
 cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph --features ui
 ```
 

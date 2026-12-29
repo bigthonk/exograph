@@ -137,6 +137,8 @@ fn portable_index_coexists_with_the_original() {
     let sync = ["sync", "--root", "r", "--no-fetch"];
     run(&sync);
     no_new_sqlite(&index, &[]);
+    // demo/setup checks this lease before replacing a demo root.
+    assert!(index.join("rattle-v1/sync.lock").is_file());
     for file in ["vault/index", "vault/stamp"] {
         let path = index.join("rattle-v1").join(file);
         assert!(!fs::read(&path).unwrap().is_empty(), "{path:?}");

@@ -331,7 +331,7 @@ settings, raw answers and offline checks](docs/BENCHMARKS.md).
 |---|---|
 | [Guide](docs/GUIDE.md) | Index code, set up a team, write from the command line, bring notes in, the eight tools |
 | [Why I’m building Exograph](docs/WHY.md) | Collective intelligence, provenance and the questions nobody has asked yet |
-| [Architecture](docs/ARCHITECTURE.md) | How the system works today |
+| [Architecture](docs/ARCHITECTURE.md) | The portable index and the original implementation |
 | [Contract](docs/CONTRACT.md) | File layout, tool signatures, identities and access. Version 2 is frozen |
 | [Evaluation](docs/EVAL.md) | The questions, the scoring and the token gate |
 | [Other tools](docs/landscape/matrix.md) | Nine memory and code-search tools on the same questions |

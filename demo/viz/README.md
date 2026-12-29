@@ -412,7 +412,7 @@ frames in 11 s; MP4 2.2 MB; GIF 1280x720, 832 frames at 15 a second, 55.5 s, 4.5
 
 ## Numbers
 
-Historical measurements with the original Rust binary on an Apple M4 Max and headless Chrome
+These measurements used the original Rust binary on an Apple M4 Max and headless Chrome.
 
 - Larkspur root (22 notes, 36 lines, 91 edges): union built in about 110 ms; layout
   3 ms.

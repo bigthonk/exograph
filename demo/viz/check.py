@@ -21,7 +21,6 @@ import math
 import os
 import queue
 import re
-import runpy
 import shutil
 import struct
 import subprocess
@@ -49,13 +48,13 @@ ON_CI = bool(os.environ.get("CI"))
 SLACK = 3.0 if ON_CI else 1.0
 
 
-def load_tour():
-    """demo/tour as a module, for its parser of docs/CONTRACT.md and its schema check."""
+def load_demo_script(name):
+    """Load the extensionless setup and tour scripts without running their main functions."""
     import importlib.machinery
     import importlib.util
-    path = os.path.join(REPO, "demo", "tour")
-    loader = importlib.machinery.SourceFileLoader("demo_tour", path)
-    spec = importlib.util.spec_from_loader("demo_tour", loader)
+    path = os.path.join(REPO, "demo", name)
+    loader = importlib.machinery.SourceFileLoader("demo_" + name, path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod
@@ -755,7 +754,7 @@ def big_union(n_notes):
 def setup_checks(tmp, binary):
     """Exercise --fresh only on a disposable demo, with each server's lease."""
     setup = shutil.copy(os.path.join(REPO, "demo", "setup"), tmp)
-    in_use = runpy.run_path(setup)["in_use"]
+    in_use = load_demo_script("setup").in_use
     root = os.path.join(tmp, ".root")
     for lease in ("index/lease.lock", "index/rattle-v1/sync.lock"):
         path = os.path.join(root, lease)
@@ -968,7 +967,7 @@ def run_checks(viz, root, X, r, beats, seeded, L, a, tmp):
 
     gd, ge, ga = viz.graph(dario_lens), viz.graph(elif_lens), viz.graph(amara_lens)
     # Viz writes its port outside the root. Only a real server lease can stop setup here.
-    reason = runpy.run_path(os.path.join(REPO, "demo", "setup"))["in_use"](root)
+    reason = load_demo_script("setup").in_use(root)
     check("setup: a running visualization server holds an indexer lease",
           reason and "lock" in reason, reason or "no lease")
     lines_d = {x["id"]: x for x in gd["lines"]}
@@ -1161,7 +1160,7 @@ def run_checks(viz, root, X, r, beats, seeded, L, a, tmp):
     fj = json.load(open(os.path.join(HERE, "fields.json")))
     fields = fj["fields"]
     gaps_declared = {(t, p) for t, ps in fj.get("contract_gaps", {}).items() if t != "about" for p in ps}
-    tour = load_tour()
+    tour = load_demo_script("tour")
     contract = tour.Contract(os.path.join(REPO, "docs", "CONTRACT.md"))
     resp = {
         "status": call(X, root, {"as": "person:amara", "for": []}, "status", {}),

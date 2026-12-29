@@ -64,12 +64,13 @@ since? The answers depend on who is asking, and each is checked against a real s
 ### Run the tour
 
 You need `git`, Python 3.9 or later and Exograph: installed and on your `PATH`, or built
-here with Rust 1.100 or later. From the repository root:
+here with Rust 1.100 or later. Run these commands from the repository root.
+Skip the build if Exograph is installed. Use `demo/tour --pace 3` to read along.
 
 ```sh
-cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph  # skip this if exograph is installed
-demo/setup --fresh     # seeds demo/.root, its plain-folder twin and demo/as-*/.mcp.json
-demo/tour              # the beats in two columns; add --pace 3 to read along
+cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+demo/setup --fresh
+demo/tour
 ```
 
 `demo/setup` takes the binary from `--binary`, `$EXOGRAPH_BINARY`,

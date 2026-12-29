@@ -289,7 +289,7 @@ people, a team and an agent, to show what the access rules do.
 [examples/team](../examples/team/README.md) is a script that adds a person and a team to
 one person's memory, lets one of them leave, and checks what each identity sees; it also
 says what to add to a memory that `init` made. To build the portable CLI from
-a checkout, use the pinned Rust toolchain and Git.
+a checkout, use the pinned Rust toolchain, a linker and Git.
 
 ```sh
 cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
