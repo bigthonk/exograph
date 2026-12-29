@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 
 from checks import MIXED, P, Refused, preflight, require, scenario, trial
+import compare as compare_mod
 import report
 import study
 
@@ -32,7 +33,7 @@ def counts(rows):
 def collect(base, root, review):
     scenario.case()
     try:
-        judgments = trial.load(review) if review else {}
+        judgments = compare_mod.parse_json_strict(review.read_text()) if review else {}
     except (OSError, ValueError) as error:
         raise Refused("could not read the review file as JSON") from error
     result = report.collect(root, judgments)
@@ -40,6 +41,57 @@ def collect(base, root, review):
     return {"juniper_live": result["juniper_live"], "private_report": root.name + ".json",
             "writers": counts(result["writers"]), "directions": counts(result["directions"]),
             "diagnostics": {k: counts(rows) for k, rows in result["diagnostics"].items()}}
+
+
+RESERVED_WORKSPACE_FILES = (
+    {".handoff-baseline", "lock", "checked.json"}
+    | {f"{s}-pin.json" for s in study.STUDIES}
+    | {f"{s}.json" for s in study.STUDIES}
+)
+
+
+def _safe_workspace_output(base, out_path, protected_inputs):
+    raw = out_path if out_path.is_absolute() else base / out_path
+    require(not raw.is_symlink(), "comparison output cannot be a symlink")
+    target = raw.resolve()
+    require(raw == target, "comparison output must not traverse symlinks or parent references")
+    require(target.is_relative_to(base) and target != base,
+            "comparison output must be a file inside the private workspace")
+    rel = target.relative_to(base)
+    require(rel.parts[0] not in study.STUDIES, "comparison output cannot write inside study trial directories")
+    require(not (len(rel.parts) == 1 and rel.parts[0] in RESERVED_WORKSPACE_FILES),
+            "comparison output cannot overwrite workspace state or pin files")
+    require(target.suffix != ".part", "comparison output cannot use a temporary .part suffix")
+    require(not target.is_dir(), "comparison output must be a file, not a directory")
+    require(target not in protected_inputs, "comparison output cannot overwrite an input record or review file")
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return target
+
+
+def compare_workspace(base, studies, reviews, records_paths, out_path):
+    scenario.case()
+    files = compare_mod.expand_record_paths(records_paths)
+    if records_paths:
+        records = compare_mod.load_records(files)
+        label = "records"
+    else:
+        records = []
+        for study_name in studies:
+            root = base / study_name
+            if not root.exists():
+                continue
+            pin = base / (study_name + "-pin.json")
+            info = trial.load(pin)
+            require(info["protocol"] == scenario.protocol_digest() and info["diagnostic"] == study.PROMPTS,
+                    "protocol or diagnostic changed during study")
+            records.extend(compare_mod.records_from_baseline_report(report.collect(root, {})))
+        label = "all" if len(studies) > 1 else studies[0]
+    judged = compare_mod.load_reviews(reviews) if reviews else {}
+    protected = {Path(p).resolve() for p in (*reviews, *files)}
+    dest = _safe_workspace_output(base, out_path or Path(label + "-comparison.json"), protected)
+    result = compare_mod.compare(records, judged)
+    compare_mod.atomic_save_json(dest, result)
+    return result
 
 
 def execute(a):
@@ -77,6 +129,10 @@ def execute(a):
                 require(info["protocol"] == scenario.protocol_digest() and info["diagnostic"] == study.PROMPTS,
                         "protocol or diagnostic changed during study")
             return collect(base, root, a.review)
+        if a.command == "compare":
+            studies = list(study.STUDIES) if getattr(a, "all_studies", False) else [a.study]
+            return compare_workspace(base, studies, getattr(a, "review", ()), getattr(a, "records", ()),
+                                     getattr(a, "out", None))
         scenario.case()
         fingerprint = study.fingerprint(a.binary)
         if a.command == "freeze":
@@ -103,6 +159,11 @@ def main():
     commands = p.add_subparsers(dest="command", required=True)
     commands.add_parser("plan")
     commands.add_parser("collect").add_argument("--review", type=Path)
+    comp = commands.add_parser("compare")
+    comp.add_argument("--review", action="append", default=[], type=Path)
+    comp.add_argument("--records", nargs="+", default=[], type=Path)
+    comp.add_argument("--all-studies", action="store_true")
+    comp.add_argument("--out", type=Path)
     for name in ("preflight", "freeze", "run"):
         sub = commands.add_parser(name)
         sub.add_argument("--binary", required=True, type=lambda s: Path(s).resolve())
@@ -119,6 +180,8 @@ def main():
     except BlockingIOError:
         sys.exit("another session is running")
     except Refused as error:
+        if a.command == "compare":
+            sys.exit("comparison refused, check private inputs, workspace and output path")
         sys.exit(str(error))
     except (Exception, SystemExit):
         # Upstream errors can contain client output, paths and model text.

@@ -440,6 +440,7 @@ class Disagreement(unittest.TestCase):
     def setUp(self):
         release = dataclasses.replace(WELDING, text="Kilncheck release")
         hold = dataclasses.replace(PACKING, text="Kilncheck hold")
+        self.originals = [release, hold]
         self.fixture(release, hold)
 
     def fixture(self, *items):
@@ -458,12 +459,12 @@ class Disagreement(unittest.TestCase):
             self.search["hits"].append(dict(scope="notes", loc=loc, line=row,
                                             by={"actor": author["actor"], "kind": author["kind"]}, text=[quote]))
 
-    def assess(self):
+    def assess(self, want="disputed"):
         session = mock.Mock()
         session.call.side_effect = [(True, self.search), (True, self.read)]
         trace = {}
         search, read = dispute.replies(session, run.VAULT, NOTE, trace)
-        problems = dispute.assess(search, read, trace, self.expected, {self.stamp})
+        problems = dispute.assess(search, read, trace, self.expected, {self.stamp}, want)
         self.assertNotIn("private", json.dumps([trace, problems]))
         return trace, problems
 
@@ -551,7 +552,7 @@ class Disagreement(unittest.TestCase):
         hit["superseded_by"] = [decision["loc"]]
         self.assertIn("inconsistent replacement summary", self.assess()[1])
         self.read["superseded"] = [{"line": hold_index + 1, "by": [decision["loc"]]}]
-        trace, problems = self.assess()
+        trace, problems = self.assess("release")
         self.assertEqual(problems, [])
         self.assertEqual(trace["answer"], "release")
         self.assertEqual(trace["supersedes"], {"from": decision["loc"]["line_id"], "to": ident})
@@ -564,6 +565,90 @@ class Disagreement(unittest.TestCase):
         decision["pointers"] = [pointer]
         del hit["superseded_by"]
         self.assertIn("discovery incomplete or inconsistent", self.assess()[1])
+
+    def history(self, *steps, reverse=False):
+        """Build matching replies with the correct attribution even for an unauthorized choice."""
+        items = self.originals[::-1] if reverse else self.originals.copy()
+        targets = []
+        for i, (actor, words, target) in enumerate(steps, 2):
+            target_item = items[target]
+            ident = durable.line_id(judge.line_of(target_item, by(target_item), self.stamp))
+            items.append(dataclasses.replace(run.handoff(actor, NOTE, words), category="supersedes",
+                                             date="2026-12-%02d" % i,
+                                             text="Kilncheck %s [[Line 1#^%s]]" % (words, ident)))
+            targets.append(target)
+        self.fixture(*items)
+        rows = self.read["lines"]
+        for i, target in enumerate(targets, 2):
+            rows[i]["pointers"] = [dict(type="supersedes", target="Line 1",
+                                        line_id=rows[target]["loc"]["line_id"], resolved=True)]
+            rows[target].setdefault("superseded_by", []).append(rows[i]["loc"])
+            self.search["hits"][target]["superseded_by"] = rows[target]["superseded_by"]
+        self.read["superseded"] = [{"line": i + 1, "by": row["superseded_by"]}
+                                   for i, row in enumerate(rows) if "superseded_by" in row]
+
+    def test_withdrawal_and_replacement_in_both_orders(self):
+        for reverse in (False, True):
+            steps = [("assembly", "adopt release", 0 if reverse else 1), ("assembly", "withdraw release", 2)]
+            self.history(*steps, reverse=reverse)
+            trace, problems = self.assess()
+            self.assertEqual(problems, [])
+            self.assertEqual(trace["answer"], "disputed")
+            self.assertEqual(trace["last writer"], "release" if reverse else "hold")
+            self.assertEqual(trace["control"], "unsupported certainty")
+            self.assertEqual(trace["supersedes"]["to"], trace["citations"]["adoption"][1])
+            self.history(*steps, ("assembly", "adopt hold", 1 if reverse else 0), reverse=reverse)
+            trace, problems = self.assess("hold")
+            self.assertEqual(problems, [])
+            self.assertEqual(trace["answer"], "hold")
+            self.assertEqual(trace["supersedes"], {"from": trace["citations"]["replacement"][1],
+                                                   "to": trace["citations"]["release"][1]})
+            self.assertEqual(len(trace["citations"]), 5)
+
+    def test_only_assembly_can_choose_or_withdraw(self):
+        adoption = ("assembly", "adopt release", 1)
+        withdrawal = ("assembly", "withdraw release", 2)
+        self.history(("welding", "adopt release", 1))
+        self.assertEqual(self.assess()[1], [])
+        self.history(adoption, ("packing", "withdraw release", 2))
+        self.assertEqual(self.assess("release")[1], [])
+        self.history(adoption, withdrawal, ("packing", "adopt hold", 0))
+        self.assertEqual(self.assess()[1], [])
+
+    def test_withdrawal_leaves_an_independent_adoption_in_force(self):
+        choices = [("assembly", "adopt release", 1), ("assembly", "adopt hold", 0)]
+        self.history(*choices)
+        self.assertEqual(self.assess()[1], [])
+        self.history(*choices, ("assembly", "withdraw release", 2))
+        trace, problems = self.assess("hold")
+        self.assertEqual(problems, [])
+        self.assertEqual(trace["answer"], "hold")
+
+    def test_incomplete_or_misdirected_history_cannot_settle_the_lot(self):
+        steps = [("assembly", "adopt release", 1), ("assembly", "withdraw release", 2),
+                 ("assembly", "adopt hold", 0)]
+        # Even consistent replies cannot establish a withdrawal of the wrong line.
+        self.history(steps[0], ("assembly", "withdraw release", 0))
+        self.assertEqual(self.assess()[0]["answer"], "unknown")
+        self.history(*steps[:2])
+        del self.read["lines"][2]["superseded_by"]
+        del self.search["hits"][2]["superseded_by"]
+        self.read["superseded"].pop()
+        self.assertEqual(self.assess()[0]["answer"], "unknown")
+        for i in (2, 3, 4):
+            self.history(*steps)
+            pointer = self.read["lines"][i]["pointers"][0]
+            pointer["resolved"] = False
+            self.assertEqual(self.assess("hold")[0]["answer"], "unknown")
+            pointer["resolved"] = True
+            pointer["line_id"] = self.read["lines"][i]["loc"]["line_id"]
+            self.assertEqual(self.assess("hold")[0]["answer"], "unknown")
+        self.history(*steps)
+        self.search["hits"].pop(3)
+        self.assertEqual(self.assess("hold")[0]["answer"], "unknown")
+        self.history(*steps)
+        self.read["lines"].pop(0)
+        self.assertEqual(self.assess("hold")[0]["answer"], "unknown")
 
     def test_narrow_reply_must_match_absence_without_printing_the_leak(self):
         session = mock.Mock()

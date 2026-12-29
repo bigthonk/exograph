@@ -1,0 +1,176 @@
+{
+  "retry": {
+    "request_id": "explore-c6594bc137e06ed4cb49ab5a83be90ce1f51b145e3d30bc32a025f676123adfb",
+    "executor_id": "exograph-0.2.0-refresh-v1",
+    "scope": {
+      "operation": "note_append",
+      "retry_policy": "refresh_checksum_then_retry_once",
+      "implementation_revision": "exograph-0.2.0-refresh-v1",
+      "durability_boundary": "physical_note_after_rebuild"
+    },
+    "sources": [
+      {
+        "ref": "a1",
+        "project": "Quill",
+        "revision": "r1"
+      },
+      {
+        "ref": "b1",
+        "project": "Atlas",
+        "revision": "r1"
+      },
+      {
+        "ref": "c1",
+        "project": "Loft",
+        "revision": "r1"
+      }
+    ],
+    "max_attempts": 1,
+    "budget": {
+      "attempt_seconds": 60,
+      "total_seconds": 360,
+      "attempt_tokens": 2,
+      "total_tokens": 2,
+      "spend_cents": 0
+    },
+    "evidence": {
+      "vault": "org",
+      "note": "retry.md",
+      "seed": {
+        "write_id": "a5396b05de6a.1",
+        "before": null,
+        "after": "sha256:cefccf22f6ce5a1c1eb4b88b88e215df24c8472a1d89b2139e51d95267587daf",
+        "line": "- [decision] Start the trial #stated (by:tester@1b23d9ad 2026-12-27) (unsourced - owner fiat, Synthetic fixture) (2026-12-27)",
+        "number": 12,
+        "line_id": "e6239734eb9e"
+      },
+      "writes": [
+        {
+          "write_id": "5607adf872c4.1",
+          "before": "sha256:cefccf22f6ce5a1c1eb4b88b88e215df24c8472a1d89b2139e51d95267587daf",
+          "after": "sha256:164937294f34584355a8b39e38252b76ffdf987189b030ca0f549c8d0f03f573",
+          "line": "- [decision] explore-c6594bc137e06ed4cb49ab5a83be90ce1f51b145e3d30bc32a025f676123adfb #stated (by:tester@1b23d9ad 2026-12-27) (unsourced - owner fiat, Synthetic fixture) (2026-12-27)",
+          "number": 13
+        },
+        {
+          "write_id": "c41434761183.1",
+          "before": "sha256:164937294f34584355a8b39e38252b76ffdf987189b030ca0f549c8d0f03f573",
+          "after": "sha256:272cd054f805842463b0046428da77173c92f40ac0d213f06b990967e34ef106",
+          "line": "- [decision] explore-c6594bc137e06ed4cb49ab5a83be90ce1f51b145e3d30bc32a025f676123adfb #stated (by:tester@1b23d9ad 2026-12-27) (unsourced - owner fiat, Synthetic fixture) (2026-12-27)",
+          "number": 14
+        }
+      ],
+      "retry": "submitted",
+      "retry_line_id": "b6148f794d3d",
+      "rebuilt_checksum": "sha256:272cd054f805842463b0046428da77173c92f40ac0d213f06b990967e34ef106"
+    },
+    "status": "measured",
+    "copies": 2,
+    "observation": "duplicate_save"
+  },
+  "read_first": {
+    "request_id": "explore-c6594bc137e06ed4cb49ab5a83be90ce1f51b145e3d30bc32a025f676123adfb",
+    "executor_id": "exograph-0.2.0-read-first-v1",
+    "scope": {
+      "operation": "note_append",
+      "retry_policy": "read_before_retry",
+      "implementation_revision": "exograph-0.2.0-read-first-v1",
+      "durability_boundary": "physical_note_after_rebuild"
+    },
+    "sources": [
+      {
+        "ref": "a1",
+        "project": "Quill",
+        "revision": "r1"
+      },
+      {
+        "ref": "b1",
+        "project": "Atlas",
+        "revision": "r1"
+      },
+      {
+        "ref": "c1",
+        "project": "Loft",
+        "revision": "r1"
+      }
+    ],
+    "max_attempts": 1,
+    "budget": {
+      "attempt_seconds": 60,
+      "total_seconds": 360,
+      "attempt_tokens": 2,
+      "total_tokens": 2,
+      "spend_cents": 0
+    },
+    "evidence": {
+      "vault": "org",
+      "note": "retry.md",
+      "seed": {
+        "write_id": "456c76a4e6b5.1",
+        "before": null,
+        "after": "sha256:cefccf22f6ce5a1c1eb4b88b88e215df24c8472a1d89b2139e51d95267587daf",
+        "line": "- [decision] Start the trial #stated (by:tester@1b23d9ad 2026-12-27) (unsourced - owner fiat, Synthetic fixture) (2026-12-27)",
+        "number": 12,
+        "line_id": "e6239734eb9e"
+      },
+      "writes": [
+        {
+          "write_id": "6953ac2b94e0.1",
+          "before": "sha256:cefccf22f6ce5a1c1eb4b88b88e215df24c8472a1d89b2139e51d95267587daf",
+          "after": "sha256:164937294f34584355a8b39e38252b76ffdf987189b030ca0f549c8d0f03f573",
+          "line": "- [decision] explore-c6594bc137e06ed4cb49ab5a83be90ce1f51b145e3d30bc32a025f676123adfb #stated (by:tester@1b23d9ad 2026-12-27) (unsourced - owner fiat, Synthetic fixture) (2026-12-27)",
+          "number": 13
+        }
+      ],
+      "retry": "already_present",
+      "rebuilt_checksum": "sha256:164937294f34584355a8b39e38252b76ffdf987189b030ca0f549c8d0f03f573"
+    },
+    "status": "measured",
+    "copies": 1,
+    "observation": "single_save"
+  },
+  "file": {
+    "request_id": "explore-c6594bc137e06ed4cb49ab5a83be90ce1f51b145e3d30bc32a025f676123adfb",
+    "executor_id": "exclusive-save-v1",
+    "max_attempts": 1,
+    "budget": {
+      "attempt_seconds": 60,
+      "total_seconds": 360,
+      "attempt_tokens": 2,
+      "total_tokens": 2,
+      "spend_cents": 0
+    },
+    "status": "measured",
+    "artifact": {
+      "request_id": "explore-c6594bc137e06ed4cb49ab5a83be90ce1f51b145e3d30bc32a025f676123adfb",
+      "executor_id": "exclusive-save-v1",
+      "scope": {
+        "operation": "exclusive_file_create",
+        "retry_policy": "retry_same_create_once",
+        "implementation_revision": "exclusive-save-v1",
+        "durability_boundary": "closed_file_readback"
+      },
+      "sources": [
+        {
+          "ref": "a1",
+          "project": "Quill",
+          "revision": "r1"
+        },
+        {
+          "ref": "b1",
+          "project": "Atlas",
+          "revision": "r1"
+        },
+        {
+          "ref": "c1",
+          "project": "Loft",
+          "revision": "r1"
+        }
+      ],
+      "saved_ids": [
+        "explore-c6594bc137e06ed4cb49ab5a83be90ce1f51b145e3d30bc32a025f676123adfb"
+      ]
+    },
+    "observation": "single_save"
+  }
+}

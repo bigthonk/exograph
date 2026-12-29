@@ -6,6 +6,7 @@ export { TopicDepthList } from './TopicDepthList';
 export { DISTANT_DAYS, milestonesOf, SIZES } from './compute';
 export { folderTopics, topicDepth } from './depth';
 export type {
+  ConflictStatus,
   Evidence,
   Feed,
   Handoff,

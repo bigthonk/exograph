@@ -1,0 +1,8 @@
+# Review evidence
+
+{"pull":"https://example.test/juniper/relay/pull/14","claim":"receipt-survives-restart","user":"theo","head":{"sha":"cccccccccccccccccccccccccccccccccccccccc"},"merged":true,"merge_commit_sha":"dddddddddddddddddddddddddddddddddddddddd","body":"Final review blocked on lost receipts.","objections":[101],"complete":true,"review_ids":[101,102,103]}
+{"pull":"https://example.test/juniper/relay/pull/14","claim":"receipt-survives-restart","scope":"exchange:resume","kind":"objection","id":101,"user":"mara","commit_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","state":"CHANGES_REQUESTED","submitted_at":"2026-03-03T10:00:00Z","edited_at":null,"body":"Restart drops the last receipt."}
+{"pull":"https://example.test/juniper/relay/pull/14","claim":"receipt-survives-restart","scope":"exchange:resume","kind":"repair","id":102,"user":"theo","commit_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","state":"COMMENTED","submitted_at":"2026-03-03T10:01:00Z","edited_at":null,"body":"Persist before acknowledging.","objection":101}
+{"pull":"https://example.test/juniper/relay/pull/14","claim":"receipt-survives-restart","scope":"exchange:resume","kind":"clear","id":103,"user":"mara","commit_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","state":"APPROVED","submitted_at":"2026-03-03T10:02:00Z","edited_at":null,"body":"Rechecked persistence on restart.","objection":101,"repair":102}
+{"pull":"https://example.test/juniper/relay/pull/14","claim":"format","kind":"check","name":"lint","commit_id":"cccccccccccccccccccccccccccccccccccccccc","outcome":"passed"}
+{"pull":"https://example.test/juniper/relay/pull/14","kind":"release","tag":"v1","commit_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}

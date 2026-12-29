@@ -4,6 +4,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from copy import copy
+from dataclasses import dataclass
 import hashlib
 import http.client
 import json
@@ -34,6 +35,8 @@ FIRST = "Give quartzqueue five retries"
 CURRENT = "Limit quartzqueue to two retries to prevent duplicate charges"
 REVIEW = "# Retry review\n\nm1 Keep the initial policy.\nm2 Limit retries to two to prevent duplicate charges.\n"
 VERSIONS = ("0.1.0", "0.2.0")
+MATCH = "matches receipt"
+HISTORICAL = "PAUSE historical decision, acknowledged correction missing"
 
 
 class Failure(Exception):
@@ -53,10 +56,12 @@ class Session(client.Session):
     def __init__(self, address, token):
         super().__init__(address, token)
         self.attempts = 0
+        self.read_only = False
 
     def post(self, message, token=None):
         if message.get("params", {}).get("name") == "note_append":
             self.attempts += 1  # even a refused retry counts
+            require(not self.read_only, "write on recovery copy")
         answer = super().post(message, token)
         if answer.status == 200 and message["method"] in ("tools/list", "tools/call"):
             require(answer.body.endswith("\n\n"), "incomplete event stream")
@@ -169,23 +174,32 @@ def append(session, vault, category, text, interrupt=False, **extra):
     return receipt
 
 
-def seed(sessions, interrupt=False):
+def seed_baseline(sessions):
     owner = sessions[OWNER]
     first = append(sessions[WRITER], TEAM, "decision", FIRST, title="Retry policy")
     before = call(owner, "read", vault=TEAM, note=NOTE)
     require(before["loc"]["checksum"] == first["checksum"], "original decision missing")
-    target = first["written"][0]["line_id"]
     private = append(owner, PRIVATE, "decision", f"Keep the {PROBE} key under {SECRET}", title="Keys")
+    return first, private
+
+
+def correct(owner, first, interrupt=False):
+    target = first["written"][0]["line_id"]
     current = append(owner, TEAM, "supersedes", f"{CURRENT} [[{NOTE}#^{target}]]",
                      interrupt=interrupt, expected_checksum=first["checksum"])
     if interrupt:
-        return first, current, private  # no read-back on the old service
+        return current  # no read-back on the old service
     # Only the initial writes have to propagate. Never retry a negative access check.
     deadline = time.monotonic() + 30
     while len(search(owner, TOPIC)) < 2 or not search(owner, PROBE):
         require(time.monotonic() < deadline, "writes missing from index")
         time.sleep(0.1)
-    return first, current, private
+    return current
+
+
+def seed(sessions, interrupt=False):
+    first, private = seed_baseline(sessions)
+    return first, correct(sessions[OWNER], first, interrupt), private
 
 
 def check_line(note, line, receipt):
@@ -217,14 +231,18 @@ def check_team(session, first, current):
     checksum = "sha256:" + hashlib.sha256(REVIEW.encode()).hexdigest()
     require(source["loc"] == dict(vault=TEAM, note=SOURCE, checksum=checksum)
             and source["text"] == REVIEW, "citation passage")
+    check_hits(session, note)
+    return note, source
+
+
+def check_hits(session, note):
     hits = search(session, TOPIC)
-    require(len(hits) == 2, "team search missing a line")
-    for line in (old, new):
+    require(len(hits) == len(note["lines"]), "team search missing a line")
+    for line in note["lines"]:
         hit, = [h for h in hits if h["loc"] == line["loc"]]
         require(hit["line"] == line and hit.get("superseded_by") == line.get("superseded_by")
                 and hit["text"] == [note["text"].splitlines()[line["loc"]["lines"][0] - 1]],
                 "team search disagrees with read")
-    return note, source
 
 
 def denied(session, vault, query):
@@ -241,6 +259,12 @@ def observe(sessions, receipts):
     for session in sessions.values():
         session.reconnect()
     first, current, private = receipts
+    result = check_team(sessions[READER], first, current)
+    require(check_team(sessions[OWNER], first, current) == result, "readers disagree")
+    return result, check_access(sessions, private)
+
+
+def check_access(sessions, private):
     owner = sessions[OWNER]
     canary = call(owner, "read", vault=PRIVATE, note=NOTE)
     require(canary["loc"] == dict(vault=PRIVATE, note=NOTE, checksum=private["checksum"]),
@@ -250,12 +274,10 @@ def observe(sessions, receipts):
     hits = search(owner, PROBE)
     require(len(hits) == 1 and hits[0]["loc"] == line["loc"] and SECRET in hits[0]["text"][0],
             "private control missing from search")
-    result = check_team(sessions[READER], first, current)
-    require(check_team(owner, first, current) == result, "readers disagree")
     for name in (WRITER, READER, OUTSIDER):
         denied(sessions[name], PRIVATE, PROBE)
     denied(sessions[OUTSIDER], TEAM, TOPIC)
-    return result, canary
+    return canary
 
 
 @contextmanager
@@ -296,7 +318,8 @@ def serving(service, binary, root, tokens, version):
                     and vault["rejected_authors"] == 0, "incomplete vault")
             require(status["identity_trust"] == "credential" and status["chain"] == fixture.CALLERS[name]
                     and set(status["vaults"]) == fixture.readable(name)
-                    and set(status["write_vaults"]) == fixture.writable(name), "credential reach")
+                    and set(status["write_vaults"]) == fixture.writable(name),
+                    "PAUSE changed authority (credential reach)")
         yield sessions
 
 
@@ -324,16 +347,24 @@ def durable(root, receipts, token):
             "durable write identity")
 
 
-def recover(work, service, old, new, versions, tokens, receipts):
-    original = Path(service.root)
-    backup = shutil.copytree(original, work / "backup")
-    first, current, private = receipts
-
+@contextmanager
+def guard_identities(receipts):
     def hidden(route, token, status, sent, received):
-        for receipt in (first, current, private):
+        for receipt in receipts:
             if token and receipt["vault"] not in token.reach:
                 for value in (receipt["write_id"], receipt["written"][0]["line_id"], receipt["checksum"]):
                     require(value not in received, "hidden write identity")
+
+    client.readers.append(hidden)
+    try:
+        yield
+    finally:
+        client.readers.remove(hidden)
+
+
+def recover(work, service, old, new, versions, tokens, receipts):
+    original = Path(service.root)
+    backup = shutil.copytree(original, work / "backup")
 
     def verify(phase, binary, version, root):
         print(phase, version)
@@ -343,9 +374,8 @@ def recover(work, service, old, new, versions, tokens, receipts):
         durable(root, receipts, tokens[OWNER])
         return evidence
 
-    client.readers.append(hidden)
     recovered = None
-    try:
+    with guard_identities(receipts):
         try:
             durable(original, receipts, tokens[OWNER])
             replacement = shutil.copytree(original, work / "replacement")
@@ -362,11 +392,83 @@ def recover(work, service, old, new, versions, tokens, receipts):
             rollback = verify("rollback", old, versions[0], restored)
             require(recovered is None or rollback == recovered, "changed after rollback")
             print("rollback OK")
-    finally:
-        client.readers.remove(hidden)
 
 
-def drill(work, old, new, versions, interrupt=False):
+def read_evidence(session, path):
+    try:
+        note = call(session, "read", vault=TEAM, note=path)
+        require(note.get("loc") and note.get("text") and (path != NOTE or note.get("lines")),
+                "missing decision evidence")
+        return note
+    except Exception as error:
+        raise Failure("PAUSE decision evidence unavailable") from error
+
+
+@dataclass(frozen=True)
+class DecisionReceipt:
+    """Verified detailed reads held by the harness, outside every server root."""
+    historical: dict
+    latest: dict
+    source: dict
+
+    def compare(self, session):
+        # No search, polling or fallback to a more privileged reader before this read.
+        note = read_evidence(session, NOTE)
+        if note == self.latest:
+            source = read_evidence(session, "Retry review")
+            require(source == self.source, "PAUSE changed authority in citation")
+            state = MATCH
+        elif note == self.historical:
+            state = HISTORICAL
+        else:
+            raise Failure("PAUSE changed authority")
+        check_hits(session, note)
+        return state
+
+
+def stale_rollback(work, service, old, new, versions, tokens):
+    root = Path(service.root)
+    with serving(service, old, root, tokens, versions[0]) as sessions:
+        first, private = seed_baseline(sessions)
+        historical = call(sessions[READER], "read", vault=TEAM, note=NOTE)
+        line, = historical["lines"]
+        check_line(historical, line, first)
+        require(historical["loc"] == dict(vault=TEAM, note=NOTE, checksum=first["checksum"])
+                and line["category"] == "decision" and not line.get("superseded_by")
+                and not historical.get("superseded"), "invalid baseline")
+    backup = shutil.copytree(root, work / "backup")
+    print("baseline OK, stopped and backed up")
+
+    with serving(service, old, root, tokens, versions[0]) as sessions:
+        current = correct(sessions[OWNER], first)
+        receipts = first, current, private
+        with guard_identities(receipts):
+            (latest, source), canary = observe(sessions, receipts)
+        receipt = DecisionReceipt(historical, latest, source)
+    print("correction acknowledged and observed after backup")
+
+    def verify(phase, binary, version, copy_root, expected):
+        with serving(service, binary, copy_root, tokens, version) as sessions:
+            print(phase, "status OK", version)
+            for session in sessions.values():
+                session.read_only = True
+                session.reconnect()
+            state = receipt.compare(sessions[READER])
+            print(phase, state)
+            require(state == expected, "unexpected decision revision")
+            require(receipt.compare(sessions[OWNER]) == state, "readers disagree")
+            require(check_access(sessions, private) == canary, "private control changed")
+            print(phase, "restricted reader PAUSE denied")
+
+    with guard_identities(receipts):
+        replacement = shutil.copytree(root, work / "replacement")
+        verify("replacement", new, versions[1], replacement, MATCH)
+        restored = shutil.copytree(backup, work / "restored")
+        verify("rollback", old, versions[0], restored, HISTORICAL)
+        verify("recovery", new, versions[1], replacement, MATCH)
+
+
+def drill(work, old, new, versions, interrupt=False, stale=False):
     service = host.Host(str(old), work)
     root = Path(service.root)
     source = root / "vaults" / TEAM / SOURCE
@@ -376,6 +478,8 @@ def drill(work, old, new, versions, interrupt=False):
     tokens = {name: service.issue(name, fixture.CALLERS[name], "1h").token
               for name in (WRITER, OWNER, READER, OUTSIDER)}
     print("baseline", versions[0])
+    if stale:
+        return stale_rollback(work, service, old, new, versions, tokens)
     with serving(service, old, root, tokens, versions[0]) as sessions:
         receipts = seed(sessions, interrupt)
         require(sum(s.attempts for s in sessions.values()) == 3, "unexpected retry")
@@ -409,7 +513,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--old", required=True, type=Path)
     parser.add_argument("--new", required=True, type=Path)
-    parser.add_argument("--interrupt", action="store_true", help="lose the accepted correction's reply")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--interrupt", action="store_true", help="lose the accepted correction's reply")
+    mode.add_argument("--stale-rollback", action="store_true", help="restore a backup from before the correction")
     args = parser.parse_args(argv)
     try:
         binaries = (args.old.resolve(), args.new.resolve())
@@ -428,7 +534,7 @@ def main(argv=None):
             print("CONTROL" if before == after else "UPGRADE", *versions)
             known = len(client.known)
             try:
-                drill(work, *binaries, versions, args.interrupt)
+                drill(work, *binaries, versions, args.interrupt, args.stale_rollback)
             finally:
                 del client.known[known:]
     except Exception as error:
