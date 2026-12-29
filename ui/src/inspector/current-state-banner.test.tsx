@@ -2625,7 +2625,8 @@ describe('Inspector current state after the adjudication of #970', () => {
     expect(banner).not.toHaveClass('bg-success-soft');
     const openBadge = within(banner).getByText('Open');
     expect(openBadge).toHaveClass('text-fg-muted', 'border-line');
-    expect(openBadge).not.toHaveClass('text-success', 'border-success');
+    expect(openBadge).not.toHaveClass('text-success');
+    expect(openBadge).not.toHaveClass('border-success');
     expect(within(banner).queryByText('Current')).toBeNull();
     expect(within(banner).getByText('[question]')).toBeInTheDocument();
     expect(within(banner).getByText('stated')).toBeInTheDocument();
@@ -2651,7 +2652,8 @@ describe('Inspector current state after the adjudication of #970', () => {
     expect(banner).not.toHaveClass('bg-success-soft');
     const hunchBadge = within(banner).getByText('Not replaced');
     expect(hunchBadge).toHaveClass('text-fg-muted', 'border-line');
-    expect(hunchBadge).not.toHaveClass('text-success', 'border-success');
+    expect(hunchBadge).not.toHaveClass('text-success');
+    expect(hunchBadge).not.toHaveClass('border-success');
     expect(within(banner).queryByText('Current')).toBeNull();
     expect(within(banner).getByText('[fact]')).toBeInTheDocument();
     expect(within(banner).getByText('hunch')).toBeInTheDocument();
@@ -3215,7 +3217,8 @@ describe('Inspector current state after the adjudication of #970', () => {
     if (!hunchBranch) throw new Error('expected hunch branch');
     const branchHunchBadge = within(hunchBranch).getByText('Not replaced');
     expect(branchHunchBadge).toHaveClass('text-fg-muted', 'border-line');
-    expect(branchHunchBadge).not.toHaveClass('text-success', 'border-success');
+    expect(branchHunchBadge).not.toHaveClass('text-success');
+    expect(branchHunchBadge).not.toHaveClass('border-success');
     expect(within(hunchBranch).queryByText('Current')).toBeNull();
     expect(within(hunchBranch).getByText('hunch')).toBeInTheDocument();
 
@@ -3230,12 +3233,16 @@ describe('Inspector current state after the adjudication of #970', () => {
     expect(banner.innerHTML).not.toContain(CUT_SUCC_ID);
     cleanup();
 
-    // 2b. Link-only unverified successor (not in superseded_by) is also withheld from
-    //     both the banner and WhyPanel's FilteredReplacementNote.
+    // 2b. Link-only unverified successor (not in superseded_by, root has no end date) is withheld
+    //     from the banner (including its headline date, heading, body, and id) and from WhyPanel's
+    //     FilteredReplacementNote, including when a verified scheduled replacement is also present.
     const EXT_CUT_NOTE = 'decisions/ext-cut.md';
     const EXT_CUT_ID = 'e8e8e8e8e8e8';
-    const locExtCut = noteLoc(8, EXT_CUT_ID, VAULT, EXT_CUT_NOTE);
-    const extCutRead: ReadResult = {
+    const EXT_SCHED_NOTE = 'decisions/ext-sched.md';
+    const EXT_SCHED_ID = 'e9e9e9e9e9e9';
+    const locExtCut = noteLoc(3, EXT_CUT_ID, VAULT, EXT_CUT_NOTE);
+    const locExtSched = noteLoc(3, EXT_SCHED_ID, VAULT, EXT_SCHED_NOTE);
+    const makeExtCutRead = (cut: boolean): ReadResult => ({
       loc: { vault: VAULT, note: EXT_CUT_NOTE, checksum: CHECKSUM },
       text: '# Ext cut\n\n- [supersedes] Secret 999 days #hunch (2026-11-17)\n',
       truncated: false,
@@ -3248,15 +3255,77 @@ describe('Inspector current state after the adjudication of #970', () => {
           written: '2026-11-17',
           date: '2026-11-17',
           valid: { from: '2026-11-17' },
-          cut: true,
+          ...(cut ? { cut: true } : {}),
+        }),
+      ],
+    });
+    const extSchedRead: ReadResult = {
+      loc: { vault: VAULT, note: EXT_SCHED_NOTE, checksum: CHECKSUM },
+      text: '# Ext sched\n\n- [supersedes] Scheduled 1000 days #stated (2027-01-10)\n',
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: locExtSched,
+          category: 'supersedes',
+          provenance: 'stated',
+          author: ADA,
+          written: '2027-01-10',
+          date: '2027-01-10',
+          valid: { from: '2027-01-10' },
         }),
       ],
     };
+    const rootWithoutEnd = (): ReadResult => {
+      const n = makeNote([]);
+      return {
+        ...n,
+        lines: (n.lines ?? []).map((l) =>
+          l.loc.line_id === ROOT_ID ? { ...l, valid: { from: '2026-11-01' } } : l,
+        ),
+      };
+    };
+
+    // Control: when `cut` is false, the same aligned line renders its body and date.
     renderApp(
       makeClient({
         read: (args) => {
-          if (args['note'] === EXT_CUT_NOTE) return extCutRead;
-          return makeNote([]);
+          if (args['note'] === EXT_CUT_NOTE) return makeExtCutRead(false);
+          return rootWithoutEnd();
+        },
+        links: (args) =>
+          args['direction'] === 'in' && args['line_id'] === ROOT_ID
+            ? {
+                more: false,
+                edges: [
+                  {
+                    kind: 'relation',
+                    name: 'supersedes',
+                    from: locExtCut,
+                    to: locRoot,
+                    depth: 1,
+                  },
+                ],
+              }
+            : { more: false, edges: [] },
+      }),
+      href,
+    );
+    banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(banner).toHaveTextContent('Obsolete decision: replaced on 2026-11-17.');
+    expect(banner).toHaveTextContent('Secret 999 days');
+    cleanup();
+
+    // When `cut` is true, its body, date, heading, and id are withheld, and WhyPanel keeps
+    // the unverified-replacement notice even alongside a verified scheduled replacement.
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === EXT_CUT_NOTE) return makeExtCutRead(true);
+          if (args['note'] === EXT_SCHED_NOTE) return extSchedRead;
+          return rootWithoutEnd();
         },
         links: (args) => {
           if (args['direction'] === 'in' && args['line_id'] === ROOT_ID) {
@@ -3267,6 +3336,13 @@ describe('Inspector current state after the adjudication of #970', () => {
                   kind: 'relation',
                   name: 'supersedes',
                   from: locExtCut,
+                  to: locRoot,
+                  depth: 1,
+                },
+                {
+                  kind: 'relation',
+                  name: 'supersedes',
+                  from: locExtSched,
                   to: locRoot,
                   depth: 1,
                 },
@@ -3282,6 +3358,10 @@ describe('Inspector current state after the adjudication of #970', () => {
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
+    expect(banner).toHaveTextContent('Obsolete decision: replaced.');
+    expect(banner).not.toHaveTextContent('2026-11-17');
+    expect(banner).toHaveTextContent('Unverified replacement (details withheld):');
+    expect(banner).not.toHaveTextContent('Readable successor');
     expect(banner).toHaveTextContent(
       'This replacement could not be verified, so its details are withheld.',
     );
@@ -3289,6 +3369,9 @@ describe('Inspector current state after the adjudication of #970', () => {
     expect(banner.innerHTML).not.toContain(EXT_CUT_ID);
     const panel = screen.getByRole('complementary', { name: 'Why this line' });
     const replacementRegion = within(panel).getByRole('region', { name: 'Replacement' });
+    expect(replacementRegion).toHaveTextContent(
+      'Scheduled replacement takes effect on 2027-01-10.',
+    );
     expect(replacementRegion).toHaveTextContent(
       'A replacement is recorded, but its details could not be verified.',
     );

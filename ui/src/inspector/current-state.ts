@@ -1275,8 +1275,10 @@ function evaluateStanding(
         (a.loc.line_id ?? '').localeCompare(b.loc.line_id ?? ''),
     );
 
-    // Earliest known replacement day, including a server-derived start from a hidden branch.
+    // Earliest known replacement day from verified readable direct successors or a
+    // server-derived start on the root itself (never from cut/unverified successor records).
     const endedCandidates = rootActiveDirect
+      .filter(({ node }) => verifiedReadableKeys.has(lineLocKey(node.loc)))
       .map(({ node }) => startDayOf(node.line))
       .filter((d): d is string => d !== undefined);
     if (rootServerStartDay !== undefined && rootServerStartDay <= day) {

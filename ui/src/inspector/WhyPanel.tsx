@@ -252,6 +252,10 @@ function FilteredReplacementNote({
           currentState.evaluation.verifiedReadableKeys.has(lineLocKey(s.loc)),
         )
       : [];
+  const unverifiedSuccessorsCount =
+    currentState.status === 'ready'
+      ? currentState.evaluation.successors.length - verifiedSuccessors.length
+      : 0;
   const upcomingReplacements =
     currentState.status === 'ready'
       ? currentState.evaluation.upcoming.filter((u) => u.kind === 'replacement')
@@ -309,13 +313,22 @@ function FilteredReplacementNote({
               ))}
             </ul>
           ) : null}
+          {unverifiedSuccessorsCount > 0 ? (
+            <p>
+              {unverifiedSuccessorsCount === 1
+                ? 'A replacement is recorded, but its details could not be verified.'
+                : 'Some replacements are recorded, but their details could not be verified.'}
+            </p>
+          ) : null}
           {currentState.evaluation.withheldSuccessors > 0 ? (
             <p>
               A replacement cannot be viewed with your current access, so its details are withheld.
             </p>
-          ) : verifiedSuccessors.length === 0 && upcomingReplacements.length === 0 ? (
+          ) : verifiedSuccessors.length === 0 &&
+            upcomingReplacements.length === 0 &&
+            unverifiedSuccessorsCount === 0 ? (
             <p>
-              {hasRawSupersededBy || currentState.evaluation.successors.length > 0
+              {hasRawSupersededBy
                 ? 'A replacement is recorded, but its details could not be verified.'
                 : 'Incoming replacement checks could not be completed, so whether anything replaced this line is unverified.'}
             </p>

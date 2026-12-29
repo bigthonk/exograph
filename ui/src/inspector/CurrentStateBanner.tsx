@@ -561,6 +561,9 @@ export function CurrentStateBanner({
 
   const showBranchList =
     evaluation.state === 'replaced' && !singleCleanSuccessor && evaluation.successors.length > 0;
+  const hasVerifiedSuccessor = evaluation.successors.some((s) =>
+    evaluation.verifiedReadableKeys.has(lineLocKey(s.loc)),
+  );
   const historicalCitation =
     evaluation.historical || evaluation.state === 'replaced' || evaluation.state === 'withdrawn';
   const containerStyle = evaluation.accessDenied
@@ -646,10 +649,14 @@ export function CurrentStateBanner({
         <div className="flex flex-col gap-2">
           <p className="text-sm font-medium text-fg">
             {evaluation.successors.length > 1
-              ? 'Branched successors (no single winner selected):'
-              : evaluation.ambiguous
-                ? 'Readable successor (verification incomplete or branches withheld):'
-                : 'Successor requires review:'}
+              ? hasVerifiedSuccessor
+                ? 'Branched successors (no single winner selected):'
+                : 'Unverified replacement branches (details withheld):'
+              : !hasVerifiedSuccessor
+                ? 'Unverified replacement (details withheld):'
+                : evaluation.ambiguous
+                  ? 'Readable successor (verification incomplete or branches withheld):'
+                  : 'Successor requires review:'}
           </p>
           <ul aria-label="Successor branches" className="flex flex-col gap-2">
             {evaluation.successors.map((successor, index) => (
