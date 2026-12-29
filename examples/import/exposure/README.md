@@ -19,16 +19,16 @@ Requires Python 3.11 or later (standard library only).
 Run the exposure check between planning and copying:
 
 ```sh
-# 1. Build the existing planner and copy examples, then generate the version-1 plan (keep plan.json private)
+# 1. Build the existing planner and copy examples
 cargo build --locked --example import --example import-apply
-examples/import/plan ~/private-notes ~/exograph/vaults/team/maps research > plan.json
 
-# 2. Local preview (keep private: shows paths, filenames, source titles, and readers)
-python3 -B examples/import/exposure/exposure.py plan.json ~/private-notes ~/exograph/vaults/team/maps
-
-# Or pipe directly from the planner without writing plan.json to disk:
+# 2. Local preview directly from the planner (no plan file written to disk; keep output private)
 examples/import/plan ~/private-notes ~/exograph/vaults/team/maps research \
   | python3 -B examples/import/exposure/exposure.py - ~/private-notes ~/exograph/vaults/team/maps
+
+# Or save a private plan file with owner-only permissions (0600) to reuse for preview and apply:
+(umask 077 && examples/import/plan ~/private-notes ~/exograph/vaults/team/maps research > plan.json)
+python3 -B examples/import/exposure/exposure.py plan.json ~/private-notes ~/exograph/vaults/team/maps
 
 # 3. Count-only shareable report (no names, paths, titles, vault IDs, or hashes)
 python3 -B examples/import/exposure/exposure.py plan.json ~/private-notes ~/exograph/vaults/team/maps --shareable
@@ -83,8 +83,9 @@ The report separates:
   title matches (since Exograph resolves exact spellings uniquely before falling
   back to case-insensitive title lookup).
 - **Already Present** (`identical`), **Refused** (`changed`, `case_collision`,
-  `blocked`), and **Excluded** (`ignored` files and directories that will not
-  become searchable).
+  `blocked` — with reasons independently recomputed from the authorized live
+  vault), and **Excluded** (`ignored` files and directories that will not become
+  searchable).
 - **Unresolved Audience**: populated whenever `audience_status == "unresolved"`.
   An unknown, missing, invalid, or unrecognized reader policy is **never**
   treated as private.
@@ -99,12 +100,15 @@ organisation names, team names, person names, and agent names — including on
 
 ### Missing data vs. negative results
 
+`completeness` covers the full exposure assessment (audience resolution, vault
+inventory, source verification, and plan freshness):
+
 | Signal | Confirmed negative result | Missing data |
 | --- | --- | --- |
-| Audience | `audience_status: "resolved"`, `audience_kind: "personal"`, `known_readers.people: ["person:alex"]` (or count `1`) | `audience_status: "unresolved"`, `audience_kind: "unresolved"`, `known_readers: null`, `existing_shared_entries: null` |
-| Existing vault entries | `completeness.complete: true`, `existing_shared_entries: []` (count `0`) | `completeness.complete: false`, `missing_data_reasons` non-empty, `existing_shared_entries: null` (and `existing_vault_entries: null`) when access-denied, audience-unresolved, or scan-incomplete |
+| Audience | `completeness.complete: true`, `audience_status: "resolved"`, `audience_kind: "personal"`, `known_readers.people: ["person:alex"]` (or count `1`) | `completeness.complete: false` (`unresolved_audience`), `audience_status: "unresolved"`, `audience_kind: "unresolved"`, `known_readers: null`, `existing_shared_entries: null`, `existing_personal_entries: null`, `proposed_additions_shared: null`, `proposed_additions_personal: null` |
+| Existing vault entries | `completeness.complete: true`, `existing_shared_entries: []` (count `0`) | `completeness.complete: false`, `existing_vault_entries: null` and `existing_shared_entries: null` when access-denied or scan-incomplete (`observed_existing_entries` holds the partial readable subset on incomplete scans) |
 | Newly discoverable filenames / titles | Exact count `0` (or `false` per file) when vault scan is complete, destination matches plan, and all planned source files match their plan checksums | `null` when vault scan is incomplete/denied, destination drifted (`stale_destination_plan`), or a planned source file changed (`stale_plan`), disappeared, or could not be read |
-| Ambiguous title groups | `0` when `ambiguous_titles` is present and empty in the plan and destination matches | `null` when `ambiguous_titles` is absent from the plan (`missing_ambiguous_titles`), destination drifted, or access is denied |
+| Ambiguous title groups | `0` when `ambiguous_titles` is present and matches the live vault with no collisions | `null` when `ambiguous_titles` is absent from the plan (`missing_ambiguous_titles`), destination drifted (`stale_destination_plan`), or access is denied |
 
 ## Limitations
 
@@ -123,12 +127,15 @@ organisation names, team names, person names, and agent names — including on
   and are not scanned for secrets.
 - **Re-check before copying**: files can change between planning, exposure
   preview, and `import-apply`. A source file whose size or SHA-256 no longer
-  matches the plan is flagged as `stale_plan`, and a destination that no longer
-  matches the plan's statuses is flagged as `stale_destination_plan`; re-run
+  matches the plan is flagged as `stale_plan`, and any destination drift
+  (deleted/changed files, new obstructions, spelling collisions, or live title
+  ambiguity mismatches) is flagged as `stale_destination_plan`; re-run
   `examples/import/plan` before copying.
-- **No symlink traversal**: collection, vault, and root directories are opened
-  descriptor-by-descriptor with `O_DIRECTORY | O_NOFOLLOW` on POSIX, and
-  symlinks inside either tree are never followed.
+- **No symlink traversal or parent traversal**: `..` segments are rejected,
+  collection/root directories are opened step-by-step with
+  `O_DIRECTORY | O_NOFOLLOW`, authorized vaults are opened relative to the same
+  `root_fd` used to read `exograph.toml` with descriptor-based exact spelling
+  checks, and symlinks inside either tree are never followed.
 
 ## Verify
 
@@ -140,8 +147,8 @@ python3 -B -m unittest discover -s examples/import/exposure -v
 ```
 
 To also run the real planner integration and Rust differential parity tests
-(checking title parsing and access reach against the Rust `exograph` binary and
-`examples/import/plan`):
+(checking exact title parsing and access reach against the Rust `exograph`
+binary and `examples/import/plan`):
 
 ```sh
 cargo build --locked --example import

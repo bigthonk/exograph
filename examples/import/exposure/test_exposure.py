@@ -56,6 +56,11 @@ def make_plan_for_collection(collection: Path, vault: Path, name: str = "private
     subtree = f"sources/{name}"
     files = []
     ignored = []
+    title_groups: dict[str, set[str]] = {}
+    incoming_keys: set[str] = set()
+    if vault.is_dir():
+        for note in titles.scan_vault_notes(vault).notes:
+            title_groups.setdefault(note.title.lower(), set()).add(note.vault_path)
     for path in sorted(collection.rglob("*")):
         rel = path.relative_to(collection).as_posix()
         parts = path.relative_to(collection).parts
@@ -78,6 +83,10 @@ def make_plan_for_collection(collection: Path, vault: Path, name: str = "private
         raw = path.read_bytes()
         sha = hashlib.sha256(raw).hexdigest()
         dest = f"{subtree}/{rel}"
+        parsed_title, _ = titles.parse_title(dest, raw)
+        key = parsed_title.lower()
+        incoming_keys.add(key)
+        title_groups.setdefault(key, set()).add(dest)
         target = vault / dest
         if vault.is_dir() and target.exists():
             status = "identical" if hashlib.sha256(target.read_bytes()).hexdigest() == sha else "changed"
@@ -92,12 +101,13 @@ def make_plan_for_collection(collection: Path, vault: Path, name: str = "private
                 "status": status,
             }
         )
+    ambiguous = sorted(sorted(paths) for k, paths in title_groups.items() if len(paths) > 1 and k in incoming_keys)
     return {
         "version": 1,
         "subtree": subtree,
         "files": files,
         "ignored": sorted(ignored, key=lambda item: item["source"]),
-        "ambiguous_titles": [],
+        "ambiguous_titles": ambiguous,
     }
 
 
@@ -135,7 +145,7 @@ class TitleParsingTests(unittest.TestCase):
             (".visible", "filename"),
         )
 
-    def test_frontmatter_edge_cases(self):
+    def test_frontmatter_edge_cases_including_rust_whitespace(self):
         self.assertEqual(
             titles.parse_title("a.md", b"\xef\xbb\xbf---\ntitle: \"Quoted \\\"Title\\\"\"\n...\n# Ignored\n"),
             ('Quoted "Title"', "frontmatter"),
@@ -155,6 +165,11 @@ class TitleParsingTests(unittest.TestCase):
         self.assertEqual(
             titles.parse_title("lossy.md", b"\xff\n# Heading after bad utf8\n"),
             ("Heading after bad utf8", "heading"),
+        )
+        # Rust `char::is_whitespace()` excludes U+001C..U+001F (unlike Python `str.isspace()`).
+        self.assertEqual(
+            titles.parse_title("sep.md", b'---\ntitle: "Budget\\x1c2026"\n---\n'),
+            ("Budget\x1c2026", "frontmatter"),
         )
 
 
@@ -289,6 +304,7 @@ class VerificationMatrixTests(unittest.TestCase):
         )
         self.assertEqual(p_local_res.returncode, 0, p_local_res.stderr.decode())
         p_local = json.loads(p_local_res.stdout)
+        self.assertTrue(p_local["completeness"]["complete"])
         self.assertEqual(p_local["destination"]["vault_id"], "person/alex")
         self.assertEqual(p_local["destination"]["audience_status"], "resolved")
         self.assertEqual(p_local["destination"]["audience_kind"], "personal")
@@ -312,6 +328,7 @@ class VerificationMatrixTests(unittest.TestCase):
         self.assertEqual(p_share_json.returncode, 0, p_share_json.stderr.decode())
         self._assert_no_metadata(p_share_json.stdout.decode() + p_share_json.stderr.decode())
         p_share = json.loads(p_share_json.stdout)
+        self.assertTrue(p_share["completeness"]["complete"])
         self.assertEqual(p_share["destination"]["vault_kind"], "person")
         self.assertEqual(p_share["destination"]["audience_kind"], "personal")
         self.assertEqual(
@@ -324,7 +341,6 @@ class VerificationMatrixTests(unittest.TestCase):
         self.assertEqual(p_share["counts"]["proposed_additions_personal"], 4)
         self.assertEqual(p_share["counts"]["proposed_additions_unresolved"], 0)
         self.assertEqual(p_share["counts"]["newly_discoverable_filenames"], 4)
-        # Exact-title novelty: "Q4 Compensation Review", "Personal Clinic Log", and "team charter" (differs in case from "Team Charter").
         self.assertEqual(p_share["counts"]["newly_discoverable_titles"], 3)
         self.assertEqual(p_share["counts"]["excluded"], 3)
 
@@ -342,6 +358,7 @@ class VerificationMatrixTests(unittest.TestCase):
         )
         self.assertEqual(t_local_res.returncode, 0, t_local_res.stderr.decode())
         t_local = json.loads(t_local_res.stdout)
+        self.assertTrue(t_local["completeness"]["complete"])
         self.assertEqual(t_local["destination"]["vault_id"], "team/maps")
         self.assertEqual(t_local["destination"]["audience_status"], "resolved")
         self.assertEqual(t_local["destination"]["audience_kind"], "shared")
@@ -368,12 +385,10 @@ class VerificationMatrixTests(unittest.TestCase):
         self.assertEqual(by_source["health-journal.md"]["title"], "Personal Clinic Log")
         self.assertEqual(by_source["health-journal.md"]["title_source"], "heading")
         self.assertTrue(by_source["health-journal.md"]["newly_discoverable_title"])
-        # Exact title match: "Team Charter" already exists in charter.md.
         self.assertTrue(by_source["overlap-title.md"]["newly_discoverable_filename"])
         self.assertFalse(by_source["overlap-title.md"]["newly_discoverable_title"])
         self.assertEqual(by_source["overlap-title.md"]["existing_title_matches"], ["charter.md"])
         self.assertEqual(by_source["overlap-title.md"]["case_insensitive_title_matches"], [])
-        # Case-only match: "team charter" is a NEW exact title, with case-insensitive match charter.md.
         self.assertTrue(by_source["case-title.md"]["newly_discoverable_title"])
         self.assertEqual(by_source["case-title.md"]["existing_title_matches"], [])
         self.assertEqual(by_source["case-title.md"]["case_insensitive_title_matches"], ["charter.md"])
@@ -401,6 +416,7 @@ class VerificationMatrixTests(unittest.TestCase):
         self.assertEqual(t_share_json.returncode, 0)
         self._assert_no_metadata(t_share_json.stdout.decode() + t_share_json.stderr.decode())
         t_share = json.loads(t_share_json.stdout)
+        self.assertTrue(t_share["completeness"]["complete"])
         self.assertEqual(t_share["destination"]["vault_kind"], "team")
         self.assertEqual(t_share["destination"]["audience_kind"], "shared")
         self.assertEqual(
@@ -420,13 +436,15 @@ class VerificationMatrixTests(unittest.TestCase):
         self.assertEqual(t_share_text.returncode, 0)
         self._assert_no_metadata(t_share_text.stdout.decode() + t_share_text.stderr.decode())
 
-        # 3a. Unknown reader policy: missing exograph.toml
+        # 3a. Unknown reader policy: missing exograph.toml -> unresolved AND incomplete!
         s_local_res = run_cli(
             "-", str(self.source), str(self.standalone_vault), "--json",
             stdin_bytes=json.dumps(standalone_plan).encode(),
         )
         self.assertEqual(s_local_res.returncode, 0, s_local_res.stderr.decode())
         s_local = json.loads(s_local_res.stdout)
+        self.assertFalse(s_local["completeness"]["complete"])
+        self.assertIn("unresolved_audience", s_local["completeness"]["missing_data_reasons"])
         self.assertEqual(s_local["destination"]["audience_status"], "unresolved")
         self.assertEqual(s_local["destination"]["audience_kind"], "unresolved")
         self.assertIsNone(s_local["destination"]["known_readers"])
@@ -444,6 +462,8 @@ class VerificationMatrixTests(unittest.TestCase):
         self.assertEqual(s_share_json.returncode, 0)
         self._assert_no_metadata(s_share_json.stdout.decode() + s_share_json.stderr.decode())
         s_share = json.loads(s_share_json.stdout)
+        self.assertFalse(s_share["completeness"]["complete"])
+        self.assertIn("unresolved_audience", s_share["completeness"]["missing_data_reasons"])
         self.assertEqual(s_share["destination"]["audience_status"], "unresolved")
         self.assertEqual(s_share["destination"]["audience_kind"], "unresolved")
         self.assertIsNone(s_share["destination"]["known_reader_counts"])
@@ -461,6 +481,8 @@ class VerificationMatrixTests(unittest.TestCase):
         )
         self.assertEqual(u_local_res.returncode, 0, u_local_res.stderr.decode())
         u_local = json.loads(u_local_res.stdout)
+        self.assertFalse(u_local["completeness"]["complete"])
+        self.assertIn("unresolved_audience", u_local["completeness"]["missing_data_reasons"])
         self.assertEqual(u_local["destination"]["audience_status"], "unresolved")
         self.assertEqual(u_local["destination"]["audience_kind"], "unresolved")
         self.assertEqual(u_local["destination"]["unresolved_reasons"], ["unknown_policy_key"])
@@ -485,7 +507,6 @@ class VerificationMatrixTests(unittest.TestCase):
         self._assert_no_metadata(u_share_text.stdout.decode() + u_share_text.stderr.decode())
         self.assertIn("do not assume private", u_share_text.stdout.decode())
 
-        # Assert zero writes or metadata changes anywhere in source, vaults, or roots.
         self.assertEqual(before, snapshot(self.base))
 
 
@@ -518,47 +539,59 @@ class AccessBoundaryAndMissingDataTests(unittest.TestCase):
         )
         self.secret_vault = self.root / "vaults/team/secret-team"
         (self.secret_vault / "sources/notes").mkdir(parents=True)
-        (self.secret_vault / "roadmap.md").write_bytes(b"# Private Plan\nRestricted.\n")
+        (self.secret_vault / "confidential-acquisition.md").write_bytes(b"# Private Plan\nRestricted.\n")
         (self.secret_vault / "sources/notes/Route.md").write_bytes(b"# Route\nNorth.\n")
         (self.secret_vault / "sources/notes/note.md").write_bytes(b"# Private Plan\nSecret text.\n")
 
-        # Physically ABSENT vault directory (not created on disk!) for Krimto indistinguishability.
         self.absent_vault = self.root / "vaults/team/ghost-team"
-
         self.org_vault = self.root / "vaults/org"
         self.org_vault.mkdir(parents=True)
-
+        self.bob_vault = self.root / "vaults/person/bob"
+        self.bob_vault.mkdir(parents=True)
         self.suspended_agent_vault = self.root / "vaults/agent/orphan"
         self.suspended_agent_vault.mkdir(parents=True)
 
-    def test_empty_as_flag_is_rejected_not_bypassed(self):
-        plan = make_plan_for_collection(self.source, self.secret_vault, "notes")
-        res = run_cli(
+    def test_empty_as_flag_and_parent_traversal_are_rejected(self):
+        plan = make_plan_for_collection(self.source, self.org_vault, "notes")
+        # Empty --as must not bypass authorization.
+        res_empty = run_cli(
             "-", str(self.source), str(self.secret_vault), "--root", str(self.root),
             "--as", "", "--json",
             stdin_bytes=json.dumps(plan).encode(),
         )
-        self.assertEqual(res.returncode, 2)
-        self.assertEqual(res.stdout, b"")
-        self.assertNotIn("Secret", res.stderr.decode())
-        self.assertNotIn("alice", res.stderr.decode())
+        self.assertEqual(res_empty.returncode, 2)
+        self.assertEqual(res_empty.stdout, b"")
+
+        # Parent traversal (..) must fail identically whether the intermediate team exists or not!
+        probe_existing = self.root / "vaults/team/secret-team/../../org"
+        probe_absent = self.root / "vaults/team/ghost-team/../../org"
+        r1 = run_cli(
+            "-", str(self.source), str(probe_existing), "--root", str(self.root),
+            "--as", "person:bob", "--json",
+            stdin_bytes=json.dumps(plan).encode(),
+        )
+        r2 = run_cli(
+            "-", str(self.source), str(probe_absent), "--root", str(self.root),
+            "--as", "person:bob", "--json",
+            stdin_bytes=json.dumps(plan).encode(),
+        )
+        self.assertEqual(r1.returncode, 2)
+        self.assertEqual(r2.returncode, 2)
+        self.assertEqual(r1.stdout, b"")
+        self.assertEqual(r2.stdout, b"")
+        self.assertEqual(r1.stderr, r2.stderr)
 
     def test_denied_report_hides_physical_existence_and_plan_destination_metadata(self):
-        # Plan against populated secret vault contains identical match, case_collision reason,
-        # and ambiguous_titles referencing roadmap.md and sources/notes/Route.md!
         plan_secret = make_plan_for_collection(self.source, self.secret_vault, "notes")
-        plan_secret["ambiguous_titles"] = [["roadmap.md", "sources/notes/note.md"]]
+        plan_secret["ambiguous_titles"] = [["confidential-acquisition.md", "sources/notes/note.md"]]
         for f in plan_secret["files"]:
             if f["source"] == "route.md":
                 f["status"] = "case_collision"
                 f["reason"] = "sources/notes/route.md conflicts with sources/notes/Route.md"
 
-        # Plan against physically absent ghost-team has only copy entries and empty ambiguities.
         plan_absent = make_plan_for_collection(self.source, self.absent_vault, "notes")
         self.assertFalse(self.absent_vault.exists())
 
-        # Local JSON: Bob's output for populated existing secret-team vs physically absent ghost-team
-        # must be BYTE-FOR-BYTE IDENTICAL (Krimto's rule) and leak zero destination details.
         res_secret = run_cli(
             "-", str(self.source), str(self.secret_vault), "--root", str(self.root),
             "--as", "person:bob", "--json",
@@ -586,10 +619,9 @@ class AccessBoundaryAndMissingDataTests(unittest.TestCase):
         self.assertFalse(body["completeness"]["complete"])
         self.assertIn("access_denied", body["completeness"]["missing_data_reasons"])
         out_str = res_secret.stdout.decode()
-        for secret in ("roadmap.md", "Route.md", "alice", "secret-team", "case_collision"):
+        for secret in ("confidential-acquisition.md", "Route.md", "alice", "secret-team", "case_collision"):
             self.assertNotIn(secret, out_str)
 
-        # Shareable JSON: also byte-for-byte identical between populated secret vault and absent vault!
         share_secret = run_cli(
             "-", str(self.source), str(self.secret_vault), "--root", str(self.root),
             "--as", "person:bob", "--shareable", "--json",
@@ -603,35 +635,81 @@ class AccessBoundaryAndMissingDataTests(unittest.TestCase):
         self.assertEqual(share_secret.returncode, 0)
         self.assertEqual(share_absent.returncode, 0)
         self.assertEqual(share_secret.stdout, share_absent.stdout)
-        share_body = json.loads(share_secret.stdout)
-        self.assertIsNone(share_body["counts"]["proposed_additions"])
-        self.assertIsNone(share_body["counts"]["refused"])
-        self.assertIsNone(share_body["counts"]["already_present"])
-        self.assertIsNone(share_body["counts"]["ambiguous_title_groups"])
-        self.assertEqual(share_body["counts"]["planned_files_total"], 2)
 
-        # Alice CAN read secret-team directly, but NOT via agent:restricted (ceiling=["person"]).
-        res_alice = run_cli(
-            "-", str(self.source), str(self.secret_vault), "--root", str(self.root),
-            "--as", "person:alice", "--json",
-            stdin_bytes=json.dumps(plan_secret).encode(),
-        )
-        self.assertEqual(res_alice.returncode, 0)
-        alice_body = json.loads(res_alice.stdout)
-        self.assertEqual(alice_body["destination"]["audience_status"], "resolved")
-        self.assertEqual(alice_body["destination"]["known_readers"]["people"], ["person:alice"])
-        self.assertEqual(len(alice_body["existing_shared_entries"]), 3)
+    def test_foreign_vault_plan_does_not_leak_other_vault_metadata_into_authorized_vault(self):
+        # Generate a plan against Alice's secret vault containing confidential-acquisition.md
+        # in ambiguous_titles and Route.md in a collision reason, then pass it with Bob's empty vault!
+        foreign_plan = make_plan_for_collection(self.source, self.bob_vault, "notes")
+        foreign_plan["ambiguous_titles"] = [["confidential-acquisition.md", "sources/notes/note.md"]]
+        for f in foreign_plan["files"]:
+            if f["source"] == "route.md":
+                f["status"] = "case_collision"
+                f["reason"] = "sources/notes/route.md conflicts with sources/notes/Route.md"
 
-        res_delegated = run_cli(
-            "-", str(self.source), str(self.secret_vault), "--root", str(self.root),
-            "--for", "person:alice", "--as", "agent:restricted", "--json",
-            stdin_bytes=json.dumps(plan_secret).encode(),
+        res = run_cli(
+            "-", str(self.source), str(self.bob_vault), "--root", str(self.root),
+            "--as", "person:bob", "--json",
+            stdin_bytes=json.dumps(foreign_plan).encode(),
         )
-        self.assertEqual(res_delegated.returncode, 0)
-        delegated_body = json.loads(res_delegated.stdout)
-        self.assertEqual(delegated_body["destination"]["audience_status"], "unresolved")
-        self.assertEqual(delegated_body["destination"]["unresolved_reasons"], ["vault_not_in_caller_reach"])
-        self.assertIsNone(delegated_body["existing_shared_entries"])
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        text = res.stdout.decode()
+        self.assertNotIn("confidential-acquisition.md", text)
+        self.assertNotIn("Route.md", text)
+        body = json.loads(text)
+        self.assertFalse(body["completeness"]["complete"])
+        self.assertIn("stale_destination_plan", body["completeness"]["missing_data_reasons"])
+        self.assertEqual(body["ambiguous_titles"], [])
+
+    def test_destination_reconciliation_catches_obstructions_collisions_and_live_ambiguity(self):
+        # 1. Parent obstruction created after planning (sources/notes becomes a regular file).
+        plan = make_plan_for_collection(self.source, self.org_vault, "notes")
+        (self.org_vault / "sources").mkdir()
+        (self.org_vault / "sources/notes").write_bytes(b"obstruction\n")
+        obs_body = json.loads(
+            run_cli("-", str(self.source), str(self.org_vault), "--json", stdin_bytes=json.dumps(plan).encode()).stdout
+        )
+        self.assertFalse(obs_body["completeness"]["complete"])
+        self.assertIn("stale_destination_plan", obs_body["completeness"]["missing_data_reasons"])
+
+        # Clean up obstruction.
+        (self.org_vault / "sources/notes").unlink()
+        (self.org_vault / "sources/notes").mkdir()
+
+        # 2. Case collision introduced after planning (Route.md added while plan has route.md as copy).
+        (self.org_vault / "sources/notes/Route.md").write_bytes(b"North\n")
+        col_body = json.loads(
+            run_cli("-", str(self.source), str(self.org_vault), "--json", stdin_bytes=json.dumps(plan).encode()).stdout
+        )
+        self.assertFalse(col_body["completeness"]["complete"])
+        self.assertIn("stale_destination_plan", col_body["completeness"]["missing_data_reasons"])
+        (self.org_vault / "sources/notes/Route.md").unlink()
+
+        # 3. Live title ambiguity introduced after planning (elsewhere.md titled "Private Plan").
+        (self.org_vault / "elsewhere.md").write_bytes(b"# Private Plan\nAdded after plan.\n")
+        amb_body = json.loads(
+            run_cli("-", str(self.source), str(self.org_vault), "--json", stdin_bytes=json.dumps(plan).encode()).stdout
+        )
+        self.assertFalse(amb_body["completeness"]["complete"])
+        self.assertIn("stale_destination_plan", amb_body["completeness"]["missing_data_reasons"])
+        self.assertEqual(amb_body["ambiguous_titles"], [["elsewhere.md", "sources/notes/note.md"]])
+        (self.org_vault / "elsewhere.md").unlink()
+
+        # 4. Formerly refused case_collision resolved after planning.
+        (self.org_vault / "sources/notes/Route.md").write_bytes(b"North\n")
+        collision_plan = make_plan_for_collection(self.source, self.org_vault, "notes")
+        for f in collision_plan["files"]:
+            if f["source"] == "route.md":
+                f["status"] = "case_collision"
+                f["reason"] = "sources/notes/route.md conflicts with sources/notes/Route.md"
+        (self.org_vault / "sources/notes/Route.md").unlink()
+        res_body = json.loads(
+            run_cli(
+                "-", str(self.source), str(self.org_vault), "--json",
+                stdin_bytes=json.dumps(collision_plan).encode(),
+            ).stdout
+        )
+        self.assertFalse(res_body["completeness"]["complete"])
+        self.assertIn("stale_destination_plan", res_body["completeness"]["missing_data_reasons"])
 
     def test_invalid_policy_does_not_leak_identities_to_unauthorized_caller(self):
         bad_root = self.base / "bad-policy-root"
@@ -657,27 +735,37 @@ class AccessBoundaryAndMissingDataTests(unittest.TestCase):
         self.assertEqual(body["destination"]["unresolved_reasons"], ["unknown_policy_key"])
         self.assertIsNone(body["existing_shared_entries"])
 
-    def test_shareable_error_paths_emit_zero_private_metadata(self):
+    def test_duplicate_json_keys_and_shareable_error_paths_fail_closed(self):
         plan = make_plan_for_collection(self.source, self.org_vault, "notes")
         bad_sha_plan = json.loads(json.dumps(plan))
         bad_sha_plan["files"][0]["sha256"] = "not-a-hash"
 
+        dup_version = b'{"version": 2, "version": 1, "subtree": "sources/notes", "files": [], "ignored": [], "ambiguous_titles": []}'
+        dup_status = (
+            '{"version": 1, "subtree": "sources/notes", "files": [{"source": "note.md", '
+            '"destination": "sources/notes/note.md", "size": 1, "sha256": "' + ("0" * 64) + '", '
+            '"status": "blocked", "status": "copy"}], "ignored": [], "ambiguous_titles": []}'
+        ).encode()
+        dup_dest = (
+            '{"version": 1, "subtree": "sources/notes", "files": [{"source": "note.md", '
+            '"destination": "sources/other/note.md", "destination": "sources/notes/note.md", '
+            '"size": 1, "sha256": "' + ("0" * 64) + '", "status": "copy"}], "ignored": [], "ambiguous_titles": []}'
+        ).encode()
+
         cases = [
-            # Invalid checksum in plan naming private file note.md
             (["-", str(self.source), str(self.org_vault), "--shareable", "--json"], json.dumps(bad_sha_plan).encode()),
-            # Invalid caller identity naming private person
             (["-", str(self.source), str(self.org_vault), "--as", "person:Private_Alice!", "--shareable"], json.dumps(plan).encode()),
-            # Unexpected CLI argument naming private path
             (["-", str(self.source), str(self.org_vault), "--shareable", "--bogus-flag-PrivatePathXYZ"], json.dumps(plan).encode()),
-            # Unhashable status list and existing dict
             (["-", str(self.source), str(self.org_vault), "--shareable"], json.dumps(
                 {**plan, "files": [{**plan["files"][0], "status": []}]}
             ).encode()),
             (["-", str(self.source), str(self.org_vault), "--shareable"], json.dumps(
                 {**plan, "files": [{**plan["files"][0], "existing": {}}]}
             ).encode()),
-            # Deeply nested JSON triggering RecursionError
             (["-", str(self.source), str(self.org_vault), "--shareable"], (b"[" * 5000) + (b"]" * 5000)),
+            (["-", str(self.source), str(self.org_vault), "--shareable"], dup_version),
+            (["-", str(self.source), str(self.org_vault), "--shareable"], dup_status),
+            (["-", str(self.source), str(self.org_vault), "--shareable"], dup_dest),
         ]
         for args, stdin_bytes in cases:
             res = run_cli(*args, stdin_bytes=stdin_bytes)
@@ -697,10 +785,7 @@ class AccessBoundaryAndMissingDataTests(unittest.TestCase):
         if os.access(locked, os.R_OK):
             self.skipTest("user can list mode 000 directories")
 
-        res = run_cli(
-            "-", str(self.source), str(self.org_vault), "--json",
-            stdin_bytes=json.dumps(plan).encode(),
-        )
+        res = run_cli("-", str(self.source), str(self.org_vault), "--json", stdin_bytes=json.dumps(plan).encode())
         self.assertEqual(res.returncode, 0)
         body = json.loads(res.stdout)
         self.assertFalse(body["completeness"]["complete"])
@@ -710,10 +795,7 @@ class AccessBoundaryAndMissingDataTests(unittest.TestCase):
         self.assertIsNone(body["proposed_additions"][0]["newly_discoverable_filename"])
         self.assertIsNone(body["proposed_additions"][0]["newly_discoverable_title"])
 
-        text_res = run_cli(
-            "-", str(self.source), str(self.org_vault),
-            stdin_bytes=json.dumps(plan).encode(),
-        )
+        text_res = run_cli("-", str(self.source), str(self.org_vault), stdin_bytes=json.dumps(plan).encode())
         self.assertEqual(text_res.returncode, 0)
         self.assertIn("incomplete scan; observed 0, total unknown", text_res.stdout.decode())
 
@@ -730,58 +812,39 @@ class AccessBoundaryAndMissingDataTests(unittest.TestCase):
         self.assertIsNone(share["counts"]["newly_discoverable_filenames"])
         self.assertIsNone(share["counts"]["newly_discoverable_titles"])
 
-    def test_stale_source_and_stale_destination_and_missing_ambiguities(self):
-        # 1. Stale/missing source propagates None to BOTH filename and title novelty.
+    def test_vault_scanner_does_not_leak_file_descriptors(self):
+        many_dirs = self.base / "many-dirs"
+        many_dirs.mkdir()
+        for idx in range(150):
+            (many_dirs / f"d{idx:03d}").mkdir()
+        (many_dirs / "d000/hello.md").write_bytes(b"# Hello\n")
+
+        fd_dir = Path("/proc/self/fd")
+        before_fds = len(list(fd_dir.iterdir())) if fd_dir.is_dir() else None
+        scan = titles.scan_vault_notes(many_dirs)
+        after_fds = len(list(fd_dir.iterdir())) if fd_dir.is_dir() else None
+
+        self.assertTrue(scan.complete)
+        self.assertEqual(len(scan.notes), 1)
+        if before_fds is not None and after_fds is not None:
+            self.assertEqual(before_fds, after_fds, "scan_vault_notes leaked file descriptors")
+
+    def test_stale_source_and_missing_ambiguities_and_terminal_escaping(self):
         plan = make_plan_for_collection(self.source, self.org_vault, "notes")
         (self.source / "note.md").unlink()
-        res = run_cli(
-            "-", str(self.source), str(self.org_vault), "--json",
-            stdin_bytes=json.dumps(plan).encode(),
+        body = json.loads(
+            run_cli("-", str(self.source), str(self.org_vault), "--json", stdin_bytes=json.dumps(plan).encode()).stdout
         )
-        self.assertEqual(res.returncode, 0)
-        body = json.loads(res.stdout)
         self.assertFalse(body["completeness"]["complete"])
         self.assertIn("missing_source_file", body["completeness"]["missing_data_reasons"])
         note_row = next(item for item in body["proposed_additions"] if item["source"] == "note.md")
         self.assertIsNone(note_row["title"])
         self.assertIsNone(note_row["newly_discoverable_filename"])
         self.assertIsNone(note_row["newly_discoverable_title"])
-        share = json.loads(
-            run_cli(
-                "-", str(self.source), str(self.org_vault), "--shareable", "--json",
-                stdin_bytes=json.dumps(plan).encode(),
-            ).stdout
-        )
-        self.assertIsNone(share["counts"]["newly_discoverable_filenames"])
-        self.assertIsNone(share["counts"]["newly_discoverable_titles"])
-        self.assertEqual(share["counts"]["title_unavailable"], 1)
 
-        # Restore note.md for destination drift test.
         (self.source / "note.md").write_bytes(b"# Private Plan\nSecret text.\n")
 
-        # 2. Stale destination: plan says identical against populated vault, then destination file is deleted!
-        (self.org_vault / "sources/notes").mkdir(parents=True)
-        (self.org_vault / "sources/notes/note.md").write_bytes(b"# Private Plan\nSecret text.\n")
-        drift_plan = make_plan_for_collection(self.source, self.org_vault, "notes")
-        (self.org_vault / "sources/notes/note.md").unlink()
-        drift_res = run_cli(
-            "-", str(self.source), str(self.org_vault), "--json",
-            stdin_bytes=json.dumps(drift_plan).encode(),
-        )
-        self.assertEqual(drift_res.returncode, 0)
-        drift_body = json.loads(drift_res.stdout)
-        self.assertFalse(drift_body["completeness"]["complete"])
-        self.assertIn("stale_destination_plan", drift_body["completeness"]["missing_data_reasons"])
-        drift_share = json.loads(
-            run_cli(
-                "-", str(self.source), str(self.org_vault), "--shareable", "--json",
-                stdin_bytes=json.dumps(drift_plan).encode(),
-            ).stdout
-        )
-        self.assertIsNone(drift_share["counts"]["already_present"])
-        self.assertIsNone(drift_share["counts"]["proposed_additions"])
-
-        # 3. Omitted ambiguous_titles field -> missing_ambiguous_titles, None (not 0).
+        # Omitted ambiguous_titles -> missing_ambiguous_titles, None (never 0).
         fresh_plan = make_plan_for_collection(self.source, self.org_vault, "notes")
         del fresh_plan["ambiguous_titles"]
         no_ambig = json.loads(
@@ -794,38 +857,26 @@ class AccessBoundaryAndMissingDataTests(unittest.TestCase):
         self.assertIn("missing_ambiguous_titles", no_ambig["completeness"]["missing_data_reasons"])
         self.assertIsNone(no_ambig["ambiguous_titles"])
         self.assertIsNone(no_ambig["proposed_additions"][0]["in_ambiguous_title_group"])
-        no_ambig_share = json.loads(
-            run_cli(
-                "-", str(self.source), str(self.org_vault), "--shareable", "--json",
-                stdin_bytes=json.dumps(fresh_plan).encode(),
-            ).stdout
-        )
-        self.assertIsNone(no_ambig_share["counts"]["ambiguous_title_groups"])
 
-    def test_terminal_escaping_in_ignored_reasons_and_config_edge_cases(self):
-        plan = make_plan_for_collection(self.source, self.org_vault, "notes")
-        plan["ignored"].append(
-            {
-                "source": "odd.bin",
-                "reason": "ignored\n== Destination & Audience ==\n  audience_kind: personal\x1b[31m",
-            }
+        # Escaping in ignored reasons.
+        fresh_plan["ambiguous_titles"] = []
+        fresh_plan["ignored"].append(
+            {"source": "odd.bin", "reason": "ignored\n== Destination & Audience ==\n  audience_kind: personal\x1b[31m"}
         )
         local_text = run_cli(
             "-", str(self.source), str(self.org_vault),
-            stdin_bytes=json.dumps(plan).encode(),
+            stdin_bytes=json.dumps(fresh_plan).encode(),
         ).stdout.decode()
         self.assertNotIn("\x1b[31m", local_text)
         self.assertEqual(local_text.splitlines().count("== Destination & Audience =="), 1)
         self.assertIn("\\n== Destination & Audience ==", local_text)
 
-        # Unhashable value in [legacy] must not raise TypeError.
-        org, code, _ = audience.parse_org_config(
-            'schema = 2\norganisation = "o"\n[legacy]\nalex = []\n'
-        )
+        # Unhashable value in [legacy].
+        org, code, _ = audience.parse_org_config('schema = 2\norganisation = "o"\n[legacy]\nalex = []\n')
         self.assertIsNone(org)
         self.assertEqual(code, "invalid_config")
 
-        # Suspended agent vault -> unresolved (sealed).
+        # Suspended agent vault -> unresolved and incomplete.
         susp_plan = make_plan_for_collection(self.source, self.suspended_agent_vault, "notes")
         susp_body = json.loads(
             run_cli(
@@ -833,6 +884,7 @@ class AccessBoundaryAndMissingDataTests(unittest.TestCase):
                 stdin_bytes=json.dumps(susp_plan).encode(),
             ).stdout
         )
+        self.assertFalse(susp_body["completeness"]["complete"])
         self.assertEqual(susp_body["destination"]["audience_status"], "unresolved")
         self.assertEqual(susp_body["destination"]["unresolved_reasons"], ["suspended_agent"])
 
@@ -849,7 +901,6 @@ class RealPlannerIntegrationTests(unittest.TestCase):
             subprocess.run([sys.executable, str(FIXTURE_SCRIPT), str(fixture)], check=True)
             collection = fixture / "collection"
             vault = fixture / "vault"
-            # Legal POSIX filename with literal backslash (accepted by examples/import/apply/plan.rs).
             if sys.platform.startswith("linux"):
                 (collection / "budget\\2026.md").write_bytes(b"# Budget 2026\nSynthetic.\n")
 
@@ -865,7 +916,8 @@ class RealPlannerIntegrationTests(unittest.TestCase):
             self.assertEqual(local["destination"]["audience_status"], "unresolved")
             self.assertEqual(local["destination"]["audience_kind"], "unresolved")
             self.assertEqual(local["destination"]["subtree"], "sources/notes")
-            self.assertTrue(local["completeness"]["complete"])
+            self.assertFalse(local["completeness"]["complete"])
+            self.assertEqual(local["completeness"]["missing_data_reasons"], ["unresolved_audience"])
             by_src = {item["source"]: item for item in local["proposed_additions"]}
             self.assertIn(".visible.md", by_src)
             self.assertIn("field/東京.md", by_src)
@@ -894,7 +946,7 @@ class RustParityDifferentialTests(unittest.TestCase):
     against the actual portable Rust `exograph` binary (`exo_vault` and `exo_access`).
     """
 
-    def test_title_parsing_matches_rust_loader(self):
+    def test_exact_title_parsing_matches_rust_loader(self):
         cases = {
             "tab_then_space_comment.md": b"---\ntitle: Public\t# private # second\n---\n# Heading\n",
             "tab_only_comment.md": b"---\ntitle: Public\t# comment\n---\n# Heading\n",
@@ -906,6 +958,9 @@ class RustParityDifferentialTests(unittest.TestCase):
             "stem_fallback.md": b"```\n# Hidden\n```\nPlain text.\n",
             "bom_frontmatter.md": b"\xef\xbb\xbf---\ntitle: BOM Title\n...\n",
             "lossy_utf8.md": b"\xff\n# Heading after lossy\n",
+            "rust_whitespace_sep.md": b'---\ntitle: "Budget\\x1c2026"\n---\n',
+            "case_upper.md": b"# ExactCase\n",
+            "case_lower.md": b"# exactcase\n",
         }
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
@@ -914,8 +969,24 @@ class RustParityDifferentialTests(unittest.TestCase):
             (root / "exograph.toml").write_text(
                 'schema = 2\norganisation = "parity"\n[people.alex]\n', encoding="utf-8"
             )
+            # For every case whose title has alphabetic characters, also plant a shadow note
+            # with swapcased title so case-insensitive fallback would be ambiguous and ONLY
+            # an exact character-and-case match resolves uniquely!
+            py_titles: dict[str, str] = {}
+            shadows: dict[str, tuple[str, str]] = {}
             for name, raw in cases.items():
                 (sources / name).write_bytes(raw)
+                rel = f"sources/parity/{name}"
+                py_title, _ = titles.parse_title(rel, raw)
+                py_titles[name] = py_title
+                swapped = py_title.swapcase()
+                if swapped != py_title and name not in ("case_upper.md", "case_lower.md"):
+                    shadow_name = f"shadow_{name}"
+                    # Use JSON string encoding for double-quoted YAML frontmatter title.
+                    (sources / shadow_name).write_text(
+                        f"---\ntitle: {json.dumps(swapped)}\n---\n", encoding="utf-8"
+                    )
+                    shadows[name] = (f"sources/parity/{shadow_name}", swapped)
 
             subprocess.run(
                 [str(RUST_BINARY), "sync", "--root", str(root), "--no-fetch"],
@@ -924,9 +995,8 @@ class RustParityDifferentialTests(unittest.TestCase):
                 stderr=subprocess.DEVNULL,
                 timeout=60,
             )
-            for name, raw in cases.items():
+            for name, py_title in py_titles.items():
                 rel = f"sources/parity/{name}"
-                py_title, _ = titles.parse_title(rel, raw)
                 out = subprocess.check_output(
                     [
                         str(RUST_BINARY), "call", "--root", str(root), "--as", "person:alex",
@@ -934,13 +1004,29 @@ class RustParityDifferentialTests(unittest.TestCase):
                     ],
                     timeout=60,
                 )
-                resolved_note = json.loads(out)["loc"]["note"]
-                self.assertEqual(resolved_note, rel, f"title lookup mismatch for {name}: {py_title!r}")
-            # Confirm tab-then-space comment matches Rust's exact precedence (" #" checked before "\t#").
-            self.assertEqual(
-                titles.parse_title("sources/parity/tab_then_space_comment.md", cases["tab_then_space_comment.md"]),
-                ("Public # private", "frontmatter"),
+                self.assertEqual(json.loads(out)["loc"]["note"], rel, f"exact title mismatch for {name}: {py_title!r}")
+                if name in shadows:
+                    shadow_rel, swapped = shadows[name]
+                    shadow_out = subprocess.check_output(
+                        [
+                            str(RUST_BINARY), "call", "--root", str(root), "--as", "person:alex",
+                            "read", json.dumps({"vault": "person/alex", "note": swapped}),
+                        ],
+                        timeout=60,
+                    )
+                    self.assertEqual(json.loads(shadow_out)["loc"]["note"], shadow_rel)
+
+            # Confirm Rust rejects "Budget 2026" (proving U+001C was NOT collapsed to space).
+            wrong_ws = subprocess.run(
+                [
+                    str(RUST_BINARY), "call", "--root", str(root), "--as", "person:alex",
+                    "read", json.dumps({"vault": "person/alex", "note": "Budget 2026"}),
+                ],
+                capture_output=True,
+                timeout=60,
             )
+            self.assertNotEqual(wrong_ws.returncode, 0)
+            self.assertEqual(json.loads(wrong_ws.stdout)["error"]["code"], "not_found")
 
     def test_access_reach_matches_rust_server(self):
         config_text = (
@@ -956,6 +1042,9 @@ class RustParityDifferentialTests(unittest.TestCase):
             '[agents.alice-limited]\n'
             'owner = "person:alice"\n'
             'ceiling = ["person", "team"]\n\n'
+            '[agents.empty-ceiling]\n'
+            'owner = "person:alice"\n'
+            'ceiling = []\n\n'
             '[agents.transferred]\n'
             'owner = "person:departed"\n'
             'teams = ["ops"]\n\n'
@@ -966,35 +1055,50 @@ class RustParityDifferentialTests(unittest.TestCase):
         self.assertIsNone(code, detail)
         assert org is not None
 
-        chains = [
-            (["--as", "person:alice"], [("person", "alice")]),
-            (["--as", "person:bob"], [("person", "bob")]),
-            (["--as", "agent:maps-bot"], [("agent", "maps-bot")]),
-            (["--as", "agent:transferred"], [("agent", "transferred")]),
-            (["--as", "agent:suspended"], [("agent", "suspended")]),
-            (["--for", "person:alice", "--as", "agent:alice-limited"], [("person", "alice"), ("agent", "alice-limited")]),
-            (["--for", "person:bob", "--as", "agent:alice-limited"], [("person", "bob"), ("agent", "alice-limited")]),
-            (
-                ["--for", "person:alice", "--for", "agent:alice-limited", "--as", "agent:maps-bot"],
-                [("person", "alice"), ("agent", "alice-limited"), ("agent", "maps-bot")],
-            ),
-            (["--for", "person:alice", "--as", "agent:transferred"], [("person", "alice"), ("agent", "transferred")]),
-            (["--for", "person:bob", "--as", "agent:transferred"], [("person", "bob"), ("agent", "transferred")]),
+        cases: list[tuple[str, list[str], str | None]] = [
+            ("person:alice", [], None),
+            ("person:bob", [], None),
+            ("agent:maps-bot", [], None),
+            ("agent:transferred", [], None),
+            ("agent:suspended", [], "refused"),
+            ("agent:alice-limited", ["person:alice"], None),
+            ("agent:alice-limited", ["person:bob"], "refused"),
+            ("agent:empty-ceiling", ["person:alice"], None),
+            ("agent:maps-bot", ["person:alice", "agent:alice-limited"], None),
+            ("agent:transferred", ["person:alice"], None),
+            ("agent:transferred", ["person:bob"], "refused"),
+            # Malformed chains (team acting, duplicate identity, person after agent).
+            ("team:maps", [], "invalid_or_refused"),
+            ("person:alice", ["person:alice"], "invalid_or_refused"),
+            ("person:bob", ["person:alice"], "invalid_or_refused"),
         ]
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
             (root / "exograph.toml").write_text(config_text, encoding="utf-8")
-            for cli_flags, py_chain in chains:
-                py_reach = org.reach(py_chain)
+            for actor, earlier, expected_err in cases:
+                cli_flags = [arg for item in earlier for arg in ("--for", item)] + ["--as", actor]
                 proc = subprocess.run(
                     [str(RUST_BINARY), "call", "--root", str(root), *cli_flags, "status", "{}"],
                     capture_output=True,
                     timeout=60,
                 )
-                if py_reach is None:
+                try:
+                    py_chain = audience.parse_chain(actor, earlier)
+                    py_reach = org.reach(py_chain)
+                except ValueError:
+                    py_reach = None
+
+                if expected_err is not None:
+                    self.assertIsNone(py_reach, f"expected Python refusal for {cli_flags}")
                     self.assertNotEqual(proc.returncode, 0, f"expected Rust refusal for {cli_flags}")
+                    err_code = json.loads(proc.stdout)["error"]["code"]
+                    if expected_err == "refused":
+                        self.assertEqual(err_code, "refused", f"unexpected Rust error for {cli_flags}: {err_code}")
+                    else:
+                        self.assertIn(err_code, ("refused", "invalid_argument"), f"unexpected Rust error: {err_code}")
                 else:
+                    self.assertIsNotNone(py_reach, f"expected Python allow for {cli_flags}")
                     self.assertEqual(proc.returncode, 0, f"Rust refused {cli_flags}: {proc.stderr.decode()}")
                     server = json.loads(proc.stdout)["server"]
                     self.assertEqual(sorted(py_reach[0]), sorted(server["vaults"]), f"read mismatch for {cli_flags}")

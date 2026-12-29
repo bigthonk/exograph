@@ -28,12 +28,13 @@ from titles import (
     MAX_NOTE_BYTES,
     VaultNote,
     VaultScan,
+    directories_overlap_fd,
     open_plain_directory,
     parse_title,
     read_regular_file_at,
+    reject_parent_traversal,
     scan_vault_notes_fd,
     stat_entry_at,
-    validate_plain_directory,
 )
 
 PLAN_VERSION = 1
@@ -74,6 +75,16 @@ def _is_strict_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Reject duplicate JSON object keys, matching Rust Serde's derived Deserialize."""
+    out: dict[str, object] = {}
+    for key, val in pairs:
+        if key in out:
+            raise ExposureInputError(f"the plan contains duplicate key {key!r}", "invalid plan")
+        out[key] = val
+    return out
+
+
 @dataclass(frozen=True)
 class PlannedFile:
     source: str
@@ -103,7 +114,9 @@ class Plan:
 def parse_plan(text: str) -> Plan:
     """Parse and strictly validate a version-1 JSON plan from `examples/import/plan`."""
     try:
-        raw = json.loads(text)
+        raw = json.loads(text, object_pairs_hook=_no_duplicate_keys)
+    except ExposureInputError:
+        raise
     except (ValueError, TypeError, RecursionError) as exc:
         raise ExposureInputError(f"the plan is not valid JSON: {exc}", "invalid plan") from exc
     if not isinstance(raw, dict):
@@ -149,8 +162,6 @@ def parse_plan(text: str) -> Plan:
         reason = item.get("reason")
         existing = item.get("existing")
 
-        # Match `examples/import/apply/plan.rs`: allow literal backslashes in filenames on
-        # POSIX while rejecting NUL, empty/hidden directory segments, and non-.md leaves.
         if not isinstance(source, str) or not source or "\0" in source:
             raise ExposureInputError(f"invalid source path in plan: {source!r}", "invalid plan")
         if "/" in source:
@@ -226,12 +237,112 @@ def parse_plan(text: str) -> Plan:
     return Plan(subtree=subtree, files=files, ignored=ignored, ambiguous_titles=ambiguous_titles)
 
 
-def _check_non_overlapping(collection: Path, vault: Path) -> None:
-    if collection == vault or collection in vault.parents or vault in collection.parents:
-        raise ExposureInputError(
-            "use separate, non-overlapping collection and vault directories",
-            "invalid directory",
-        )
+def _fold(path: str) -> str:
+    """Match `examples/import/main.rs::fold` (NFD -> lower -> upper -> lower -> NFD)."""
+    s = unicodedata.normalize("NFD", path)
+    s = s.lower().upper().lower()
+    return unicodedata.normalize("NFD", s)
+
+
+def _prefixes(path: str) -> list[str]:
+    parts = path.split("/")
+    return ["/".join(parts[: i + 1]) for i in range(len(parts))]
+
+
+def _compare_vault_entry(
+    path: str,
+    planned: PlannedFile,
+    vault_entries: dict[str, str],
+    vault_by_path: dict[str, VaultNote],
+) -> str | None:
+    kind = vault_entries.get(path)
+    if kind is None:
+        return None
+    if kind == "note":
+        note = vault_by_path.get(path)
+        if note is not None and note.sha256 == planned.sha256 and note.size == planned.size:
+            return "identical"
+        return "changed"
+    if kind == "oversize":
+        return "changed"
+    return "blocked"
+
+
+def _classify_live_destination(
+    planned: PlannedFile,
+    vault_fd: int,
+    vault_entries: dict[str, str],
+    vault_by_path: dict[str, VaultNote],
+    spellings: dict[str, set[str]],
+    vault_complete: bool,
+) -> tuple[str, str | None, str | None]:
+    """Recompute planner classification against the live authorized vault.
+
+    Mirrors `examples/import/main.rs::classify` so foreign-vault plan strings never leak
+    and any destination drift (new collisions, parent obstructions, deleted/changed files,
+    or resolved refusals) is detected accurately.
+    """
+    dest = planned.destination
+    incomplete = not vault_complete or "." in vault_entries
+    status = "copy"
+    reason: str | None = None
+
+    for prefix in _prefixes(dest):
+        kind = vault_entries.get(prefix)
+        if kind is None:
+            if incomplete:
+                break
+            st, err = stat_entry_at(vault_fd, prefix)
+            if err == "missing":
+                continue
+            if err is None and st is not None:
+                status = "case_collision"
+                reason = f"{prefix} resolves to another spelling"
+                break
+            status = "blocked"
+            reason = f"cannot check {prefix}"
+            break
+        if kind == "directory" and prefix != dest:
+            continue
+        if kind == "unreadable" and prefix != dest:
+            incomplete = True
+            continue
+        if kind in ("note", "oversize") and prefix == dest:
+            if incomplete:
+                break
+            status = _compare_vault_entry(dest, planned, vault_entries, vault_by_path) or "blocked"
+            reason = None
+            break
+        why = f"incompatible entry at {prefix} ({kind})"
+        if incomplete:
+            why += " in an incomplete vault listing"
+        status = "blocked"
+        reason = why
+        break
+    else:
+        if incomplete:
+            status = "blocked"
+            reason = "incomplete vault listing"
+
+    for prefix in _prefixes(dest):
+        names = spellings.get(_fold(prefix))
+        if names:
+            others = sorted(name for name in names if name != prefix)
+            if others:
+                collision = f"{prefix} conflicts with {others[0]}"
+                if status == "blocked" and reason:
+                    reason = f"{collision} ({reason})"
+                else:
+                    reason = collision
+                status = "case_collision"
+                break
+
+    existing = (
+        _compare_vault_entry(dest, planned, vault_entries, vault_by_path)
+        if status in ("blocked", "case_collision")
+        else None
+    )
+    return status, reason, existing
 
 
 def _read_planned_title(collection_fd: int, planned: PlannedFile) -> tuple[str | None, str | None, str]:
@@ -311,35 +422,6 @@ def _limitations(audience: AudienceResult) -> list[str]:
     return notes
 
 
-def _reconcile_destination(
-    plan: Plan,
-    vault_fd: int,
-    vault_by_path: dict[str, VaultNote],
-) -> bool:
-    """Return True if the live vault conflicts with the plan's recorded destination statuses."""
-    for planned in plan.files:
-        live = vault_by_path.get(planned.destination)
-        if planned.status == "identical":
-            if live is None or live.sha256 != planned.sha256 or live.size != planned.size:
-                return True
-        elif planned.status == "copy":
-            if live is not None:
-                return True
-            st, err = stat_entry_at(vault_fd, planned.destination)
-            if err is None and st is not None:
-                return True
-        elif planned.status == "changed":
-            if live is not None:
-                if live.sha256 == planned.sha256 and live.size == planned.size:
-                    return True
-            else:
-                # Could be an oversize regular file skipped by scan_vault_notes_fd; if missing, stale.
-                st, err = stat_entry_at(vault_fd, planned.destination)
-                if err == "missing" or st is None or not stat.S_ISREG(st.st_mode):
-                    return True
-    return False
-
-
 def build_report(
     plan: Plan,
     collection: Path,
@@ -349,16 +431,25 @@ def build_report(
 ) -> dict:
     """Build the full local exposure report (contains paths and titles; keep private)."""
     try:
-        collection_fd, resolved_collection = open_plain_directory(collection)
+        reject_parent_traversal(collection)
+        reject_parent_traversal(vault)
+        if explicit_root is not None:
+            reject_parent_traversal(explicit_root)
+        collection_fd = open_plain_directory(collection)
     except ValueError as exc:
         raise ExposureInputError(str(exc), "invalid directory") from exc
 
     vault_fd: int | None = None
     try:
-        # Authorize caller BEFORE touching the destination vault directory on disk (Krimto's rule).
-        audience = resolve_audience(vault, explicit_root=explicit_root, caller_chain=caller_chain)
+        try:
+            audience = resolve_audience(vault, explicit_root=explicit_root, caller_chain=caller_chain)
+        except ValueError as exc:
+            raise ExposureInputError(str(exc), "invalid directory") from exc
+        vault_fd = audience.vault_fd
 
         missing_reasons: set[str] = set()
+        if audience.audience_status == "unresolved":
+            missing_reasons.add("unresolved_audience")
         if any(item.reason in ("unreadable", "unreadable_entry") for item in plan.ignored):
             missing_reasons.add("incomplete_source_plan")
 
@@ -405,12 +496,19 @@ def build_report(
                 "limitations": _limitations(audience),
             }
 
-        # Caller is authorized (or no --as caller was given): validate and open destination vault.
-        try:
-            vault_fd, resolved_vault = open_plain_directory(vault)
-        except ValueError as exc:
-            raise ExposureInputError(str(exc), "invalid directory") from exc
-        _check_non_overlapping(resolved_collection, resolved_vault)
+        # Use the descriptor already bound to the authorized `root_fd` when available;
+        # only open `vault` directly for standalone destinations outside any root.
+        if vault_fd is None:
+            try:
+                vault_fd = open_plain_directory(vault)
+            except ValueError as exc:
+                raise ExposureInputError(str(exc), "invalid directory") from exc
+
+        if directories_overlap_fd(collection_fd, vault_fd):
+            raise ExposureInputError(
+                "use separate, non-overlapping collection and vault directories",
+                "invalid directory",
+            )
 
         vault_scan: VaultScan = scan_vault_notes_fd(vault_fd)
         missing_reasons.update(vault_scan.missing_data_reasons)
@@ -419,15 +517,81 @@ def build_report(
         plan_by_dest = {entry.destination: entry for entry in plan.files}
         vault_by_path = {note.vault_path: note for note in vault_scan.notes}
 
-        stale_destination = _reconcile_destination(plan, vault_fd, vault_by_path)
-        if stale_destination:
-            missing_reasons.add("stale_destination_plan")
+        # Build live spellings and live title index from the authorized vault + plan candidates.
+        spellings: dict[str, set[str]] = {}
+        for vpath in vault_scan.entries:
+            spellings.setdefault(_fold(vpath), set()).add(vpath)
+        for planned in plan.files:
+            for prefix in _prefixes(planned.destination):
+                spellings.setdefault(_fold(prefix), set()).add(prefix)
+
+        # Read and verify all candidate titles from `collection_fd`.
+        candidate_titles: dict[str, tuple[str | None, str | None, str]] = {}
+        all_titles_ok = True
+        for planned in plan.files:
+            title, title_source, title_status = _read_planned_title(collection_fd, planned)
+            candidate_titles[planned.source] = (title, title_source, title_status)
+            if title_status != "ok":
+                all_titles_ok = False
+                missing_reasons.add(title_status)
+
+        # Independently classify every planned file against the live authorized vault.
+        live_classifications: dict[str, tuple[str, str | None, str | None]] = {}
+        stale_destination = False
+        for planned in plan.files:
+            live_status, live_reason, live_existing = _classify_live_destination(
+                planned,
+                vault_fd,
+                vault_scan.entries,
+                vault_by_path,
+                spellings,
+                vault_complete,
+            )
+            live_classifications[planned.source] = (live_status, live_reason, live_existing)
+            if live_status != planned.status or live_existing != planned.existing:
+                stale_destination = True
+
+        # Independently compute live ambiguous title groups from authorized vault + verified candidates.
+        live_ambiguous_titles: list[list[str]] | None = None
+        if vault_complete and all_titles_ok:
+            title_groups: dict[str, set[str]] = {}
+            for note in vault_scan.notes:
+                title_groups.setdefault(note.title.lower(), set()).add(note.vault_path)
+            incoming_keys: set[str] = set()
+            for planned in plan.files:
+                title, _, _ = candidate_titles[planned.source]
+                assert title is not None
+                key = title.lower()
+                incoming_keys.add(key)
+                title_groups.setdefault(key, set()).add(planned.destination)
+            live_ambiguous_titles = sorted(
+                sorted(paths)
+                for key, paths in title_groups.items()
+                if len(paths) > 1 and key in incoming_keys
+            )
 
         if plan.ambiguous_titles is None:
             missing_reasons.add("missing_ambiguous_titles")
-            ambiguous_paths: set[str] | None = None
+            reported_ambiguous: list[list[str]] | None = None
         else:
-            ambiguous_paths = {path for group in plan.ambiguous_titles for path in group}
+            if live_ambiguous_titles is not None:
+                norm_plan_ambig = sorted(sorted(group) for group in plan.ambiguous_titles)
+                if norm_plan_ambig != live_ambiguous_titles:
+                    stale_destination = True
+                # Always report groups computed from the live authorized vault, never untrusted
+                # paths that might have originated from a plan against another vault!
+                reported_ambiguous = live_ambiguous_titles
+            else:
+                reported_ambiguous = None
+
+        if stale_destination:
+            missing_reasons.add("stale_destination_plan")
+
+        ambiguous_paths = (
+            {path for group in reported_ambiguous for path in group}
+            if reported_ambiguous is not None
+            else None
+        )
 
         existing_all = [
             _existing_entry_dict(note, plan.subtree, plan_by_dest)
@@ -441,8 +605,6 @@ def build_report(
             existing_titles_exact.setdefault(note.title, []).append(note.vault_path)
             existing_titles_lower.setdefault(note.title.lower(), []).append(note.vault_path)
 
-        # Separate complete inventories from partial observations so an incomplete scan
-        # never reports 0 / [] as a confirmed total.
         if vault_complete:
             observed_existing: list[dict] | None = None
             if audience.audience_status == "unresolved":
@@ -478,9 +640,8 @@ def build_report(
 
         for planned in plan.files:
             filename = planned.source.rsplit("/", 1)[-1]
-            title, title_source, title_status = _read_planned_title(collection_fd, planned)
-            if title_status != "ok":
-                missing_reasons.add(title_status)
+            title, title_source, title_status = candidate_titles[planned.source]
+            live_status, live_reason, live_existing = live_classifications[planned.source]
 
             if planned.status == "copy":
                 if title_status != "ok" or stale_destination:
@@ -527,7 +688,9 @@ def build_report(
                         "existing_title_matches": exact_matches,
                         "case_insensitive_title_matches": ci_matches,
                         "in_ambiguous_title_group": (
-                            None if ambiguous_paths is None else (planned.destination in ambiguous_paths)
+                            None
+                            if (ambiguous_paths is None or stale_destination)
+                            else (planned.destination in ambiguous_paths)
                         ),
                     }
                 )
@@ -544,14 +707,21 @@ def build_report(
                     }
                 )
             else:
+                # Never copy untrusted foreign-vault `planned.reason`: use the live reason
+                # computed from the authorized vault (or mark stale when the refusal is absent).
+                verified_reason = (
+                    live_reason
+                    if live_status == planned.status
+                    else "plan refusal does not match current destination vault; re-run examples/import/plan"
+                )
                 refused.append(
                     {
                         "source": planned.source,
                         "destination": planned.destination,
                         "filename": filename,
                         "status": planned.status,
-                        "reason": planned.reason,
-                        "existing": planned.existing,
+                        "reason": verified_reason,
+                        "existing": live_existing if live_status == planned.status else None,
                         "title": title,
                         "title_source": title_source,
                         "title_status": title_status,
@@ -585,7 +755,7 @@ def build_report(
             "already_present": already_present,
             "refused": refused,
             "excluded": excluded,
-            "ambiguous_titles": plan.ambiguous_titles,
+            "ambiguous_titles": reported_ambiguous,
             "unresolved_audience": unresolved_audience,
             "limitations": _limitations(audience),
         }
@@ -596,12 +766,7 @@ def build_report(
 
 
 def build_shareable_report(local_report: dict) -> dict:
-    """Project a local report into a count-only shareable report with zero names or paths.
-
-    Every value in the returned object is an integer, boolean, null, or fixed vocabulary
-    string. No filenames, paths, titles, vault names, identity names, subtree names, or
-    checksums can pass through.
-    """
+    """Project a local report into a count-only shareable report with zero names or paths."""
     dest = local_report["destination"]
     comp = local_report["completeness"]
     missing = set(comp["missing_data_reasons"])
@@ -648,7 +813,6 @@ def build_shareable_report(local_report: dict) -> dict:
     stale_dest = "stale_destination_plan" in missing
 
     if proposed is None or already_present is None or refused is None:
-        # Access denied: suppress all destination-derived plan counts.
         proposed_count: int | None = None
         proposed_shared: int | None = None
         proposed_personal: int | None = None
@@ -1071,17 +1235,11 @@ def main(argv: list[str] | None = None) -> int:
                 raise ExposureInputError(str(exc), "invalid caller identity") from exc
         plan_text = _read_plan_input(args.plan)
         plan = parse_plan(plan_text)
-        explicit_root = None
-        if args.root is not None:
-            try:
-                explicit_root = validate_plain_directory(args.root)
-            except ValueError as exc:
-                raise ExposureInputError(str(exc), "invalid directory") from exc
         local_report = build_report(
             plan,
             args.collection,
             args.vault,
-            explicit_root=explicit_root,
+            explicit_root=args.root,
             caller_chain=caller_chain,
         )
     except ExposureInputError as exc:

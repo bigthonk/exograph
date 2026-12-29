@@ -21,6 +21,15 @@ _O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 
+# Exact Unicode White_Space set matching Rust's `char::is_whitespace()`.
+# Unlike Python's `str.isspace()`, this excludes U+001C..U+001F.
+_RUST_WHITESPACE = frozenset(
+    "\t\n\x0b\x0c\r \u0085\u00a0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
+_RUST_WS_CHARS = "".join(_RUST_WHITESPACE)
+
 _SIMPLE_ESCAPES = {
     "n": "\n",
     "t": "\t",
@@ -38,6 +47,34 @@ _SIMPLE_ESCAPES = {
 }
 
 
+def _r_strip(text: str) -> str:
+    return text.strip(_RUST_WS_CHARS)
+
+
+def _r_lstrip(text: str) -> str:
+    return text.lstrip(_RUST_WS_CHARS)
+
+
+def _r_rstrip(text: str) -> str:
+    return text.rstrip(_RUST_WS_CHARS)
+
+
+def _collapse_rust_whitespace(text: str) -> str | None:
+    """Match `exo_vault::frontmatter::Frontmatter::text` whitespace collapsing."""
+    out: list[str] = []
+    gap = False
+    for ch in text:
+        if ch in _RUST_WHITESPACE:
+            gap = True
+        else:
+            if gap and out:
+                out.append(" ")
+            gap = False
+            out.append(ch)
+    result = "".join(out)
+    return result if result else None
+
+
 def split_lines(text: str) -> list[str]:
     """Split text at LF, stripping a preceding CR, matching `exo_vault::text::split_lines`."""
     if not text:
@@ -47,7 +84,7 @@ def split_lines(text: str) -> list[str]:
 
 
 def _is_blank(line: str) -> bool:
-    return not line.strip()
+    return not _r_strip(line)
 
 
 def _starts_with_space_or_tab(line: str) -> bool:
@@ -55,7 +92,7 @@ def _starts_with_space_or_tab(line: str) -> bool:
 
 
 def _closes_frontmatter(line: str) -> bool:
-    stripped = line.rstrip()
+    stripped = _r_rstrip(line)
     return stripped == "---" or stripped == "..."
 
 
@@ -69,7 +106,7 @@ def _split_frontmatter_key(line: str) -> tuple[str, str] | None:
         close = line.find(first, 1)
         if close < 0:
             return None
-        after = line[close + 1 :].lstrip()
+        after = _r_lstrip(line[close + 1 :])
         if not after.startswith(":"):
             return None
         raw_key = line[1:close]
@@ -84,10 +121,10 @@ def _split_frontmatter_key(line: str) -> tuple[str, str] | None:
             return None
         raw_key = line[:pos]
         rest = line[pos + 1 :]
-    key = raw_key.strip()
+    key = _r_strip(raw_key)
     if not key:
         return None
-    return key, rest.strip()
+    return key, _r_strip(rest)
 
 
 def _strip_comment(text: str) -> str:
@@ -101,10 +138,10 @@ def _strip_comment(text: str) -> str:
 
 
 def _plain_scalar(rest: str, continuation: list[str]) -> str | None:
-    out = _strip_comment(rest).strip()
+    out = _r_strip(_strip_comment(rest))
     pending_break = False
     for line in continuation:
-        trimmed = _strip_comment(line.strip()).strip()
+        trimmed = _r_strip(_strip_comment(_r_strip(line)))
         if not trimmed:
             pending_break = bool(out)
             continue
@@ -131,7 +168,7 @@ def _join_folded(rest: str, continuation: list[str]) -> str:
     out = rest
     after_blank = False
     for line in continuation:
-        trimmed = line.strip()
+        trimmed = _r_strip(line)
         if not trimmed:
             out += "\n"
             after_blank = True
@@ -200,7 +237,7 @@ def _single_quoted(text: str) -> str:
 
 def _is_block_header(rest: str) -> bool:
     hash_pos = rest.find("#")
-    header = (rest[:hash_pos] if hash_pos >= 0 else rest).strip()
+    header = _r_strip(rest[:hash_pos] if hash_pos >= 0 else rest)
     if not header or header[0] not in ("|", ">"):
         return False
     return all(ch in "+-" or (ch.isascii() and ch.isdigit()) for ch in header[1:])
@@ -212,7 +249,7 @@ def _block_scalar(rest: str, continuation: list[str]) -> str | None:
     for line in continuation:
         if _is_blank(line):
             continue
-        this_indent = len(line) - len(line.lstrip())
+        this_indent = len(line.encode("utf-8")) - len(_r_lstrip(line).encode("utf-8"))
         if indent is None or this_indent < indent:
             indent = this_indent
     indent = indent or 0
@@ -225,8 +262,12 @@ def _block_scalar(rest: str, continuation: list[str]) -> str | None:
             else:
                 out += "\n"
             continue
-        text = line[indent:] if indent <= len(line) else line.lstrip()
-        text = text.rstrip()
+        encoded = line.encode("utf-8")
+        try:
+            text = encoded[indent:].decode("utf-8") if indent <= len(encoded) else _r_lstrip(line)
+        except UnicodeDecodeError:
+            text = _r_lstrip(line)
+        text = _r_rstrip(text)
         if folded:
             if out:
                 out += "\n" if pending_break else " "
@@ -236,17 +277,17 @@ def _block_scalar(rest: str, continuation: list[str]) -> str | None:
             if out and not out.endswith("\n"):
                 out += "\n"
             out += text
-    out = out.rstrip()
+    out = _r_rstrip(out)
     return out or None
 
 
 def _is_list_item(line: str) -> bool:
-    trimmed = line.strip()
+    trimmed = _r_strip(line)
     return trimmed == "-" or trimmed.startswith("- ")
 
 
 def _looks_like_nested_key(line: str) -> bool:
-    trimmed = line.strip()
+    trimmed = _r_strip(line)
     if trimmed.startswith(('"', "'")):
         return False
     return trimmed.endswith(":") or ": " in trimmed
@@ -281,14 +322,9 @@ def _read_scalar_value(rest: str, continuation: list[str]) -> str | None:
     return _plain_scalar(rest, continuation)
 
 
-def _collapse_whitespace(text: str) -> str | None:
-    parts = text.split()
-    return " ".join(parts) if parts else None
-
-
 def parse_frontmatter_title(lines: list[str]) -> tuple[str | None, int]:
     """Return `(title_or_none, frontmatter_line_count)` matching `exo_vault::frontmatter`."""
-    if not lines or lines[0].lstrip("\ufeff").rstrip() != "---":
+    if not lines or _r_rstrip(lines[0].lstrip("\ufeff")) != "---":
         return None, 0
     end = 0
     for idx in range(1, len(lines)):
@@ -310,7 +346,7 @@ def parse_frontmatter_title(lines: list[str]) -> tuple[str | None, int]:
         list_at_margin = not rest
         while end_idx < len(content):
             nxt = content[end_idx]
-            is_item = list_at_margin and (nxt.startswith("- ") or nxt.rstrip() == "-")
+            is_item = list_at_margin and (nxt.startswith("- ") or _r_rstrip(nxt) == "-")
             if _is_blank(nxt) or _starts_with_space_or_tab(nxt) or is_item:
                 end_idx += 1
             else:
@@ -319,12 +355,12 @@ def parse_frontmatter_title(lines: list[str]) -> tuple[str | None, int]:
         values[key] = _read_scalar_value(rest, continuation)
         idx = end_idx
     raw_title = values.get("title")
-    title = _collapse_whitespace(raw_title) if raw_title is not None else None
+    title = _collapse_rust_whitespace(raw_title) if raw_title is not None else None
     return title, end + 1
 
 
 def _fence_of(line: str) -> tuple[str, int, bool] | None:
-    trimmed = line.lstrip()
+    trimmed = _r_lstrip(line)
     if not trimmed:
         return None
     ch = trimmed[0]
@@ -338,11 +374,11 @@ def _fence_of(line: str) -> tuple[str, int, bool] | None:
     rest = trimmed[length:]
     if ch == "`" and "`" in rest:
         return None
-    return ch, length, bool(rest.strip())
+    return ch, length, bool(_r_strip(rest))
 
 
 def _heading_of(line: str) -> str | None:
-    trimmed = line.lstrip()
+    trimmed = _r_lstrip(line)
     if len(line.encode("utf-8")) - len(trimmed.encode("utf-8")) > 3:
         return None
     level = 0
@@ -353,10 +389,10 @@ def _heading_of(line: str) -> str | None:
     rest = trimmed[level:]
     if rest and rest[0] not in (" ", "\t"):
         return None
-    text = rest.strip()
+    text = _r_strip(rest)
     without = text.rstrip("#")
     if len(without) < len(text) and (not without or without.endswith(" ")):
-        text = without.rstrip()
+        text = _r_rstrip(without)
     return text
 
 
@@ -412,35 +448,31 @@ def _open_dir_step(name: str, dir_fd: int | None = None) -> int:
     return fd
 
 
-def open_plain_directory(path: Path) -> tuple[int, Path]:
-    """Open `path` step-by-step with `O_DIRECTORY | O_NOFOLLOW`, returning `(dir_fd, resolved_path)`.
-
-    Caller owns the returned file descriptor and must close it.
-    """
+def reject_parent_traversal(path: Path) -> None:
+    """Reject empty paths or any `..` segment so lexical normalization cannot probe paths."""
     raw = str(path)
-    if not raw:
-        raise ValueError("directory path is empty")
+    if not raw or ".." in path.parts:
+        raise ValueError("parent traversal ('..') is not allowed in directory paths")
+
+
+def open_plain_directory(path: Path) -> int:
+    """Open `path` step-by-step with `O_DIRECTORY | O_NOFOLLOW`, returning an owned `dir_fd`.
+
+    Rejects `..` segments and never calls `Path.resolve()`, avoiding symlink resolution.
+    """
+    reject_parent_traversal(path)
     parts = path.parts
     cur_fd: int | None = None
     try:
         if not parts:
-            # Path(".") has empty `.parts` in pathlib.
             cur_fd = _open_dir_step(".")
-            resolved = Path(".").resolve(strict=True)
         else:
-            start = parts[0]
-            rest = parts[1:]
-            cur_fd = _open_dir_step(start)
-            for part in rest:
+            cur_fd = _open_dir_step(parts[0])
+            for part in parts[1:]:
                 nxt = _open_dir_step(part, dir_fd=cur_fd)
                 os.close(cur_fd)
                 cur_fd = nxt
-            resolved = path.resolve(strict=True)
-        st_fd = os.fstat(cur_fd)
-        st_resolved = resolved.lstat()
-        if (st_fd.st_dev, st_fd.st_ino) != (st_resolved.st_dev, st_resolved.st_ino):
-            raise ValueError("directory changed during validation")
-        return cur_fd, resolved
+        return cur_fd
     except ValueError:
         if cur_fd is not None:
             os.close(cur_fd)
@@ -451,11 +483,36 @@ def open_plain_directory(path: Path) -> tuple[int, Path]:
         raise ValueError("expected a plain directory, without symlinks") from exc
 
 
-def validate_plain_directory(path: Path) -> Path:
-    """Verify `path` is an existing plain directory with no symlink components."""
-    fd, resolved = open_plain_directory(path)
-    os.close(fd)
-    return resolved
+def _ancestor_inodes(dir_fd: int) -> set[tuple[int, int]]:
+    """Collect `(st_dev, st_ino)` for `dir_fd` and every ancestor directory up to `/`."""
+    seen: set[tuple[int, int]] = set()
+    cur_fd = os.dup(dir_fd)
+    try:
+        while True:
+            st = os.fstat(cur_fd)
+            ident = (st.st_dev, st.st_ino)
+            if ident in seen:
+                break
+            seen.add(ident)
+            nxt = os.open("..", os.O_RDONLY | _O_DIRECTORY, dir_fd=cur_fd)
+            os.close(cur_fd)
+            cur_fd = nxt
+    except OSError:
+        pass
+    finally:
+        os.close(cur_fd)
+    return seen
+
+
+def directories_overlap_fd(fd_a: int, fd_b: int) -> bool:
+    """Return True if `fd_a` and `fd_b` are the same directory or one contains the other."""
+    st_a = os.fstat(fd_a)
+    st_b = os.fstat(fd_b)
+    id_a = (st_a.st_dev, st_a.st_ino)
+    id_b = (st_b.st_dev, st_b.st_ino)
+    if id_a == id_b:
+        return True
+    return id_a in _ancestor_inodes(fd_b) or id_b in _ancestor_inodes(fd_a)
 
 
 def _read_fd_bounded(fd: int, max_bytes: int) -> tuple[bytes | None, str | None]:
@@ -485,12 +542,7 @@ def read_regular_file_at(
     rel: str,
     max_bytes: int = MAX_NOTE_BYTES,
 ) -> tuple[bytes | None, str | None]:
-    """Read a regular file at `/`-separated `rel` relative to `root_fd` without following symlinks.
-
-    Opens every intermediate directory with `O_DIRECTORY | O_NOFOLLOW` relative to the
-    previous descriptor, binding validation directly to the opened object.
-    Returns `(bytes, None)` on success, or `(None, fixed_reason_code)` on failure.
-    """
+    """Read a regular file at `/`-separated `rel` relative to `root_fd` without following symlinks."""
     if not rel or rel.startswith("/") or "\0" in rel:
         return None, "invalid_source_path"
     segments = rel.split("/")
@@ -507,7 +559,6 @@ def read_regular_file_at(
             except FileNotFoundError:
                 return None, "missing_source_file"
             except OSError as exc:
-                # ELOOP on symlink; ENOTDIR if not a directory.
                 if exc.errno == getattr(os, "ELOOP", 40):
                     return None, "symlink_in_source"
                 try:
@@ -600,37 +651,33 @@ class VaultNote:
 @dataclass(frozen=True)
 class VaultScan:
     notes: list[VaultNote]
+    entries: dict[str, str]
     complete: bool
     missing_data_reasons: list[str]
     unreadable_count: int
 
 
 def scan_vault_notes_fd(vault_fd: int) -> VaultScan:
-    """Scan existing `.md` notes relative to an open `vault_fd` without following symlinks.
+    """Scan a vault relative to an open `vault_fd` matching `examples/import/main.rs::scan`.
 
-    Read-only: skips hidden directories, symlinks, non-regular files, non-`.md` files,
-    oversize files, and non-UTF-8 filenames. Every subdirectory and file is opened relative
-    to its parent directory descriptor with `O_NOFOLLOW`. Records any unreadable directory
-    or file so missing data is never reported as an empty vault.
+    Uses `os.scandir(dir_fd)` directly (which does not take ownership of or close `dir_fd`),
+    and opens every subdirectory and file relative to its parent `dir_fd` with `O_NOFOLLOW`.
+    Records every observed entry kind in `entries` so callers can independently recompute
+    obstructions, case/Unicode collisions, and note statuses without trusting plan strings.
     """
     notes: list[VaultNote] = []
+    entries_map: dict[str, str] = {}
     reasons: set[str] = set()
     unreadable_count = 0
 
     def walk(dir_fd: int, rel_dir: str) -> None:
         nonlocal unreadable_count
-        # Duplicate dir_fd because os.scandir(fd) closes the descriptor it receives.
         try:
-            scan_fd = os.dup(dir_fd)
+            with os.scandir(dir_fd) as it:
+                items = list(it)
         except OSError:
             reasons.add("incomplete_vault_scan")
-            unreadable_count += 1
-            return
-        try:
-            with os.scandir(scan_fd) as entries:
-                items = list(entries)
-        except OSError:
-            reasons.add("incomplete_vault_scan")
+            entries_map[rel_dir or "."] = "unreadable"
             unreadable_count += 1
             return
 
@@ -645,23 +692,28 @@ def scan_vault_notes_fd(vault_fd: int) -> VaultScan:
                 st = os.lstat(name, dir_fd=dir_fd)
             except OSError:
                 reasons.add("incomplete_vault_scan")
+                entries_map[rel] = "unreadable"
                 unreadable_count += 1
                 continue
 
             if stat.S_ISLNK(st.st_mode):
+                entries_map[rel] = "symlink"
                 continue
             if stat.S_ISDIR(st.st_mode):
                 if name.startswith("."):
+                    entries_map[rel] = "hidden_directory"
                     continue
                 try:
                     child_fd = os.open(name, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW, dir_fd=dir_fd)
                 except OSError as exc:
                     if exc.errno == getattr(os, "ELOOP", 40):
-                        # Replaced with a symlink between lstat and open: skip safely.
+                        entries_map[rel] = "symlink"
                         continue
                     reasons.add("incomplete_vault_scan")
+                    entries_map[rel] = "unreadable"
                     unreadable_count += 1
                     continue
+                entries_map[rel] = "directory"
                 try:
                     walk(child_fd, rel)
                 finally:
@@ -669,18 +721,23 @@ def scan_vault_notes_fd(vault_fd: int) -> VaultScan:
                 continue
 
             if not stat.S_ISREG(st.st_mode):
+                entries_map[rel] = "not_regular"
                 continue
             if not name.endswith(".md"):
+                entries_map[rel] = "not_markdown"
                 continue
             if st.st_size > MAX_NOTE_BYTES:
+                entries_map[rel] = "oversize"
                 continue
 
             try:
                 file_fd = os.open(name, os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK, dir_fd=dir_fd)
             except OSError as exc:
                 if exc.errno == getattr(os, "ELOOP", 40):
+                    entries_map[rel] = "symlink"
                     continue
                 reasons.add("incomplete_vault_scan")
+                entries_map[rel] = "unreadable"
                 unreadable_count += 1
                 continue
             try:
@@ -688,10 +745,14 @@ def scan_vault_notes_fd(vault_fd: int) -> VaultScan:
             finally:
                 os.close(file_fd)
             if raw is None:
-                if err != "oversize_source_file":
+                if err == "oversize_source_file":
+                    entries_map[rel] = "oversize"
+                else:
                     reasons.add("incomplete_vault_scan")
+                    entries_map[rel] = "unreadable"
                     unreadable_count += 1
                 continue
+            entries_map[rel] = "note"
             title, title_source = parse_title(rel, raw)
             notes.append(
                 VaultNote(
@@ -708,6 +769,7 @@ def scan_vault_notes_fd(vault_fd: int) -> VaultScan:
     notes.sort(key=lambda item: item.vault_path)
     return VaultScan(
         notes=notes,
+        entries=entries_map,
         complete=not reasons,
         missing_data_reasons=sorted(reasons),
         unreadable_count=unreadable_count,
@@ -716,7 +778,7 @@ def scan_vault_notes_fd(vault_fd: int) -> VaultScan:
 
 def scan_vault_notes(vault_root: Path) -> VaultScan:
     """Convenience wrapper that opens `vault_root` with `O_DIRECTORY | O_NOFOLLOW` and scans it."""
-    vault_fd, _ = open_plain_directory(vault_root)
+    vault_fd = open_plain_directory(vault_root)
     try:
         return scan_vault_notes_fd(vault_fd)
     finally:
