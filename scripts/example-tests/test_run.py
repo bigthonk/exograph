@@ -971,16 +971,17 @@ class Checkout(unittest.TestCase):
         ])
         self.assertRegex(self.jobs()["required"], r"\n    needs: \[.*\bexamples\b.*\]\n")
 
-    def test_the_pages_give_the_builds_and_the_command_of_the_job(self):
-        # A build that the job has and a page leaves out fails a file for the reader:
-        # the tests that need it skip, and no skip of theirs is listed.
+    def test_the_readme_gives_the_builds_and_the_command_of_the_job(self):
+        # Its first block is what a reader runs. Without the planner's build three tests
+        # skip there as they would in the job, and the runner fails their file.
         steps = [line.removeprefix("- run: ") for line in self.lines() if line.startswith("- run: ")]
         commands = "".join(step + "\n" for step in steps
                            if step.startswith("cargo build ") or "example-tests/run.py" in step)
         self.assertEqual(commands.count("\n"), 3)
-        for page in ("scripts/example-tests/README.md", "CONTRIBUTING.md"):
-            blocks = re.findall(r"^```sh\n(.*?)^```$", (run.REPO / page).read_text(), flags=re.M | re.S)
-            self.assertEqual(blocks.count(commands), 1, page)
+        # Only this page. One that an editorial pull request may change alone, such as
+        # CONTRIBUTING.md, would fail here on main after that pull request had passed.
+        readme = Path(__file__).with_name("README.md").read_text()
+        self.assertEqual(re.findall(r"^```sh\n(.*?)^```$", readme, flags=re.M | re.S)[0], commands)
 
 if __name__ == "__main__":
     unittest.main()
