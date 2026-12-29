@@ -756,6 +756,11 @@
       "areas": ["access", "accessibility"]
     },
     {
+      "file": "status.e2e.ts",
+      "title": "Status of a memory that init has just made shows no fault: no notes yet, and what is optional not set up",
+      "areas": ["access", "accessibility"]
+    },
+    {
       "file": "welcome.e2e.ts",
       "title": "a clean install opens the welcome screen through the usual sign-in link",
       "areas": ["sign-in", "keyboard"]
