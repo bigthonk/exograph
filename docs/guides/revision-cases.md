@@ -1,0 +1,131 @@
+# Capture correction cases
+
+The portable Rust service can retain the note graph just before an authorized
+`note_append` supersedes a line. Capture defaults off. It works across stdio
+and hosted MCP processes sharing a root and its write lock. The eight v2 tools
+and their answers stay the same. This is the capture step of the
+[correction case design](../decisions/2026-12-27-replayable-corrections.md).
+A client reader and review history are separate work.
+
+## Enable one vault
+
+As the project administrator, use a private root. Stop writers, including
+local clients. Put a regular file named `revision-cases.json` beside
+`exograph.toml`. Use at most 4096 bytes. For example, to keep seven days of cases for one project,
+use the following file.
+
+```json
+{"project":"fair","scope":"org","retention_seconds":604800}
+```
+
+- `project` must match the configured organisation. Use a separate root
+  and a distinct name for each project.
+- `scope` is one exact vault ID. A writer must have normal write access.
+  Only that vault's decision graph and its same-vault served notes are in
+  scope, even when the writer can read more.
+- `retention_seconds` is a whole number from 1 through 31536000. Install
+  policy changes atomically. Removing the file even briefly while a writer
+  runs can purge all cases. Shortening retention also shortens the lifetime
+  of existing cases. Increasing it cannot extend a recorded expiry.
+
+Run `exograph sync --root ROOT --no-fetch` with the service stopped to establish
+a baseline, then restart. Use a single authoritative root with reliable file
+locking, atomic rename and directory sync. Run all writers from the portable
+Rust source with this feature. Older releases, the original Rust program and
+the native Rattle programs bypass capture. Protect the root, policy and
+service logs from other users.
+Do not include the private store in vault Git, exports or unmanaged backups.
+
+## Inspect and purge
+
+The service owns `ROOT/.revision-cases/` (0700, files 0600). Access belongs
+to the root administrator. A vault grant alone gives no case access. Stop
+writers and run the sync command before inspecting the store. Capture
+diagnostics go to standard error. Sync can exit successfully even when
+capture fails. If the write lock is unavailable, sync reports that it
+skipped maintenance. Stop remaining writers and retry. If sync reports
+a gap, investigate it and run sync again. Treat an unverifiable store as
+unavailable. Inspect only unexpired pins
+listed in `head.json` matching the project and scope. Each pin's `id` is the
+SHA-256 hex digest and filename of an immutable JSON batch.
+Verify the digest before use. A missing or damaged pin means a gap. Never
+read `next.json` as committed data.
+
+Expiry runs on the next scoped write, indexer tick or sync with the write
+lock available. A stopped root needs a sync to remove expired files.
+A case is unavailable at its expiry even if physical cleanup is delayed.
+To opt out and purge, stop all service processes, remove the policy and
+run the sync command. Check that only the `format` marker remains. For an
+immediate offline purge remove the private directory too. This leaves the
+ordinary notes and their write logs alone. Purge before changing scope or
+project and before deleting underlying material.
+
+Look for `revision case gap` on service standard error and in the private
+`gap` file. The file holds only the last reason and stays until purge. Its
+presence means the history may be incomplete, even with no pins. It can
+also indicate a failed attempt that never reached commit. When
+storage itself fails, only standard error may be available. For a vault
+scan failure check read access to the scoped vault and notes. For a private
+storage error check permissions and space in the store. Invalid policy
+includes links, oversized files and files the service cannot read. After
+fixing a problem, stop writers and sync again. Missing targets, capture limits and
+failed publication leave the normal append result intact. A pending commit
+can recover only with its exact write log identity and expected vault state.
+
+An import, manual edit, deletion or write that bypassed capture leaves a
+gap. The next check keeps cases whose note versions are still present or
+connected to the present by logged appends. It removes cases that depended
+on lost versions. Invalid policy or a scan failure suspends capture while
+stored expiry still applies. Torn log lines, repeated write IDs and missing
+or rejected authors leave a gap and set `before.complete` to false on later
+captures. These snapshots omit evidence tied to ambiguous IDs. This flag
+covers the log and author inputs to that snapshot only. External edits racing
+service writes and independent clones merged later are unsupported. Edits
+made and undone between checks cannot be observed.
+
+## What is retained
+
+The service stages a batch under the root lock before logging the write.
+Publication follows the durable note rename. All events in a batch share
+one `before` graph. The service resolves new pointers against the planned
+note and requires a matching occurrence in that earlier graph. A pointer
+to a sibling with no prior occurrence leaves a gap. Repeating a pointer in
+one line names the same relationship. Identical lines at different line
+numbers give distinct occurrences. Use a supersedes observation with a line
+pointer. A whole-note relation has no prior line and leaves a gap.
+
+The private v1 batch carries project, scope, write ID, vault commit order,
+server UTC `recorded_at` and events. Each event names a prior and a replacing
+revision by note path, checksum, line ID and one-based line number. Observation
+dates and effective intervals are separate. In `before`, note numbers index
+the `notes` array from zero. Join `lines` and directed `relations` on note
+number and line number. Whole-note destinations have no target line ID.
+Join `served` to lines by write ID, keeping the served checksum. The
+`writes` array gives write order and each write’s journal timestamp
+(`log_time`, which can precede the lock wait). The case’s `recorded_at` is
+taken under the lock. `through` is the highest numbered write represented
+in this graph (zero if none). A failed write can spend an order.
+The snapshot retains unlinked decisions too. It contains no note bodies,
+bearer credentials or reviewer judgments. Hand-written brackets can contain
+prose. The service stores a null category for a label outside the writer’s
+category syntax and keeps the occurrence and its revision.
+
+Each scoped append and maintenance pass scans at most 4096 vault entries
+and 8 MiB of notes. Non-note entries count towards the traversal limit.
+The scan leaves out symlinks, non-UTF-8 names and names with a backslash.
+A link in place of the vault’s own `.exograph` prevents a trustworthy scan.
+Maintenance also checks retained digests under the write lock on each pass.
+To limit memory before parsing a correction, the service allows 100,000
+combined file starts, newline bytes and `[[` pairs in each of the old and
+planned vault states. Corrections, crash recovery
+and external change checks may scan up to 8192 entries and 16 MiB under
+the write logs and authors. Plan for this limit before enabling capture.
+The log is append-only. Once it exceeds the limit, new cases stop even
+after all cases expire. Do not truncate the journal to free space.
+If the journal cannot be checked, an unpublished batch remains unavailable
+until it can be verified or its pins expire.
+
+Each batch holds at most 4096 events and 8 MiB. The store retains up to
+128 batches and 32 MiB of batch data. At capacity a new batch is skipped
+with a gap until space is available. The service also needs temporary
+space for atomic writes. See the [live check](../../eval/revision_cases/README.md#live-capture).

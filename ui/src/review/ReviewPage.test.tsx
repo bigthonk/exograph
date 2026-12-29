@@ -180,6 +180,14 @@ function items() {
   return within(screen.getByRole('list', { name: 'Review inbox' })).getAllByRole('article');
 }
 
+function delayedReply() {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { pending, release };
+}
+
 describe('the review inbox', () => {
   it('lists defects, drift and unreviewed inferences with the line, the reason and Open', async () => {
     const { api } = renderInbox();
@@ -641,7 +649,8 @@ describe('the review inbox', () => {
     expect(attempts).toBe(2);
   });
 
-  it('keeps keyboard focus inside the dialog when retrying from a focused save error', async () => {
+  it.each([404, 200, 409])('keeps focus on retry and ignores %i after Escape', async (status) => {
+    const reply = delayedReply();
     let attempts = 0;
     const api = inboxApi();
     const inner = api.post.bind(api);
@@ -655,8 +664,12 @@ describe('the review inbox', () => {
             }),
           );
         }
-        // Delay the retry indefinitely so the error unmounts while the request is in flight.
-        return new Promise(() => undefined);
+        const result = inner(route, body, options);
+        return reply.pending.then(() => {
+          if (status === 404) throw new ApiError(404, 'not_found', 'no such write session');
+          if (status === 409) throw new ApiError(409, 'stale_checksum', 'the note changed');
+          return result;
+        });
       }
       return inner(route, body, options);
     };
@@ -686,6 +699,16 @@ describe('the review inbox', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
+    expect(api.closed).toEqual(['w1']);
+    const calls = api.calls.length;
+    await act(async () => {
+      reply.release();
+      await reply.pending;
+    });
+    expect(api.opened).toEqual(['w1']);
+    expect(api.calls).toHaveLength(calls);
+    expect(screen.queryByText(/Endorsed \(indexing…\)/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Appended 1 line/)).not.toBeInTheDocument();
   });
 
   it('moves keyboard focus to the save error after a failed shortcut submission', async () => {
@@ -792,6 +815,33 @@ describe('the review inbox', () => {
     expect(triage).toEqual(['review_draft:w1', 'review_draft:w2', 'review_dismiss:w2']);
     expect(api.closed).toEqual(['w1']);
     now.mockRestore();
+  });
+
+  it('does not write after Escape while refreshing an idle session’s draft', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const { user, api } = renderInbox();
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Dismiss' }));
+    const dialog = await screen.findByRole('dialog');
+    await confirmUnsourced(user, dialog);
+    now.mockReturnValue(1_000_000 + SESSION_REFRESH_MS + 1);
+
+    const reply = delayedReply();
+    const inner = api.post.bind(api);
+    api.post = (route, body, options) => {
+      const result = inner(route, body, options);
+      return route === 'review_draft' ? reply.pending.then(() => result) : result;
+    };
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    expect(api.calls.at(-1)).toMatchObject({ tool: 'review_draft', session: 'w2' });
+    await user.keyboard('{Escape}');
+    expect(api.closed).toEqual(['w1', 'w2']);
+    const calls = api.calls.length;
+    await act(async () => {
+      reply.release();
+      await reply.pending;
+    });
+    expect(api.calls).toHaveLength(calls);
   });
 
   it('opens another session and keeps the text when the server has ended the first', async () => {
