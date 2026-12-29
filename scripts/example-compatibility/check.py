@@ -15,6 +15,10 @@ import sys
 import tempfile
 import time
 
+# Also find the module beside this file when Python leaves its folder off the path (-I, -P).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import imports  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[2]
 PROBE_SECONDS = 5
 RESOLVER = (
@@ -33,6 +37,9 @@ class Case:
     tests: tuple = ()
     programs: tuple = ()
     seconds: int = 60
+    # The folders that its files put on sys.path. imports.py looks there and beside each file.
+    # It reports an import that they leave open and a folder here that no import needs.
+    folders: tuple = ()
 
 
 # Copy only the inputs of these smoke cases, even in a checkout with local notes.
@@ -50,10 +57,10 @@ CASES = (
         "packaging/resolve/install.py",
         "examples/resolve-mcp/server.py", *RESOLVER, "eval/mcp.py", "docs/contract/tools-v2.json",
         "examples/dev-memory/check.py", "examples/dev-memory/save.py", "examples/dev-memory/memory.py",
-    ), programs=("git", "claude", "codex"), seconds=120),
+    ), programs=("git", "claude", "codex"), seconds=120, folders=("examples/current-answer", "eval")),
     Case("recorded-history", ("serve",), "examples/recorded-history/test_history.py", (
         "examples/recorded-history/history.py", "examples/recorded-history/snapshot.py",
-        "examples/recorded-history/comparison.py",
+        "examples/recorded-history/comparison.py", "examples/recorded-history/handoffs.py",
         *RESOLVER, "eval/mcp.py", "eval/time_axes/case.json", "eval/time_axes/root/exograph.toml",
         "eval/time_axes/root/vaults/team/harbor/decisions/harbor-refunds.md",
         "eval/time_axes/root/vaults/team/harbor/sources/meetings/harbor-call-2026-02-13.md",
@@ -61,16 +68,16 @@ CASES = (
     ), (
         "History.test_known_feb_20_before_after_and_rebuild",
         "History.test_denied_and_missing_are_indistinguishable",
-    )),
+    ), folders=("examples/current-answer", "eval")),
     Case("client-freshness", ("serve",), "examples/client-freshness/test_live.py", (
         "examples/client-freshness/check.py", "examples/client-freshness/freshness.py",
         "eval/freshness/run.py", "eval/freshness/decision.py", "eval/mcp.py",
-    ), ("Live.test_running_reader",)),
+    ), ("Live.test_running_reader",), folders=("eval/freshness", "eval")),
 )
 CODEX = Case("codex-workflow", (), "scripts/example-compatibility/codex_workflow.py", (
     "eval/codex_workflow/codex.py", "eval/codex_workflow/run.py",
     "examples/memory-workflow/replay.py", "eval/mcp.py",
-), programs=("git",))
+), programs=("git",), folders=("eval/codex_workflow", "examples/memory-workflow", "eval"))
 
 
 class Stop(Exception):
@@ -192,6 +199,11 @@ def smoke(case, binary, commands):
             dest = home / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, dest)
+        found, unused = imports.read(REPO, (case.driver, *case.files), case.folders, require_added=True)
+        for path in (*(path for path, _ in found), *unused):
+            # The copy cannot satisfy an import or the search folders disagree
+            # with the case. Neither tells us anything about the binary.
+            raise Stop("check_fault", path)
         if case == CODEX:
             code, text = run([sys.executable, "-IBu", home / case.driver, binary],
                              home, binary, case.driver, case.seconds, isolated=True)
