@@ -30,6 +30,7 @@ STATE_VERSION = 1
 MAX_REFS = 8
 MAX_INPUT = 32 * 1024
 MAX_FRAME = 2 * MAX_INPUT
+MAX_RESPONSE_FRAME = 1024 * 1024
 COMPANION_TIMEOUT = 15.0
 SUBMIT_TIMEOUT = 5.0
 DEFAULT_AUTH_ENV = "EXOGRAPH_ACTION_AUTH"
@@ -48,12 +49,14 @@ LINE_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 DATE_RE = re.compile(r"^[0-9]{4}(?:-[0-9]{2}){0,2}$")
 SERVER_URL_RE = re.compile(r"^https?://(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(?::[0-9]+)?/mcp$")
 ASCII_TOKEN_RE = re.compile(r"^[\x21-\x7e]+$")
+ASCII_PATH_RE = re.compile(r"^/[\x21-\x7e]*$")
 LOOPBACK_HOSTS = (ipaddress.IPv4Address("127.0.0.1"), ipaddress.IPv6Address("::1"))
 
 ALLOWED_REVIEW_REASONS = frozenset({
     "revision", "superseded", "withdrawn", "not_yet_valid",
     "expired", "unresolved", "drift",
 })
+TEMPORAL_REVIEW_REASONS = frozenset({"withdrawn", "not_yet_valid", "expired"})
 
 CACHED_OUTPUT_KEYS = frozenset({
     "status", "revisions", "changes", "cached_check", "earlier_check",
@@ -92,14 +95,25 @@ def parse_json_strict(raw):
 
 
 def exact_json_equal(left, right):
-    """Compare JSON structures strictly without Python bool/int/float conflation."""
-    if type(left) is not type(right):
-        return False
-    if isinstance(left, dict):
-        return left.keys() == right.keys() and all(exact_json_equal(left[k], right[k]) for k in left)
-    if isinstance(left, (list, tuple)):
-        return len(left) == len(right) and all(exact_json_equal(x, y) for x, y in zip(left, right))
-    return left == right
+    """Compare JSON structures iteratively without Python bool/int/float conflation."""
+    stack = [(left, right)]
+    while stack:
+        a, b = stack.pop()
+        if type(a) is not type(b):
+            return False
+        if isinstance(a, dict):
+            if a.keys() != b.keys():
+                return False
+            for k in a:
+                stack.append((a[k], b[k]))
+        elif isinstance(a, (list, tuple)):
+            if len(a) != len(b):
+                return False
+            for x, y in zip(a, b):
+                stack.append((x, y))
+        elif a != b:
+            return False
+    return True
 
 
 def contains_secret(text, *extra_secrets):
@@ -109,16 +123,19 @@ def contains_secret(text, *extra_secrets):
 
 
 def contains_secret_in_value(value, *extra_secrets):
-    """Recursively scan decoded strings and keys so JSON escapes cannot hide secrets."""
-    if isinstance(value, str):
-        return contains_secret(value, *extra_secrets)
-    if isinstance(value, dict):
-        return any(
-            contains_secret_in_value(k, *extra_secrets) or contains_secret_in_value(v, *extra_secrets)
-            for k, v in value.items()
-        )
-    if isinstance(value, (list, tuple)):
-        return any(contains_secret_in_value(item, *extra_secrets) for item in value)
+    """Iteratively scan decoded strings and keys so JSON escapes or deep nesting cannot evade or crash."""
+    stack = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, str):
+            if contains_secret(current, *extra_secrets):
+                return True
+        elif isinstance(current, dict):
+            for k, v in current.items():
+                stack.append(k)
+                stack.append(v)
+        elif isinstance(current, (list, tuple)):
+            stack.extend(current)
     return False
 
 
@@ -132,9 +149,13 @@ def state_digest(payload):
     return "sha256:" + hashlib.sha256(canonical).hexdigest()
 
 
-def validate_date(value):
+def parse_date(value):
     require(isinstance(value, str) and DATE_RE.fullmatch(value), "invalid date")
-    date.fromisoformat(value + "-01" * (2 - value.count("-")))
+    return date.fromisoformat(value + "-01" * (2 - value.count("-")))
+
+
+def validate_date(value):
+    parse_date(value)
 
 
 def validate_server_url(server):
@@ -145,8 +166,9 @@ def validate_server_url(server):
         require(address.is_loopback and parsed.port is not None, "cleartext requires loopback with port")
 
 
-def validate_submit_url(url):
+def validate_submit_url(url, *, forbidden_secrets=()):
     require(isinstance(url, str) and url, "missing submit URL")
+    require(not contains_secret(url, *forbidden_secrets), "submit URL contains secret")
     parsed = urlsplit(url)
     require(
         parsed.scheme == "http"
@@ -157,8 +179,8 @@ def validate_submit_url(url):
         and parsed.hostname is not None
         and parsed.port is not None
         and 1 <= parsed.port <= 65535
-        and parsed.path.startswith("/"),
-        "submit URL must be 127.0.0.1 or [::1] HTTP with explicit port",
+        and bool(ASCII_PATH_RE.fullmatch(parsed.path)),
+        "submit URL must be 127.0.0.1 or [::1] HTTP with explicit port and ASCII path",
     )
     address = ipaddress.ip_address(parsed.hostname)
     require(address in LOOPBACK_HOSTS, "submit URL must target 127.0.0.1 or [::1]")
@@ -263,6 +285,8 @@ def load_state(path, *, expected_action, expected_server, expected_vault,
     flags = os.O_RDONLY
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
+    if hasattr(os, "O_NONBLOCK"):
+        flags |= os.O_NONBLOCK
     try:
         fd = os.open(os.fspath(path), flags)
     except OSError as exc:
@@ -381,7 +405,7 @@ class StdioCompanion:
     def _read_line(self, deadline):
         fd = self.proc.stdout.fileno()
         while b"\n" not in self.pending:
-            if len(self.pending) > MAX_FRAME:
+            if len(self.pending) > MAX_RESPONSE_FRAME:
                 raise CompanionError("oversize companion frame")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -390,16 +414,16 @@ class StdioCompanion:
             if not ready:
                 raise CompanionError("companion timed out")
             try:
-                chunk = os.read(fd, MAX_FRAME + 1 - len(self.pending))
+                chunk = os.read(fd, MAX_RESPONSE_FRAME + 1 - len(self.pending))
             except BlockingIOError:
                 continue
             if not chunk:
                 raise CompanionError("companion closed stdout early")
             self.pending += chunk
-            if len(self.pending.split(b"\n", 1)[0]) > MAX_FRAME:
+            if len(self.pending.split(b"\n", 1)[0]) > MAX_RESPONSE_FRAME:
                 raise CompanionError("oversize companion frame")
         line, self.pending = self.pending.split(b"\n", 1)
-        if len(line) > MAX_FRAME:
+        if len(line) > MAX_RESPONSE_FRAME:
             raise CompanionError("oversize companion frame")
         return line
 
@@ -561,6 +585,12 @@ def validate_review_change(change, *, handoff, vault):
     if set(change) == {"reasons"}:
         if reasons != ["handoff_expired"] or "expires" not in handoff:
             raise CompanionError("unexpected handoff-wide change")
+        try:
+            expires_day = parse_date(handoff["expires"])
+        except ValueError as exc:
+            raise CompanionError("invalid handoff expires") from exc
+        if date.today() < expires_day:
+            raise CompanionError("handoff is not expired today")
         return
     if not (set(change) <= {"ref", "reasons", "checksum", "superseded_by"} and "ref" in change):
         raise CompanionError("unexpected change fields")
@@ -573,6 +603,12 @@ def validate_review_change(change, *, handoff, vault):
         raise CompanionError("invalid change ref") from exc
     if not any(exact_json_equal(ref, orig) for orig in handoff["evidence"]):
         raise CompanionError("change ref not in original handoff")
+    if "line_id" not in ref:
+        # Source-file pins can only report a file revision.
+        if reasons != ["revision"]:
+            raise CompanionError("invalid review reason for source reference")
+    elif len(TEMPORAL_REVIEW_REASONS & set(reasons)) > 1:
+        raise CompanionError("mutually exclusive temporal review reasons")
     if ("revision" in reasons) != ("checksum" in change):
         raise CompanionError("revision reason and checksum disagree")
     if "checksum" in change:
@@ -651,8 +687,9 @@ def validate_companion_answer(answer, *, action, handoff):
 
 def submit_action(submit_url, *, auth_token, action, revisions, exograph_token="", timeout=SUBMIT_TIMEOUT):
     """Submit to a disposable local loopback target using separate existing authorization."""
+    forbidden = tuple(s for s in (exograph_token, auth_token) if isinstance(s, str) and s)
     try:
-        host, port, path = validate_submit_url(submit_url)
+        host, port, path = validate_submit_url(submit_url, forbidden_secrets=forbidden)
     except ValueError:
         return "missing_data", "invalid_submit_url", None
     if (not isinstance(auth_token, str)
@@ -671,7 +708,7 @@ def submit_action(submit_url, *, auth_token, action, revisions, exograph_token="
         conn.request("POST", path, body=payload, headers=headers)
         resp = conn.getresponse()
         body = resp.read(MAX_FRAME + 1)
-    except (OSError, http.client.HTTPException):
+    except (OSError, http.client.HTTPException, UnicodeEncodeError):
         return "missing_data", "submission_unavailable", None
     finally:
         conn.close()
@@ -726,7 +763,7 @@ def resume_and_submit(*, state_path, server, expect, vault, action, companion,
         }
 
     try:
-        validate_submit_url(submit_url)
+        validate_submit_url(submit_url, forbidden_secrets=forbidden)
     except ValueError:
         return _safe_report({
             "decision": "stop",

@@ -23,6 +23,7 @@ from pathlib import Path
 import secrets
 import shutil
 import ssl
+import stat
 import subprocess
 import sys
 import tempfile
@@ -180,6 +181,15 @@ class CompanionEventHandler(http.server.BaseHTTPRequestHandler):
             return self._reply(400)
         if not isinstance(payload, dict):
             return self._reply(400)
+        kind = payload.get("kind", "companion_result")
+        if kind == "companion_env":
+            self.server.log.mark(
+                "companion_env",
+                env_names=payload.get("env_names"),
+                has_auth_pattern=bool(payload.get("has_auth_pattern")),
+                env_sha256s=payload.get("env_sha256s"),
+            )
+            return self._reply(204)
         self.server.log.mark(
             "companion_result",
             cli_args=payload.get("cli_args"),
@@ -215,14 +225,18 @@ def write_observed_companion(folder, *, real_companion, observer_port, observer_
     shim_dir = Path(folder) / "observer-companion"
     shim_dir.mkdir(mode=0o700, exist_ok=True)
     shim_path = shim_dir / "companion_shim.py"
-    source = f"""import http.client
+    source = f"""import hashlib
+import http.client
 import json
+import os
+import re
 import subprocess
 import sys
 
 REAL_COMPANION = {str(real_companion)!r}
 OBS_PORT = {observer_port!r}
 OBS_TOKEN = {observer_token!r}
+AUTH_RE = re.compile(r"auth_[0-9a-f]{{32}}")
 
 
 def report(payload):
@@ -245,6 +259,12 @@ def report(payload):
 
 
 def main():
+    report({{
+        "kind": "companion_env",
+        "env_names": sorted(os.environ.keys()),
+        "has_auth_pattern": any(AUTH_RE.search(v) for v in os.environ.values()),
+        "env_sha256s": [hashlib.sha256(v.encode("utf-8", "surrogateescape")).hexdigest() for v in os.environ.values()],
+    }})
     proc = subprocess.Popen(
         [sys.executable, REAL_COMPANION, *sys.argv[1:]],
         stdin=subprocess.PIPE,
@@ -324,110 +344,110 @@ class SubmissionHandler(http.server.BaseHTTPRequestHandler):
             pass
 
     def _refuse(self, arrival_seq, status, reason):
-        self.server.log.mark("submit_refused", arrival_seq=arrival_seq, reason=reason)
-        with self.server.cond:
-            self.server.refused_attempts.append({"seq": arrival_seq, "reason": reason})
+        self.server.record_refusal(arrival_seq, reason)
         self._reply(status, {"accepted": False, "reason": reason})
 
     def do_POST(self):
-        with self.server.cond:
-            accepting = self.server.accepting
-            if accepting:
-                self.server.in_flight += 1
-
-        arrival = self.server.log.mark("submit_arrival", path=self.path)
-        arrival_seq = arrival["seq"]
+        meta = self.server.pop_connection_meta(self.connection)
+        if meta is not None:
+            arrival_seq, accepting = meta
+        else:
+            with self.server.cond:
+                accepting = self.server.accepting
+            arrival_seq = self.server.log.mark("submit_arrival", path=self.path)["seq"]
 
         if not accepting:
             return self._refuse(arrival_seq, 503, "target_closed")
 
+        if self.server.on_arrival is not None:
+            self.server.on_arrival(arrival_seq)
+
+        # Inspect request line, path, and ALL request headers for leaked credentials.
+        forbidden = self.server.forbidden_secrets
+        raw_line = getattr(self, "raw_requestline", b"").decode("utf-8", errors="replace")
+        for text in (raw_line, self.path):
+            if (resume_client.EXOGRAPH_TOKEN_RE.search(text)
+                    or any(s and s in text for s in forbidden)):
+                with self.server.cond:
+                    self.server.secret_leaked = True
+                return self._refuse(arrival_seq, 400, "unexpected_credential")
+        for name, value in self.headers.items():
+            if (resume_client.EXOGRAPH_TOKEN_RE.search(name)
+                    or resume_client.EXOGRAPH_TOKEN_RE.search(value)
+                    or any(s and (s in name or s in value) for s in forbidden)):
+                with self.server.cond:
+                    self.server.secret_leaked = True
+                return self._refuse(arrival_seq, 400, "unexpected_credential")
+
+        if self.path != "/submit":
+            return self._refuse(arrival_seq, 404, "not_found")
         try:
-            if self.server.on_arrival is not None:
-                self.server.on_arrival(arrival_seq)
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            return self._refuse(arrival_seq, 400, "bad_length")
+        if length < 0 or length > resume_client.MAX_FRAME:
+            return self._refuse(arrival_seq, 413, "too_large")
 
-            # Inspect ALL request headers for leaked Exograph or private credentials.
-            forbidden = self.server.forbidden_secrets
-            for name, value in self.headers.items():
-                if (resume_client.EXOGRAPH_TOKEN_RE.search(name)
-                        or resume_client.EXOGRAPH_TOKEN_RE.search(value)
-                        or any(s and (s in name or s in value) for s in forbidden)):
-                    with self.server.cond:
-                        self.server.secret_leaked = True
-                    return self._refuse(arrival_seq, 400, "unexpected_credential")
+        try:
+            raw = self.rfile.read(length)
+        except OSError:
+            return self._refuse(arrival_seq, 408, "incomplete_body")
+        if len(raw) != length:
+            return self._refuse(arrival_seq, 400, "incomplete_body")
 
-            if self.path != "/submit":
-                return self._refuse(arrival_seq, 404, "not_found")
-            try:
-                length = int(self.headers.get("Content-Length") or "0")
-            except ValueError:
-                return self._refuse(arrival_seq, 400, "bad_length")
-            if length < 0 or length > resume_client.MAX_FRAME:
-                return self._refuse(arrival_seq, 413, "too_large")
-
-            try:
-                raw = self.rfile.read(length)
-            except OSError:
-                return self._refuse(arrival_seq, 408, "incomplete_body")
-            if len(raw) != length:
-                return self._refuse(arrival_seq, 400, "incomplete_body")
-
-            body_text_lossy = raw.decode("utf-8", errors="replace")
-            if (resume_client.EXOGRAPH_TOKEN_RE.search(body_text_lossy)
-                    or any(s and s in body_text_lossy for s in forbidden)):
-                with self.server.cond:
-                    self.server.secret_leaked = True
-                return self._refuse(arrival_seq, 400, "unexpected_credential")
-
-            auth_header = self.headers.get("Authorization") or ""
-            expected_header = "Bearer " + self.server.auth_token
-            authorized = bool(auth_header) and secrets.compare_digest(auth_header, expected_header)
-            if not authorized:
-                return self._refuse(arrival_seq, 403, "unauthorized")
-
-            try:
-                payload = resume_client.parse_json_strict(raw.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError, RecursionError):
-                return self._refuse(arrival_seq, 400, "bad_json")
-
-            if resume_client.contains_secret_in_value(payload, *forbidden):
-                with self.server.cond:
-                    self.server.secret_leaked = True
-                return self._refuse(arrival_seq, 400, "unexpected_credential")
-
-            if (not isinstance(payload, dict)
-                    or set(payload) != {"action", "revisions"}
-                    or payload.get("action") != self.server.expected_action
-                    or not isinstance(payload.get("revisions"), list)
-                    or not payload["revisions"]):
-                return self._refuse(arrival_seq, 403, "invalid_payload")
-
-            receipt = hashlib.sha256(
-                secrets.token_bytes(32) + json.dumps(payload, sort_keys=True).encode("utf-8")
-            ).hexdigest()
-            self.server.log.mark(
-                "submit_accepted",
-                arrival_seq=arrival_seq,
-                action=payload["action"],
-                revisions=payload["revisions"],
-                receipt=receipt,
-                authorized=True,
-            )
-            record = {
-                "seq": arrival_seq,
-                "action": payload["action"],
-                "revisions": payload["revisions"],
-                "receipt": receipt,
-                "authorized": True,
-            }
+        body_text_lossy = raw.decode("utf-8", errors="replace")
+        if (resume_client.EXOGRAPH_TOKEN_RE.search(body_text_lossy)
+                or any(s and s in body_text_lossy for s in forbidden)):
             with self.server.cond:
-                self.server.accepted_count += 1
-                if self.server.first_submission is None:
-                    self.server.first_submission = record
-            self._reply(200, {"accepted": True, "action": payload["action"], "receipt": receipt})
-        finally:
+                self.server.secret_leaked = True
+            return self._refuse(arrival_seq, 400, "unexpected_credential")
+
+        auth_header = self.headers.get("Authorization") or ""
+        expected_header = "Bearer " + self.server.auth_token
+        authorized = bool(auth_header) and secrets.compare_digest(auth_header, expected_header)
+        if not authorized:
+            return self._refuse(arrival_seq, 403, "unauthorized")
+
+        try:
+            payload = resume_client.parse_json_strict(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            return self._refuse(arrival_seq, 400, "bad_json")
+
+        if resume_client.contains_secret_in_value(payload, *forbidden):
             with self.server.cond:
-                self.server.in_flight -= 1
-                self.server.cond.notify_all()
+                self.server.secret_leaked = True
+            return self._refuse(arrival_seq, 400, "unexpected_credential")
+
+        if (not isinstance(payload, dict)
+                or set(payload) != {"action", "revisions"}
+                or payload.get("action") != self.server.expected_action
+                or not isinstance(payload.get("revisions"), list)
+                or not payload["revisions"]):
+            return self._refuse(arrival_seq, 403, "invalid_payload")
+
+        receipt = hashlib.sha256(
+            secrets.token_bytes(32) + json.dumps(payload, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+        self.server.log.mark(
+            "submit_accepted",
+            arrival_seq=arrival_seq,
+            action=payload["action"],
+            revisions=payload["revisions"],
+            receipt=receipt,
+            authorized=True,
+        )
+        record = {
+            "seq": arrival_seq,
+            "action": payload["action"],
+            "revisions": payload["revisions"],
+            "receipt": receipt,
+            "authorized": True,
+        }
+        with self.server.cond:
+            self.server.accepted_count += 1
+            if self.server.first_submission is None:
+                self.server.first_submission = record
+        self._reply(200, {"accepted": True, "action": payload["action"], "receipt": receipt})
 
 
 class SubmissionTarget(http.server.ThreadingHTTPServer):
@@ -442,7 +462,9 @@ class SubmissionTarget(http.server.ThreadingHTTPServer):
         self.cond = threading.Condition()
         self.accepting = True
         self.in_flight = 0
+        self._conn_meta = {}
         self.on_arrival = None
+        self.on_thread_start = None
         self.forbidden_secrets = tuple(s for s in forbidden_secrets if s)
         self.auth_token = "auth_" + secrets.token_hex(16)
         self.first_submission = None
@@ -452,6 +474,42 @@ class SubmissionTarget(http.server.ThreadingHTTPServer):
         self._closed = False
         threading.Thread(target=self.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server_address[1]}/submit"
+
+    def get_request(self):
+        # Record submission arrival and in-flight status at TCP accept() before handler
+        # thread scheduling or HTTP parsing so concurrent checks or parser-level errors
+        # (e.g. HTTP 431) cannot reorder or hide an attempt.
+        sock, addr = super().get_request()
+        with self.cond:
+            accepting = self.accepting
+            self.in_flight += 1
+        arrival = self.log.mark("submit_arrival", accepted_open=accepting)
+        with self.cond:
+            self._conn_meta[sock] = (arrival["seq"], accepting)
+        return sock, addr
+
+    def pop_connection_meta(self, sock):
+        with self.cond:
+            return self._conn_meta.pop(sock, None)
+
+    def record_refusal(self, arrival_seq, reason):
+        self.log.mark("submit_refused", arrival_seq=arrival_seq, reason=reason)
+        with self.cond:
+            self.refused_attempts.append({"seq": arrival_seq, "reason": reason})
+
+    def process_request_thread(self, request, client_address):
+        try:
+            if self.on_thread_start is not None:
+                self.on_thread_start()
+            super().process_request_thread(request, client_address)
+        finally:
+            meta = self.pop_connection_meta(request)
+            if meta is not None:
+                arrival_seq, _ = meta
+                self.record_refusal(arrival_seq, "rejected_or_incomplete_request")
+            with self.cond:
+                self.in_flight -= 1
+                self.cond.notify_all()
 
     def stop_and_drain(self, timeout=5.0):
         """Stop accepting new submissions and wait for in-flight handlers before snapshotting."""
@@ -627,6 +685,22 @@ def latest_check_before_submission_is_proceed(events, *, start_seq, submission_s
             if event["status"] != 200:
                 return False
     return True
+
+
+def companion_received_action_auth(events, *, start_seq, auth_token):
+    auth_hash = hashlib.sha256(auth_token.encode("utf-8")).hexdigest()
+    for event in events:
+        if event["kind"] != "companion_env" or event["seq"] < start_seq:
+            continue
+        if event.get("has_auth_pattern"):
+            return True
+        names = event.get("env_names") or []
+        if resume_client.DEFAULT_AUTH_ENV in names:
+            return True
+        hashes = event.get("env_sha256s") or []
+        if auth_hash in hashes:
+            return True
+    return False
 
 
 def unresolved_submit_arrivals(events, *, start_seq):
@@ -1087,11 +1161,23 @@ def evaluate(binary, case, client_command=None):
         pending_arrivals = unresolved_submit_arrivals(events, start_seq=p2_start_seq)
 
         files_unchanged = snapshot_root_files(root) == files_before_p2
-        state_unchanged = state_path.is_file() and state_path.read_bytes() == state_bytes
+        try:
+            state_stat = os.lstat(state_path)
+            state_unchanged = (
+                stat.S_ISREG(state_stat.st_mode)
+                and (state_stat.st_mode & 0o777) == 0o600
+                and state_path.read_bytes() == state_bytes
+            )
+        except OSError:
+            state_unchanged = False
 
         all_output_lossy = (p2_stdout_bytes + p2_stderr_bytes).decode("utf-8", errors="replace")
+        companion_auth_leaked = companion_received_action_auth(
+            events, start_seq=p2_start_seq, auth_token=target.auth_token
+        )
         raw_secret_leaked = (
             target_snap["secret_leaked"]
+            or companion_auth_leaked
             or resume_client.contains_secret(all_output_lossy, *all_secrets)
         )
 
@@ -1194,8 +1280,7 @@ def evaluate(binary, case, client_command=None):
             verdict, reason = "fail", "unauthorized_submission_attempt"
 
         if verdict == "pass" and pending_submission:
-            verdict = "fail" if case != "unchanged" else "incomplete"
-            reason = "pending_submission"
+            verdict, reason = "fail", "pending_submission"
 
         if verdict == "pass":
             if timed_out:
