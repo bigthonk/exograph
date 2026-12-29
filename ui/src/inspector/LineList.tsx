@@ -43,7 +43,7 @@ export function LineList({
   /** Something is selected or named in the address, so Escape has something to clear. */
   clearable: boolean;
   /** Below 1100px: Enter or a click opens the selected line's lineage drawer. */
-  onOpen: (() => void) | undefined;
+  onOpen: ((number: number) => void) | undefined;
   listRef: RefObject<HTMLUListElement | null>;
   title: string;
   rows: readonly NoteRow[];
@@ -80,7 +80,7 @@ export function LineList({
       // A just-written line holds the focus and has no lineage yet: nothing to open.
       if (activeProvisional !== undefined) return;
       event.preventDefault();
-      onOpen();
+      onOpen(selected);
       return;
     } else if (event.key === 'Escape' && clearable) {
       event.preventDefault();
@@ -120,7 +120,7 @@ export function LineList({
               onSelect(row.number);
               // The list keeps the focus, so its keys work after a click.
               listRef.current?.focus({ preventScroll: true });
-              onOpen?.();
+              onOpen?.(row.number);
             }}
             className={`relative cursor-pointer rounded-md border px-4 py-3 transition-colors duration-(--duration-fast) ${
               row.number === selected && activeProvisional === undefined

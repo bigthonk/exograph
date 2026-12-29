@@ -40,11 +40,14 @@ Still.displayName = 'Still';
 export function AtRest({
   about,
   onShown,
+  status,
   children,
 }: {
   about: string | undefined;
   /** Called whenever the settled selection changes. */
   onShown?: ((shown: string | undefined) => void) | undefined;
+  /** Shown immediately. Entering the status also brings the controls below it up to date. */
+  status: ReactNode;
   children: ReactNode;
 }) {
   const [shown, setShown] = useState(about);
@@ -111,6 +114,7 @@ export function AtRest({
         pointed.current = false;
       }}
     >
+      {status}
       <div inert={held}>
         <Still still={held}>{children}</Still>
       </div>
