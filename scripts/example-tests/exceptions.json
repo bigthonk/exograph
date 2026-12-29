@@ -60,6 +60,10 @@
     "args": ["--binary", "{binary}"],
     "why": "takes the build as --binary, and else expects a debug build in the checkout"
   },
+  "examples/recall-experiment/decisions_test.py": {
+    "args": ["--binary", "{binary}", "-v"],
+    "why": "takes the build as --binary only"
+  },
   "examples/recall-experiment/recall_test.py": {
     "args": ["--binary", "{binary}", "-v"],
     "why": "takes the build as --binary only"

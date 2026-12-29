@@ -10,8 +10,9 @@ cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 python3 scripts/example-tests/run.py --binary rattle/rust/target/debug/exograph
 ```
 
-Use Linux with Git and Python 3.11+. No account, model or credential is
-used. To run less, name folders or test files after the options.
+Use Linux with Git. The runs recorded here used Python 3.12. No account,
+model or credential is used. To run less, name folders or test files after
+the options.
 
 ```sh
 python3 scripts/example-tests/run.py --binary "$EXOGRAPH_BIN" examples/investigations eval/register_decision
@@ -44,7 +45,7 @@ for want of the build would otherwise pass unseen.
 A file that fails is run once more after all the others, with nothing
 beside it. Some tests depend on timing and fail when the processors are
 busy: with four files at a time on four processors, `examples/dev-memory`
-failed in two of three runs here and `eval/hosted_restart` in one, and
+failed in two of four runs here and `eval/hosted_restart` in one, and
 both passed in the other runs and alone. A file that passes its second run
 counts as passed and is named at the end. This can hide a fault that
 shows only now and then, so read those lines.
@@ -85,8 +86,8 @@ make the test take the build from `EXOGRAPH` and run without the missing part.
 - Tests kept in files with other names, such as `eval/knowledge_at.py`,
   `eval/import_plan.py`, `eval/disagreement/controls.py` and
   `eval/launch_archive/test.mjs`.
-- The tests under `scripts/`. Other CI jobs run those of `ci-scope`,
-  `discovery` and `pages`. CI runs none of the others.
+- The tests under `scripts/`. CI runs those of `ci-scope`, `discovery`,
+  `pages` and this folder in other steps, and none of the others.
 - The three files with `"run": false`. Two need a staged release archive
   and one needs the `claude` and `codex` programs. Nor the skipped tests
   the list names.
@@ -106,10 +107,12 @@ request that changes anything outside the editorial and UI paths, which
 includes `examples/`, `eval/`, `scripts/` and both Rust workspaces. It runs
 all files each time, because no list says which example imports which.
 **Required checks** fails when it fails. An editorial or UI pull request
-skips it. The push to `main` that follows runs it.
+skips it. The push to `main` that follows runs it. The one test file here
+that reads the published pages, `eval/compare/report_test.py`, also runs in
+the comparison job on every route.
 
-On four processors of a development machine the run took 7 minutes with
-the debug build (2026-12-29, 153 files). That is not a measurement of a CI
+On four processors of a development machine the run took 7.5 minutes with
+the debug build (2026-12-29, 157 files). That is not a measurement of a CI
 runner.
 
 ## Verify
