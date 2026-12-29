@@ -4,7 +4,7 @@
 // Inspector's (`standing`), so both views say the same of one line. Nothing here says
 // that code does what a line asks: a link and its drift compare bytes, not behaviour.
 
-import type { ApiClient, ApiError } from '../../api/client';
+import { ApiError, type ApiClient } from '../../api/client';
 import type { NoteLoc, ObsLine, ReadArgs, ReadResult } from '../../api/generated';
 import { firstReplacementStart, rawLine, standing, type Standing } from '../../provenance';
 
@@ -65,12 +65,47 @@ export interface RowReading {
   by: Array<{ loc: NoteLoc; answer: Answer | null }>;
 }
 
+/** The longest wait kept from one refusal, as the views' schedule keeps it (changes.ts). */
+const LONGEST_WAIT_MS = 3_600_000;
+
+/**
+ * For each client, the last failure with which its server asked for time (`Retry-After`),
+ * and when that time is over. Until then no line that replaces another is asked for of
+ * that server. The schedule keeps new readings away for that long, but a row whose reading
+ * was on its way when the refusal came would go on to ask, also for the very line that
+ * was refused.
+ */
+const refusals = new WeakMap<object, { error: ApiError; until: number }>();
+
+function refused(api: object, error: unknown) {
+  if (!(error instanceof ApiError) || error.retryAfter === undefined || !(error.retryAfter > 0)) {
+    return;
+  }
+  const until = Date.now() + Math.min(error.retryAfter * 1000, LONGEST_WAIT_MS);
+  if ((refusals.get(api)?.until ?? 0) < until) refusals.set(api, { error, until });
+}
+
+/** The refusal whose wait is still running for `api`, with the time that is left of it. */
+function stillRefused(api: object): ApiError | undefined {
+  const known = refusals.get(api);
+  if (!known) return undefined;
+  const left = known.until - Date.now();
+  if (left <= 0) {
+    refusals.delete(api);
+    return undefined;
+  }
+  const { status, code, message, body, field } = known.error;
+  return new ApiError(status, code, message, body, field, Math.ceil(left / 1000));
+}
+
 /**
  * Reads the line at `loc`, then the first `REPLACEMENTS` lines its record says replace it,
  * each as the caller. A failed read is an answer of its own and never a rejection, so that
  * one line that cannot be read hides nothing but itself. `failed` hears of each failure
  * when it happens, before the reading is whole: a wait the server asks for with it must not
- * depend on how long the other reads take. `loc` must be a place that can be asked for
+ * depend on how long the other reads take. While such a wait runs, a line that replaces
+ * another is not asked for: its answer is that refusal, with the time that is left, and
+ * `failed` does not hear of it again. `loc` must be a place that can be asked for
  * (`lineRead`): for another, nothing is read and the call throws.
  */
 export async function readRow(
@@ -79,14 +114,18 @@ export async function readRow(
   signal?: AbortSignal,
   failed?: (error: ApiError, of: 'line' | 'replacement') => void,
 ): Promise<RowReading> {
-  const ask = (args: ReadArgs, of: 'line' | 'replacement'): Promise<Answer> =>
-    api.call('read', args, signal ? { signal } : undefined).then(
+  const ask = (args: ReadArgs, of: 'line' | 'replacement'): Promise<Answer> => {
+    const waiting = of === 'replacement' ? stillRefused(api) : undefined;
+    if (waiting) return Promise.resolve({ error: waiting });
+    return api.call('read', args, signal ? { signal } : undefined).then(
       (data) => ({ data }),
       (error: unknown) => {
+        refused(api, error);
         failed?.(error as ApiError, of);
         return { error: error as ApiError };
       },
     );
+  };
   const args = lineRead(loc);
   if (args === null) throw new Error('a line that cannot be asked for');
   const line = await ask(args, 'line');

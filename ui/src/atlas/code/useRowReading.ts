@@ -65,8 +65,13 @@ export function useRowReading(loc: NoteLoc, wanted: boolean): RowQuery {
   const [settled, setSettled] = useState<{ key: string; n: number; reading: RowReading } | null>(
     null,
   );
-  // Whether a reading of this row is on its way.
-  const flying = useRef(false);
+  // What `refresh` goes by: whether a reading is on its way, and the last one that landed.
+  // Set where they change and not at a render: the schedule may call between an answer and
+  // the render that shows it. Only the effect below sets them.
+  const now = useRef<{ flying: boolean; landed: { key: string; ok: boolean } | null }>({
+    flying: false,
+    landed: null,
+  });
 
   useEffect(() => {
     if (key === null || turn.key !== key) return;
@@ -76,10 +81,10 @@ export function useRowReading(loc: NoteLoc, wanted: boolean): RowQuery {
     const end = () => {
       if (over) return;
       over = true;
-      flying.current = false;
+      now.current.flying = false;
       landed();
     };
-    flying.current = true;
+    now.current.flying = true;
     flights.n += 1;
     void readRow(api, JSON.parse(key) as NoteLoc, controller.signal, (error, of) => {
       if (controller.signal.aborted) return;
@@ -92,6 +97,7 @@ export function useRowReading(loc: NoteLoc, wanted: boolean): RowQuery {
     }).then((reading) => {
       if (controller.signal.aborted) return;
       setSettled({ key, n: turn.n, reading });
+      now.current.landed = { key, ok: reading.line.error === undefined };
       end();
     });
     return () => {
@@ -105,15 +111,16 @@ export function useRowReading(loc: NoteLoc, wanted: boolean): RowQuery {
   const reload = useCallback(() => {
     setTurn((t) => ({ key: t.key, n: t.n + 1, loud: t.n + 1 }));
   }, []);
-  const steady = shown !== undefined && shown.line.error === undefined;
   const refresh = useCallback(() => {
-    if (flying.current) {
+    const { flying, landed: last } = now.current;
+    if (flying) {
       flights.owed = true;
       return;
     }
-    if (!steady) return;
-    flying.current = true;
-    setTurn((t) => ({ ...t, n: t.n + 1 }));
-  }, [steady]);
+    // Nothing to read again: no reading has landed, or the line's own failure is shown.
+    if (!last?.ok) return;
+    // Of the place that reading was of: the row may have gone elsewhere, or out of use.
+    setTurn((t) => (t.key === last.key ? { ...t, n: t.n + 1 } : t));
+  }, []);
   return { reading: shown, reload, refresh };
 }

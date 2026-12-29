@@ -412,7 +412,7 @@ describe('when a note cannot be read', () => {
     const replacement = await within(rule).findByRole('list', { name: 'Replacement' });
     expect(await within(replacement).findByRole('alert')).toHaveTextContent('Try later');
     expect(replacement).toHaveTextContent(
-      'A line that replaces it is recorded, but reading it failed.',
+      'A line that replaces it is recorded, but it could not be read now.',
     );
     expect(replacement).not.toHaveTextContent(/pricing-2027|2027/);
     expect(within(replacement).queryByRole('link')).toBeNull();
@@ -1013,13 +1013,19 @@ describe('what a record says of a line', () => {
   describe('read as one row', () => {
     const failure = new ApiError(500, 'internal', 'Away');
     const gone = new ApiError(404, 'not_found', 'no note');
-    /** A client that answers each `read` by the note it names. */
+    /** A client that answers each `read` by the note it names, and by the span asked for. */
     const client = (notes: Record<string, ReadResult | ApiError>) => {
       const asked: ReadArgs[] = [];
       const call = (_tool: string, args: ReadArgs) => {
         asked.push(args);
         const answer = notes[args.note ?? ''] ?? gone;
-        return answer instanceof ApiError ? Promise.reject(answer) : Promise.resolve(answer);
+        if (answer instanceof ApiError) return Promise.reject(answer);
+        const [from, to] = args.lines ?? [1, Infinity];
+        const inSpan = (answer.lines ?? []).filter((l) => {
+          const n = l.loc.lines?.[0];
+          return n !== undefined && n >= from && n <= to;
+        });
+        return Promise.resolve({ ...answer, lines: inSpan });
       };
       return { api: { call } as Parameters<typeof readRow>[0], asked };
     };
@@ -1150,9 +1156,13 @@ describe('what a record says of a line', () => {
       });
       const lineC = noteLine(c, 'C', { valid: { from: '2099-01-01' } });
       const { api, asked } = client({ 'pricing.md': read(a, lineC), 'other-1.md': read(lineB) });
-      const reading = await readRow(api, loc);
+      const whole: NoteLoc = { ...loc };
+      delete whole.lines;
+      const reading = await readRow(api, whole);
       expect(asked.map((q) => q.note)).toEqual(['pricing.md', 'other-1.md']);
-      expect(rowView(reading, loc, DAY)).toMatchObject({
+      expect(asked[0]).not.toHaveProperty('lines');
+      expect(reading.line.data?.lines).toHaveLength(2);
+      expect(rowView(reading, whole, DAY)).toMatchObject({
         by: [
           {
             kind: 'line',
@@ -1167,9 +1177,95 @@ describe('what a record says of a line', () => {
       // Not a line of the same id in another note or vault.
       const astray = noteLine({ ...c, note: 'astray.md' }, 'C', { valid: { from: '2099-01-01' } });
       const other = client({ 'pricing.md': read(a, astray), 'other-1.md': read(lineB) });
-      expect(rowView(await readRow(other.api, loc), loc, DAY)).toMatchObject({
+      expect(rowView(await readRow(other.api, whole), whole, DAY)).toMatchObject({
         by: [{ kind: 'line', standing: { state: 'replaced', replaced: true } }],
       });
+      // Asked for by its span, the note gives the one line, and C is not known.
+      const spanned = client({ 'pricing.md': read(a, lineC), 'other-1.md': read(lineB) });
+      const narrow = await readRow(spanned.api, loc);
+      expect(spanned.asked[0]).toMatchObject({ lines: [3, 3] });
+      expect(narrow.line.data?.lines).toHaveLength(1);
+      expect(rowView(narrow, loc, DAY)).toMatchObject({
+        by: [{ kind: 'line', standing: { state: 'replaced', replaced: true } }],
+      });
+    });
+
+    it('asks for no line that replaces another while a wait the server asked for runs', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 5, 1, 12) });
+      try {
+        const refusal = new ApiError(429, 'refused', 'Later.', undefined, undefined, 60);
+        const [b, c] = [elsewhere(1), elsewhere(2)];
+        const notes = {
+          'pricing.md': read(noteLine(loc, 'Old', { superseded_by: [b, c] })),
+          'other-1.md': refusal,
+          'other-2.md': read(noteLine(c, 'C')),
+        };
+        const { api, asked } = client(notes);
+        const heard: ApiError[] = [];
+        const hear = (error: ApiError) => heard.push(error);
+        // Both are asked for together: the one was on its way when the other was refused.
+        const first = await readRow(api, loc, undefined, hear);
+        expect(asked.map((q) => q.note)).toEqual(['pricing.md', 'other-1.md', 'other-2.md']);
+        expect(first.by.map((r) => r.answer?.error)).toEqual([refusal, undefined]);
+        expect(heard).toEqual([refusal]);
+
+        // Twenty seconds on the row is read again, or another row replaced by the same line.
+        vi.setSystemTime(new Date(2026, 5, 1, 12, 0, 20));
+        const second = await readRow(api, loc, undefined, hear);
+        // The line itself is asked for. Neither line that replaces it is.
+        expect(asked.map((q) => q.note).slice(3)).toEqual(['pricing.md']);
+        const held = second.by.map((r) => r.answer?.error);
+        expect(held).toMatchObject([
+          { status: 429, code: 'refused', message: 'Later.', retryAfter: 40 },
+          { status: 429, code: 'refused', message: 'Later.', retryAfter: 40 },
+        ]);
+        expect(held[0]).not.toBe(refusal);
+        // Nobody is told twice of one refusal.
+        expect(heard).toEqual([refusal]);
+        // The wait is that server's: another client is not held to it.
+        const apart = client(notes);
+        await readRow(apart.api, loc);
+        expect(apart.asked).toHaveLength(3);
+
+        // The minute is over.
+        vi.setSystemTime(new Date(2026, 5, 1, 12, 1, 0));
+        await readRow(api, loc, undefined, hear);
+        expect(asked.map((q) => q.note).slice(4)).toEqual([
+          'pricing.md',
+          'other-1.md',
+          'other-2.md',
+        ]);
+        expect(heard).toEqual([refusal, refusal]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps the longer of two waits, and asks for the line itself in any case', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 5, 1, 12) });
+      try {
+        const long = new ApiError(503, 'internal', 'Busy.', undefined, undefined, 90);
+        const short = new ApiError(429, 'refused', 'Later.', undefined, undefined, 10);
+        const [b, c] = [elsewhere(1), elsewhere(2)];
+        const notes: Record<string, ReadResult | ApiError> = {
+          'pricing.md': read(noteLine(loc, 'Old', { superseded_by: [b, c] })),
+          'other-1.md': long,
+          'other-2.md': short,
+        };
+        const { api, asked } = client(notes);
+        await readRow(api, loc);
+        vi.setSystemTime(new Date(2026, 5, 1, 12, 0, 30));
+        // The line itself was refused this time: it is asked for all the same.
+        notes['pricing.md'] = short;
+        expect(await readRow(api, loc)).toEqual({ line: { error: short }, by: [] });
+        expect(asked).toHaveLength(4);
+        notes['pricing.md'] = read(noteLine(loc, 'Old', { superseded_by: [b] }));
+        const again = await readRow(api, loc);
+        expect(asked).toHaveLength(5);
+        expect(again.by[0]?.answer?.error).toMatchObject({ status: 503, retryAfter: 60 });
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('counts the line and what replaces it from one day, the server\u2019s where that is ahead', async () => {

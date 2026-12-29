@@ -81,8 +81,9 @@ the clock again for all rows whenever one of them reads.
   reading any more, the schedule the views share is asked for one more reading, and it keeps
   the gap between readings, a wait the server asked for, and a hidden page. When reading the line itself failed, the row
   waits for **Try again**, which reads the whole row again. When the server refused a
-  replacement and asked for time, the schedule is told at once, and no view on the page
-  reads again by itself before that time is over, or an hour at the most. No failed read hides the definition, its text or
+  read and asked for time, the schedule is told at once. Until that time is over, or an hour
+  at the most, no view on the page reads again by itself, and no row asks for a line that
+  replaces another: such a row shows the refusal with the time that is left. No failed read hides the definition, its text or
   the references.
 - The part of a row that asks is fetched when a symbol with linked lines is first shown, so
   that the map does not carry it (`RowStanding.tsx`). If it cannot be fetched, each row says

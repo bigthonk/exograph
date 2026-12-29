@@ -46,7 +46,7 @@ function Replacement({ view, onAgain }: { view: ReplacementView; onAgain: () => 
       </li>
     ) : (
       <li className="flex flex-col gap-1">
-        <span>{RECORDED} reading it failed.</span>
+        <span>{RECORDED} it could not be read now.</span>
         <ServerError error={view.error} onRetry={onAgain} />
       </li>
     );
