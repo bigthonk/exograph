@@ -37,12 +37,14 @@ export function LineageDrawer({
   panel,
   onClose,
   returnFocus,
+  fallbackFocus,
   children,
 }: {
   panel: RefObject<HTMLDivElement | null>;
   onClose: () => void;
   /** What gets the focus back on close: the line list, or the button that opened it. */
   returnFocus: RefObject<HTMLElement | null>;
+  fallbackFocus: RefObject<HTMLElement | null>;
   children: ReactNode;
 }) {
   // The frame's keys (g chords, /, ?) go quiet behind it, as the view's own do.
@@ -65,13 +67,15 @@ export function LineageDrawer({
 
   useEffect(() => {
     const back = returnFocus.current;
+    const list = fallbackFocus.current;
     panel.current?.focus();
     return () => {
       // Without scrolling: the opener is where it was when the drawer opened, and a list
       // higher than the window would be moved by taking the focus (issue 1518).
-      if (back?.isConnected) back.focus({ preventScroll: true });
+      const target = back?.isConnected ? back : list;
+      if (target?.isConnected) target.focus({ preventScroll: true });
     };
-  }, [panel, returnFocus]);
+  }, [panel, returnFocus, fallbackFocus]);
 
   // A link or Retry verification can disappear on any render. Keep Escape and Tab
   // working when the focused control is removed and the page behind is inert.

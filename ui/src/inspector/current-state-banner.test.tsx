@@ -5,7 +5,7 @@
 // responses), Retry-After handling, separate citation and successor actions keeping as_of,
 // browser back, narrow layouts, and keyboard Tab reachability.
 
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -3861,7 +3861,10 @@ describe('where the status of a line is shown (issue 1518)', () => {
     const record = (changes: MutationRecord[]) => {
       for (const change of changes) {
         for (const added of change.addedNodes) {
-          if (added instanceof HTMLElement) put.push(added.getAttribute('aria-label') ?? '');
+          if (added instanceof HTMLElement) {
+            put.push(added.getAttribute('aria-label') ?? '');
+            if (added.querySelector('[aria-label="Line status"]')) put.push('Line status');
+          }
         }
       }
     };
@@ -3967,6 +3970,8 @@ describe('where the status of a line is shown (issue 1518)', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(option(B_TEXT)).toHaveAttribute('aria-selected', 'true');
+    expect(aboveNote()).toBe(above);
+    expect(statuses()).toHaveLength(0);
 
     // Back returns to a line chosen here, so nothing is put above the note for it either.
     await act(async () => {
@@ -4025,15 +4030,15 @@ describe('where the status of a line is shown (issue 1518)', () => {
   it('keeps the status reachable when the date hides a line chosen in the drawer', async () => {
     setViewportWidth(390);
     const user = userEvent.setup();
-    const router = renderApp(makeClient({}), NOTE_HREF);
+    renderApp(makeClient({}), NOTE_HREF);
     await screen.findByRole('listbox');
     await user.click(option(A_TEXT));
     expect(await screen.findByRole('dialog')).toContainElement(await status('replaced'));
     await user.keyboard('{Escape}');
-    await act(async () => {
-      await router.navigate(policyHref(LINE_A_ID, '2026-11-20'));
-    });
-    expect(screen.queryByRole('option', { name: new RegExp(A_TEXT) })).toBeNull();
+    fireEvent.change(screen.getByLabelText('As of date'), { target: { value: '2026-11-20' } });
+    await waitFor(() =>
+      expect(screen.queryByRole('option', { name: new RegExp(A_TEXT) })).toBeNull(),
+    );
     const archived = await status('replaced');
     expect(before(archived, note())).toBe(true);
     await user.click(within(archived).getByRole('button', { name: 'Inspect historical citation' }));
@@ -4041,6 +4046,27 @@ describe('where the status of a line is shown (issue 1518)', () => {
     await waitFor(() => {
       expect(within(drawer).getByRole('heading', { name: 'Evidence' })).toHaveFocus();
     });
+    await user.keyboard('{Escape}');
+    screen.getByRole('listbox').focus();
+    await user.keyboard('{ArrowDown}');
+    expect(option(B_TEXT)).toHaveAttribute('aria-selected', 'true');
+    expect((await status('current')).parentElement).toBe(archived.parentElement);
+  });
+
+  it('returns focus to the list when a successor replaces the citation button that opened the drawer', async () => {
+    setViewportWidth(390);
+    const user = userEvent.setup();
+    renderApp(terminalB(), policyHref(LINE_A_ID));
+    const banner = await status('replaced');
+    const opener = within(banner).getByRole('button', { name: 'Inspect historical citation' });
+    await user.click(opener);
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('link', { name: 'Follow applicable successor' }));
+    expect(dialog).toContainElement(await status('current'));
+    expect(opener).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('listbox')).toHaveFocus();
+    expect(before(await status('current'), note())).toBe(true);
   });
 
   it('below 1100px, says above the note that a line chosen here was refused, since its drawer closes', async () => {

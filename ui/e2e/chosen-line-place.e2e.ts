@@ -405,5 +405,14 @@ test.describe('choosing a line leaves it where it is', () => {
     await expect(line(page, PLAIN[1])).toHaveAttribute('aria-selected', 'true');
     await statusIs(page, 'current', 'after ArrowDown');
     expectUnmoved(await stop(), before, 'leaving a narrow bookmark');
+    await open(page, server(), href('plain.md', 'ffffffffffff'));
+    await expect(statuses(page)).toHaveAttribute('data-bookmark', 'unavailable');
+    await lines(page).focus();
+    const missingTop = await topOf(first);
+    const stopMissing = await watchTop(first);
+    await page.keyboard.press('ArrowDown');
+    await expect(first).toHaveAttribute('aria-selected', 'true');
+    await statusIs(page, 'current', 'after leaving a missing bookmark');
+    expectUnmoved(await stopMissing(), missingTop, 'leaving a missing bookmark');
   });
 });
