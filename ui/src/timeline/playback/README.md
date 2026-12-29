@@ -15,7 +15,9 @@ cd ui && npm test -- src/timeline/playback
 with [`../history`](../history/README.md), plays them on the clock and the painter of
 [`../../recap/player`](../../recap/player/README.md), and opens the evidence of a note as the
 cards of [`../reflections`](../reflections/README.md). This folder is the adapter between the
-three. It keeps no copy of their rules.
+three. To classify historical availability without editing the shared reflection cards,
+`evidence.ts` mirrors their cut-replacement normalization and prediction-ancestry rules
+locally.
 
 | File                              | Holds                                                                      |
 | --------------------------------- | -------------------------------------------------------------------------- |
@@ -42,6 +44,49 @@ three. It keeps no copy of their rules.
 - **Every day in words** has all of the days without the map or the motion, and each of them
   goes to its day. A screen reader is told of a day when the reader stops on it, and not
   while it plays.
+
+## Inspecting evidence against a selected historical day
+
+From **Atlas → Timelapse**, pause on a day where the note appears (the first day of the range
+lists every note present then; later days list notes that changed since the comparison day)
+and activate **Evidence** beside that note.
+
+- A sticky header keeps **Selected day: YYYY-MM-DD** and **Back to the timelapse** visible
+  while reading the evidence and scrolling through the reflection cards below.
+- **Evidence availability for `<day>`** classifies every read evidence line for the note
+  (its reflection-card items, including linked replacements, outcomes and disputes, plus any
+  other observation lines of the note itself) against the selected day using **only each
+  line's stamp (`written`)**. A line that replaces one of these in a linked note that was
+  read is listed too, with its outcomes and what disputes it, although the cards below stay
+  those of the note:
+  - **Recorded after `<day>` (by stamp)**: lines whose stamp falls strictly after the
+    selected day, noting when a non-prediction line applies on that day by effective dates
+    (backdated). A replacement is not marked as backdated when a line it replaces was not
+    read, or when the server shortened it: it may replace a prediction, whose dates are a
+    forecast period, and the item says that this is not known.
+  - **Recording time unknown**: lines with no stamp, an unreadable stamp, or a coarse
+    month/year stamp that spans the selected day. Recording time is never inferred from an
+    effective (`valid`) or observation (`date`) date.
+  - **Already recorded by `<day>` (by stamp)**: lines whose stamp falls on or before the
+    selected day (inclusive).
+- Each group begins with 12 items and offers **Show more items** for long notes. When
+  reflection cards are present, **Jump to reflection cards** skips straight past the
+  availability list with the keyboard.
+- Pressing **Escape** or activating **Back to the timelapse** returns keyboard focus to the
+  **Evidence** button on that day.
+- Because subsequent frames list only changed notes, an unchanged note on a later day may not
+  have an **Evidence** button. To re-inspect the same note on or after a late correction's
+  recording day (for example Harbor refunds on 10 March or strictly post-recording on 11
+  March), either:
+  1. Switch **Read time by** to **When written down**, choose **Show**, and select the
+     recording day (`2026-03-10`) where the note changed;
+  2. In **When lines apply**, move to a post-recording day that is the third shown day or later
+     (so **Compared with** is rendered) where the note differs from the first day, and set
+     **Compared with** to **the first day** so the note is listed again; or
+  3. Set **From** and **To** to a strictly post-recording day (such as `2026-03-11`) and
+     choose **Show**, so every note present on that day is listed with an **Evidence** button.
+- Below the availability section, the current shared **ReflectionCards** remain unchanged and
+  usable for inspecting today's reversals and predictions.
 
 ## What stays as it was
 
@@ -79,6 +124,16 @@ ends with the sheet.
   and listed, and not drawn.
 - Evidence is read from the note and at most eight notes linked with it either way, in its
   vault. The sheet says how many it did not read, and when more may be linked than it knows.
+  When any part of the note or its linked evidence was skipped, failed, cut, truncated, or
+  left an unread replacement, the availability summary says that evidence is incomplete rather
+  than reporting a negative result. A replacement that a shortened list still names is listed
+  when its note was read, with its outcomes and what disputes it as far as these were read,
+  and the evidence stays incomplete: the list may have held more. The cards below follow the
+  lists as the server gave them, so a replacement that only a shortened list names is on none
+  of them.
+- Availability compares each line's stamp (`written`) against the selected day; a stamp is
+  what the line says about when it was written down and does not prove when the vault first
+  held it. Endorsements and withdrawals outside reflection cards are not evaluated here.
 - When the reader leaves the evidence before the note itself has been read, the reads of its
   linked notes are still sent, at most eight.
 - A sheet left open past midnight does not offer to open the map on the new day. Close it and
