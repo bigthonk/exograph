@@ -71,15 +71,24 @@ a test starts on its own thread is not counted either. Runs on two threads
 are each counted. What a forked copy of the file's process runs is not.
 
 A file that fails is run once more after all the others, with nothing beside
-it. Some tests depend on timing and fail when the processors are busy: with
-four files at a time on four processors, `eval/hosted_restart` failed in one
-of four runs here and passed in the others and alone. With eight at a time
-on a machine that was busy with other work, it failed its first run in three
-of seven runs and passed alone each time. A file that passes its second run
-counts as passed and is named at the end. This can hide a fault that shows
-only now and then, so read those lines. It hid one in `examples/dev-memory`
-until the first CI run, where the file failed alone too: a test committed to
-a repository that the later tests index.
+it. A file that passes its second run counts as passed and is named at the
+end. Check those lines even on a green run. A second run can hide a fault
+that shows only now and then.
+
+## Known timing-sensitive files
+
+- [eval/hosted_restart/run_test.py](../../eval/hosted_restart/run_test.py)
+  can report `unknown outcome connection_lost` in
+  `test_changed_evidence_and_incomplete_answers` or
+  `test_standing_stream_survives_an_idle_keepalive` under load. In a local
+  reproduction the server exited cleanly, but reading the standing HTTP
+  stream through shutdown raised `IncompleteRead`. The evaluation still
+  requires a complete stream.
+- [examples/dev-memory/test_dev_memory.py](../../examples/dev-memory/test_dev_memory.py)
+  previously swapped roots after server launch or copied an index while the
+  server was updating it ([#1530](https://github.com/bigthonk/exograph/issues/1530)).
+  The tests now swap before launch and copy after server exit. Investigate
+  any further retries of this file.
 
 ## The result
 
@@ -88,6 +97,8 @@ seconds. Then, for each file that failed, its output (the last 60,000
 characters) and its second run. The last lines give the files not run
 with the reason, the counts, each file that passed only alone with its
 first failure, and each file that failed twice.
+When `GITHUB_STEP_SUMMARY` is set, the runner also appends those counts and
+retry results to the job summary. Test output stays in the log.
 
 | Exit | Meaning |
 | --- | --- |
