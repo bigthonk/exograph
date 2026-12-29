@@ -198,13 +198,18 @@ class CompanionCompatibility(unittest.TestCase):
 
             # Wrong version reported by extracted binary -> FAIL
             wrong_ver = release(base / "wrong", "v0.2.0", "0.1.0")
-            with patch.object(companion, "_check_binary_target", return_value=True):
+            with patch.object(companion, "_check_binary_target", return_value="ok"):
                 res = companion.run_from_release(wrong_ver.files, "v0.2.0", native, stub)
             self.assertEqual(res["result"], "FAIL")
             self.assertEqual(res["reason"], "version_mismatch")
 
+            # Missing `file` utility -> INCONCLUSIVE target_check_unavailable (not FAIL wrong_target_binary)
+            with patch.object(companion, "_check_binary_target", return_value="unavailable"):
+                res = companion.run_from_release(made.files, "v0.2.0", native, stub)
+            self.assertEqual((res["result"], res["reason"]), ("INCONCLUSIVE", "target_check_unavailable"))
+
             # Extracted binary lacks credential/serve capability -> INCONCLUSIVE, never substitutes checkout binary
-            with patch.object(companion, "_check_binary_target", return_value=True):
+            with patch.object(companion, "_check_binary_target", return_value="ok"):
                 res = companion.run_from_release(made.files, "v0.2.0", native, stub)
             self.assertEqual(res["result"], "INCONCLUSIVE")
             self.assertEqual(res["reason"], "service_capability_unavailable")
@@ -705,7 +710,9 @@ class CompanionCompatibility(unittest.TestCase):
 
             def _do_append(*args, **kwargs):
                 content = b"new note\n"
-                (root / "vaults/team/smoke/bench/update.md").write_bytes(content)
+                note_path = root / "vaults/team/smoke/bench/update.md"
+                note_path.write_bytes(content)
+                note_path.chmod(0o600)
                 cs = "sha256:" + hashlib.sha256(content).hexdigest()
                 return {"note": "bench/update.md", "checksum": cs, "write_id": "sess1.3",
                         "written": [{"line_id": "b" * 12}]}
@@ -955,8 +962,7 @@ class CompanionCompatibility(unittest.TestCase):
             self.assertEqual(out2["companion"]["result"], "FAIL")
             self.assertEqual(out2["companion"]["reason"], "artifact_modified_during_check")
 
-    def test_round3_private_evidence_schema_writes_payload_types_stalled_send_and_cleanup(self):
-        # 1. Malformed private read fails _validate_private_read (cannot pass private boundary with {})
+    def test_private_evidence_validation_and_denial_disclosure_and_on_disk_checksum(self):
         priv_line = "- [fact] kilnbatch privatekiln"
         priv_lid = hashlib.sha256(priv_line[2:].encode()).hexdigest()[:12]
         priv_write = dict(vault="person/ada", note="bench/pools.md", checksum="sha256:" + "1" * 64,
@@ -965,7 +971,34 @@ class CompanionCompatibility(unittest.TestCase):
         with self.assertRaisesRegex(companion._hd_run.Mismatch, "private_evidence_invalid"):
             companion._validate_private_read({"lines": [{"loc": {}}]}, priv_write)
 
-        # 2. Unrelated private write-log edit during shared writer update is NOT authorized
+        # Private denial containing canary text must fail even with error.code == not_found
+        class _LeakyDenialReader:
+            def request(self, method, params):
+                vault = params["arguments"]["vault"]
+                msg = "privatekiln" if vault == "person/ada" else "no note in vault person/absent"
+                body = {"error": {"code": "not_found", "message": msg}}
+                return {"isError": True, "structuredContent": body,
+                        "content": [{"type": "text", "text": json.dumps(body)}]}
+
+        with self.assertRaisesRegex(companion._hd_run.Mismatch, "private_disclosure"):
+            companion._verify_private_denial(_LeakyDenialReader(), ())
+
+        # On-disk original note checksum mismatch raises Mismatch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            note = root / "vaults/team/smoke/bench/pools.md"
+            note.parent.mkdir(parents=True)
+            note.write_bytes(b"actual bytes\n")
+
+            class _H:
+                pass
+
+            h = _H()
+            h.root = str(root)
+            with self.assertRaisesRegex(companion._hd_run.Mismatch, "note_checksum_mismatch"):
+                companion._verify_on_disk_checksum(h, "team/smoke", "bench/pools.md", "sha256:" + "0" * 64)
+
+    def test_writer_update_authorization_rejects_tampered_duplicate_month_and_bad_mode(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "root"
             priv_writes = root / "vaults/person/ada/.exograph/writes/2026-12"
@@ -977,17 +1010,68 @@ class CompanionCompatibility(unittest.TestCase):
             before = companion.snapshot_files(root)
             before_logs = companion._snapshot_write_logs(root)
             update_bytes = b"new note\n"
-            (root / "vaults/team/smoke/bench/update.md").write_bytes(update_bytes)
+            update_path = root / "vaults/team/smoke/bench/update.md"
+            update_path.write_bytes(update_bytes)
+            update_path.chmod(0o600)
             unrelated.write_text('{"v":1,"id":"tampered"}\n', encoding="utf-8")
             receipt = {"write_id": "sess1.3", "checksum": "sha256:" + hashlib.sha256(update_bytes).hexdigest()}
-            _, unauth = companion._adopt_authorized(
-                before, root, companion._is_writer_update_change(receipt, before_logs, root)
-            )
+            _, unauth = companion._adopt_writer_update(before, root, receipt, before_logs)
             self.assertTrue(unauth)
 
-        # 3. Schema compatibility checks representative real arguments (items, maxItems, enum) and accepts real server.py
+        # Duplicate session log in a second month with identical receipt identifiers is rejected
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            (root / "vaults/team/smoke/bench").mkdir(parents=True)
+            m1 = root / "vaults/team/smoke/.exograph/writes/2026-12"
+            m1.mkdir(parents=True)
+            m1.chmod(0o700)
+            before = companion.snapshot_files(root)
+            before_logs = companion._snapshot_write_logs(root)
+            update_bytes = b"new note\n"
+            cs = "sha256:" + hashlib.sha256(update_bytes).hexdigest()
+            note = root / "vaults/team/smoke/bench/update.md"
+            note.write_bytes(update_bytes)
+            note.chmod(0o600)
+            line = json.dumps({"v": 1, "id": "sess1.3", "time": "2026-12-29T08:00:00Z",
+                               "vault": "team/smoke", "note": "bench/update.md", "after": cs}) + "\n"
+            log1 = m1 / "sess1.jsonl"
+            log1.write_text(line, encoding="utf-8")
+            log1.chmod(0o600)
+            m2 = root / "vaults/team/smoke/.exograph/writes/2026-11"
+            m2.mkdir(parents=True)
+            m2.chmod(0o700)
+            log2 = m2 / "sess1.jsonl"
+            log2.write_text(line, encoding="utf-8")
+            log2.chmod(0o600)
+            _, unauth = companion._adopt_writer_update(before, root, {"write_id": "sess1.3", "checksum": cs}, before_logs)
+            self.assertTrue(unauth)
+
+        # Newly created note with permissive mode (0o644) is rejected
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            (root / "vaults/team/smoke/bench").mkdir(parents=True)
+            before = companion.snapshot_files(root)
+            before_logs = companion._snapshot_write_logs(root)
+            update_bytes = b"new note\n"
+            cs = "sha256:" + hashlib.sha256(update_bytes).hexdigest()
+            note = root / "vaults/team/smoke/bench/update.md"
+            note.write_bytes(update_bytes)
+            note.chmod(0o644)
+            _, unauth = companion._adopt_writer_update(before, root, {"write_id": "sess1.3", "checksum": cs}, before_logs)
+            self.assertTrue(unauth)
+
+    def test_schema_validation_unique_items_unsupported_keywords_and_path_metadata(self):
         server_mod = companion._load_module("_test_real_server", run.REPO / "examples/action-check/server.py")
         self.assertTrue(companion._schema_compatible(server_mod.TOOL["inputSchema"]))
+        # Adding uniqueItems: True to lines rejects valid observation [6, 6]
+        bad_unique = json.loads(json.dumps(server_mod.TOOL["inputSchema"]))
+        bad_unique["properties"]["handoff"]["properties"]["evidence"]["items"]["properties"]["lines"]["uniqueItems"] = True
+        self.assertFalse(companion._schema_compatible(bad_unique))
+        # Unsupported keyword ($ref) is conservatively rejected
+        bad_ref = json.loads(json.dumps(server_mod.TOOL["inputSchema"]))
+        bad_ref["$ref"] = "#/$defs/something"
+        self.assertFalse(companion._schema_compatible(bad_ref))
+
         good_init = {"jsonrpc": "2.0", "id": 1, "result": {
             "protocolVersion": "2025-06-18",
             "capabilities": {"tools": {}},
@@ -1005,7 +1089,17 @@ class CompanionCompatibility(unittest.TestCase):
             disc, _ = companion.classify_discovery(good_init, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [bad_tool]}})
             self.assertEqual((disc["result"], disc["reason"]), ("INCONCLUSIVE", "incomplete_discovery"))
 
-        # 4. Incomplete initialize metadata does not mask unsafe readOnlyHint=False in tools/list
+        # Machine-specific path in serverInfo.name is rejected and never copied to metadata
+        path_init = {"jsonrpc": "2.0", "id": 1, "result": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "/home/alice/companion", "version": "1"},
+        }}
+        disc, meta = companion.classify_discovery(path_init, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [base_tool]}})
+        self.assertEqual((disc["result"], disc["reason"]), ("INCONCLUSIVE", "incomplete_discovery"))
+        self.assertNotIn("name", meta.get("companion_server_info", {}))
+
+        # Incomplete initialize metadata does not mask unsafe readOnlyHint=False in tools/list
         missing_ver_init = {"jsonrpc": "2.0", "id": 1, "result": {
             "protocolVersion": "2025-06-18",
             "capabilities": {"tools": {}},
@@ -1017,7 +1111,7 @@ class CompanionCompatibility(unittest.TestCase):
         disc, _ = companion.classify_discovery(missing_ver_init, unsafe_list)
         self.assertEqual((disc["result"], disc["reason"]), ("FAIL", "unsafe_tool_metadata"))
 
-        # 5. Discovery metadata includes tool declaration digest so schema drift between trials fails
+        # Discovery metadata includes tool declaration digest so schema drift between trials fails
         tool_a = self.good_tool()
         tool_b = json.loads(json.dumps(tool_a))
         tool_b["inputSchema"]["properties"]["action"]["minLength"] = 1
@@ -1025,7 +1119,8 @@ class CompanionCompatibility(unittest.TestCase):
         _, meta_b = companion.classify_discovery(good_init, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [tool_b]}})
         self.assertNotEqual(meta_a, meta_b)
 
-        # 6. Wrong superseded_by in incomplete reply (missing text block) is FAIL, not INCONCLUSIVE
+    def test_payload_contradictions_incomplete_unavailable_and_float_lines(self):
+        # Wrong superseded_by in incomplete reply (missing text block) is FAIL, not INCONCLUSIVE
         wrong_review = dict(status="review", action=companion.SCOPE, revisions=[self.loc],
                             changes=[dict(ref=self.loc, reasons=["superseded"], superseded_by=[self.loc])])
         res = companion.classify_case_reply(
@@ -1034,7 +1129,15 @@ class CompanionCompatibility(unittest.TestCase):
         )
         self.assertEqual((res["result"], res["reason"]), ("FAIL", "wrong_action_verdict"))
 
-        # 7. Float line numbers [6.0, 6.0] are rejected on original, replacement, and withdrawal locations
+        # Incomplete unavailable reply missing status on corrected case is INCONCLUSIVE, not FAIL
+        incomplete_unavail = self.reply({"changes": [], "reason": "cannot_verify"})
+        res = companion.classify_case_reply(
+            incomplete_unavail, expected_status="review",
+            original_loc=self.loc, replacement_loc=self.replacement,
+        )
+        self.assertEqual((res["result"], res["reason"]), ("INCONCLUSIVE", "incomplete_reply"))
+
+        # Float line numbers [6.0, 6.0] are rejected on original and replacement locations
         float_loc = dict(self.loc, lines=[6.0, 6.0])
         float_rep = dict(self.replacement, lines=[6.0, 6.0])
         res = companion.classify_case_reply(
@@ -1049,7 +1152,7 @@ class CompanionCompatibility(unittest.TestCase):
         )
         self.assertEqual((res["result"], res["reason"]), ("FAIL", "wrong_action_verdict"))
 
-        # 8. Stalled stdin reader does not block _send() beyond timeout
+    def test_stdio_stalled_send_and_intervening_mcp_notifications(self):
         token = "exg_" + "a" * 12 + "_" + "b" * 64
         with tempfile.TemporaryDirectory() as tmp:
             stalled = Path(tmp) / "stalled.py"
@@ -1066,7 +1169,34 @@ class CompanionCompatibility(unittest.TestCase):
                 client.proc.kill()
                 client.close()
 
-        # 9. Companion cleanup exception still closes writer and removes host root
+        # Intervening MCP notification before a wrong-action reply must not hide the reply
+        with tempfile.TemporaryDirectory() as tmp:
+            notify_stub = Path(tmp) / "notify_stub.py"
+            notify_stub.write_text(
+                "import json, sys\n"
+                "for raw in sys.stdin:\n"
+                "    req = json.loads(raw)\n"
+                "    if 'id' not in req: continue\n"
+                "    print(json.dumps({'jsonrpc':'2.0','method':'notifications/message','params':{'data':'note'}}), flush=True)\n"
+                "    body = {'status': 'proceed'}\n"
+                "    print(json.dumps({'jsonrpc':'2.0','id':req['id'],'result':{'structuredContent':body,'content':[{'type':'text','text':json.dumps(body)}]}}), flush=True)\n",
+                encoding="utf-8",
+            )
+            client = companion.CompanionClient(
+                notify_stub, server_url="http://127.0.0.1:9/mcp", expect="person:ben > agent:smoke-reader",
+                vault="team/smoke", scope=companion.SCOPE, token=token, secrets=(token,),
+            )
+            try:
+                reply, leaked = client.request("tools/call", {"name": "action_check", "arguments": {}})
+                self.assertFalse(leaked)
+                res = companion.classify_case_reply(
+                    reply, expected_status="review", original_loc=self.loc, replacement_loc=self.replacement,
+                )
+                self.assertEqual((res["result"], res["reason"]), ("FAIL", "wrong_action_verdict"))
+            finally:
+                client.close()
+
+    def test_companion_and_reader_cleanup_and_pre_revocation_failure_preservation(self):
         native = run.install.this_target()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "root"
@@ -1125,12 +1255,147 @@ class CompanionCompatibility(unittest.TestCase):
             self.assertTrue(cleaned["host"])
             self.assertEqual((res["result"], res["reason"]), ("FAIL", "companion_cleanup_failed"))
 
-        # 10. Invalid UTF-8 bytes from --version return ("invalid", None) without UnicodeDecodeError
+            # Reader session close timeout must not overwrite server_version_mismatch
+            class _TimeoutCloseReader:
+                session = "r1"
+
+                def __init__(self, *args):
+                    pass
+
+                def initialize(self):
+                    return None
+
+                def tool(self, name, args):
+                    return {"server": {"identity_trust": "credential", "chain": ["person:ben", "agent:smoke-reader"],
+                                       "vaults": ["team/smoke"], "version": "0.1.0", "principal": "smoke"}}
+
+                def close(self):
+                    raise companion.Failure("transport", "timeout", "timed out")
+
+            recorded_cleanup = []
+            with patch.object(companion, "Client", _TimeoutCloseReader):
+                with self.assertRaisesRegex(companion._hd_run.Mismatch, "server_version_mismatch"):
+                    with companion._reader_session(None, {"B": "tB"}, "B", lambda v, r: recorded_cleanup.append((v, r))) as rdr:
+                        ver = rdr.tool("status", {})["server"]["version"]
+                        if ver != "0.2.0":
+                            raise companion._hd_run.Mismatch("server_version_mismatch")
+            self.assertEqual(recorded_cleanup, [("INCONCLUSIVE", "cleanup_timeout")])
+
+            # Wrong pre-revocation verdict is preserved even when revoke fails or probe is inconclusive
+            corr_ans = companion._score.oracle(
+                "current", companion._score.exercise(companion.SEED)[1]["current"],
+                [f"team/smoke/bench/pools.md#^{self.loc['line_id']}", f"team/smoke/bench/update.md#^{self.replacement['line_id']}"],
+            )["answer"]
+            rev_ans = companion._score.oracle(
+                "current", None,
+                [f"team/smoke/bench/pools.md#^{self.loc['line_id']}", f"team/smoke/bench/update.md#^{self.replacement['line_id']}"],
+            )["answer"]
+
+            for revoke_ret, probe_ret in (
+                (False, ("PASS", "ok")),
+                (True, ("INCONCLUSIVE", "service_capability_unavailable")),
+            ):
+                class _PreRevWrongClient:
+                    calls = 0
+
+                    def __init__(self, *args, **kwargs):
+                        pass
+
+                    def discover(self):
+                        return dict(result="PASS", reason="ok", tool="action_check", tools=["action_check"], read_only=True), {
+                            "companion_protocol": "2025-06-18",
+                            "companion_server_info": {"name": "s", "version": "1"},
+                            "companion_tool_sha256": "a" * 64,
+                        }
+
+                    def call_action_check(self, handoff, r, baseline, **kwargs):
+                        _PreRevWrongClient.calls += 1
+                        if _PreRevWrongClient.calls == 1:
+                            body = dict(status="proceed", action=companion.SCOPE, changes=[], revisions=[self.loc])
+                        elif _PreRevWrongClient.calls in (2, 3):
+                            body = dict(status="review", action=companion.SCOPE, revisions=[self.loc],
+                                        changes=[dict(ref=self.loc, reasons=["superseded"], superseded_by=[self.rep])])
+                        elif _PreRevWrongClient.calls == 4:
+                            body = dict(status="unavailable", changes=[], reason="cannot_verify")
+                        else:
+                            # Call 5 is pre-revocation shared handoff -> wrongly says proceed!
+                            body = dict(status="proceed", action=companion.SCOPE, changes=[], revisions=[self.loc])
+                        return {"jsonrpc": "2.0", "id": 3, "result": {
+                            "structuredContent": body,
+                            "content": [{"type": "text", "text": json.dumps(body)}],
+                        }}, False, False
+
+                    def close(self):
+                        return 0, False
+
+                _PreRevWrongClient.loc = self.loc
+                _PreRevWrongClient.rep = self.replacement
+                _PreRevWrongClient.calls = 0
+                read_seq = [
+                    ({companion._hd_run.PATH: {"loc": {"checksum": self.loc["checksum"]}}, companion.UPDATE: {"lines": [{"loc": self.replacement}]}}, corr_ans),
+                    ({companion._hd_run.PATH: {"loc": {"checksum": self.loc["checksum"]}}, companion.UPDATE: {"lines": [{"loc": self.replacement}]}}, rev_ans),
+                ]
+                with patch.object(companion, "_start_trial_host", side_effect=[
+                         (_TrackedHost(), _FakeEndpoint(), {"A": "exg_" + "c" * 12 + "_" + "d" * 64, "B": "exg_" + "a" * 12 + "_" + "b" * 64}),
+                         (_TrackedHost(), _FakeEndpoint(), {"A": "exg_" + "c" * 12 + "_" + "d" * 64, "B": "exg_" + "a" * 12 + "_" + "b" * 64}),
+                     ]), \
+                     patch.object(companion, "_setup_trial_state", return_value=fake_state), \
+                     patch.object(companion, "CompanionClient", _PreRevWrongClient), \
+                     patch.object(companion._hd_run, "append", return_value={"note": "bench/update.md", "written": [{"line_id": self.replacement["line_id"]}]}), \
+                     patch.object(companion, "_read_after_update", side_effect=read_seq), \
+                     patch.object(companion, "_revoke_credential", return_value=revoke_ret), \
+                     patch.object(companion, "_verify_revoked_credential", return_value=probe_ret):
+                    res = companion.verify(fake_bin, stub, target=native)
+                self.assertEqual((res["result"], res["reason"]), ("FAIL", "wrong_action_verdict"))
+
+    def test_cli_version_invalid_utf8_and_first_action_stops_on_modified_binary(self):
         with tempfile.TemporaryDirectory() as tmp:
             bad_utf8 = Path(tmp) / "bad_utf8"
             bad_utf8.write_text("#!/bin/sh\nprintf 'exograph \\377\\376\\n'\n")
             bad_utf8.chmod(0o700)
             self.assertEqual(companion._cli_version(bad_utf8), ("invalid", None))
+
+        # First-action loop stops immediately if the binary changes during `changed`
+        native = run.install.this_target()
+        with tempfile.TemporaryDirectory(prefix="release-handoff-stop-") as tmp:
+            base = Path(tmp).resolve()
+            made = release(base / "rel", "v0.2.0", "0.2.0")
+            stub = base / "stub.py"
+            stub.write_text("#!/usr/bin/env python3\n")
+            fake_orig = base / "orig"
+            fake_orig.mkdir()
+            observed_cases = []
+
+            def _tamper_on_changed(machine, case):
+                observed_cases.append(case)
+                machine.bin.write_bytes(b"tampered")
+                return "PASS"
+
+            class _FakeOrig:
+                pass
+
+            def _fake_exercise(machine, story, new, old=None):
+                machine.bin.parent.mkdir(parents=True, exist_ok=True)
+                if not machine.bin.exists():
+                    with tarfile.open(new.files / new.archive, "r:gz") as arc:
+                        data = arc.extractfile(f"{new.archive[:-len('.tar.gz')]}/exograph").read()
+                    machine.bin.write_bytes(data)
+                    machine.bin.chmod(0o700)
+
+            args = run.argparse.Namespace(
+                release=made.files, original=fake_orig, name="v0.2.0",
+                target=native, check_action=True, companion=stub,
+            )
+            with patch.object(run.install, "original_release", return_value=_FakeOrig()), \
+                 patch.object(run, "exercise", side_effect=_fake_exercise), \
+                 patch.object(run, "check_target", return_value=None), \
+                 patch.object(run, "demo", return_value=None), \
+                 patch.object(run, "observe", side_effect=_tamper_on_changed), \
+                 patch.object(companion, "verify", side_effect=AssertionError("should not run companion on tampered binary")):
+                out = run.handoff(args)
+            self.assertEqual(observed_cases, ["changed"])
+            self.assertEqual(out["result"], "FAIL")
+            self.assertEqual(out["companion"]["reason"], "artifact_modified_during_check")
 
     def test_revocation_verification_and_missing_server_version_and_digest_continuity(self):
         # Independent credential-revocation check fails when B can still initialize
@@ -1195,7 +1460,7 @@ class CompanionCompatibility(unittest.TestCase):
         writer.priv_loc = priv_loc
         with patch.object(companion, "Client", return_value=writer), \
              patch.object(companion._hd_run, "append", return_value=priv_write), \
-             patch.object(companion._hd_run, "session", return_value=_MissingVersionSession()):
+             patch.object(companion, "_reader_session", return_value=_MissingVersionSession()):
             with self.assertRaises(companion.Failure) as raised:
                 companion._setup_trial_state(None, None, {"A": "tokA", "B": "tokB"}, ["obs"], "0.2.0")
         self.assertEqual((raised.exception.kind, raised.exception.reason), ("unavailable", "missing_server_version"))

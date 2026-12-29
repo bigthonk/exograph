@@ -575,44 +575,58 @@ def handoff(args):
                 except OSError:
                     still_same = False
                 if not still_same:
+                    if args.companion is None:
+                        require(False, "installed executable changed during observation")
                     verdicts.append("FAIL")
                     result["reason"] = "artifact_modified_during_check"
+                    break
             verdicts.extend(actions.values())
             result["actions"] = actions
         if args.companion is not None:
             import companion
-            try:
-                pre_ok = (
-                    result["binary_sha256"] == digest
-                    and fresh.digest() == digest
-                    and new.binary() == digest
-                    and companion.sha256_file(new.files / new.archive) == archive_sha256
+            if result.get("reason") == "artifact_modified_during_check":
+                comp = dict(
+                    result="FAIL",
+                    reason="artifact_modified_during_check",
+                    provenance=dict(
+                        target=args.target,
+                        release=args.name,
+                        skipped_platforms=companion.skipped_platforms(args.target),
+                    ),
                 )
-            except (OSError, KeyError, tarfile.TarError):
-                pre_ok = False
-            comp = companion.verify(
-                fresh.bin,
-                args.companion,
-                target=args.target,
-                release_name=args.name,
-                expected_version=version,
-                expected_binary_sha256=digest,
-                expected_companion_sha256=companion_sha,
-                archive_name=new.archive,
-                archive_sha256=archive_sha256,
-                cli_version=version,
-            )
-            try:
-                post_ok = (
-                    fresh.digest() == digest
-                    and companion.sha256_file(new.files / new.archive) == archive_sha256
+            else:
+                try:
+                    pre_ok = (
+                        result["binary_sha256"] == digest
+                        and fresh.digest() == digest
+                        and new.binary() == digest
+                        and companion.sha256_file(new.files / new.archive) == archive_sha256
+                    )
+                except (OSError, KeyError, tarfile.TarError):
+                    pre_ok = False
+                comp = companion.verify(
+                    fresh.bin,
+                    args.companion,
+                    target=args.target,
+                    release_name=args.name,
+                    expected_version=version,
+                    expected_binary_sha256=digest,
+                    expected_companion_sha256=companion_sha,
+                    archive_name=new.archive,
+                    archive_sha256=archive_sha256,
+                    cli_version=version,
                 )
-            except OSError:
-                post_ok = False
-            if not pre_ok or not post_ok:
-                verdicts.append("FAIL")
-                if comp["result"] != "FAIL":
-                    comp = dict(comp, result="FAIL", reason="artifact_modified_during_check")
+                try:
+                    post_ok = (
+                        fresh.digest() == digest
+                        and companion.sha256_file(new.files / new.archive) == archive_sha256
+                    )
+                except OSError:
+                    post_ok = False
+                if not pre_ok or not post_ok:
+                    verdicts.append("FAIL")
+                    if comp["result"] != "FAIL":
+                        comp = dict(comp, result="FAIL", reason="artifact_modified_during_check")
             verdicts.append(comp["result"])
             result["companion"] = comp
         if args.check_action or args.companion is not None:

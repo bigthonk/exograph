@@ -134,8 +134,9 @@ import subprocess
 import sys
 
 REAL = "__REAL__"
+cmd = [sys.executable, REAL] if REAL.endswith(".py") else [REAL]
 proc = subprocess.Popen(
-    [sys.executable, REAL, *sys.argv[1:]],
+    [*cmd, *sys.argv[1:]],
     stdin=subprocess.PIPE,
     stdout=subprocess.PIPE,
 )

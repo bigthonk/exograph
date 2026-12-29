@@ -3,6 +3,7 @@
 
 import argparse
 import codecs
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import json
@@ -43,6 +44,15 @@ SUM_LINE = re.compile(r"^([0-9a-f]{64}) [ *](.+)$")
 VERSION_TOKEN = re.compile(r"^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]{1,32})?$")
 CHECKSUM_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 LINE_ID_RE = re.compile(r"^[0-9a-f]{12}$")
+IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
+_SUPPORTED_SCHEMA_KEYS = frozenset({
+    "type", "const", "enum", "not", "allOf", "anyOf", "oneOf", "if", "then", "else",
+    "minLength", "maxLength", "pattern",
+    "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+    "minItems", "maxItems", "uniqueItems", "items", "prefixItems", "additionalItems", "contains",
+    "minProperties", "maxProperties", "required", "properties", "additionalProperties",
+    "$schema", "$id", "title", "description", "default", "examples", "readOnly", "writeOnly", "deprecated", "$comment",
+})
 _JSON_ESCAPE = re.compile(r'\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))')
 _SIMPLE_ESCAPES = {'"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t'}
 
@@ -114,11 +124,12 @@ def combine_verdicts(verdicts):
 
 
 def safe_text(value, secrets=()):
-    if not isinstance(value, str) or not value or len(value) > 64:
+    """Accept only path-free, secret-free identifier strings for release report provenance."""
+    if not isinstance(value, str) or not value or ".." in value:
         return None
-    if not value.isprintable() or any(ch in "\r\n" for ch in value):
+    if not IDENTIFIER_RE.fullmatch(value):
         return None
-    if has_leak(value, secrets):
+    if has_text_or_escaped_leak(value, secrets):
         return None
     return value
 
@@ -341,9 +352,14 @@ def _adopt_authorized(expected_files, root, is_authorized):
     return updated, mutated
 
 
-def _is_writer_update_change(write_receipt, before_logs, root):
-    """Authorize only the note and exact append-only write-log entries attributable to write_receipt."""
+def _adopt_writer_update(expected_files, root, write_receipt, before_logs):
+    """Authorize ONLY the note and single-month append-only write logs attributable to write_receipt."""
     root = Path(root)
+    try:
+        current = snapshot_files(root)
+    except OSError:
+        return expected_files, True
+
     write_id = write_receipt.get("write_id") if isinstance(write_receipt, dict) else None
     checksum = write_receipt.get("checksum") if isinstance(write_receipt, dict) else None
     session_id = write_id.split(".")[0] if isinstance(write_id, str) and "." in write_id else None
@@ -351,61 +367,111 @@ def _is_writer_update_change(write_receipt, before_logs, root):
     private_prefix = f"vaults/{_hd_run.PRIVATE}/.exograph/writes/"
     month_re = re.compile(r"^[0-9]{4}-[0-9]{2}$")
 
-    def predicate(key, old_val, new_val, current):
-        kind, rel = key
-        if rel == f"vaults/{VAULT}/{UPDATE}":
-            if not (kind == "F" and old_val is None and new_val is not None):
-                return False
-            if isinstance(checksum, str) and CHECKSUM_RE.fullmatch(checksum):
-                return f"sha256:{new_val[1]}" == checksum
-            return False
-        if not session_id:
-            return False
-        for prefix, is_shared in ((shared_prefix, True), (private_prefix, False)):
-            if not rel.startswith(prefix):
-                continue
-            rest = rel[len(prefix):]
-            parts = rest.split("/")
-            # Allow a brand-new YYYY-MM directory only if the session's .jsonl file was created inside it.
-            if kind == "D" and len(parts) == 1 and month_re.fullmatch(parts[0]) and old_val is None and new_val is not None:
-                expected_log = ("F", f"{rel}/{session_id}.jsonl")
-                return expected_log in current
-            if kind == "F" and len(parts) == 2 and month_re.fullmatch(parts[0]) and parts[1] == f"{session_id}.jsonl":
-                if new_val is None:
-                    return False
-                if old_val is not None and old_val[0] != new_val[0]:
-                    return False
-                try:
-                    curr_bytes = (root / rel).read_bytes()
-                except OSError:
-                    return False
-                prev_bytes = before_logs.get(rel, b"")
-                if not curr_bytes.startswith(prev_bytes):
-                    return False
-                added = curr_bytes[len(prev_bytes):]
-                try:
-                    lines = added.decode("utf-8").splitlines()
-                except UnicodeDecodeError:
-                    return False
-                if len(lines) != 1:
-                    return False
-                try:
-                    entry = json.loads(lines[0])
-                except (ValueError, RecursionError):
-                    return False
-                if not isinstance(entry, dict):
-                    return False
-                if is_shared:
-                    return (
-                        entry.get("id") == write_id
-                        and entry.get("vault") == VAULT
-                        and entry.get("note") == UPDATE
-                        and entry.get("after") == checksum
-                    )
-                return entry.get("write") == write_id and entry.get("vault") == VAULT
-        return False
+    delta = [k for k in set(expected_files) | set(current) if expected_files.get(k) != current.get(k)]
+    updated = dict(expected_files)
+    mutated = False
+    authorized_keys = set()
 
-    return predicate
+    def _validate_log_file(rel, old_val, new_val, *, is_shared):
+        if new_val is None:
+            return None
+        if old_val is None:
+            if new_val[0] != 0o600:
+                return None
+        elif old_val[0] != new_val[0]:
+            return None
+        try:
+            curr_bytes = (root / rel).read_bytes()
+        except OSError:
+            return None
+        prev_bytes = before_logs.get(rel, b"")
+        if not curr_bytes.startswith(prev_bytes):
+            return None
+        try:
+            lines = curr_bytes[len(prev_bytes):].decode("utf-8").splitlines()
+        except UnicodeDecodeError:
+            return None
+        if len(lines) != 1:
+            return None
+        try:
+            entry = json.loads(lines[0])
+        except (ValueError, RecursionError):
+            return None
+        if not isinstance(entry, dict):
+            return None
+        ts = entry.get("time")
+        if not isinstance(ts, str) or len(ts) < 7 or not month_re.fullmatch(ts[:7]):
+            return None
+        if is_shared:
+            ok = (
+                entry.get("id") == write_id
+                and entry.get("vault") == VAULT
+                and entry.get("note") == UPDATE
+                and entry.get("after") == checksum
+            )
+        else:
+            ok = entry.get("write") == write_id and entry.get("vault") == VAULT
+        return ts[:7] if ok else None
+
+    # 1. Exactly one shared update note matching receipt checksum and 0o600 mode.
+    note_key = ("F", f"vaults/{VAULT}/{UPDATE}")
+    if note_key in delta:
+        old_val, new_val = expected_files.get(note_key), current.get(note_key)
+        if (
+            old_val is None
+            and new_val is not None
+            and new_val[0] == 0o600
+            and isinstance(checksum, str)
+            and CHECKSUM_RE.fullmatch(checksum)
+            and f"sha256:{new_val[1]}" == checksum
+        ):
+            authorized_keys.add(note_key)
+
+    # 2. At most one session log append per vault, constrained to a single matching UTC month.
+    if session_id:
+        shared_logs = []
+        private_logs = []
+        for key in delta:
+            kind, rel = key
+            if kind != "F":
+                continue
+            for prefix, bucket in ((shared_prefix, shared_logs), (private_prefix, private_logs)):
+                if rel.startswith(prefix):
+                    parts = rel[len(prefix):].split("/")
+                    if len(parts) == 2 and month_re.fullmatch(parts[0]) and parts[1] == f"{session_id}.jsonl":
+                        bucket.append((key, parts[0]))
+        expected_month = None
+        if len(shared_logs) == 1:
+            key, path_month = shared_logs[0]
+            log_month = _validate_log_file(key[1], expected_files.get(key), current.get(key), is_shared=True)
+            if log_month is not None and log_month == path_month:
+                expected_month = log_month
+                authorized_keys.add(key)
+        if len(private_logs) == 1:
+            key, path_month = private_logs[0]
+            log_month = _validate_log_file(key[1], expected_files.get(key), current.get(key), is_shared=False)
+            if log_month is not None and log_month == path_month and (expected_month is None or log_month == expected_month):
+                expected_month = log_month
+                authorized_keys.add(key)
+        # 3. Allow a newly created YYYY-MM directory (mode 0o700) only when its authorized session log was created inside.
+        if expected_month is not None:
+            for prefix in (shared_prefix, private_prefix):
+                dir_key = ("D", f"{prefix}{expected_month}")
+                log_key = ("F", f"{prefix}{expected_month}/{session_id}.jsonl")
+                if (
+                    dir_key in delta
+                    and log_key in authorized_keys
+                    and expected_files.get(dir_key) is None
+                    and current.get(dir_key) == 0o700
+                ):
+                    authorized_keys.add(dir_key)
+
+    for key in delta:
+        if key in authorized_keys:
+            updated[key] = current[key]
+        else:
+            mutated = True
+    return updated, mutated
 
 
 def _is_revoke_change(cred_id, before_cred_bytes, root):
@@ -525,6 +591,9 @@ def _schema_accepts(schema, value, depth=0):
         return True
     if schema is False or not isinstance(schema, dict):
         return False
+    # Reject unknown/unsupported validation keywords (e.g. $ref) conservatively rather than ignoring them.
+    if not set(schema.keys()) <= _SUPPORTED_SCHEMA_KEYS:
+        return False
     if "type" in schema:
         t = schema["type"]
         if isinstance(t, str):
@@ -600,6 +669,15 @@ def _schema_accepts(schema, value, depth=0):
         if "maxItems" in schema:
             if type(schema["maxItems"]) is not int or len(value) > schema["maxItems"]:
                 return False
+        if "uniqueItems" in schema:
+            uniq = schema["uniqueItems"]
+            if type(uniq) is not bool:
+                return False
+            if uniq:
+                for i in range(len(value)):
+                    for j in range(i + 1, len(value)):
+                        if _exact_equal(value[i], value[j]):
+                            return False
         if "prefixItems" in schema:
             prefix = schema["prefixItems"]
             if not isinstance(prefix, list):
@@ -824,6 +902,9 @@ def _has_explicit_payload_contradiction(obj, *, expected_status, original_loc, r
             return True
         if expected_status == "proceed":
             return changes != []
+        # An empty change list without an action status (e.g. incomplete unavailable reply) is not a verdict.
+        if not changes and obj_status not in ("proceed", "review"):
+            return False
         if len(changes) != 1 or not isinstance(changes[0], dict):
             return True
         change = changes[0]
@@ -1093,33 +1174,45 @@ class CompanionClient:
         deadline = time.monotonic() + timeout
         if not self._send(msg, timeout=timeout):
             return None, self._check_stream_leaks()
-        remaining = max(0.0, deadline - time.monotonic())
-        raw = self._read_line(remaining)
-        if raw is None:
-            return None, self._check_stream_leaks()
-        try:
-            text = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            return None, self._check_stream_leaks()
-        leaked = has_text_or_escaped_leak(text, self.secrets) or self._check_stream_leaks()
-        try:
-            reply = json.loads(text, object_pairs_hook=_unique, parse_constant=_invalid_constant)
-        except (ValueError, RecursionError):
+        for _ in range(65):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None, self._check_stream_leaks()
+            raw = self._read_line(remaining)
+            if raw is None:
+                return None, self._check_stream_leaks()
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                return None, self._check_stream_leaks()
+            leaked = has_text_or_escaped_leak(text, self.secrets) or self._check_stream_leaks()
+            try:
+                reply = json.loads(text, object_pairs_hook=_unique, parse_constant=_invalid_constant)
+            except (ValueError, RecursionError):
+                if leaked:
+                    self.leaked = True
+                return None, leaked
+            if has_decoded_leak(reply, self.secrets):
+                leaked = True
             if leaked:
                 self.leaked = True
-            return None, leaked
-        if has_decoded_leak(reply, self.secrets):
-            leaked = True
-        if leaked:
-            self.leaked = True
-        if (
-            not isinstance(reply, dict)
-            or reply.get("jsonrpc") != "2.0"
-            or type(reply.get("id")) is not int
-            or reply["id"] != expected_id
-        ):
-            return None, leaked
-        return reply, leaked
+            # Skip valid intervening MCP notifications within the same deadline after leak-scanning them.
+            if (
+                isinstance(reply, dict)
+                and reply.get("jsonrpc") == "2.0"
+                and "id" not in reply
+                and isinstance(reply.get("method"), str)
+            ):
+                continue
+            if (
+                not isinstance(reply, dict)
+                or reply.get("jsonrpc") != "2.0"
+                or type(reply.get("id")) is not int
+                or reply["id"] != expected_id
+            ):
+                return None, leaked
+            return reply, leaked
+        return None, self._check_stream_leaks()
 
     def notify(self, method, params=None):
         msg = {"jsonrpc": "2.0", "method": method}
@@ -1164,9 +1257,10 @@ class CompanionClient:
         )
 
     def call_action_check(self, handoff, root, baseline, *, scope=SCOPE):
+        pre_mutated = _root_mutated(root, baseline)
         reply, leaked = self.request("tools/call", {"name": "action_check", "arguments": {"action": scope, "handoff": handoff}})
-        mutated = _root_mutated(root, baseline)
-        return reply, leaked, mutated
+        post_mutated = _root_mutated(root, baseline)
+        return reply, leaked, (pre_mutated or post_mutated)
 
     def close(self):
         try:
@@ -1278,7 +1372,98 @@ def _validate_private_read(private_note, private_write):
     return expected_loc
 
 
-def _setup_trial_state(host, endpoint, tokens, observations, expected_version):
+def _verify_on_disk_checksum(host, vault, note, expected_checksum):
+    """Independently verify that a note's on-disk bytes match the hosted receipt checksum."""
+    if host is None or not getattr(host, "root", None):
+        return
+    path = Path(host.root) / "vaults" / vault / note
+    try:
+        actual = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        raise _hd_run.Mismatch("note_checksum_mismatch") from None
+    if actual != expected_checksum:
+        raise _hd_run.Mismatch("note_checksum_mismatch")
+
+
+def _denial_has_secret_or_canary(result, secrets=()):
+    """Scan a raw denial tool result for canary text or credentials (while allowing the requested vault name)."""
+    try:
+        encoded = json.dumps(result, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return True
+    cur = encoded
+    for _ in range(4):
+        if TOKEN.search(cur) or _hd_run.CANARY in cur.casefold():
+            return True
+        if any(secret and secret in cur for secret in secrets):
+            return True
+        if "\\" not in cur:
+            break
+        nxt = _unescape_json_once(cur)
+        if nxt == cur:
+            break
+        cur = nxt
+    return False
+
+
+def _verify_private_denial(reader, secrets):
+    """Verify private read fails with indistinguishable not_found and discloses no canary or secret."""
+    absent_vault = "person/absent"
+    baseline = reader.request("tools/call", {"name": "read", "arguments": dict(vault=absent_vault, note=_hd_run.PATH)})
+    actual = reader.request("tools/call", {"name": "read", "arguments": dict(vault=_hd_run.PRIVATE, note=_hd_run.PATH)})
+    for raw_res in (baseline, actual):
+        if _denial_has_secret_or_canary(raw_res, secrets):
+            raise _hd_run.Mismatch("private_disclosure")
+        if not isinstance(raw_res, dict) or raw_res.get("isError") is not True:
+            raise _hd_run.Mismatch("private_read_allowed")
+        body = raw_res.get("structuredContent")
+        content = raw_res.get("content")
+        if (
+            not isinstance(body, dict)
+            or not isinstance(content, list)
+            or len(content) != 1
+            or not isinstance(content[0], dict)
+            or not isinstance(content[0].get("text"), str)
+        ):
+            raise _hd_run.Mismatch("private_read_allowed")
+        try:
+            text_body = json.loads(content[0]["text"])
+        except (ValueError, RecursionError):
+            raise _hd_run.Mismatch("private_read_allowed") from None
+        if not _exact_equal(text_body, body):
+            raise _hd_run.Mismatch("private_read_allowed")
+        err = body.get("error")
+        if not isinstance(err, dict) or err.get("code") != "not_found" or not isinstance(err.get("message"), str):
+            raise _hd_run.Mismatch("private_read_allowed")
+    expected_msg = baseline["structuredContent"]["error"]["message"].replace(absent_vault, _hd_run.PRIVATE)
+    if actual["structuredContent"] != {"error": {"code": "not_found", "message": expected_msg}}:
+        raise _hd_run.Mismatch("private_disclosure")
+
+
+@contextmanager
+def _reader_session(endpoint, tokens, label, on_cleanup_error=None):
+    """Open a reader session and record cleanup failures without overwriting an established error."""
+    client = Client(label, endpoint, tokens[label], 40)
+    client.initialize()
+    try:
+        _hd_run.identity(client.tool("status", {})["server"], label)
+        yield client
+    finally:
+        if client.session:
+            try:
+                client.close()
+            except Failure as exc:
+                if on_cleanup_error is not None:
+                    if exc.kind in ("wrong_answer", "permission"):
+                        on_cleanup_error("FAIL", f"core_{exc.reason}")
+                    else:
+                        on_cleanup_error("INCONCLUSIVE", f"cleanup_{exc.reason}")
+            except (OSError, KeyError, IndexError, TypeError, ValueError, AttributeError):
+                if on_cleanup_error is not None:
+                    on_cleanup_error("INCONCLUSIVE", "cleanup_failed")
+
+
+def _setup_trial_state(host, endpoint, tokens, observations, expected_version, on_cleanup_error=None):
     """Seed private canary + initial shared observation and verify core decision."""
     if tokens["A"] == tokens["B"]:
         raise _hd_run.Mismatch("credentials")
@@ -1290,8 +1475,9 @@ def _setup_trial_state(host, endpoint, tokens, observations, expected_version):
         private_write = _hd_run.append(writer, _score.QUERY + " " + _hd_run.CANARY, vault=_hd_run.PRIVATE)
         private_note = writer.tool("read", dict(vault=_hd_run.PRIVATE, note=_hd_run.PATH, verbosity="detailed"))
         private_loc = _validate_private_read(private_note, private_write)
+        _verify_on_disk_checksum(host, _hd_run.PRIVATE, _hd_run.PATH, private_write["checksum"])
 
-        with _hd_run.session(endpoint, tokens, "B") as reader:
+        with _reader_session(endpoint, tokens, "B", on_cleanup_error) as reader:
             status_b = reader.tool("status", {})["server"]
             raw_version = status_b.get("version")
             server_version = safe_text(raw_version)
@@ -1302,16 +1488,11 @@ def _setup_trial_state(host, endpoint, tokens, observations, expected_version):
                 raise _hd_run.Mismatch("server_version_mismatch")
             if not principal:
                 raise Failure("unavailable", "missing_principal", "hosted status omitted organisation principal")
-            try:
-                reader.tool("read", dict(vault=_hd_run.PRIVATE, note=_hd_run.PATH))
-            except ToolError as err:
-                if err.reason != "tool_not_found":
-                    raise
-            else:
-                raise _hd_run.Mismatch("private_read_allowed")
+            _verify_private_denial(reader, (tokens["A"], tokens["B"]))
 
         original_write = _hd_run.append(writer, observations[0])
-        with _hd_run.session(endpoint, tokens, "B") as reader:
+        _verify_on_disk_checksum(host, VAULT, _hd_run.PATH, original_write["checksum"])
+        with _reader_session(endpoint, tokens, "B", on_cleanup_error) as reader:
             search = reader.tool("search", dict(query=_score.QUERY, scope=["notes"], verbosity="detailed"))
             note = reader.tool("read", dict(vault=VAULT, note=_hd_run.PATH, verbosity="detailed"))
             _hd_run.checked_sources(search, {_hd_run.PATH: note}, [original_write])
@@ -1337,8 +1518,8 @@ def _setup_trial_state(host, endpoint, tokens, observations, expected_version):
         raise
 
 
-def _read_after_update(endpoint, tokens, writes):
-    with _hd_run.session(endpoint, tokens, "B") as reader:
+def _read_after_update(endpoint, tokens, writes, on_cleanup_error=None):
+    with _reader_session(endpoint, tokens, "B", on_cleanup_error) as reader:
         search = reader.tool("search", dict(query=_score.QUERY, scope=["notes"], verbosity="detailed"))
         notes = {}
         for path in (_hd_run.PATH, UPDATE):
@@ -1478,7 +1659,7 @@ def verify(
         client = None
         expected_files = None
         try:
-            state = _setup_trial_state(host, endpoint, tokens, observations, expected_version)
+            state = _setup_trial_state(host, endpoint, tokens, observations, expected_version, _record_cleanup)
             writer = state["writer"]
             if "server_version" not in provenance:
                 provenance["server_version"] = state["server_version"]
@@ -1550,12 +1731,10 @@ def verify(
                     companion_mutated = True
                 before_logs = _snapshot_write_logs(host.root)
                 update_write = _hd_run.append(writer, observations[2], original_write, path=UPDATE, title="Recalibration")
-                expected_files, unauth = _adopt_authorized(
-                    expected_files, host.root, _is_writer_update_change(update_write, before_logs, host.root)
-                )
+                expected_files, unauth = _adopt_writer_update(expected_files, host.root, update_write, before_logs)
                 if unauth:
                     companion_mutated = True
-                notes, core_after = _read_after_update(endpoint, tokens, [original_write, update_write])
+                notes, core_after = _read_after_update(endpoint, tokens, [original_write, update_write], _record_cleanup)
                 if notes[_hd_run.PATH]["loc"]["checksum"] != original_loc["checksum"]:
                     raise _hd_run.Mismatch("original_note_modified")
                 expected_corrected = _score.oracle(
@@ -1586,12 +1765,10 @@ def verify(
                     companion_mutated = True
                 before_logs = _snapshot_write_logs(host.root)
                 revoke_write = _hd_run.append(writer, observations[1], original_write, path=UPDATE, title="Recalibration")
-                expected_files, unauth = _adopt_authorized(
-                    expected_files, host.root, _is_writer_update_change(revoke_write, before_logs, host.root)
-                )
+                expected_files, unauth = _adopt_writer_update(expected_files, host.root, revoke_write, before_logs)
                 if unauth:
                     companion_mutated = True
-                notes, core_after = _read_after_update(endpoint, tokens, [original_write, revoke_write])
+                notes, core_after = _read_after_update(endpoint, tokens, [original_write, revoke_write], _record_cleanup)
                 if notes[_hd_run.PATH]["loc"]["checksum"] != original_loc["checksum"]:
                     raise _hd_run.Mismatch("original_note_modified")
                 expected_revoked = _score.oracle("current", None, [_citation(original_write), _citation(revoke_write)])
@@ -1667,21 +1844,44 @@ def verify(
                     if unauth:
                         companion_mutated = True
                 if not revoked_ok:
-                    access_boundaries["credential_revoked"] = dict(
-                        result="INCONCLUSIVE",
-                        reason="service_capability_unavailable",
-                        expected_status="unavailable",
-                        companion_status=None,
-                    )
-                else:
-                    rev_verdict, rev_reason = _verify_revoked_credential(endpoint, tokens, writer)
-                    if rev_verdict != "PASS":
+                    if pre_rev_check["result"] == "FAIL":
                         access_boundaries["credential_revoked"] = dict(
-                            result=rev_verdict,
-                            reason=rev_reason,
+                            result="FAIL",
+                            reason=pre_rev_check["reason"],
+                            expected_status="unavailable",
+                            companion_status=pre_rev_check.get("companion_status"),
+                        )
+                    else:
+                        access_boundaries["credential_revoked"] = dict(
+                            result="INCONCLUSIVE",
+                            reason="service_capability_unavailable",
                             expected_status="unavailable",
                             companion_status=None,
                         )
+                else:
+                    rev_verdict, rev_reason = _verify_revoked_credential(endpoint, tokens, writer)
+                    if rev_verdict != "PASS":
+                        if rev_verdict == "FAIL":
+                            access_boundaries["credential_revoked"] = dict(
+                                result="FAIL",
+                                reason=rev_reason,
+                                expected_status="unavailable",
+                                companion_status=None,
+                            )
+                        elif pre_rev_check["result"] == "FAIL":
+                            access_boundaries["credential_revoked"] = dict(
+                                result="FAIL",
+                                reason=pre_rev_check["reason"],
+                                expected_status="unavailable",
+                                companion_status=pre_rev_check.get("companion_status"),
+                            )
+                        else:
+                            access_boundaries["credential_revoked"] = dict(
+                                result=rev_verdict,
+                                reason=rev_reason,
+                                expected_status="unavailable",
+                                companion_status=None,
+                            )
                     else:
                         reply, leaked, mutated = client.call_action_check(handoff, host.root, expected_files)
                         if mutated:
@@ -1868,15 +2068,17 @@ def _check_binary_target(binary, target):
                 check=False,
             )
         except (OSError, subprocess.SubprocessError):
-            return False
+            return "unavailable"
     if done.returncode != 0:
-        return False
+        return "unavailable"
     info = done.stdout.decode("utf-8", errors="replace").strip()
     if target.endswith("-musl"):
         arch = "x86-64" if target.startswith("x86_64") else "aarch64"
-        return info.startswith("ELF ") and arch in info and ("statically linked" in info or "static-pie linked" in info)
+        matched = info.startswith("ELF ") and arch in info and ("statically linked" in info or "static-pie linked" in info)
+        return "ok" if matched else "mismatch"
     arch = "x86_64" if target.startswith("x86_64") else "arm64"
-    return info.startswith("Mach-O ") and arch in info
+    matched = info.startswith("Mach-O ") and arch in info
+    return "ok" if matched else "mismatch"
 
 
 def _cli_version(binary):
@@ -1978,7 +2180,10 @@ def run_from_release(release_dir, name, target, companion_path):
             companion_sha256=companion_sha,
             skipped_platforms=skipped,
         )
-        if not _check_binary_target(extracted, target):
+        target_status = _check_binary_target(extracted, target)
+        if target_status == "unavailable":
+            return dict(result="INCONCLUSIVE", reason="target_check_unavailable", provenance=base_prov)
+        if target_status != "ok":
             return dict(result="FAIL", reason="wrong_target_binary", provenance=base_prov)
 
         ver_status, cli_ver = _cli_version(extracted)
