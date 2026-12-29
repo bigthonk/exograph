@@ -172,8 +172,10 @@ complete miss in a search that covered the line's vault. Then it removes each
 named filter alone, the day first. If two were named and both trials ended in
 a miss, a last trial removes both. A trial is the same `search` request
 without those keys, sent to the same server process. The caller, query, mode,
-page size and `--search-vault` never change, so no trial searches a vault the
-original left out. A trial whose answer lists other vaults withholds the report.
+page size and `--search-vault` never change. The search as given must list no
+vault that `--search-vault` leaves out, and each trial must list the same
+vaults as it did. The first answer that doesn't ends the run with no further
+page. The script can't see what a server searched before that answer.
 
 * `trials` has one row per removal. `without` names the removed filters and
   `searches` counts the search requests the trial cost before its one read.
@@ -211,7 +213,7 @@ original left out. A trial whose answer lists other vaults withholds the report.
 
 The search as given follows up to ten pages and each trial up to 3 pages. The
 line is read before the first search and again after every search. A changed
-read, a hit in the same note with another checksum or a changed vault list
+read, a hit in the same note with another checksum or another vault list
 ends the run before the next request. The ceiling is 24 MCP tool calls with
 both filters named and 16 with one.
 

@@ -1,5 +1,7 @@
 """Judge which date or path filter hid a readable line. No I/O and nothing saved."""
 
+import re
+
 import snapshots
 
 NAMES = ("as_of", "path")  # The vault filter is never removed.
@@ -29,6 +31,21 @@ def max_calls(selected, original_pages):
     return 2 + original_pages + len(steps(selected)) * (TRIAL_PAGES + 1)
 
 
+def selects(pattern, vault):
+    """The contract's vault pattern: `*` matches any run inside one path segment."""
+    parts = [part for part in pattern.split("/") if part not in ("", ".")]
+    names = vault.split("/")
+    return len(parts) == len(names) and all(
+        re.fullmatch(".*".join(map(re.escape, part.split("*"))), name)
+        for part, name in zip(parts, names))
+
+
+def within(search, vaults):
+    """False for an answer that lists a vault which the search's vault filter leaves out."""
+    return "vault" not in search or all(
+        any(selects(pattern, vault) for pattern in search["vault"]) for vault in vaults)
+
+
 def observation(scan):
     result = "hit" if scan.rank else "miss"
     if scan.rank is None and scan.more:
@@ -49,8 +66,9 @@ def own_validity(body):
 def evidence(search, body):
     """What the readable line says about each date or path filter of the search."""
     found = {}
+    valid = own_validity(body)
     if "as_of" in search:
-        day, valid = search["as_of"], own_validity(body)
+        day = search["as_of"]
         if not valid:
             found["as_of"] = "no_validity"
         elif day < valid["from"]:

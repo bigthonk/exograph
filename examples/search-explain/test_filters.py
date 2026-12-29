@@ -169,26 +169,33 @@ class Bounded(unittest.TestCase):
         changed = dict(READ, text="changed")
         stale = dict(HIT, loc=dict(LOC, checksum="sha256:" + "b" * 64))
         wider = dict(PAGE, vaults=["org", "person/zoe"])
-        for replies in [
-            [READ, PAGE, changed],
-            [READ, PAGE, READ, PAGE, changed],
-            [READ, PAGE, READ, PAGE, READ, PAGE, changed],
-            [READ, PAGE, READ, PAGE, READ, PAGE, READ, PAGE, changed],
-            [READ, PAGE, READ, wider],
+        unlisted = dict(PAGE, hits=[dict(HIT, loc=dict(LOC, vault="person/zoe"))])
+        # Without a vault filter, only the list of the search as given bounds a trial.
+        free = {k: v for k, v in SEARCH.items() if k != "vault"}
+        # `shaped` says whether the last answer passes the contract checker by itself, so
+        # that the refusal comes from a check of this comparison. None: not at issue here.
+        for search, replies, shaped in [
+            (SEARCH, [READ, PAGE, changed], True),
+            (SEARCH, [READ, PAGE, READ, PAGE, changed], True),
+            (SEARCH, [READ, PAGE, READ, PAGE, READ, PAGE, changed], True),
+            (SEARCH, [READ, PAGE, READ, PAGE, READ, PAGE, READ, PAGE, changed], True),
+            (free, [READ, PAGE, READ, wider], True),
             # More pages are on offer, and none is asked for from a wider search.
-            [READ, PAGE, READ, dict(MORE, vaults=["org", "person/zoe"])],
-            [READ, PAGE, READ, PAGE, READ, dict(MORE, vaults=[])],
-            [READ, PAGE, READ, PAGE, READ, dict(PAGE, vaults=[])],
-            [READ, PAGE, READ, MORE, wider],
-            [READ, PAGE, READ, dict(PAGE, hits=[stale])],
-            # A hit from a vault that the answer does not list.
-            [READ, PAGE, READ, dict(PAGE, hits=[dict(HIT, loc=dict(LOC, vault="person/zoe"))])],
-            [READ, PAGE, READ, MORE, dict(PAGE, match="partial", words=2)],
-            [READ, PAGE, READ, dict(PAGE, unindexed={"notes": True})],
-            [READ, PAGE, READ, dict(PAGE, partial=[{"vault": "org", "note": "rules.md"}])],
-            [READ, PAGE, READ, dict(PAGE, skipped=[{"scope": "notes", "filter": "path"}])],
-            [READ, PAGE, READ, dict(PAGE, hits=[dict(HIT, cut=True)])],
-            [READ, PAGE, READ, None],
+            (free, [READ, PAGE, READ, dict(MORE, vaults=["org", "person/zoe"])], True),
+            (free, [READ, PAGE, READ, PAGE, READ, dict(MORE, vaults=["agent/quill", "org"])],
+             True),
+            (free, [READ, PAGE, READ, PAGE, READ, dict(PAGE, vaults=[])], True),
+            (free, [READ, PAGE, READ, MORE, wider], True),
+            (SEARCH, [READ, PAGE, READ, dict(PAGE, hits=[stale])], True),
+            (SEARCH, [READ, PAGE, READ, MORE, dict(PAGE, match="partial", words=2)], True),
+            (SEARCH, [READ, PAGE, READ, unlisted], False),
+            (SEARCH, [READ, PAGE, READ, dict(PAGE, unindexed={"notes": True})], None),
+            (SEARCH, [READ, PAGE, READ,
+                      dict(PAGE, partial=[{"vault": "org", "note": "rules.md"}])], None),
+            (SEARCH, [READ, PAGE, READ,
+                      dict(PAGE, skipped=[{"scope": "notes", "filter": "path"}])], None),
+            (SEARCH, [READ, PAGE, READ, dict(PAGE, hits=[dict(HIT, cut=True)])], None),
+            (SEARCH, [READ, PAGE, READ, None], False),
         ]:
             with self.subTest(replies=replies):
                 server = Mock()
@@ -197,13 +204,60 @@ class Bounded(unittest.TestCase):
                 server.call.side_effect = [(True, reply, 0) for reply in [*replies, *rest]]
                 checksum = "sha256:" + "a" * 64
                 with self.assertRaises(explain.Unavailable):
-                    explain.filter_report(server, SEARCH, REF, BOTH, checksum)
+                    explain.filter_report(server, search, REF, BOTH, checksum)
                 self.assertEqual(server.call.call_count, len(replies))
+                if shaped is not None:
+                    problems = (explain.mcp.check(*sent(server)[-1], True, replies[-1])
+                                if isinstance(replies[-1], dict) else ["no object"])
+                    self.assertEqual(problems == [], shaped, problems)
         server = Mock()
         server.call.side_effect = [(True, READ, 0), (False, {"error": {"code": "internal"}}, 0)]
         with self.assertRaises(explain.Unavailable):
             explain.filter_report(server, SEARCH, REF, BOTH)
         self.assertEqual(server.call.call_count, 2)
+
+    def test_vault_filter_bounds_the_search_as_given(self):
+        found = dict(PAGE, hits=[HIT])
+        for selector, listed, accepted in [
+            (["person/ira"], ["org", "person/ira"], False),
+            (["person/ira"], ["person/ira", "person/zoe"], False),
+            (["person/*"], ["org", "person/ira"], False),
+            (["*"], ["org", "person/ira"], False),
+            (["agent/*", "person/ira"], ["agent/quill", "org", "person/ira"], False),
+            (["org"], ["org"], True),
+            (["*"], ["org"], True),
+            (["*/*", "org"], ["agent/quill", "org", "person/ira"], True),
+            (["agent/*", "org"], ["agent/quill", "org"], True),
+            (["team/*", "org"], ["org"], True),
+        ]:
+            with self.subTest(selector=selector, listed=listed):
+                search = dict(SEARCH, vault=selector)
+                first = dict(MORE, hits=[], vaults=listed)
+                last = dict(PAGE, vaults=listed)
+                self.assertEqual(explain.mcp.check("search", search, True, first), [])
+                server = Mock()
+                # Answers that would name the path filter if the first one were trusted.
+                server.call.side_effect = [(True, reply, 0) for reply in [
+                    READ, first, last, READ, last, READ, dict(found, vaults=listed), READ]]
+                if accepted:
+                    report = explain.filter_report(server, search, REF, ["path"])
+                    self.assertEqual(report["trials"][0]["result"], "miss")
+                    self.assertEqual(server.call.call_count, 6)
+                else:
+                    with self.assertRaises(explain.Unavailable):
+                        explain.filter_report(server, search, REF, ["path"])
+                    self.assertEqual(sent(server), [("read", dict(REF, verbosity="detailed")),
+                                                    ("search", search)])
+        for pattern, vault, expected in [
+            ("org", "org", True), ("or", "org", False), ("org", "person/org", False),
+            ("person/ira", "person/ira", True), ("person/ira", "person/irate", False),
+            ("person/*", "person/ira", True), ("person/*", "org", False),
+            ("person/*", "agent/quill", False), ("*", "org", True), ("*", "person/ira", False),
+            ("*/*", "person/ira", True), ("*/*", "org", False), ("p*/i*a", "person/ira", True),
+            ("p*/i*a", "person/iris", False), ("person/i.a", "person/ira", False),
+            ("person/ira/", "person/ira", True), ("./org", "org", True),
+        ]:
+            self.assertEqual(bool(filters.selects(pattern, vault)), expected, (pattern, vault))
 
     def test_validity_counts_only_from_the_read_line_itself(self):
         found = dict(PAGE, hits=[HIT])
@@ -217,19 +271,31 @@ class Bounded(unittest.TestCase):
                                  search=dict(cobalt, as_of=day))
             self.assertEqual(report["evidence"], dict(as_of=evidence, path="inside"))
             self.assertEqual(report["assessment"], assessment)
-        elsewhere = [dict(LOC, lines=[4, 4]), dict(LOC, note="cobalt/other.md"),
-                     dict(LOC, checksum="sha256:" + "b" * 64), dict(LOC, vault="person/ira")]
-        rows = [[dict(OBSERVED, loc=dict(loc, line_id="c0a6d3d154a3"))] for loc in elsewhere]
-        for lines in [*rows, [OBSERVED, OBSERVED], [OBSERVED, rows[0][0]]]:
-            with self.subTest(lines=lines):
-                server = Mock()
-                # The answers after the first would make a date_filter report from this read.
-                other = dict(DATED, lines=lines)
-                server.call.side_effect = [(True, reply, 0) for reply in
-                                           [other, PAGE, other, found, other, PAGE, other]]
-                with self.assertRaises((explain.Unavailable, ValueError)):
-                    explain.filter_report(server, cobalt, REF, BOTH)
-                self.assertEqual(sent(server), [read])
+
+        def about(**loc):
+            return dict(OBSERVED, loc=dict(OBSERVED["loc"], **loc))
+
+        undated = {k: v for k, v in SEARCH.items() if k != "as_of"}
+        for lines in [[about(lines=[4, 4])], [about(note="cobalt/other.md")],
+                      [about(checksum="sha256:" + "b" * 64)], [about(vault="person/ira")],
+                      [OBSERVED, about(lines=[4, 4], line_id="3b99239cacb9")],
+                      # Two observations for the cited line, with different intervals.
+                      [OBSERVED, dict(about(line_id="3b99239cacb9"),
+                                      valid={"from": "2026-10-11"})]]:
+            # The contract checker accepts each of these reads. Only its line is wrong.
+            other = dict(DATED, lines=lines, vaults=["org", "person/ira"])
+            self.assertEqual(explain.mcp.check(*read, True, other), [])
+            for search, selected, trials in [(cobalt, BOTH, [found, other, PAGE, other]),
+                                             (cobalt, ["as_of"], [found, other]),
+                                             (undated, ["path"], [found, other])]:
+                with self.subTest(lines=lines, selected=selected):
+                    server = Mock()
+                    # The answers after the first would name a filter from this read.
+                    server.call.side_effect = [(True, reply, 0) for reply in
+                                               [other, PAGE, other, *trials]]
+                    with self.assertRaises((explain.Unavailable, ValueError)):
+                        explain.filter_report(server, search, REF, selected)
+                    self.assertEqual(sent(server), [read])
 
     def test_first_read_decides_before_any_search(self):
         for ok, body, checksum in [
@@ -508,12 +574,35 @@ class Workflow(Isolated):
         self.assertEqual(longer["evidence"], dict(path="outside"))
         self.assertEqual(longer["trials"], [dict(MISS, without=["path"], hits_seen=1,
                                                  partial_match=True, searches=1)])
-        scope = self.run_cli("refunds", 12, "--search-vault", "person/ira", "--path", "ochre",
-                             "--isolate", "path")
-        self.assertEqual(scope["assessment"], "outside_searched_vaults")
-        self.assertEqual(scope["kept"], ["vault"])
-        self.assertEqual(scope["trials"], [])
-        self.assertEqual(scope["cost"], dict(searches=1, reads=2, calls=3, max_calls=16))
+        for selector in ("person/ira", "person/*", "*/*"):
+            scope = self.run_cli("refunds", 12, "--search-vault", selector, "--path", "ochre",
+                                 "--isolate", "path")
+            self.assertEqual(scope["assessment"], "outside_searched_vaults")
+            self.assertEqual(scope["kept"], ["vault"])
+            self.assertEqual(scope["trials"], [])
+            self.assertEqual(scope["cost"], dict(searches=1, reads=2, calls=3, max_calls=16))
+        for selector in ("org", "*", "./org"):
+            scope = self.run_cli("refunds", 12, "--search-vault", selector, "--path", "ochre",
+                                 "--isolate", "path")
+            self.assertEqual(scope["assessment"], "path_filter")
+            self.assertEqual(scope["kept"], ["vault"])
+
+    def test_vault_patterns_select_as_the_server_does(self):
+        session = self.session()
+        ok, status, _ = session.call("status", {})
+        self.assertTrue(ok)
+        readable = status["server"]["vaults"]
+        self.assertEqual(readable, ["agent/quill", "org", "person/ira"])
+        for selector in (["org"], ["or"], ["*"], ["*/*"], ["person/*"], ["p*/i*a"], ["person/zoe"],
+                         ["person/ira/"], ["./org"], ["team/none"], ["org", "agent/*"],
+                         ["person/i.a"], ["agent/quill", "person/ira"]):
+            with self.subTest(selector=selector):
+                search = dict(scope=["notes"], query="refunds", vault=selector)
+                ok, body, _ = session.call("search", search)
+                self.assertTrue(ok)
+                self.assertEqual(body["vaults"], [vault for vault in readable if any(
+                    filters.selects(pattern, vault) for pattern in selector)])
+                self.assertTrue(filters.within(search, body["vaults"]))
 
     def test_partial_word_fallback_is_flagged_on_a_restored_line(self):
         report = self.run_cli("BTA approval", 13, "--path", "ochre", "--isolate", "path")

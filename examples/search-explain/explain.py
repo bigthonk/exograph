@@ -54,17 +54,17 @@ class Scan(NamedTuple):
     more: bool
 
 
-def locate(server, search, target, max_pages=MAX_PAGES, vaults=None):
+def locate(server, search, target, max_pages=MAX_PAGES, accepts=None):
     """Count actual hits (including titles) until the target or the end."""
     args = search.copy()
     rank = 0
     for page in range(1, max_pages + 1):
         body = checked(server, "search", args)
         if page == 1:
-            # A search that must stay within known vaults stops at its first answer.
-            if vaults is not None and body["vaults"] != vaults:
-                raise Unavailable
             vaults = body["vaults"]
+            # A search held to known vaults stops at its first answer outside them.
+            if accepts and not accepts(vaults):
+                raise Unavailable
             fallback = body.get("match") == "partial"
         elif body["vaults"] != vaults or (body.get("match") == "partial") != fallback:
             raise Unavailable
@@ -149,7 +149,8 @@ def filter_report(server, search, ref, selected, checksum=None):
         raise Unavailable
     # A read that describes another line is refused here, before any search.
     found = filters.evidence(search, body)
-    scan = locate(server, search, body["loc"])
+    scan = locate(server, search, body["loc"],
+                  accepts=lambda vaults: filters.within(search, vaults))
     if read_line(server, ref) != body:
         raise Unavailable
     original = filters.observation(scan)
@@ -160,7 +161,7 @@ def filter_report(server, search, ref, selected, checksum=None):
             break
         # The caller and the vault filter never change, so the searched vaults must not.
         trial = locate(server, filters.without(search, names), body["loc"], filters.TRIAL_PAGES,
-                       scan.vaults)
+                       lambda vaults: vaults == scan.vaults)
         if read_line(server, ref) != body:
             raise Unavailable
         trials.append(dict(without=names, **filters.observation(trial), searches=trial.page))
