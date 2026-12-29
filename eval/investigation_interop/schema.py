@@ -279,9 +279,9 @@ def _has_control_chars(value: str) -> bool:
     return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
 
 
-def is_opaque_id(value: Any, max_len: int | None = None) -> bool:
+def is_opaque_id(value: Any, max_len: int | None = None, *, allow_nul: bool = False) -> bool:
     """Opaque decision/evidence identifier: non-empty string, never opened as a path."""
-    if type(value) is not str or not value.strip() or "\x00" in value:
+    if type(value) is not str or not value.strip() or (not allow_nul and "\x00" in value):
         return False
     if max_len is not None and len(value) > max_len:
         return False
@@ -333,12 +333,15 @@ def validate_request(
     *,
     max_refs: int | None = None,
     max_ref_len: int | None = None,
+    exograph_ledger: bool = False,
 ) -> list[dict[str, str]]:
     """Validate a documented JSON v1 investigation request.
 
     decision_refs and evidence_refs are treated strictly as opaque strings and are
     never opened as filesystem paths. Factory's stricter 32-item / 256-char limits
     are enforced via max_refs and max_ref_len in the Factory parser.
+    Set exograph_ledger only for #915 local records. It permits escaped NULs
+    in evidence_refs, matching the producer's nonblank record ID check.
     """
     findings: list[dict[str, str]] = []
     if type(value) is not dict:
@@ -371,7 +374,10 @@ def validate_request(
             continue
         seen: set[str] = set()
         for item in refs:
-            if not is_opaque_id(item, max_len=max_ref_len):
+            # #915 assess() treats record IDs as opaque JSON strings, even
+            # with an escaped NUL. This never applies to path or result handles.
+            allow_nul = exograph_ledger and field == "evidence_refs"
+            if not is_opaque_id(item, max_len=max_ref_len, allow_nul=allow_nul):
                 findings.append(_finding("invalid_request", field, f"{field} contains an invalid opaque reference."))
                 break
             if item in seen:

@@ -43,14 +43,14 @@ class History(unittest.TestCase):
             print(line, file=f)
 
     def ask(self, through=DAY, on=DAY, query=QUESTION["query"], actor="person:alice",
-            extra=(), code=0, binary=BINARY):
+            extra=(), code=0, binary=BINARY, stdin=None):
         before = tree(self.root)
         result = subprocess.run(
             [sys.executable, "-B", HERE / "history.py", "--binary", binary, "--root", self.root,
              "--vault", CASE["vault"], "--note", CASE["note"], "--as", actor,
              "--effective", on, "--recorded-through", through, *extra, query],
             env={"HOME": str(self.home), "PATH": os.defpath, "TMPDIR": str(self.root)},
-            cwd=self.home, capture_output=True, text=True, timeout=30)
+            cwd=self.home, input=stdin, capture_output=True, text=True, timeout=30)
         self.assertEqual(tree(self.root), before)
         self.assertEqual(result.returncode, code, result.stderr)
         if code:
@@ -383,6 +383,99 @@ class History(unittest.TestCase):
         self.assertEqual(early["state"], "not_supported")
         self.assertNotIn("Approved", json.dumps(early))
         self.assertEqual(self.trace(target, end="2026-03-12")["points"][-1], approved)
+
+    def handoffs(self, target, rows, end="2026-03-18", extra=(), **kwargs):
+        return self.trace(target, end=end, extra=("--handoffs", *extra),
+                          stdin=json.dumps(rows), **kwargs)
+
+    def test_handoffs_between_equal_checks(self):
+        target, yes, stop = self.delayed()
+        note = f"{CASE['vault']}:{CASE['note']}#^"
+        old, new = note + CASE["lines"]["first"]["line_id"], note + target
+        rows = [{"at": "2026-03-11T15:00:00", "cite": old},
+                {"at": "2026-03-13T10:00:00", "cite": new},
+                {"at": "2026-03-18", "cite": old},
+                {"at": "2026-03-12T23:59:59", "cite": old},
+                {"at": "2026-03-15T00:00:00", "cite": new},
+                {"at": "2026-03-14", "cite": old}]
+        result = self.handoffs(target, rows)
+        self.assertEqual(result, self.handoffs(target, rows))
+        points = {p["recorded_through"]: p for p in result["points"]}
+        self.assertEqual(points[DAY]["current"][0]["id"], points["2026-03-18"]["current"][0]["id"])
+        joined = result["handoffs"]
+        affected, stale = joined["affected"]
+        self.assertEqual([affected["receipt"], stale["receipt"]], [2, 6])
+        self.assertEqual((affected["cite"], stale["cite"]), (new, old))
+        self.assertEqual((affected["reason"], stale["reason"]), ("changed_answer", "citation_mismatch"))
+        start = {"day": "2026-03-12", "before": old, "after": new}
+        end = {"day": "2026-03-15", "before": new, "after": old}
+        self.assertEqual(affected["transition"], start)
+        self.assertEqual(affected["next_transition"], end)
+        self.assertEqual(points[start["day"]]["reviews"][0]["quote"], yes)
+        self.assertIn(stop, [r["quote"] for r in points[end["day"]]["reviews"]])
+        before, after = joined["unaffected"]
+        self.assertEqual([before["receipt"], after["receipt"]], [1, 3])
+        self.assertEqual(before["next_transition"], start)
+        self.assertEqual(after["transition"], end)
+        self.assertEqual([x["transition"] for x in joined["indeterminate"]], [start, end])
+        self.assertTrue(all(x["reason"] == "same_day" for x in joined["indeterminate"]))
+        closing = self.handoffs(target, [rows[4]], end=end["day"])
+        self.assertEqual(closing["handoffs"]["indeterminate"][0]["transition"], end)
+
+    def test_handoffs_require_visible_citations_and_local_times(self):
+        target, _, _ = self.delayed()
+        cite = f"{CASE['vault']}:{CASE['note']}#^{target}"
+        rows = [{"at": "2026-03-13", "cite": "person:bob:private.md#^" + target},
+                {"at": "2026-03-13", "cite": "team/harbor:other.md#^" + target},
+                {"at": "2026-03-09", "cite": cite},
+                {"at": "2026-03-13"},
+                {"at": "2026-03-13T00:01:00Z", "cite": cite},
+                {"at": "2026-02-29", "cite": cite},
+                {"at": DAY, "cite": cite},
+                {"at": "2026-03-19", "cite": cite}]
+        result = self.handoffs(target, rows)
+        joined = result["handoffs"]
+        self.assertFalse(joined["affected"] or joined["unaffected"])
+        self.assertEqual([x["reason"] for x in joined["indeterminate"]],
+                         ["citation_unavailable"] * 3 + ["invalid_receipt"] +
+                         ["invalid_time"] * 2 + ["outside_window"] * 2)
+        self.assertNotIn("private.md", json.dumps(result))
+        self.assertNotIn("other.md", json.dumps(result))
+
+    def test_handoffs_denied_and_missing_evidence(self):
+        target, _, _ = self.delayed()
+        rows = [{"at": "2026-03-13", "cite": f"{CASE['vault']}:{CASE['note']}#^{target}"}]
+        with (self.root / "exograph.toml").open("a") as f:
+            print('\n[agents.helper]\nowner="person:alice"\nceiling=["org"]', file=f)
+        denied = self.handoffs(target, rows, actor="agent:helper", extra=("--for", "person:alice"))
+        self.assertEqual(denied["reason"], "not_found")
+        (self.vault / "sources/meetings/harbor-call-2026-02-13.md").unlink()
+        missing = self.handoffs(target, rows)
+        self.assertEqual(missing["reason"], "incomplete_evidence")
+        for result in (denied, missing):
+            self.assertEqual(result["handoffs"], {"affected": [], "unaffected": [],
+                             "indeterminate": [{"receipt": 1, "reason": "trace_unavailable"}]})
+            self.assertNotIn("harbor", json.dumps(result).lower())
+            self.assertNotIn(target, json.dumps(result))
+
+    def test_handoffs_tied_writes_and_dispute(self):
+        target, _, _ = self.delayed(withdrawal_day="2026-03-12")
+        old = f"{CASE['vault']}:{CASE['note']}#^" + CASE["lines"]["first"]["line_id"]
+        rows = [{"at": "2026-03-12", "cite": old}, {"at": "2026-03-13", "cite": old}]
+        joined = self.handoffs(target, rows)["handoffs"]
+        self.assertEqual(joined["indeterminate"][0]["reason"], "same_day")
+        self.assertEqual(joined["unaffected"][0]["receipt"], 2)
+        self.choice("decision", "The Harbor refund limit is 90 euros", written="2026-03-12")
+        joined = self.handoffs(target, rows)["handoffs"]
+        self.assertEqual([x["reason"] for x in joined["indeterminate"]],
+                         ["same_day", "no_unique_answer"])
+
+    def test_handoffs_need_trace_and_json_array(self):
+        self.ask(extra=("--handoffs",), stdin="[]", code=2)
+        for data in ("", "{}", '[{"cite":"private.md","cite":"other.md"}]'):
+            error = self.trace("0123456789ab", extra=("--handoffs",), stdin=data, code=2)
+            self.assertIn("JSON array", error)
+            self.assertNotIn("private.md", error)
 
     def test_trace_needs_a_human_for_inferred_support(self):
         target, _, _ = self.delayed()
