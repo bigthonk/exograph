@@ -82,6 +82,51 @@ Use relative Markdown paths with letters, digits, underscores and hyphens
 in each segment. Each entry in `questions` is a nonempty string and blocks
 acceptance until the sender resolves it and issues a new checklist.
 
+## Fit a checklist to a byte limit
+
+Before sending, start with the complete v1 checklist above. By default every
+pin is required. For example, suppose `bench` passed, `watch` reported the same
+execution, `digest` copied `watch`, and `again` and `rerun` are independent
+repeats. Only `again` is optional. Each name must match its own pinned line.
+As the sender, run the following in a private directory with a fresh output
+filename (set `EXAMPLE` to this example directory).
+
+```sh
+umask 077
+python3 "$EXAMPLE/prepare.py" --root "$ROOT" --as person:nora --bytes 1400 \
+  --copy watch bench --copy digest watch --extra again bench \
+  complete.json > handoff.json
+```
+
+- Declare `--copy NAME SOURCE` only when you traced both reports to the
+  same execution. The helper drops a copy only when it and its direct
+  source both pass or both explicitly fail. Copy chains are allowed.
+- Declare `--extra NAME REQUIRED` only for an optional independent repeat
+  of an unmarked check. It can be omitted only when both pass. All independent
+  failures, unconfirmed and unavailable pins stay. An unavailable pin gives
+  no answer about the outcome.
+- The helper checks the whole input locally as the sender, using the same
+  `--binary`, `--as` and `--for` options as the receiver. It keeps the action,
+  deadline, requirement, approvals and every open question intact. It then
+  adds optional pins that fit, in input order, preserving relative order.
+  The limit covers all of stdout, compact UTF-8 JSON without a final newline.
+
+Exit 1 means the required packet cannot fit. Exit 2 means invalid input,
+links or session. Both leave stdout empty. Only use the file after exit 0,
+which indicates preparation alone. Review the selected pins, share only
+with authorised readers and keep the exact sent copy for future comparisons.
+The receiver must still check it independently below.
+
+The sender supplies the policy and links. The helper cannot detect an
+omitted condition, authenticate a copy, or determine whether another reader
+has access. It only selects from the original manifest, which can itself
+contain sensitive references. It never substitutes a shorter copy for a
+required original or searches for an optimal set of extras.
+
+Run `EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 examples/handoff-acceptance/test_prepare.py -v`
+from the repository root to replay the [seven reports](../../eval/writers/README.md#how-many-executions-do-seven-reports-establish)
+through the receiver at several limits.
+
 ## Receive it
 
 First confirm the sender, intended action, requirement, list of checks and
