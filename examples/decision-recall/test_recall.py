@@ -1218,6 +1218,19 @@ class LineCases(unittest.TestCase):
             self.assertEqual(answer["first"]["loc"], rule["loc"])
             self.assertEqual(answer["first_choice"]["passed_over"][0]["by"], "settled")
 
+    def test_a_status_move_does_not_also_move_a_settled_line(self):
+        old = observation("p/old.md", 4, "aaaaaaaaaaaa", "Tote storage outside")
+        weak = observation("p/rules.md", 4, "bbbbbbbbbbbb", "Tote storage upstairs", "proposal")
+        rule = observation("p/rules.md", 5, "cccccccccccc", "Tote storage downstairs")
+        search = served(scan(old, weak, rule),
+                        page("p/old.md", "---\nstatus: archived\n---\n\n", [1, 4]),
+                        plain_page("p/rules.md", 5), edges(), project="p")
+        answer = recall.decide(search, "tote storage")
+        self.assertEqual(answer["first"]["loc"], weak["loc"])
+        choice = answer["first_choice"]
+        self.assertEqual(choice["passed_over"], [{"loc": old["loc"], "by": "status"}])
+        self.assertEqual([d["kind"] for d in choice["doubts"]], ["tied", "tentative"])
+
     def test_a_phrase_beats_scattered_words_with_doubt(self):
         path = "p/rules.md"
         first = observation(path, 4, "aaaaaaaaaaaa", "Night watch starts at eight")
