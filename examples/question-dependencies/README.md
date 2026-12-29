@@ -68,6 +68,9 @@ python3 -IB examples/question-dependencies/recheck.py --binary "$EXOGRAPH" \
    adopted question still open. Open each reference under `reasons` with
    detailed `read`. Every other question that a reason can cite is judged
    the same way under `premises`, so each finding can be checked there.
+   A question you asked about that is only such a premise is in both
+   lists. It is `independent` of the adoption and has its own status
+   under `premises`.
 
    | `status` | Meaning | `reasons` |
    | --- | --- | --- |
@@ -103,13 +106,14 @@ every other question. A permission or a judgment needs a current decision
 by a person, whatever was measured. `dispute review` means its own answer
 has an objection.
 
-A recorded yes or no on an unmarked question counts as a current
-decision only if it is dated no earlier than the latest answer to
-each question it depends on. It must also rest on no decision that is
-itself out of date. Otherwise the entry keeps `state`, `answer` and
-`day`, shows each newer answer as a step under `outdated_by` and asks
-for a decision again. An objection changes no date, so doubting the
-newer answer brings no old decision back. An earlier measurement stands.
+A recorded yes or no on an unmarked question is a current decision
+only if it is dated no earlier than the latest answer to each question
+it depends on. Otherwise it does not count. The entry keeps `state`,
+`answer` and `day` and shows each newer answer as a step under
+`outdated_by`. Once its dependencies are met it is `answerable` and
+needs a decision again. Whatever rests on it waits and finds it
+`outdated`. An objection changes no date, so doubting the newer answer
+brings no old decision back. A measurement is never out of date.
 
 ## Local note convention
 
@@ -139,8 +143,9 @@ A dependency is a line of its own, in any note of the same vault.
 - A `[contradiction]` on a question or on any answer in its chain makes
   its state `disputed`, even if the objection was later withdrawn. Its
   dependents wait, answered or not. Neither side wins here.
-- No objection makes another question answered or answerable. It can
-  only hold one back or keep one from being invalidated.
+- An objection never moves another question forward. It can hold one
+  back or keep one from being invalidated. By putting a withdrawn
+  dependency back it can also leave a decision out of date.
 
 ## Limits
 
@@ -166,8 +171,9 @@ A dependency is a line of its own, in any note of the same vault.
   answers the members need or withdraw one of the dependencies.
 - Sourced or anchored lines, `@effective` periods, aliases, repeated
   lines, branching replacements, unresolved pointers, future-dated
-  lines and a dependency that names anything but two questions need
-  review first. Each gives exit 1. This holds for every question,
+  questions, dependencies or objections and a dependency that names
+  anything but two questions need review first. Each gives exit 1.
+  This holds for every question,
   answer, dependency, replacement and objection the walk reads. The far
   end of a dependency of a question you only asked about is checked as
   a stated, current `[question]` line and not followed further. Two

@@ -236,11 +236,12 @@ class Judgement(unittest.TestCase):
                          ["answerable", "awaiting", "awaiting"])
         self.assertEqual([step["found"] for step in judged["sailing"]["reasons"]], ["awaiting"])
 
-    def test_an_objection_never_makes_another_question_ready(self):
+    def test_an_objection_never_moves_another_question_forward(self):
         ready = ("answered", "answerable")
-        moved = 0
+        moved = demoted = 0
         for questions, edges in graphs(4000, seed=7):
             before = recheck.evaluate(questions, edges)
+            # An objection to a recorded answer, or to a dependency that had none.
             later = [(name, doubt(questions, name), edges) for name in questions
                      if questions[name]["state"] in ("yes", "no")]
             later += [(None, questions, [dict(e, contested=["new"]) if e is edge else e for e in edges])
@@ -253,7 +254,25 @@ class Judgement(unittest.TestCase):
                         self.assertEqual(after[name]["status"], before[name]["status"],
                                          json.dumps([questions, edges, doubted, name]))
                     moved += after[name]["status"] != before[name]["status"]
+            # An objection to a withdrawal puts a disputed dependency back. That can only
+            # hold a question back, or leave its decision out of date.
+            for dependent in questions:
+                for premise in questions:
+                    back = dict(ref="back", dependent=dependent, premise=premise, needs="yes",
+                                contested=["new"])
+                    after = recheck.evaluate(questions, edges + [back])
+                    for name in questions:
+                        change = before[name]["status"], after[name]["status"]
+                        context = json.dumps([questions, edges, back, name])
+                        if change == ("answered", "answerable"):
+                            self.assertEqual((name, after[name]["needs"]), (dependent, "decision"))
+                            self.assertEqual(["back"], [step["dependency"]
+                                                        for step in after[name]["outdated_by"]], context)
+                            demoted += 1
+                        elif change[1] in ready:
+                            self.assertEqual(*change, context)
         self.assertGreater(moved, 1000)
+        self.assertGreater(demoted, 10)
 
     def test_answers_in_a_cycle_count_together_or_not_at_all(self):
         def question(state):
@@ -448,6 +467,45 @@ class Bridge(unittest.TestCase):
                          ("awaiting", "yes", cycles["reasons"]))
         self.assertEqual([(step["found"], step["answer"]) for step in cycles["reasons"]],
                          [("no", d.name("Checks", failed))])
+
+    def test_doubting_a_failed_measurement_revives_no_permission(self):
+        depth = d.observation("question", "measurable: Is the river below the flood mark?")
+        permit = d.observation("question", "Has the harbour office issued the works permit?")
+        permit_depth, rails_permit = d.needs(permit, depth), d.needs(d.RAILS, permit)
+        above, issued = d.answer(depth, "no", 2), d.answer(permit, "yes", 3)
+        d.note(self.root, "Checks", *d.QUESTIONS, d.HELD, depth, permit, above, issued)
+        d.note(self.root, "Depends", *d.DEPENDS, permit_depth, rails_permit)
+        failed = dict(dependency=d.name("Depends", permit_depth), premise=d.name("Checks", depth),
+                      needs="yes", found="no", answer=d.name("Checks", above), day="2026-04-02")
+        through = dict(dependency=d.name("Depends", rails_permit), premise=d.name("Checks", permit),
+                       needs="yes", found="invalidated", answer=d.name("Checks", issued),
+                       day="2026-04-03")
+        # The permit was issued after the river was found too high. It has lost its point.
+        report = self.read(issued)
+        found = self.entries(report)
+        office, rails = found[d.name("Checks", permit)], found[d.name("Checks", d.RAILS)]
+        self.assertEqual((report["adopted"]["state"], report["adopted"]["current"]),
+                         ("invalidated", d.name("Checks", issued)))
+        self.assertEqual((office["status"], office["state"], office["reasons"]),
+                         ("invalidated", "yes", [failed]))
+        self.assertEqual((rails["status"], rails["was"], rails["reasons"]),
+                         ("invalidated", "invalidated", [through, failed]))
+
+        # Doubting the measurement makes the permit wait. It is never an answer again.
+        doubt = d.objection("Checks", above, "The gauge was read at high tide", 4)
+        d.note(self.root, "Objections", d.WALKING, doubt)
+        report = self.read(issued)
+        found = self.entries(report)
+        office, rails = found[office["ref"]], found[rails["ref"]]
+        doubted = dict(failed, found="disputed", disputes=[d.name("Objections", doubt)])
+        self.assertEqual((report["adopted"]["state"], report["adopted"]["disputes"]), ("awaiting", []))
+        self.assertEqual((office["status"], office["was"], office["state"], office["reasons"]),
+                         ("awaiting", "awaiting", "yes", [doubted]))
+        self.assertEqual((rails["status"], rails["was"], rails["reasons"]),
+                         ("awaiting", "awaiting", [dict(through, found="awaiting")]))
+        river, = (entry for entry in report["premises"] if entry["ref"] == failed["premise"])
+        self.assertEqual((river["status"], river["needs"], river["state"], river["disputes"]),
+                         ("answerable", "dispute review", "disputed", doubted["disputes"]))
 
     def test_premises_beside_the_adopted_question_are_listed(self):
         depth = d.observation("question", "measurable: Is the river below the flood mark?")
