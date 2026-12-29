@@ -147,9 +147,9 @@ describe('the late correction', () => {
       await screen.findByRole('region', { name: 'Evidence: Harbor refunds' }),
     );
     expect(evidence.getByRole('heading', { name: 'Evidence: Harbor refunds' })).toHaveFocus();
-    expect(evidence.getByTestId('evidence-selected-day')).toHaveTextContent(
-      'Selected day: 2026-02-16',
-    );
+    const selectedDay = evidence.getByTestId('evidence-selected-day');
+    expect(selectedDay).toHaveTextContent('Selected day: 2026-02-16');
+    expect(selectedDay.parentElement).toHaveClass('sticky', 'top-0');
     const afterGroup = within(
       await evidence.findByRole('group', { name: 'Recorded after 2026-02-16 (by stamp)' }),
     );
@@ -166,17 +166,21 @@ describe('the late correction', () => {
     expect(byGroup.getByText(/Stamped 2026-02-02 \(on or before 2026-02-16\)\./)).toBeVisible();
     expect(evidence.getByRole('heading', { name: 'Changes of position' })).toBeVisible();
 
+    // Keyboard users can jump straight past the availability list to the reflection cards.
+    const jump = evidence.getByRole('button', { name: 'Jump to reflection cards' });
+    jump.focus();
+    await user.keyboard('{Enter}');
+    expect(
+      evidence.getByRole('heading', { name: 'Changes of position' }).closest('[tabindex="-1"]'),
+    ).toHaveFocus();
+
     // Return with Escape: focus goes back to the Evidence button.
     await user.keyboard('{Escape}');
     expect(screen.getByRole('button', { name: 'Evidence: Harbor refunds' })).toHaveFocus();
 
-    // Move past recording (2026-03-10) in knowledge mode and re-inspect with the keyboard.
-    await user.selectOptions(screen.getByLabelText('Read time by'), 'When written down');
-    await user.click(screen.getByRole('button', { name: 'Show' }));
-    const mar10 = await screen.findByRole('button', { name: 'Show 2026-03-10' });
-    mar10.focus();
-    await user.keyboard('{Enter}');
-    expect(await day()).toHaveTextContent('2026-03-10');
+    // Move to a strictly post-recording day (2026-03-11) and re-inspect with the keyboard.
+    await show(user, '2026-03-11', '2026-03-11');
+    expect(await day()).toHaveTextContent('2026-03-11');
 
     const openPast = screen.getByRole('button', { name: 'Evidence: Harbor refunds' });
     openPast.focus();
@@ -185,16 +189,16 @@ describe('the late correction', () => {
       await screen.findByRole('region', { name: 'Evidence: Harbor refunds' }),
     );
     expect(pastEvidence.getByTestId('evidence-selected-day')).toHaveTextContent(
-      'Selected day: 2026-03-10',
+      'Selected day: 2026-03-11',
     );
     expect(
       await pastEvidence.findByText(
-        'All 2 read items carry stamps on or before 2026-03-10; none is stamped after 2026-03-10.',
+        'All 2 read items carry stamps on or before 2026-03-11; none is stamped after 2026-03-11.',
       ),
     ).toBeVisible();
     expect(pastEvidence.queryByRole('group', { name: /^Recorded after/ })).toBeNull();
     const pastBy = within(
-      pastEvidence.getByRole('group', { name: 'Already recorded by 2026-03-10 (by stamp)' }),
+      pastEvidence.getByRole('group', { name: 'Already recorded by 2026-03-11 (by stamp)' }),
     );
     expect(pastBy.getByText('line limit-50')).toBeVisible();
     expect(pastBy.getByText('line limit-80')).toBeVisible();
@@ -205,6 +209,56 @@ describe('the late correction', () => {
     expect(back).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(screen.getByRole('button', { name: 'Evidence: Harbor refunds' })).toHaveFocus();
+  });
+
+  it('paginates long availability lists, keeps shortened prediction periods unknown, and labels note fallback links', async () => {
+    const many = Array.from({ length: 15 }, (_, i) => ({
+      id: `obs${String(i).padStart(2, '0')}`,
+      category: i === 0 ? 'prediction' : 'fact',
+      written: '2026-02-01',
+      date: '2026-02-01',
+    }));
+    const vaults: SyntheticVaults = {
+      [HARBOR]: [{ path: REFUNDS, title: 'Harbor refunds', lines: many }],
+    };
+    const { user, server } = setup(vaults);
+    const read = server.call.bind(server);
+    server.call = (async (tool: 'read', args: never, options: never) => {
+      const answer = await read(tool, args, options);
+      if ((tool as string) !== 'read') return answer;
+      const lines = (
+        answer as { lines?: Array<{ loc: { line_id?: string; cut?: true }; cut?: true }> }
+      ).lines;
+      if (lines?.[0]) {
+        lines[0].cut = true;
+        lines[0].loc.cut = true;
+      }
+      return answer;
+    }) as typeof server.call;
+    await open(user);
+    await show(user, '2026-02-16', '2026-02-16');
+    await day();
+
+    await user.click(screen.getByRole('button', { name: 'Evidence: Harbor refunds' }));
+    const evidence = within(
+      await screen.findByRole('region', { name: 'Evidence: Harbor refunds' }),
+    );
+    const byGroup = within(
+      await evidence.findByRole('group', { name: 'Already recorded by 2026-02-16 (by stamp)' }),
+    );
+    expect(byGroup.getAllByRole('listitem')).toHaveLength(12);
+    // Shortened prediction must not claim "Period named: none".
+    expect(byGroup.getByText(/Period named: unknown \(line shortened by server\)/)).toBeVisible();
+    // Cut line location falls back to the note destination and labels it as opening the note.
+    const noteLink = byGroup.getByRole('link', { name: /Open note in the Inspector/ });
+    expect(noteLink).toHaveAttribute(
+      'href',
+      `/inspect?vault=${encodeURIComponent(HARBOR)}&note=${encodeURIComponent(REFUNDS)}`,
+    );
+    await user.click(byGroup.getByRole('button', { name: 'Show 3 more items' }));
+    const items = byGroup.getAllByRole('listitem');
+    expect(items).toHaveLength(15);
+    expect(items[12]).toHaveFocus();
   });
 
   it('labels unknown and coarse recording times explicitly without inferring from effective dates', async () => {

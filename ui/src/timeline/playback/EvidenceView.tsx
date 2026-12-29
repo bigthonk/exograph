@@ -36,6 +36,10 @@ import { count } from './words';
 
 type Got = { round: number } & ({ evidence: Evidence } | { error: Error });
 
+/** Items shown per availability group before asking for more, to keep keyboard navigation short. */
+const INITIAL_ITEMS = 12;
+const MORE_STEP = 48;
+
 function spoken(item: EvidenceItem): string {
   return (item.words ?? `a line of ${item.title}`).replace(
     /\[\[([^\]|#]*)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g,
@@ -50,7 +54,8 @@ function datesLine(item: EvidenceItem): string {
         ? 'unknown (line text not read)'
         : (() => {
             const effective = parseLine(item.raw).effective;
-            return effective ? periodRangeText(effective) : 'none';
+            if (effective) return periodRangeText(effective);
+            return item.shortened ? 'unknown (line shortened by server)' : 'none';
           })();
     return `Period named: ${period} · Observed: ${item.line.date ?? 'unknown'}`;
   }
@@ -58,10 +63,14 @@ function datesLine(item: EvidenceItem): string {
   return `Effective: ${effective} · Observed: ${item.line.date ?? 'unknown'}`;
 }
 
-function itemHref(item: EvidenceItem): string {
-  return !item.loc.cut && item.loc.line_id !== undefined
-    ? inspectLineHref(item.loc)
-    : inspectHref({ vault: item.loc.vault, note: item.loc.note });
+function itemDestination(item: EvidenceItem): { href: string; label: string } {
+  if (!item.loc.cut && item.loc.line_id !== undefined) {
+    return { href: inspectLineHref(item.loc), label: 'Open line in the Inspector' };
+  }
+  return {
+    href: inspectHref({ vault: item.loc.vault, note: item.loc.note }),
+    label: 'Open note in the Inspector',
+  };
 }
 
 interface GroupSpec {
@@ -74,12 +83,99 @@ interface GroupSpec {
   badgeClass: string;
 }
 
+function AvailabilityGroup({
+  group,
+  day,
+  notePath,
+}: {
+  group: GroupSpec;
+  day: string;
+  notePath: string;
+}) {
+  const [shown, setShown] = useState(INITIAL_ITEMS);
+  const list = useRef<HTMLUListElement>(null);
+  const next = useRef<number | null>(null);
+  useEffect(() => {
+    if (next.current === null) return;
+    const item = list.current?.children[next.current];
+    next.current = null;
+    if (item instanceof HTMLElement) item.focus();
+  }, [shown]);
+  const rest = group.items.length - shown;
+
+  return (
+    <div role="group" aria-label={group.title} className="flex flex-col gap-2">
+      <h4 className={group.headingClass}>{group.title}</h4>
+      <ul ref={list} className="flex flex-col gap-2">
+        {group.items.slice(0, shown).map((item) => {
+          const dest = itemDestination(item);
+          return (
+            <li key={item.key} tabIndex={-1} className={`${group.itemClass} scroll-mt-16`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-fg-subtle uppercase">
+                  {item.roles.join(' · ')}
+                </span>
+                <span className={group.badgeClass}>{group.badge}</span>
+                {item.loc.note !== notePath ? (
+                  <span className="text-xs text-fg-muted">
+                    {item.title} ({item.loc.note})
+                  </span>
+                ) : null}
+              </div>
+              <p className="text-md text-fg">
+                {item.words !== undefined ? (
+                  <LineText text={item.words} />
+                ) : (
+                  <span className="text-fg-muted italic">The text of this line was not read.</span>
+                )}
+              </p>
+              {item.shortened ? (
+                <p className="text-sm text-warning">
+                  The server shortened this line, so details may be missing.
+                </p>
+              ) : null}
+              <p className="text-sm text-fg tabular-nums">{itemRecordingText(item, day)}</p>
+              <p className="text-xs text-fg-muted tabular-nums">{datesLine(item)}</p>
+              <p className="text-xs text-fg-muted">
+                <Link className={`${LINK} scroll-mt-16`} to={dest.href}>
+                  {dest.label}
+                  <span className="sr-only">: {spoken(item)}</span>
+                </Link>
+              </p>
+            </li>
+          );
+        })}
+      </ul>
+      {rest > 0 ? (
+        <p className="flex flex-wrap items-center gap-2">
+          <Button
+            className="h-8 scroll-mt-16 text-sm"
+            onClick={() => {
+              next.current = shown;
+              setShown(shown + Math.min(rest, MORE_STEP));
+            }}
+          >
+            Show {count(Math.min(rest, MORE_STEP), 'more item')}
+          </Button>
+          {rest > MORE_STEP ? (
+            <span className="text-sm text-fg-muted">
+              {count(rest, 'item is', 'items are')} not shown
+            </span>
+          ) : null}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function AvailabilitySection({
   availability,
   notePath,
+  onJumpToCards,
 }: {
   availability: EvidenceAvailability;
   notePath: string;
+  onJumpToCards: (() => void) | null;
 }) {
   const heading = useId();
   const { day, validDay, after, unknown, by } = availability;
@@ -122,60 +218,26 @@ function AvailabilitySection({
       aria-labelledby={heading}
       className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4"
     >
-      <h3 id={heading} className="text-md font-semibold text-fg">
-        Evidence availability for {day}
-      </h3>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <h3 id={heading} className="text-md font-semibold text-fg">
+          Evidence availability for {day}
+        </h3>
+        {onJumpToCards ? (
+          <Button className="ml-auto h-8 scroll-mt-16 text-sm" onClick={onJumpToCards}>
+            Jump to reflection cards
+          </Button>
+        ) : null}
+      </div>
       <p className="text-md text-fg">{availabilitySummary(availability)}</p>
       {validDay && visible.length > 0 ? (
         <div className="flex flex-col gap-4">
           {visible.map((group) => (
-            <div
-              key={group.id}
-              role="group"
-              aria-label={group.title}
-              className="flex flex-col gap-2"
-            >
-              <h4 className={group.headingClass}>{group.title}</h4>
-              <ul className="flex flex-col gap-2">
-                {group.items.map((item) => (
-                  <li key={item.key} className={group.itemClass}>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-medium text-fg-subtle uppercase">
-                        {item.roles.join(' · ')}
-                      </span>
-                      <span className={group.badgeClass}>{group.badge}</span>
-                      {item.loc.note !== notePath ? (
-                        <span className="text-xs text-fg-muted">
-                          {item.title} ({item.loc.note})
-                        </span>
-                      ) : null}
-                    </div>
-                    <p className="text-md text-fg">
-                      {item.words !== undefined ? (
-                        <LineText text={item.words} />
-                      ) : (
-                        <span className="text-fg-muted italic">
-                          The text of this line was not read.
-                        </span>
-                      )}
-                    </p>
-                    {item.shortened ? (
-                      <p className="text-sm text-warning">
-                        The server shortened this line, so details may be missing.
-                      </p>
-                    ) : null}
-                    <p className="text-sm text-fg tabular-nums">{itemRecordingText(item, day)}</p>
-                    <p className="text-xs text-fg-muted tabular-nums">{datesLine(item)}</p>
-                    <p className="text-xs text-fg-muted">
-                      <Link className={LINK} to={itemHref(item)}>
-                        Open line in the Inspector
-                        <span className="sr-only">: {spoken(item)}</span>
-                      </Link>
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <AvailabilityGroup
+              key={`${day}\n${group.id}`}
+              group={group}
+              day={day}
+              notePath={notePath}
+            />
           ))}
         </div>
       ) : null}
@@ -208,6 +270,7 @@ export function EvidenceView({
   const [got, setGot] = useState<Got | null>(null);
   const heading = useId();
   const top = useRef<HTMLHeadingElement>(null);
+  const cardsBox = useRef<HTMLDivElement>(null);
   useEffect(() => {
     top.current?.focus();
   }, []);
@@ -276,7 +339,17 @@ export function EvidenceView({
         <LoadingState label="Reading the evidence" />
       ) : (
         <>
-          <AvailabilitySection availability={availability} notePath={evidence.path} />
+          <AvailabilitySection
+            availability={availability}
+            notePath={evidence.path}
+            onJumpToCards={
+              isEmpty(cards)
+                ? null
+                : () => {
+                    cardsBox.current?.focus();
+                  }
+            }
+          />
           {isEmpty(cards) ? (
             <p className="text-md text-fg">
               No replaced position and no prediction was found in what was read of this note.
@@ -285,7 +358,9 @@ export function EvidenceView({
                 : ''}
             </p>
           ) : (
-            <ReflectionCards reflections={cards} viewer={caller.actor} />
+            <div ref={cardsBox} tabIndex={-1} className="scroll-mt-16">
+              <ReflectionCards reflections={cards} viewer={caller.actor} />
+            </div>
           )}
           {evidence.unsure || evidence.skipped + evidence.failed > 0 ? (
             <p className="text-md text-fg-muted">

@@ -739,8 +739,20 @@ describe('the evidence', () => {
       '2026-04-01',
     );
     expect(failedLink.incomplete).toBe(true);
-    expect(availabilitySummary(failedLink)).toMatch(/some evidence was not read whole/);
-    expect(availabilitySummary(failedLink)).not.toMatch(/All 1 read item/);
+    expect(availabilitySummary(failedLink)).toBe(
+      'The 1 read item is not stamped after 2026-04-01, but some evidence was not read whole, so later-recorded items or items with unknown recording time may be missing.',
+    );
+
+    const completeSingle = evidenceAvailability(
+      { reads: complete, path: 'plan.md', skipped: 0, failed: 0, unsure: false },
+      cards,
+      'team/yard',
+      '2026-04-01',
+    );
+    expect(completeSingle.incomplete).toBe(false);
+    expect(availabilitySummary(completeSingle)).toBe(
+      'The 1 read item carries a stamp on or before 2026-04-01; none is stamped after 2026-04-01.',
+    );
 
     const skippedLink = evidenceAvailability(
       { reads: complete, path: 'plan.md', skipped: 2, failed: 0, unsure: false },

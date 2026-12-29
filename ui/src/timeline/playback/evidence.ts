@@ -489,7 +489,11 @@ export function availabilitySummary({
     return `No read item is stamped after ${day}, but recording time is unknown for ${count(unknown.length, 'item')}, so whether ${unknown.length === 1 ? 'it' : 'they'} became available after ${day} is not known.`;
   }
   if (incomplete) {
-    return `None of the ${count(by.length, 'read item')} is stamped after ${day}, but some evidence was not read whole, so later-recorded items or items with unknown recording time may be missing.`;
+    return by.length === 1
+      ? `The 1 read item is not stamped after ${day}, but some evidence was not read whole, so later-recorded items or items with unknown recording time may be missing.`
+      : `None of the ${count(by.length, 'read item')} is stamped after ${day}, but some evidence was not read whole, so later-recorded items or items with unknown recording time may be missing.`;
   }
-  return `All ${count(by.length, 'read item')} carry stamps on or before ${day}; none is stamped after ${day}.`;
+  return by.length === 1
+    ? `The 1 read item carries a stamp on or before ${day}; none is stamped after ${day}.`
+    : `All ${count(by.length, 'read item')} carry stamps on or before ${day}; none is stamped after ${day}.`;
 }

@@ -45,8 +45,9 @@ three. It keeps no copy of their rules.
 
 ## Inspecting evidence against a selected historical day
 
-From **Atlas → Timelapse**, pause on any day (or select a day with **Previous day**, **Next
-day**, the slider, or **Every day in words**) and activate **Evidence** beside a note.
+From **Atlas → Timelapse**, pause on a day where the note appears (the first day of the range
+lists every note present then; later days list notes that changed since the comparison day)
+and activate **Evidence** beside that note.
 
 - A sticky header keeps **Selected day: YYYY-MM-DD** and **Back to the timelapse** visible
   while reading the evidence and scrolling through the reflection cards below.
@@ -62,9 +63,21 @@ day**, the slider, or **Every day in words**) and activate **Evidence** beside a
     effective (`valid`) or observation (`date`) date.
   - **Already recorded by `<day>` (by stamp)**: lines whose stamp falls on or before the
     selected day (inclusive).
+- Each group begins with 12 items and offers **Show more items** for long notes. When
+  reflection cards are present, **Jump to reflection cards** skips straight past the
+  availability list with the keyboard.
 - Pressing **Escape** or activating **Back to the timelapse** returns keyboard focus to the
-  **Evidence** button on that day so you can move past the recording day and re-open
-  **Evidence** to see later items clear.
+  **Evidence** button on that day.
+- Because subsequent frames list only changed notes, an unchanged note on a later day may not
+  have an **Evidence** button. To re-inspect the same note on or after a late correction's
+  recording day (for example Harbor refunds on 10 March or strictly post-recording on 11
+  March), either:
+  1. Switch **Read time by** to **When written down**, choose **Show**, and select the
+     recording day (`2026-03-10`) where the note changed;
+  2. In **When lines apply**, move to a later day after recording and set **Compared with** to
+     **the first day** so the note is listed again; or
+  3. Set **From** and **To** to a strictly post-recording day (such as `2026-03-11`) and
+     choose **Show**, so every note present on that day is listed with an **Evidence** button.
 - Below the availability section, the current shared **ReflectionCards** remain unchanged and
   usable for inspecting today's reversals and predictions.
 
