@@ -77,6 +77,49 @@ outside hidden directories, and a note short enough to fit one uncut response.
 A different checksum fails revision even when visibility passes. It cannot tell you which
 copy is newer, whether search has caught up or whether a new write would work.
 
+### Do fresh sessions see the same evidence?
+
+For a load-balanced endpoint, repeat the known-note check with an explicit baseline.
+Pin B's actor, negotiated MCP protocol, authenticated server version and note checksum
+from trusted information. Use the same credentials and reference throughout.
+
+```sh
+python3 examples/hosted-smoke/smoke.py --url https://memory.example.org/mcp \
+  --token-a env:SMOKE_A --token-b file:/run/secrets/smoke-b \
+  --repeat 5 --expect-actor agent:two --expect-protocol 2025-11-25 \
+  --expect-version 0.2.0 --reference team/platform decisions/rota.md \
+  --expect-checksum "$EXPECTED_CHECKSUM"
+```
+
+Choose 2 to 8 observations. Each opens fresh A and B sessions, runs the read-only
+checks and closes the sessions before the next observation. Only B can send the
+reference, after the host, session, status, tool and vault checks. Each observation
+makes at most 30 HTTP requests including cleanup, with two searches and one reference
+read at most. There are no search retries, even with `--lag-wait`. Run `--decision`
+or a write separately. Without `--repeat`, the single check works as before.
+
+The `exograph-hosted-smoke-repeat/1` JSON verdict lists `observations` in order.
+Each has its layers, failures, exit code, number of closed sessions and a `view`.
+For each field, equal labels within this run mean equal verified values. Labels are
+`expected`, optionally `previous`, or numbered alternatives such as `other_1`.
+A null means there was no verified value. For example, a failed login leaves the
+revision unknown. The `comparison` summarizes each field independently.
+
+| Result | What the observations show |
+|---|---|
+| `stable` | Every observation matched the baseline for this field. |
+| `persistent_mismatch` | All gave the same unexpected value. |
+| `monotonic_update` | The declared previous checksum gave way to the expected one, with no gaps or reversals. |
+| `changing` | At least two different values were verified, even if both missed the baseline or a later observation matched. This includes a return to the previous checksum. |
+| `unknown` | Evidence was incomplete and no change could be established. |
+
+During a planned update, add `--previous-checksum "$OLD_CHECKSUM"` only if you know
+the order independently. Checksums alone cannot establish it. The exit code still
+reports the first failed phase, even for a planned update. Rerun after convergence
+to check for a clean pass. A change describes the sampled answers. Routing affinity
+can hide differences, legitimate edits can change a view, and these requests neither
+identify a replica nor establish a consistent snapshot.
+
 ### Does the endorsement cover this decision?
 
 A search can answer and the rule file can have the expected checksum while the approval

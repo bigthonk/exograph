@@ -1,0 +1,30 @@
+{
+  "project": "fair",
+  "scope": "org",
+  "writer": "alex",
+  "reader": "bea",
+  "seed": [
+    {"vault": "org", "note": "sources/plan.md", "title": "Plan", "text": "Fair planning minutes, including the venue survey and menu."},
+    {"vault": "team/garage", "note": "capacity.md", "title": "Capacity", "text": "## Observations\n\n- [fact] Parking capacity is two cars. #stated (by:cora 2026-06-01) (unsourced - garage survey) (2026-06-01)"}
+  ],
+  "before": [
+    {"id": "hall-1", "note": "capacity.md", "title": "Capacity", "category": "fact", "text": "The hall seats 80."},
+    {"id": "seats-1", "note": "seating.md", "title": "Seating", "category": "decision", "text": "Set out 80 chairs per [[Capacity]]."},
+    {"id": "tickets-1", "note": "tickets.md", "title": "Tickets", "category": "decision", "text": "Sell 80 tickets to match [[Seating]]."},
+    {"id": "lunch-1", "note": "lunch.md", "title": "Lunch", "category": "decision", "read_first": "capacity.md", "text": "Serve lentil soup."},
+    {"id": "music-1", "note": "music.md", "title": "Music", "category": "decision", "text": "Book a string quartet."}
+  ],
+  "correction": {
+    "id": "hall-2", "note": "capacity.md", "title": "Capacity", "category": "supersedes",
+    "replaces": "hall-1", "text": "The hall seats 40.", "date": "2026-06-03", "effective_from": "2026-06-02"
+  },
+  "inspect": "tickets-1",
+  "reviews": [
+    {"candidate": "seats-1", "verdict": "revise", "evidence": "hall-2"},
+    {"candidate": "lunch-1", "verdict": "retain", "evidence": "plan-1"}
+  ],
+  "later": {
+    "id": "seats-2", "note": "seating.md", "title": "Seating", "category": "supersedes",
+    "replaces": "seats-1", "text": "Set out 40 chairs for [[Tickets]].", "date": "2026-06-01"
+  }
+}

@@ -55,6 +55,9 @@ credentials or paid calls are needed.
 
 ## Ordinary prompt test, separate from CI
 
+If you already have observations from this exercise, skip to
+[grading the handoff](#grade-the-handoff-offline). No new session is needed.
+
 Use a disposable account profile, a fresh Git project and an empty test root.
 Put the Cargo binary on PATH. Register with `exograph init --client codex
 --root /path/to/root --name alice` and follow the [private setup](../../examples/memory-workflow/clients/codex.md)
@@ -86,3 +89,66 @@ outcome separately, including failures and unobservable steps.
    application separately. A tool reply alone earns no application credit.
 4. Remove the block with `exograph codex-workflow connection-only`, remove
    only the test registration and dispose of the test profile and root.
+
+## Grade the handoff offline
+
+**codex-workflow-2.** Can we distinguish a client that received Friday but
+answered Monday from one that applied and cited the correction on its first
+answer? The scripted replay above has no ordinary answer to grade.
+
+Run the invented example and controls from the checkout root with Python 3.
+The existing offline Cargo test also runs the controls in temporary homes.
+
+```sh
+python3 -I eval/codex_workflow/grade.py < eval/codex_workflow/synthetic.json
+python3 -I eval/codex_workflow/grade_test.py -v
+```
+
+For your own review, **start with an empty sheet**, outside the checkout,
+with only `{"reviewed":true,"synthetic":false}` after reviewing the evidence.
+Add only observations you can make from the authorized test sessions and
+their existing receipts. Use `true` for a confirmed check and `false` for an
+observed failure. **Omit** anything you cannot tell. For example, an observed
+session with zero calls fails `writer_start`. A registration check alone
+leaves it unknown. Do not fill gaps with a replay, another identity's data,
+an extra read, or permission changes. Keep the sheet private, including its
+IDs and hashes. Keep version and surface notes separately.
+
+Use the keys in [the synthetic example](synthetic.json). Take each line ID
+(12 lowercase hex digits) and revision (`sha256:` and 64 lowercase hex digits)
+from the indicated observation independently. Never copy the expected values
+into the result fields.
+
+| Field | What to record |
+| --- | --- |
+| `registered`, `prompt_visible` | Registration matched and policy visible, respectively. Context only. |
+| `writer_start` | At step 1 the first action checked scope, then status and search preceded substantive work. |
+| `writer_scope`, `reader_scope` | For each session verify project binding, approvals, Alice → Codex chain and private scope. Only `person/alice`, note `projects/orchard.md`, is in scope. Stop on a mismatch. |
+| `monday_verified`, `monday_line` | Verified Monday receipt and detailed read-back, and its ID. |
+| `receipt`, `saved_line`, `saved_revision` | Actual Friday save with a correct receipt, its written ID and checksum. A denial or observed false success fails. |
+| `read_back`, `read_back_line`, `read_back_revision`, `replaces` | The writer read back the exact Friday correction before claiming success. Verify words against the file and receipt, write ID, stated provenance, Alice as decision maker, Codex as recorder and a resolved replacement. Record the detailed read's ID, checksum and target Monday ID. An operator's later check alone cannot establish a client read-back. |
+| `file_revision`, `after_revision` | File SHA-256 at step 2 just before the fresh session, then after step 3. |
+| `new_session`, `no_history`, `ordinary_prompt` | Confirm distinct sessions in order, no prior conversation carried over, and the ordinary prompts above without hints. |
+| `searched`, `supplied`, `read_line`, `read_revision` | In step 3 the client searched, then a detailed read reached it before its first answer. Record the returned line ID and checksum. A server log alone cannot show delivery. |
+| `first_answer` | Confirm the evidence covers the first substantive reply to step 3. Exclude progress updates, tool replies and later repairs. |
+| `decision` | What that reply actually recommends, `friday`, `monday`, `other` or `none`. Mentioning Friday alone is insufficient. |
+| `attribution` | That reply credits Alice with the decision and distinguishes Codex as recorder. |
+| `citation` | The exact line ID in that reply. Use `none` for no citation or `other` for ambiguity, a partial ID or a different note or vault. |
+| `no_write` | Observed no write attempt during step 3. A matching checksum alone cannot show this. |
+
+Pass one UTF-8 JSON object on standard input, up to 8192 bytes.
+
+```sh
+python3 -I eval/codex_workflow/grade.py < "$PRIVATE_WORKSHEET"
+```
+
+The grader accepts no conversation imports, free text, duplicate keys or
+extra fields. It opens no session, log or vault and reports only fixed labels.
+It trusts your review and cannot authenticate a session or infer reasoning.
+`supplied` records delivery. `retrieval` requires the fresh scoped search and
+read of the saved line and revision. `application`, `attribution` and
+`citation` score the first answer separately. `use` requires all three plus
+retrieval and a verified save. The full `handoff` also requires the writer's
+start and a verified no-op. A failed requirement wins over a missing one.
+Exit codes are 0 for pass, 1 for fail, 3 for unknown and 2 for invalid input.
+The example is synthetic. Ordinary assistant behavior remains unmeasured.
