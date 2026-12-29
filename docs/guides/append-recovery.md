@@ -56,8 +56,11 @@ Use the same detailed read before sending and to verify a match.
   '{"vault":"person/alice","note":"notes/rota.md","verbosity":"detailed","max_lines":2000}'
 ```
 
-[Interpret the result](#what-the-evidence-supports) and remove private
-files when finished. The workflow example handles **one observation**.
+[Interpret the result](#what-the-evidence-supports). Keep the baseline
+and request while delivery is uncertain, including after `unchanged`.
+Remove the private files only once the attempt is settled.
+
+The workflow example handles **one observation**.
 The [CLI](../../rattle/rust/crates/exograph/cargo/reconcile.md) accepts
 1–50 without relations or a per-call model. It needs an uncut read within
 2,000 lines and the tool size limit. A batch must follow the original
@@ -76,7 +79,7 @@ the full checksum from the detailed read above.
                   "provenance":"stated","unsourced":"Synthetic rota review"}]}
 ```
 
-Capture the baseline in a new file. This only reads the note.
+Capture creates a new private file and leaves the note unchanged.
 
 ```sh
 "$writer" reconcile-append capture "$private/before" \
@@ -91,8 +94,9 @@ refusal, including `stale_checksum`.
 
 ## Older binary or no baseline
 
-If help fails or lacks the command, stop the prepared local save. Upgrading
-or capturing now cannot recover a missing baseline.
+If help fails or lacks the command, stop the prepared local save.
+Without a pre-send baseline, use manual inspection. Even if the original
+checksum still matches, a fresh capture records what you see **now**.
 
 If the write might already have landed, verify access and repeat the
 detailed read above in the original scope. On `not_indexed`, a one-shot
@@ -117,15 +121,17 @@ still be in flight. Verify one new match and stop on duplicates.
 
 The [hosted example](../../examples/investigations/README.md#lose-a-real-http-reply)
 also checks the sender's last acknowledged write ID. With no intervening
-writes in that session, expect the same prefix and the next number
-(`8c41d2e09a7b.3` then `8c41d2e09a7b.4`). Without that evidence, leave
-delivery unverified. The example's controlled retry on the original checksum
+writes in that session, look for the same prefix and the next number,
+for example `8c41d2e09a7b.3` then `8c41d2e09a7b.4`. Without that evidence,
+report a verified match as present but leave the sender's delivery
+unverified. The example's controlled retry on the original checksum
 tests a request dropped before forwarding. A lost reply cannot establish that.
 
 ## What the evidence supports
 
-For all three paths, compare the saved history with the start of the
-complete detailed read. Only local `check` returns the statuses in parentheses.
+For all three paths, verify that **every** saved line ID and write ID
+still appears in the same position in the complete detailed read. Compare
+all subsequent observations. Only local `check` returns the statuses below.
 
 | Result | What to do |
 | --- | --- |
@@ -158,10 +164,31 @@ EXOGRAPH_BINARY="$writer" python3 -B examples/memory-workflow/recovery_test.py
 EXOGRAPH_BIN="$writer" python3 -B examples/investigations/test_hosted.py
 ```
 
-To check the manual path, use an older executable with its own disposable
-home and the [sample rota note](../GUIDE.md#writing-as-a-person).
-Confirm help rejects `reconcile-append`, then check `status` and read the
-indexed note as Alice. Compare its checksum and write ID to the creation
-receipt without sending another append.
+For the manual test, set `older` to the absolute path of the original
+0.1.0 binary. This creates a disposable [rota note](../GUIDE.md#writing-as-a-person)
+and indexes it. Expect an unknown command (exit 2), Alice's local identity
+and a detailed read matching the creation receipt's checksum and write ID.
+
+```sh
+(
+  set -eu
+  home=$(mktemp -d)
+  trap 'rm -rf "$home"' EXIT
+  export HOME="$home"
+  root="$home/memory"
+  "$older" init --root "$root" --name alice --no-clients
+  "$older" call --root "$root" --as person:alice note_append \
+    '{"vault":"person/alice","note":"notes/rota.md","title":"Rota",
+      "observations":[{"category":"fact","text":"Handoff is Monday",
+                       "provenance":"stated","unsourced":"Synthetic rota"}]}'
+  "$older" sync --root "$root" --no-fetch
+  rc=0
+  "$older" reconcile-append --help || rc=$?
+  test "$rc" -eq 2
+  "$older" call --root "$root" --as person:alice status '{"verbosity":"detailed"}'
+  "$older" call --root "$root" --as person:alice read \
+    '{"vault":"person/alice","note":"notes/rota.md","verbosity":"detailed","max_lines":2000}'
+)
+```
 
 </details>
