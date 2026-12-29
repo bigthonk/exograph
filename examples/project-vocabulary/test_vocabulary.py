@@ -288,8 +288,10 @@ class Rules(unittest.TestCase):
     def test_a_correction_with_a_pointer_replaces_the_meaning(self):
         new = hit(3, 'Term: "window" can mean "slot" [[A#^000000000002]]', category="supersedes",
                   pointers=points("supersedes", 2))
-        answer = ask([hit(1, "Wide pane opens"), term(2, "window", "pane", by=[3]), new,
-                      hit(4, "Wide slot opens")], "wide window")
+        # The line of the ended meaning is in a note of its own. In the note of the line
+        # that is found, decision-recall would add it as a line of the same note.
+        answer = ask([hit(1, "Wide pane opens", note="p/b.md"), term(2, "window", "pane", by=[3]),
+                      new, hit(4, "Wide slot opens")], "wide window")
         self.assertEqual([(t["means"], t["status"]) for t in answer["terms"]],
                          [("slot", "usable"), ("pane", "ended")])
         self.assertEqual(spots(answer["assisted"]), [("p/a.md", 4)])
@@ -344,13 +346,30 @@ class Rules(unittest.TestCase):
         self.assertEqual(ask(lines, "front pane")["assisted"], [])
 
     def test_two_terms_together_and_the_question_first(self):
+        # Line 3 shares a word with the question. In the note of line 2 it would be one of
+        # the question's own candidates, as a line of the same note.
         lines = [hit(1, "Wide pane opens late"), hit(2, "Broad window shuts"),
-                 hit(3, "Wide window shuts"), term(4, "window", "pane"), term(5, "broad", "wide")]
+                 hit(3, "Wide window shuts", note="p/b.md"), term(4, "window", "pane"),
+                 term(5, "broad", "wide")]
         answer = ask(lines, "broad window")
         self.assertEqual(spots(answer["candidates"]), [("p/a.md", 2)])
         self.assertEqual([(c["loc"]["lines"][0], c["searched"]) for c in answer["assisted"]],
                          [(1, "wide pane"), (3, "wide window")])
         self.assertEqual([t["said"] for t in answer["assisted"][0]["terms"]], ["broad", "window"])
+
+    def test_lines_of_the_same_note_come_as_the_finder_gives_them(self):
+        # Beside a line that holds the whole question, decision-recall gives the lines of
+        # its note that hold half of the words, last and with the reason "same note".
+        lines = [hit(1, "Wide window shuts"), hit(2, "Wide pane opens"), hit(3, "Pane tax"),
+                 hit(4, "Pane rota", note="p/b.md"), term(5, "window", "pane")]
+        answer = ask(lines, "wide window")
+        self.assertEqual([(c["loc"]["lines"][0], c["reason"]["kind"]) for c in answer["candidates"]],
+                         [(1, "phrase"), (2, "same note")])
+        # The term leads to line 2, which is listed already, and to no line of another note.
+        self.assertEqual(
+            [(c["loc"]["lines"][0], c["reason"]["kind"], c["searched"]) for c in answer["assisted"]],
+            [(3, "same note", "wide pane")])
+        self.assertTrue(answer["ambiguous"])
 
     def test_overlapping_terms_are_tried_one_at_a_time(self):
         lines = [hit(1, "Wide pane opens"), term(2, "front window", "pane"),
