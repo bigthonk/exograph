@@ -1,27 +1,11 @@
 # Decision recall
 
-**The default remains `find`.** The opt-in `--decide` now also compares
-[two matching lines in one note](#same-note-decisions). That change has
-only [development results](#line-cases). It needs an independent test.
-
-**The [previous independent holdout](#second-holdout) did not meet #959’s requirement for fewer wrong
-first results.** No class lost a right first answer. All 39 stayed first and
-all 51 pins that main found in the first five stayed there (51 of 54).
-Wrong first answers stayed at 12 and false positives on tied evidence stayed
-at 6.
-
-`decide` flagged 8 of the 12 wrong first answers and all 6 ties with doubt.
-Four wrong answers carried no warning. Of the 39 right first answers, 8 also
-carried doubt, 6 because a replacement was scheduled. Mean calls per question
-rose from 1.0 to 3.0.
-
-On the [development set](#second-set), wrong first answers plus false positives fell from
-13 to 5 (10 + 3 to 5 + 0). On the holdout they stayed at 18 (12 + 6).
-One likely explanation is that in all 12 misses with a wrong first answer,
-the wrong line and the pinned line share a note. The three reasons to change
-the order concern note status, replacement of a whole note and project
-directory. At that revision a line’s category could raise doubt but could
-never change first place.
+**Read the first five. Do not trust the first answer alone.** On
+[holdout3](holdout3/) the right line came first in 28 of 54 answerable
+cases and appeared in the first five in 48. On [holdout2](#second-holdout)
+the counts were 39 and 51 of 54. [Two attempts](#two-attempts-to-improve-the-first-answer)
+to reduce wrong first answers for #959 helped on their development cases.
+Neither changed the order on its independent test.
 
 Use this opt-in example to find lines worth reading in a small project. Each
 candidate gives the text, the reason it matched and the source location.
@@ -170,7 +154,8 @@ python3 "$example/recall.py" --decide --binary "$EXOGRAPH" --root "$root" \
 python3 "$example/compare.py" --binary "$EXOGRAPH" --second
 ```
 
-Three checks of notes and directories can change the first candidate of the scan.
+**The first candidate of the scan stays first unless something the reader can
+see rules it out.** Three things do:
 
 - **The status of its note.** The frontmatter says `status:` `abandoned`,
   `archived`, `deprecated`, `draft`, `obsolete`, `rejected`, `retired`,
@@ -206,47 +191,13 @@ preference for either one. An extra match behind the five alone changes
 nothing. The limit of 32 declarations per project includes these uncertain
 ones.
 
-### Same-note decisions
-
-Ask for the rule in force. If exactly two matches besides context stand
-and they are the first two of the scan in the same order, `settled` can
-put the second one first. Both must be in the same note.
-
-- The first is a direct phrase or all-words match marked `[proposal]` or
-  `[question]`. The query has at least two distinct words and does not
-  include that category name.
-- The other matches a `#stated` `[decision]` or `[rule]` with all query
-  words together, in any order. A replacement chain counts if it starts
-  on that matching line and each step is a stated `[supersedes]` in the
-  same note. Each line in the evidence needs an ID and a start date.
-  Words split across a chain, aliases and initials cannot win this way.
-- Only a tie and the tentative mark on the first line may be set aside.
-  A scheduled replacement on either candidate stops the move. Even a
-  possible contradiction of the proposed winner or its chain in the
-  scan or cached links stops it. This conservative check can include
-  a retired objection or one at a duplicate ID. It makes no extra calls.
-
-For `Cedar workshop` in the [Umber note](line-cases/vaults/org/umber/rules.md#L52-L55),
-`find` gives the glove proposal on line 55. With `--decide`, the apron
-rule on line 52 leads through two name changes to line 54. In
-`first_choice.passed_over`, `by` is `settled`, `loc` points at line 55,
-and `evidence` gives the category, text and location of lines 52–54.
-Line 55 stays in `competing`.
-
-The category can mislead. A proposal can record an approval and two
-uses of a phrase can refer to different things. The example cannot
-interpret those sentences. A `[status]` can itself be the current answer.
-A later date or a contradiction alone never wins first place.
-
-### Doubts
-
+**Anything weaker is doubt. It is shown, and it moves nothing.**
 `first_choice.doubtful` is true and `first_choice.doubts` gives each reason
 with a `kind` and a sentence in `why`:
 
 | `kind` | What the reader can see |
 |---|---|
 | `tied` | Other candidates match in the same way, and only vault, path and line put this one first. `with` lists them. |
-| `same_note` | Another returned match in the note competes with the first answer, the line comparison leaves first place unchanged and no other warning applies. `with` lists rivals among the five returned candidates, excluding context. |
 | `disputed` | A `[contradiction]` line in force points at it. `disputed_by` gives the places and `dispute_evidence` the text. Pointing at the first answer makes no line a candidate. A contradiction is one only by the rule of `find`: it matches the question, or it stands in the same note and holds half of the question's words. |
 | `tentative` | The line is marked `#hunch` or has a category such as `[proposal]`, `[idea]` or `[question]`. |
 | `path` | A word of the path reads as not current (`archive`, `drafts`, `legacy`, `old`), and the frontmatter does not say so. |
@@ -287,8 +238,8 @@ that changed, is an unfinished reading as anywhere else.
 2. Read `outcome`. With `"found"`, `first` is the line to read first.
    `first_choice.reason` is `"kept"` when it is also the first candidate of
    the scan, and `"moved_up"` when lines ahead of it were ruled out of that
-   place or a settled line took priority. `first_choice.passed_over` lists up to five
-   with the reason for each move, `settled`, `status`, `replacement`, `project`, or `alias status` and
+   place. `first_choice.passed_over` lists up to five of those, each with what
+   cost it the place: `status`, `replacement`, `project`, or `alias status` and
    `alias replacement` when the vocabulary that matched it no longer counts. A
    line passed over for its project, or one that still matches without that
    vocabulary, stays a candidate behind.
@@ -356,50 +307,6 @@ count over its life.
   first rule.
 
 ## Measurements
-
-### Line cases
-
-The [21 Umber questions](line-cases/cases.tsv) are public development
-cases written before the rule. Compare the methods locally with
-
-```sh
-python3 "$example/compare.py" --binary "$EXOGRAPH" --set "$example/line-cases" --enforce-gates
-```
-
-Three wrong first answers became right, including one rename. None
-of the 17 right first answers or 20 top-five hits was lost. The unavailable
-question stayed empty. There were no false positives or unfinished readings.
-The table gives `find` / `decide` and per-question means on the portable build.
-
-| Class | Right first | In first five | Wrong first | Abstain | Bytes | Calls |
-|---|---|---|---|---|---|---|
-| distractor | 14 / 16 | 16 / 16 | 2 / 0 | 0 / 0 | 42635 / 46897 | 1 / 3 |
-| rename | 0 / 1 | 1 / 1 | 1 / 0 | 0 / 0 | 42635 / 46897 | 1 / 3 |
-| exact | 1 / 1 | 1 / 1 | 0 / 0 | 0 / 0 | 42635 / 46897 | 1 / 3 |
-| acronym | 1 / 1 | 1 / 1 | 0 / 0 | 0 / 0 | 42635 / 46897 | 1 / 3 |
-| future | 1 / 1 | 1 / 1 | 0 / 0 | 0 / 0 | 42635 / 46897 | 1 / 3 |
-| unavailable | – | – | 0 / 0 | 1 / 1 | 42635 / 42635 | 1 / 1 |
-
-The other two wins are `mixing table` and `clay sifting`. The first
-14 distractors are controls. For example, `brush storage` asks where the
-brushes go. A rule on cleaning clay storage also mentions a brush.
-`shelf height` has a disputed decision, and the successor in
-`casting room` replaces another proposal. All three original answers stay.
-
-We tried simpler preferences among the same note's non-context candidates
-returned by the earlier `decide`. Picking the first decision or rule
-(including its replacement) over a proposal or question without the guards
-fixed three Umber answers but lost seven. Doing so over a status fixed none
-and lost two. Taking the latest start date, breaking ties in scan order,
-fixed two but lost twelve. On the 35-question second set only the date
-preference changed any first answers, fixing one and losing three.
-None changed a first answer on the original 16 questions.
-
-The guarded rule changes no first answers on either earlier development
-set. These checks give no credit for doubt. They cannot establish a gain
-on unseen questions.
-
-### Earlier measurements
 
 The sections [Development](#development) and [Holdout](#holdout) measure
 `find` and are history: they are as they were before `decide` existed.
@@ -542,7 +449,7 @@ take it away.
 
 [`development/`](development/) is a second public set with made-up projects of
 its own: [35 questions](development/cases.tsv) over five directories, one
-source and one private vault. The first version of `decide` was developed on it alone. `finder` is
+source and one private vault. `decide` was developed on it alone. `finder` is
 `find`, which gives the same answers, bytes and calls as on main.
 
 The combined count of wrong first answers and false positives fell from
@@ -680,6 +587,46 @@ and the pins in the same note.
 For example, the prop cart question matched a rule for Podwick word for
 word. The Cueberry rule puts the cart backstage. Both are in Cueberry’s
 rules note, so the directory preference cannot separate them.
+
+### Two attempts to improve the first answer
+
+**Round 1.** The opt-in `decide` keeps three reasons to change first place.
+On [35 public questions](#second-set), note status corrected three wrong
+answers, a whole-note replacement corrected one and a named project corrected
+one. Wrong first answers fell from 10 to 5 and false positives from 3 to 0.
+On holdout2 all 12 wrong first answers shared a note with the right line.
+
+**Round 2.** We tried giving a decision or rule priority over a
+proposal or question in the same note. On [21 public Umber questions](https://github.com/bigthonk/exograph/tree/0c177f84f2b5c59a4bee0080f00e375f31547fb3/examples/decision-recall/line-cases)
+that fixed three first answers and lost seven. Preferring a decision or
+rule over a status fixed none and lost two. Taking the latest start date
+fixed two and lost twelve, and on the 35 questions fixed one and lost three.
+
+The narrower rule, `settled`, required just two standing matches besides
+context and a stated decision or rule with the query words together.
+It could follow stated replacements. It corrected all three Umber misses
+without losing any of the 17 right answers. No first answer changed on
+the earlier 16 or 35 questions. **We dropped it** because it never fired
+on holdout3.
+
+In each round an evaluator who wrote neither the rule nor the cases scored
+the hidden set once. The counts apply to both `find` and that round’s frozen
+`decide`. They returned identical candidates in identical order on every question.
+
+| Set | Cases | Right first | In first five | Wrong first | Tied false positives | Abstentions |
+|---|---:|---:|---:|---:|---:|---:|
+| [holdout2](#second-holdout) · `4b05aa5c8` | 66 | 39/54 | 51/54 | 12 | 6 | 9 |
+| [holdout3](holdout3/cases.tsv) · [`0c177f84f`](https://github.com/bigthonk/exograph/commit/0c177f84f2b5c59a4bee0080f00e375f31547fb3) | 66 | 28/54 | 48/54 | 20 | 6 | 12 |
+
+Warnings earn no credit. On holdout3 seven wrong first answers carried
+no warning and ten right ones did. Both methods abstained on six unavailable
+questions and missed six synonyms. The [labels](holdout3/labels.md) and
+[fixture](holdout3/fixture/) come from the archive with SHA-256
+`daa57d07a258af5d4e80694fe67884745e61fced4995d636384be2e88bf9f4cc`.
+
+**Both holdouts are used up.** These rounds tested hand-written rules on
+invented notes. We did not try a learned ranking, a language model or real
+project questions.
 
 ### Format for a fresh set
 

@@ -845,75 +845,12 @@ def unread(plain, missing, standing=None, excluded=()):
             "competing": listed, "ruled_out": ruled_out[:5], "candidates": listed}
 
 
-def settled_line(query, plain, kept, found, raw, standing):
-    """Can one stated rule or decision settle a two-line contest in the same note?
-
-    Use only the scan and relations already read for the original first answer.
-    Do not promote a third match, a context fragment or a word substitution.
-    """
-    # Count standing matches, as the alternative vocabulary check does.
-    # A third one would precede any context and be inside the five.
-    matches = [item for item in kept if item[0] != 7]
-    if len(matches) != 2 or matches != plain[:2]:
-        return None
-    (rank1, first, hit), (rank2, second, _) = matches
-    weak = hit.get("line", {}).get("category")
-    if (rank1 > 1 or rank2 > 3 or weak not in ("proposal", "question")
-            or weak in query or len(set(query)) < 2
-            or any(d["kind"] not in ("tentative", "tied") for d in found)):
-        return None
-
-    # Require the topic together on the matching claim, even if the words
-    # change order. A rule mentioning them in passing can be about something else.
-    path = [*second.get("replaces", ()), second["loc"]]
-    words = tokens(claim(raw[location(path[0])]))
-    topic = sorted(query)
-    n = len(query)
-    if not any(sorted(words[i:i+n]) == topic for i in range(len(words) - n + 1)):
-        return None
-    if raw[location(second["loc"])].get("superseded_by"):
-        return None  # Even a scheduled replacement leaves doubt.
-    evidence = []
-    for loc in path:
-        row = raw[location(loc)]
-        line = row.get("line", {})
-        category = line.get("category")
-        expected = ("supersedes",) if evidence else ("rule", "decision")
-        if (note_of(loc) != note_of(first["loc"]) or not loc.get("line_id")
-                or location(loc) not in standing.started or line.get("provenance") != "stated"
-                or category not in expected):
-            return None
-        evidence.append({"loc": loc, "category": category, "text": claim(row)})
-
-    # A possible dispute suffices to veto a move. Resolving a pointer at a
-    # twin or checking whether its note still stands could cost extra calls.
-    marks = {loc["line_id"] for loc in path}
-    vault = first["loc"]["vault"]
-    if any(p.get("type") == "contradicts" and p.get("line_id") in marks
-           for row in raw.values() if row["loc"]["vault"] == vault
-           for p in row.get("line", {}).get("pointers", ())):
-        return None
-    for edges in standing.edges.values():
-        for edge in edges:
-            target = edge["to"]
-            if edge.get("name") != "contradicts" or target["vault"] != vault:
-                continue
-            if target.get("line_id") in marks:
-                return None
-            if note_of(target) == note_of(first["loc"]) and "lines" in target:
-                lo, hi = target["lines"]
-                if any(lo <= loc["lines"][0] <= hi for loc in path):
-                    return None
-    return {"loc": first["loc"], "by": "settled", "category": weak, "evidence": evidence}
-
-
 def decide(search, question, *, include_context=True):
     """The candidates of `find`, the one to read first and what speaks against it.
 
     The first candidate of `find` stays first unless what the reader can see rules it out:
     the status of its note, a note in force that replaced it, or a project that the
-    question names and that it does not lie in. A stated decision or rule can also
-    outrank a proposal or question on the same topic. Anything weaker is doubt.
+    question names and that it does not lie in. Anything weaker is listed as doubt.
     """
     query, capitals = words_of(question)
     today = date.today().isoformat()
@@ -1012,17 +949,6 @@ def decide(search, question, *, include_context=True):
     except Incomplete as missing:
         return unfinished(aliases, str(missing) or "a note of a candidate could not be read")
 
-    move = settled_line(query, plain, kept, found, raw, standing)
-    if move:
-        kept[0], kept[1] = kept[1], kept[0]
-        found = []  # The category settled the tie. The tentative line is now second.
-    elif kept and not found:
-        rivals = [c["loc"] for rank_, c, _ in kept[1:] if rank_ != 7
-                  and note_of(c["loc"]) == note_of(kept[0][1]["loc"])]
-        if rivals:
-            found.append({"kind": "same_note", "with": rivals,
-                          "why": "another line in the same note also matches the question"})
-
     # A line found only through vocabulary that no longer counts is shown as ruled out.
     still = {location(candidate["loc"]) for _, candidate, _ in ordered}
     ruled_out += [dict(candidate, ruled_out=lost_alias(candidate)) for _, candidate, _ in plain
@@ -1041,23 +967,16 @@ def decide(search, question, *, include_context=True):
     first = kept[0][1]
     # The lines that `find` puts ahead of this one, each with what ruled it out of that
     # place. One that still matches without its retired alias stays a candidate behind.
-    if move:
-        passed = [move]
-        origin = move["evidence"][0]
-        subject = "The current replacement of a" if first.get("replaces") else "A"
-        words = [f"{subject} stated [{origin['category']}] on line {origin['loc']['lines'][0]} "
-                 f"takes priority over the [{move['category']}] on line {move['loc']['lines'][0]}."]
-    else:
-        why = {location(c["loc"]): c["ruled_out"] for c in ruled_out}
-        passed = []
-        for _, candidate, _ in plain:
-            if candidate["loc"] == first["loc"]:
-                break
-            cause = why.get(location(candidate["loc"])) or lost_alias(candidate) or {"by": "project"}
-            passed.append({"loc": candidate["loc"], "by": cause["by"]})
-        words = ["It is the first candidate of the scan." if not passed else
-                 f"It stands first because {len(passed)} line(s) ahead of it are ruled out of that "
-                 f"place ({', '.join(sorted({x['by'] for x in passed}))})."]
+    why = {location(c["loc"]): c["ruled_out"] for c in ruled_out}
+    passed = []
+    for _, candidate, _ in plain:
+        if candidate["loc"] == first["loc"]:
+            break
+        cause = why.get(location(candidate["loc"])) or lost_alias(candidate) or {"by": "project"}
+        passed.append({"loc": candidate["loc"], "by": cause["by"]})
+    words = ["It is the first candidate of the scan." if not passed else
+             f"It stands first because {len(passed)} line(s) ahead of it are ruled out of that "
+             f"place ({', '.join(sorted({x['by'] for x in passed}))})."]
     words += ["Nothing visible speaks against it." if not found else
               "Doubt: " + "; ".join(doubt["why"] for doubt in found) + "."]
     answer["first"] = first
