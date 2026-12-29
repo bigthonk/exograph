@@ -295,8 +295,20 @@ fn load(root: &Root<'_>, path: &Path) -> Result<Option<Value>> {
 // Still enforce stored expiry, including on an unpublished batch. Leave
 // identity and the pending write intact for a later successful recovery.
 fn expire(dir: &Path, now: i64, seconds: Option<i64>) -> Result<()> {
+    expire_saving(dir, now, seconds, &mut save)
+}
+
+/// [`expire`], writing each manifest with `save`. The pending manifest comes first, as
+/// in [`clamp_expiries_saving`] and for its reason: recovery may publish it over the
+/// committed one, so it is never the one left with the longer lifetime.
+fn expire_saving(
+    dir: &Path,
+    now: i64,
+    seconds: Option<i64>,
+    save: &mut dyn FnMut(&Path, &[u8]) -> Result<()>,
+) -> Result<()> {
     let mut keep = BTreeSet::new();
-    for file in [HEAD, NEXT] {
+    for file in [NEXT, HEAD] {
         let path = dir.join(file);
         let Some(bytes) = read(&path, 65536)? else {
             continue;
@@ -552,13 +564,30 @@ impl Observer for Capture {
 }
 
 /// Acquires the root write lock, re-reads `revision-cases.json` under the lock, and
-/// durably clamps any pin's stored `expires` in `head.json` and `next.json` down to
+/// durably clamps any pin's stored `expires` in `next.json` and `head.json` down to
 /// `at + current_policy.seconds` so effective expiration is irreversible without a
 /// stale pre-lock retention policy ever shortening a newly committed pin.
 pub(crate) fn clamp_expiries_with_wait(
     root_dir: &Path,
     config: &exo_config::Config,
     wait: Duration,
+) -> Result<()> {
+    clamp_expiries_saving(root_dir, config, wait, &mut save)
+}
+
+/// [`clamp_expiries_with_wait`], writing each manifest with `save`.
+///
+/// The pending manifest is reconciled before the committed one. A reader acknowledges
+/// an expiry from `head.json` alone, and recovery of a logged write publishes
+/// `next.json` over it. Were `head.json` shortened first and the write of `next.json`
+/// then to fail, the next reader would find nothing left to clamp and say `expired`,
+/// and a later recovery would bring the pin back with its old lifetime. In this order a
+/// failure leaves `head.json` as it was, and the next call clamps both again.
+pub(crate) fn clamp_expiries_saving(
+    root_dir: &Path,
+    config: &exo_config::Config,
+    wait: Duration,
+    save: &mut dyn FnMut(&Path, &[u8]) -> Result<()>,
 ) -> Result<()> {
     let state = RootState::new();
     let wcfg = config.write_config();
@@ -568,7 +597,7 @@ pub(crate) fn clamp_expiries_with_wait(
         return Ok(());
     };
     let dir = root_dir.join(STORE);
-    for file in [HEAD, NEXT] {
+    for file in [NEXT, HEAD] {
         let path = dir.join(file);
         let Some(bytes) = read(&path, 65536)? else {
             continue;
@@ -655,4 +684,67 @@ pub(super) fn maintain(dir: &Path, config: &exo_config::Config, foreground: bool
         marked?;
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest_of(expires: &[i64]) -> Vec<u8> {
+        let mut pins = Vec::new();
+        for (n, expires) in expires.iter().enumerate() {
+            pins.push(pin_ref(
+                &sha256_hex(format!("pin {n}").as_bytes()),
+                1_000_000,
+                *expires,
+                7,
+            ));
+        }
+        to_vec(&ObjectBuilder::new().field("pins", pins).build())
+    }
+
+    fn expiries(path: &Path) -> Vec<i64> {
+        let manifest = parse_bytes(&fs::read(path).unwrap()).unwrap();
+        manifest["pins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|pin| pin["expires"].as_i64().unwrap())
+            .collect()
+    }
+
+    /// `expire` shortens what both manifests store. When the pending one cannot be
+    /// written, the committed one keeps its lifetimes: a reader would take a shortened
+    /// `head.json` as final, and recovery could still publish the longer `next.json`.
+    #[test]
+    fn expire_leaves_the_committed_manifest_alone_when_the_pending_one_cannot_be_written() {
+        let dir = crate::testkit::temp_dir("capture-expire-order");
+        let long = manifest_of(&[1_003_600, 1_003_600]);
+        for file in [HEAD, NEXT] {
+            fs::write(dir.join(file), &long).unwrap();
+        }
+        let mut tried = Vec::new();
+        let refused = expire_saving(&dir, 1_000_030, Some(60), &mut |path, bytes| {
+            tried.push(path.file_name().unwrap().to_string_lossy().into_owned());
+            if path.ends_with(NEXT) {
+                return Err(IO);
+            }
+            fs::write(path, bytes).map_err(|_| IO)
+        });
+        assert_eq!(refused, Err(IO));
+        assert_eq!(tried, vec![NEXT.to_string()]);
+        assert_eq!(expiries(&dir.join(HEAD)), vec![1_003_600, 1_003_600]);
+        assert_eq!(expiries(&dir.join(NEXT)), vec![1_003_600, 1_003_600]);
+
+        // With both writable, both are shortened, the pending one first.
+        let mut written = Vec::new();
+        expire_saving(&dir, 1_000_030, Some(60), &mut |path, bytes| {
+            written.push(path.file_name().unwrap().to_string_lossy().into_owned());
+            fs::write(path, bytes).map_err(|_| IO)
+        })
+        .unwrap();
+        assert_eq!(written, vec![NEXT.to_string(), HEAD.to_string()]);
+        assert_eq!(expiries(&dir.join(HEAD)), vec![1_000_060, 1_000_060]);
+        assert_eq!(expiries(&dir.join(NEXT)), vec![1_000_060, 1_000_060]);
+    }
 }

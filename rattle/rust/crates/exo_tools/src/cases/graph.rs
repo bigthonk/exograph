@@ -401,7 +401,11 @@ pub(super) fn parse_batch(
                 Some(ord)
             }
         };
-        write_orders.insert(write.to_string(), order);
+        // One write has one place in the order. A second entry for the same id would
+        // replace the first here, and candidates would be ordered by whichever came last.
+        if write_orders.insert(write.to_string(), order).is_some() {
+            return Err(());
+        }
     }
     // Capture computes `through` as the maximum represented write order (0 if none).
     if max_order != through {
@@ -2104,6 +2108,104 @@ mod tests {
             assert!(
                 all.items[7].paths_truncated && all.items[7].path_limit_hit,
                 "expected 8th candidate to hit MAX_REQUEST_WORK"
+            );
+        }
+    }
+
+    /// One write id with two places in the order: `through` is still the highest order
+    /// and every order lies within it, so nothing else refuses the batch. Read as it
+    /// stands, the later entry would move the first decision behind the second.
+    #[test]
+    fn a_write_listed_twice_is_refused_whatever_its_orders() {
+        let (scope, reach) = org_reach();
+        let before = |writes: Vec<Value>| {
+            ObjectBuilder::new()
+                .field("complete", true)
+                .field("through", 4)
+                .field(
+                    "notes",
+                    vec![
+                        note_val("fact.md", "fact"),
+                        note_val("first.md", "first"),
+                        note_val("second.md", "second"),
+                    ],
+                )
+                .field(
+                    "lines",
+                    vec![
+                        line_val(0, 5, "f00000000000", "fact", Some("w1")),
+                        line_val(1, 5, "a00000000000", "decision", Some("w2")),
+                        line_val(2, 5, "b00000000000", "decision", Some("w3")),
+                    ],
+                )
+                .field("relations", Value::Array(Vec::new()))
+                .field("served", Value::Array(Vec::new()))
+                .field("writes", writes)
+                .build()
+        };
+        let events = Value::Array(vec![
+            ObjectBuilder::new()
+                .field("event", hash("e-twice"))
+                .field(
+                    "prior",
+                    event_line_val("fact.md", "fact", 5, "f00000000000", "fact"),
+                )
+                .field(
+                    "revision",
+                    event_line_val("fact.md", "fact-new", 6, "f99999999999", "supersedes"),
+                )
+                .build(),
+        ]);
+        let unique = vec![
+            write_val("w1", 1),
+            write_val("w2", 2),
+            write_val("w3", 3),
+            write_val("w4", 4),
+        ];
+        let batch = parse_batch(
+            &sample_batch_at(5, before(unique.clone()), events.clone()),
+            "fair",
+            "org",
+        )
+        .unwrap();
+        let graph = CaseGraph::build(&batch, &batch.events[0], &scope, &reach);
+        let order: Vec<u32> = graph
+            .project_slice(0, 10)
+            .items
+            .iter()
+            .map(|item| item.note)
+            .collect();
+        assert_eq!(order, vec![1, 2], "the control orders by write order");
+
+        // The same batch, but its last entry names `w2` again, at the order 4.
+        let mut twice = unique.clone();
+        twice[3] = write_val("w2", 4);
+        assert!(
+            parse_batch(
+                &sample_batch_at(5, before(twice), events.clone()),
+                "fair",
+                "org"
+            )
+            .is_err()
+        );
+        // Also when the two entries agree, and when the second has no order.
+        for second in [
+            write_val("w2", 2),
+            ObjectBuilder::new()
+                .field("write", "w2")
+                .field("order", Value::Null)
+                .field("log_time", "2026-06-01T00:00:00Z")
+                .build(),
+        ] {
+            let mut again = unique.clone();
+            again.push(second);
+            assert!(
+                parse_batch(
+                    &sample_batch_at(5, before(again), events.clone()),
+                    "fair",
+                    "org"
+                )
+                .is_err()
             );
         }
     }

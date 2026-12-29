@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use exo_access::{Caller, Reach, format_rfc3339};
+use exo_config::Config;
 use exo_hash::{is_lower_hex, sha256_hex, sha256_hex_prefix};
 use exo_json::{Map, ObjectBuilder, Value, parse_bytes};
 use exo_mcp::{ToolError, ToolResult, error::ANSWER_MAX_BYTES};
@@ -188,6 +189,15 @@ where
         let mut pins = Vec::with_capacity(raw_pins.len());
 
         for pin in raw_pins {
+            // What a pin declares counts toward the retained bound before anything can
+            // set the pin aside: a manifest over the bound is damaged as a whole, however
+            // its other fields read.
+            if let Some(declared) = pin["bytes"].as_u64() {
+                total_retained = total_retained
+                    .checked_add(declared)
+                    .filter(|&sum| sum <= MAX_RETAINED)
+                    .ok_or("missing or damaged boundary")?;
+            }
             let Some(id) = pin["id"].as_str().filter(|s| pin_name(s)) else {
                 pins.push(LoadedPin::Damaged);
                 continue;
@@ -195,7 +205,7 @@ where
             if !seen_ids.insert(id) {
                 return Err("missing or damaged boundary");
             }
-            let Ok((_, stored_expires, size)) = lifetime(pin, None) else {
+            let Ok((at, stored_expires, size)) = lifetime(pin, None) else {
                 pins.push(LoadedPin::Damaged);
                 continue;
             };
@@ -206,10 +216,6 @@ where
             if expires < stored_expires {
                 needs_clamp = true;
             }
-            total_retained = total_retained
-                .checked_add(size)
-                .filter(|&sum| sum <= MAX_RETAINED)
-                .ok_or("missing or damaged boundary")?;
             if size > MAX_BYTES {
                 pins.push(LoadedPin::Damaged);
                 continue;
@@ -225,9 +231,12 @@ where
                     continue;
                 }
             };
+            // The manifest is not covered by a digest, the batch is. Capture writes one
+            // instant into both, and the expiry counts from the manifest's `at`: a pin
+            // whose `at` is not the batch's `recorded_at` has no lifetime to trust.
             let batch = match parse_batch(&bytes, project, &scope_text) {
-                Ok(batch) => batch,
-                Err(()) => {
+                Ok(batch) if batch.recorded_at == format_rfc3339(at) => batch,
+                _ => {
                     pins.push(LoadedPin::Damaged);
                     continue;
                 }
@@ -440,35 +449,71 @@ fn parse_limit(args: &Map) -> Result<usize> {
     }
 }
 
+/// How long a call waits for the root write lock to persist a shortened expiry.
+const CLAMP_WAIT: Duration = Duration::from_secs(2);
+
+/// What a call takes from outside the store: the clock, and the step that persists
+/// shortened expiries under the root write lock. That step is the one place where the
+/// reader itself waits. Tests pass their own, to act while a call waits.
+struct Outside<'o> {
+    now: &'o dyn Fn() -> i64,
+    clamp: &'o dyn Fn(&Path, &Config) -> std::result::Result<(), &'static str>,
+}
+
+/// A caller's standing as the files say at the time of the call: the project's
+/// configuration, the policy that grants the caller the reading, and the caller's reach,
+/// which holds the policy's scope.
+struct Standing {
+    config: Config,
+    policy: Policy,
+    reach: Reach,
+}
+
+/// Reads `exograph.toml` and `revision-cases.json` anew. Every caller who is not shown
+/// to hold both the grant and the vault gets the same generic `not_found`, whatever the
+/// reason: a file that cannot be read shows nothing.
+fn standing_now(root_dir: &Path, caller: &Caller) -> std::result::Result<Standing, ToolError> {
+    let Ok(config) = Config::load(root_dir) else {
+        return Err(absent());
+    };
+    let policy = match read_policy(root_dir, config.principal.as_str()) {
+        Ok(Some(policy)) => policy,
+        Ok(None) | Err(_) => return Err(absent()),
+    };
+    let reach = exo_access::reach(&config.org, &caller.chain).unwrap_or_default();
+    if !policy.allows_read(&caller.chain) || !reach.can_read(&policy.scope) {
+        return Err(absent());
+    }
+    Ok(Standing {
+        config,
+        policy,
+        reach,
+    })
+}
+
 /// Entry point for `GET /api/cases` (list or read a single case by `event`).
 pub fn answer(ctx: &mut Ctx<'_>, args: &Map) -> ToolResult {
-    answer_at(ctx, args, UtcClock.now_unix())
+    answer_with(
+        ctx,
+        args,
+        &Outside {
+            now: &|| UtcClock.now_unix(),
+            clamp: &|root_dir, config| clamp_expiries_with_wait(root_dir, config, CLAMP_WAIT),
+        },
+    )
 }
 
-pub(crate) fn answer_at(ctx: &mut Ctx<'_>, args: &Map, now: i64) -> ToolResult {
-    answer_with_clamp_wait(ctx, args, now, Duration::from_secs(2))
-}
-
-fn answer_with_clamp_wait(
-    ctx: &mut Ctx<'_>,
-    args: &Map,
-    now: i64,
-    clamp_wait: Duration,
-) -> ToolResult {
+fn answer_with(ctx: &mut Ctx<'_>, args: &Map, outside: &Outside<'_>) -> ToolResult {
     // Authorization FIRST, before reporting query errors or touching `.revision-cases/`.
     // Unauthorized callers always receive the same generic `not_found`.
     let Some(caller) = ctx.caller else {
         return Err(absent());
     };
-    let project = ctx.config.principal.as_str();
-    let mut policy = match read_policy(ctx.root_dir, project) {
-        Ok(Some(policy)) => policy,
-        Ok(None) | Err(_) => return Err(absent()),
-    };
-    let reach = ctx.reach();
-    if !policy.allows_read(&caller.chain) || !reach.can_read(&policy.scope) {
-        return Err(absent());
-    }
+    // The request has waited before it got here: for its upload, for one of the read
+    // slots of `/api`, and for the pause in which a changed `exograph.toml` settles.
+    // `ctx.config` was read before those, so the standing comes from the files as they
+    // are now.
+    let mut standing = standing_now(ctx.root_dir, caller)?;
 
     // Surface deferred HTTP query syntax errors only to authorized callers.
     if let Some(msg) = args.get("_query_error_message").and_then(Value::as_str) {
@@ -490,22 +535,37 @@ fn answer_with_clamp_wait(
         None => None,
     };
 
-    let mut store = match load_store(ctx.root_dir, project, &policy, now) {
+    let mut now = (outside.now)();
+    let mut store = match load_store(
+        ctx.root_dir,
+        standing.config.principal.as_str(),
+        &standing.policy,
+        now,
+    ) {
         Ok(store) => store,
         Err(reason) => return Err(case_unavailable(reason)),
     };
     if store.needs_clamp {
-        // Persist shortened expiries durably under the write lock using the current
-        // policy re-read under the lock, then reload both policy and store so we never
-        // acknowledge an unpersisted expiration or apply a stale retention policy.
-        if clamp_expiries_with_wait(ctx.root_dir, ctx.config, clamp_wait).is_err() {
+        // Persist shortened expiries durably under the write lock, with the policy read
+        // again under the lock, so we never acknowledge an unpersisted expiration or
+        // apply a stale retention policy.
+        let clamped = (outside.clamp)(ctx.root_dir, &standing.config);
+        // That may have waited for a writer, and the caller's grant, the caller's vault
+        // access, the policy, the time and the store may all have changed meanwhile.
+        // Nothing read before the wait is used after it: the standing first, so that a
+        // caller who lost it learns no more than any other, then the time, and only
+        // then the store.
+        standing = standing_now(ctx.root_dir, caller)?;
+        if clamped.is_err() {
             return Err(case_unavailable("could not persist retention clamp; retry"));
         }
-        policy = match read_policy(ctx.root_dir, project) {
-            Ok(Some(p)) if p.allows_read(&caller.chain) && reach.can_read(&p.scope) => p,
-            _ => return Err(absent()),
-        };
-        store = match load_store(ctx.root_dir, project, &policy, now) {
+        now = (outside.now)();
+        store = match load_store(
+            ctx.root_dir,
+            standing.config.principal.as_str(),
+            &standing.policy,
+            now,
+        ) {
             Ok(store) => store,
             Err(reason) => return Err(case_unavailable(reason)),
         };
@@ -516,12 +576,13 @@ fn answer_with_clamp_wait(
         }
     }
 
-    let perms = perms_digest(&policy, &reach);
+    let project = standing.config.principal.as_str();
+    let perms = perms_digest(&standing.policy, &standing.reach);
     match event {
         Some(event_id) => read_case(
             project,
-            &policy,
-            &reach,
+            &standing.policy,
+            &standing.reach,
             caller,
             &perms,
             &store,
@@ -531,7 +592,15 @@ fn answer_with_clamp_wait(
             now,
             ANSWER_MAX_BYTES,
         ),
-        None => list_cases(project, &policy, caller, &perms, &store, cursor, limit),
+        None => list_cases(
+            project,
+            &standing.policy,
+            caller,
+            &perms,
+            &store,
+            cursor,
+            limit,
+        ),
     }
 }
 
@@ -899,69 +968,51 @@ fn format_case_page(
     prior_truncated: bool,
     max_bytes: usize,
 ) -> ToolResult {
-    // Measure exact empty-items envelope sizes for both terminal (`more = false`, no cursor)
-    // and paged (`more = true`, with cursor) responses so we never reserve speculative cursor
-    // bytes on a terminal page while stopping formatting immediately at `max_bytes`.
-    let probe_reasons = collect_reasons(
-        batch.before.complete,
-        edge_limit_hit,
-        prior_truncated,
-        prior_cut,
-    );
-    let terminal_envelope = json_len(&build_case_page(
-        project,
-        scope_text,
-        caller,
-        meta,
-        batch,
-        event,
-        Vec::new(),
-        false,
-        None,
-        &probe_reasons,
-        false,
-    ));
-    let probe_cursor = {
-        let probe_state = cursor_chain_state(
-            snapshot_digest,
-            perms,
-            total_candidates.max(1),
+    // Measure the exact empty-items envelope of the page that ends at `end`: terminal
+    // (`more = false`, no cursor) or with the cursor that page would really carry. A
+    // cursor's length follows its offset and its flags, so one sized for another offset
+    // reserves bytes the page does not use, and drops a path that fits.
+    let envelope_at = |end: usize, path_truncated: bool| -> usize {
+        let reasons = collect_reasons(
+            batch.before.complete,
+            edge_limit_hit,
+            path_truncated,
             prior_cut,
-            prior_truncated,
         );
-        encode_cursor(
-            binding,
-            &probe_state,
-            total_candidates.max(1),
-            Some(meta.expires),
-            prior_cut,
-            prior_truncated,
-        )
+        let more = end < total_candidates;
+        let cursor = more.then(|| {
+            let state = cursor_chain_state(snapshot_digest, perms, end, prior_cut, path_truncated);
+            encode_cursor(
+                binding,
+                &state,
+                end,
+                Some(meta.expires),
+                prior_cut,
+                path_truncated,
+            )
+        });
+        json_len(&build_case_page(
+            project,
+            scope_text,
+            caller,
+            meta,
+            batch,
+            event,
+            Vec::new(),
+            more,
+            cursor,
+            &reasons,
+            false,
+        ))
     };
-    let paged_envelope = json_len(&build_case_page(
-        project,
-        scope_text,
-        caller,
-        meta,
-        batch,
-        event,
-        Vec::new(),
-        true,
-        Some(probe_cursor),
-        &probe_reasons,
-        false,
-    ));
+    let mut path_truncated = prior_truncated;
     let mut items_bytes = 0usize;
     let mut items: Vec<Value> = Vec::new();
     let mut first_item_cut: Option<(CandidateParts, Vec<Value>)> = None;
 
     for (idx, cand) in projected_items.iter().enumerate() {
-        let end_if_included = start.saturating_add(idx + 1);
-        let env_bytes = if end_if_included == total_candidates {
-            terminal_envelope
-        } else {
-            paged_envelope
-        };
+        path_truncated = path_truncated || cand.path_limit_hit;
+        let env_bytes = envelope_at(start.saturating_add(idx + 1), path_truncated);
         let parts = candidate_header(project, scope_text, batch, cand);
         let header_bytes = parts.overhead_bytes;
         let sep = usize::from(!items.is_empty());
@@ -1369,6 +1420,27 @@ mod tests {
         sha256_hex(seed.as_bytes())
     }
 
+    /// A call at a fixed time, with the wait for the write lock that the route has.
+    fn answer_at(ctx: &mut Ctx<'_>, args: &Map, now: i64) -> ToolResult {
+        answer_with_clamp_wait(ctx, args, now, CLAMP_WAIT)
+    }
+
+    fn answer_with_clamp_wait(
+        ctx: &mut Ctx<'_>,
+        args: &Map,
+        now: i64,
+        clamp_wait: Duration,
+    ) -> ToolResult {
+        answer_with(
+            ctx,
+            args,
+            &Outside {
+                now: &|| now,
+                clamp: &|root_dir, config| clamp_expiries_with_wait(root_dir, config, clamp_wait),
+            },
+        )
+    }
+
     fn write_private_file(path: &Path, bytes: &[u8]) {
         fs::write(path, bytes).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
@@ -1409,7 +1481,8 @@ mod tests {
             .field("scope", scope)
             .field("write", "w4")
             .field("commit", 4)
-            .field("recorded_at", "2026-06-04T09:00:00Z")
+            // The instant of the pin's `at` below: capture writes one clock reading into both.
+            .field("recorded_at", format_rfc3339(1_000_000))
             .field(
                 "before",
                 ObjectBuilder::new()
@@ -2526,5 +2599,950 @@ mod tests {
             .unwrap_err();
             assert_eq!(err.code, "cursor_expired");
         }
+    }
+
+    // ----- What changes while a call waits ------------------------------------------
+
+    use std::sync::atomic::{AtomicI64, Ordering};
+    use std::sync::mpsc;
+
+    const OPS: &str = "team/ops";
+
+    /// Replaces a file in one step, as an editor of the root would.
+    fn replace_file(path: &Path, bytes: &[u8]) {
+        let beside = path.with_extension("new");
+        write_private_file(&beside, bytes);
+        fs::rename(&beside, path).unwrap();
+    }
+
+    /// `exograph.toml` of the test root, with Alex in the team `ops` or out of it.
+    fn write_config(root: &Path, alex_in_ops: bool) {
+        let text = if alex_in_ops {
+            let with =
+                testkit::CONFIG.replace("[people.alex]\n", "[people.alex]\nteams = [\"ops\"]\n");
+            assert_ne!(with, testkit::CONFIG);
+            with
+        } else {
+            testkit::CONFIG.to_string()
+        };
+        replace_file(&root.join("exograph.toml"), text.as_bytes());
+    }
+
+    fn write_policy(root: &Path, project: &str, scope: &str, seconds: i64, readers: &[&str]) {
+        let policy = ObjectBuilder::new()
+            .field("project", project)
+            .field("scope", scope)
+            .field("retention_seconds", seconds)
+            .field(
+                "readers",
+                Value::Array(readers.iter().map(|r| Value::from(*r)).collect()),
+            )
+            .build();
+        replace_file(&root.join("revision-cases.json"), &to_vec(&policy));
+    }
+
+    /// A second pin made from the first: another event, a later commit, recorded at `at`.
+    /// Writes the pin file and says the line of the manifest for it.
+    fn second_pin(store: &Path, first_pin: &[u8], at: i64, expires: i64) -> (String, Value) {
+        let mut batch = parse_bytes(first_pin).unwrap();
+        let fields = batch.as_object_mut().unwrap();
+        fields.insert("commit", 5u64);
+        fields.insert("recorded_at", format_rfc3339(at));
+        batch.get_mut("events").unwrap().as_array_mut().unwrap()[0]
+            .as_object_mut()
+            .unwrap()
+            .insert("event", hash("event-2"));
+        let bytes = to_vec(&batch);
+        let id = sha256_hex(&bytes);
+        write_private_file(&store.join(&id), &bytes);
+        let line = ObjectBuilder::new()
+            .field("id", &id)
+            .field("at", at)
+            .field("expires", expires)
+            .field("bytes", bytes.len() as u64)
+            .build();
+        (hash("event-2"), line)
+    }
+
+    /// The manifest of `setup_store` with these pins in place of its own.
+    fn head_with(head: &[u8], pins: Vec<Value>) -> Vec<u8> {
+        let mut head = parse_bytes(head).unwrap();
+        *head.get_mut("pins").unwrap().as_array_mut().unwrap() = pins;
+        to_vec(&head)
+    }
+
+    /// Runs one call while another thread holds the root write lock, and `during` in
+    /// that thread once the call has read the store and turns to the lock. The lock is
+    /// let go only when `during` is done, so all of it falls into the call's wait.
+    /// Fails when the call did not wait: such a run would show nothing.
+    fn answer_across_a_wait(
+        ctx: &mut Ctx<'_>,
+        args: &Map,
+        clock: &AtomicI64,
+        during: impl FnOnce() + Send,
+    ) -> ToolResult {
+        let dir = ctx.root_dir.to_path_buf();
+        let (held_tx, held_rx) = mpsc::channel::<()>();
+        let (waiting_tx, waiting_rx) = mpsc::channel::<()>();
+        let limit = Duration::from_secs(60);
+        std::thread::scope(|scope| {
+            let holder = scope.spawn(move || {
+                let config = Config::load(&dir).unwrap();
+                let wstate = exo_write::RootState::new();
+                let wcfg = config.write_config();
+                let wroot = exo_write::Root::open(&dir, &wcfg, &wstate).unwrap();
+                let held = exo_write::WriteLock::acquire_within(&wroot, Duration::ZERO).unwrap();
+                held_tx.send(()).unwrap();
+                let waited = waiting_rx.recv_timeout(limit).is_ok();
+                if waited {
+                    during();
+                }
+                drop(held);
+                waited
+            });
+            held_rx.recv_timeout(limit).unwrap();
+            let result = answer_with(
+                ctx,
+                args,
+                &Outside {
+                    now: &|| clock.load(Ordering::SeqCst),
+                    clamp: &|root_dir, config| {
+                        waiting_tx.send(()).unwrap();
+                        clamp_expiries_with_wait(root_dir, config, limit)
+                    },
+                },
+            );
+            // A call that never turned to the lock leaves the holder waiting for this.
+            drop(waiting_tx);
+            assert!(
+                holder.join().unwrap(),
+                "the call did not wait for the write lock"
+            );
+            result
+        })
+    }
+
+    fn told(result: ToolResult) -> String {
+        match result {
+            Ok(answer) => format!("answered {}", exo_json::to_string(&answer)),
+            Err(error) => exo_json::to_string(&error.to_json()),
+        }
+    }
+
+    /// A retention of 60 s is in force when the call starts, so the call must persist the
+    /// shorter expiry and waits for a writer. While it waits, the long retention comes
+    /// back, a second pin is published, and the caller's grant or team is withdrawn, or
+    /// neither. Whoever lost either gets the answer of somebody who never had them; who
+    /// kept both gets both cases, with the lifetimes of the retention now in force.
+    #[test]
+    fn a_grant_or_a_team_withdrawn_during_the_wait_ends_in_the_generic_absence() {
+        let root = testkit::root("cases-wait-access");
+        write_config(&root.dir, true);
+        let config = Config::load(&root.dir).unwrap();
+        let project = config.principal.clone();
+        let alex = exo_access::caller_from_flags(&config.org, "person:alex", None).unwrap();
+        let blake = exo_access::caller_from_flags(&config.org, "person:blake", None).unwrap();
+        let event_1 = setup_store(&root.dir, &project, OPS, &["person:alex"], 1_003_600);
+        let store = root.dir.join(STORE);
+        let one_pin = fs::read(store.join(HEAD)).unwrap();
+        let pin_1 = parse_bytes(&one_pin).unwrap()["pins"][0].clone();
+        let pin_1_bytes = fs::read(store.join(pin_1["id"].as_str().unwrap())).unwrap();
+        let (event_2, pin_2) = second_pin(&store, &pin_1_bytes, 1_000_020, 1_003_620);
+        let two_pins = head_with(&one_pin, vec![pin_1.clone(), pin_2]);
+        let mut tools = crate::Tools::new();
+
+        // What somebody without grant and team is told, for each kind of request.
+        let outsider = {
+            let mut ctx = test_ctx(&mut tools, &root, &config, &blake);
+            told(answer_at(&mut ctx, &Map::new(), 1_000_010))
+        };
+        assert!(outsider.contains("not_found") && outsider.contains(ABSENT_MESSAGE));
+
+        // Cursors of the first pages, issued while all was in order.
+        let (case_cursor, list_cursor) = {
+            replace_file(&store.join(HEAD), &two_pins);
+            let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+            let case = ObjectBuilder::new()
+                .field("event", &event_1)
+                .field("limit", "1")
+                .into_map();
+            let case_page = answer_at(&mut ctx, &case, 1_000_010).unwrap();
+            let list = ObjectBuilder::new().field("limit", "1").into_map();
+            let list_page = answer_at(&mut ctx, &list, 1_000_010).unwrap();
+            (
+                case_page["cursor"].as_str().unwrap().to_string(),
+                list_page["cursor"].as_str().unwrap().to_string(),
+            )
+        };
+        let requests = [
+            ("list", Map::new()),
+            (
+                "case",
+                ObjectBuilder::new().field("event", &event_1).into_map(),
+            ),
+            (
+                "case page 2",
+                ObjectBuilder::new()
+                    .field("event", &event_1)
+                    .field("limit", "1")
+                    .field("cursor", &case_cursor)
+                    .into_map(),
+            ),
+            (
+                "list page 2",
+                ObjectBuilder::new()
+                    .field("limit", "1")
+                    .field("cursor", &list_cursor)
+                    .into_map(),
+            ),
+        ];
+
+        for withdrawn in ["nothing", "grant", "team"] {
+            for (what, args) in &requests {
+                // Before the wait: one pin, Alex with grant and team, retention cut to 60 s.
+                write_config(&root.dir, true);
+                replace_file(&store.join(HEAD), &one_pin);
+                write_policy(&root.dir, &project, OPS, 60, &["person:alex"]);
+                let clock = AtomicI64::new(1_000_010);
+                let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+                let result = answer_across_a_wait(&mut ctx, args, &clock, || {
+                    let readers: &[&str] = if withdrawn == "grant" {
+                        &["person:blake"]
+                    } else {
+                        &["person:alex"]
+                    };
+                    write_policy(&root.dir, &project, OPS, 3600, readers);
+                    replace_file(&store.join(HEAD), &two_pins);
+                    if withdrawn == "team" {
+                        write_config(&root.dir, false);
+                    }
+                    clock.store(1_000_030, Ordering::SeqCst);
+                });
+                let case = format!("{withdrawn} withdrawn, {what}");
+                if withdrawn != "nothing" {
+                    assert_eq!(told(result), outsider, "{case}");
+                    continue;
+                }
+                // The policy read under the lock is the long one again: nothing was cut.
+                assert_eq!(fs::read(store.join(HEAD)).unwrap(), two_pins, "{case}");
+                match *what {
+                    "list" => {
+                        let page = result.unwrap();
+                        let listed: Vec<(&str, &str)> = page["cases"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|c| {
+                                (
+                                    c["event"].as_str().unwrap(),
+                                    c["expires_at"].as_str().unwrap(),
+                                )
+                            })
+                            .collect();
+                        assert_eq!(
+                            listed,
+                            vec![
+                                (event_1.as_str(), format_rfc3339(1_003_600).as_str()),
+                                (event_2.as_str(), format_rfc3339(1_003_620).as_str()),
+                            ],
+                            "{case}"
+                        );
+                    }
+                    "case" => {
+                        let page = result.unwrap();
+                        assert_eq!(
+                            page["case"]["expires_at"].as_str(),
+                            Some(format_rfc3339(1_003_600).as_str()),
+                            "{case}"
+                        );
+                    }
+                    // The cursors were issued for this very state, so they still hold.
+                    "case page 2" => {
+                        let page = result.unwrap();
+                        assert_eq!(page["more"].as_bool(), Some(false), "{case}");
+                        assert_eq!(
+                            page["items"][0]["candidate"]["revision"]["note"].as_str(),
+                            Some("music.md"),
+                            "{case}"
+                        );
+                    }
+                    _ => {
+                        let page = result.unwrap();
+                        assert_eq!(page["cases"][0]["event"].as_str(), Some(event_2.as_str()));
+                        assert_eq!(page["more"].as_bool(), Some(false), "{case}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The route's earlier waits (the upload, a read slot of `/api`, the settling of a
+    /// changed `exograph.toml`) end before the reader starts, and the configuration it
+    /// is handed was read before them. So is a wait for the lock that ends without it.
+    #[test]
+    fn access_withdrawn_before_the_reader_starts_or_while_the_lock_stays_taken_is_absent() {
+        let root = testkit::root("cases-stale-config");
+        write_config(&root.dir, true);
+        let handed = Config::load(&root.dir).unwrap();
+        let project = handed.principal.clone();
+        let alex = exo_access::caller_from_flags(&handed.org, "person:alex", None).unwrap();
+        let blake = exo_access::caller_from_flags(&handed.org, "person:blake", None).unwrap();
+        let event_1 = setup_store(&root.dir, &project, OPS, &["person:alex"], 1_003_600);
+        let mut tools = crate::Tools::new();
+        let outsider = {
+            let mut ctx = test_ctx(&mut tools, &root, &handed, &blake);
+            told(answer_at(&mut ctx, &Map::new(), 1_000_010))
+        };
+        let requests = [
+            Map::new(),
+            ObjectBuilder::new().field("event", &event_1).into_map(),
+        ];
+
+        // With the team, the configuration handed over and the file agree.
+        for args in &requests {
+            let mut ctx = test_ctx(&mut tools, &root, &handed, &alex);
+            answer_at(&mut ctx, args, 1_000_010).unwrap();
+        }
+        // The team goes while the request waits for its turn: `handed` still has it.
+        write_config(&root.dir, false);
+        for args in &requests {
+            let mut ctx = test_ctx(&mut tools, &root, &handed, &alex);
+            assert_eq!(told(answer_at(&mut ctx, args, 1_000_010)), outsider);
+        }
+        // A file that cannot be read shows no access either.
+        replace_file(&root.dir.join("exograph.toml"), b"schema = ");
+        for args in &requests {
+            let mut ctx = test_ctx(&mut tools, &root, &handed, &alex);
+            assert_eq!(told(answer_at(&mut ctx, args, 1_000_010)), outsider);
+        }
+
+        // The wait for the lock ends without the lock. Who kept access is told to try
+        // again; who lost it during the wait is not told even that.
+        for withdrawn in ["nothing", "grant", "team"] {
+            write_config(&root.dir, true);
+            write_policy(&root.dir, &project, OPS, 60, &["person:alex"]);
+            let waited = std::cell::Cell::new(false);
+            let mut ctx = test_ctx(&mut tools, &root, &handed, &alex);
+            let result = answer_with(
+                &mut ctx,
+                &requests[1],
+                &Outside {
+                    now: &|| 1_000_010,
+                    clamp: &|_, _| {
+                        waited.set(true);
+                        match withdrawn {
+                            "grant" => {
+                                write_policy(&root.dir, &project, OPS, 60, &["person:blake"])
+                            }
+                            "team" => write_config(&root.dir, false),
+                            _ => {}
+                        }
+                        Err("another write holds the lock")
+                    },
+                },
+            );
+            assert!(waited.get());
+            if withdrawn == "nothing" {
+                assert_eq!(result.unwrap_err().code, "case_unavailable");
+            } else {
+                assert_eq!(told(result), outsider, "{withdrawn} withdrawn");
+            }
+        }
+    }
+
+    /// The lock is held across the moment a case expires. The call that waited says
+    /// `expired` itself, with a cursor or without, and does not leave it to the next.
+    #[test]
+    fn an_expiry_that_falls_into_the_wait_is_told_by_the_call_that_waited() {
+        let root = testkit::root("cases-wait-expiry");
+        let config = Config::load(&root.dir).unwrap();
+        let project = config.principal.clone();
+        let alex = exo_access::caller_from_flags(&config.org, "person:alex", None).unwrap();
+        let event_1 = setup_store(&root.dir, &project, "org", &["person:alex"], 1_003_600);
+        let store = root.dir.join(STORE);
+        let long_head = fs::read(store.join(HEAD)).unwrap();
+        let mut tools = crate::Tools::new();
+        let case = ObjectBuilder::new().field("event", &event_1).into_map();
+        let first_page = ObjectBuilder::new()
+            .field("event", &event_1)
+            .field("limit", "1")
+            .into_map();
+        let next_page = |cursor: &str| {
+            ObjectBuilder::new()
+                .field("event", &event_1)
+                .field("limit", "1")
+                .field("cursor", cursor)
+                .into_map()
+        };
+
+        // 1. Without a cursor. Retention is cut to 60 s: the case ends at 1_000_060.
+        //    The call starts at 1_000_050, and the lock is let go at 1_000_070.
+        let long_cursor = {
+            let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+            let page = answer_at(&mut ctx, &first_page, 1_000_050).unwrap();
+            page["cursor"].as_str().unwrap().to_string()
+        };
+        write_policy(&root.dir, &project, "org", 60, &["person:alex"]);
+        {
+            let clock = AtomicI64::new(1_000_050);
+            let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+            let result = answer_across_a_wait(&mut ctx, &case, &clock, || {
+                clock.store(1_000_070, Ordering::SeqCst);
+            });
+            assert_eq!(result.unwrap_err().code, "case_expired");
+        }
+        // The control: no expiry falls into the wait, and the same call answers.
+        replace_file(&store.join(HEAD), &long_head);
+        {
+            let clock = AtomicI64::new(1_000_050);
+            let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+            let result = answer_across_a_wait(&mut ctx, &case, &clock, || {
+                clock.store(1_000_055, Ordering::SeqCst);
+            });
+            assert_eq!(
+                result.unwrap()["case"]["expires_at"].as_str(),
+                Some(format_rfc3339(1_000_060).as_str())
+            );
+        }
+
+        // 2. With the cursor of a page read under the long retention.
+        replace_file(&store.join(HEAD), &long_head);
+        {
+            let clock = AtomicI64::new(1_000_050);
+            let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+            let result = answer_across_a_wait(&mut ctx, &next_page(&long_cursor), &clock, || {
+                clock.store(1_000_070, Ordering::SeqCst);
+            });
+            assert_eq!(result.unwrap_err().code, "case_expired");
+        }
+
+        // 3. With a cursor whose case is gone from the store when the wait ends: only the
+        //    cursor's own expiry and the time are left to tell `expired` from `unavailable`.
+        //    The first pin is stored with its short lifetime, so its cursor says 1_000_060.
+        let mut short_pin = parse_bytes(&long_head).unwrap()["pins"][0].clone();
+        short_pin
+            .as_object_mut()
+            .unwrap()
+            .insert("expires", 1_000_060i64);
+        let pin_1_bytes = fs::read(store.join(short_pin["id"].as_str().unwrap())).unwrap();
+        replace_file(
+            &store.join(HEAD),
+            &head_with(&long_head, vec![short_pin.clone()]),
+        );
+        let short_cursor = {
+            let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+            let page = answer_at(&mut ctx, &first_page, 1_000_050).unwrap();
+            page["cursor"].as_str().unwrap().to_string()
+        };
+        // A second pin that still has the long lifetime makes the next call wait.
+        let (_, pin_2) = second_pin(&store, &pin_1_bytes, 1_000_020, 1_003_620);
+        let waiting_head = head_with(&long_head, vec![short_pin, pin_2]);
+        for (released_at, code) in [(1_000_070, "case_expired"), (1_000_055, "case_unavailable")] {
+            replace_file(&store.join(HEAD), &waiting_head);
+            let clock = AtomicI64::new(1_000_050);
+            let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+            let result = answer_across_a_wait(&mut ctx, &next_page(&short_cursor), &clock, || {
+                // Maintenance removed every pin meanwhile.
+                replace_file(&store.join(HEAD), &head_with(&long_head, Vec::new()));
+                clock.store(released_at, Ordering::SeqCst);
+            });
+            assert_eq!(result.unwrap_err().code, code, "released at {released_at}");
+        }
+    }
+
+    // ----- What a manifest may claim -------------------------------------------------
+
+    /// A manifest line is not covered by the pin's digest. Its declared size counts
+    /// whatever else is wrong with it, and its `at` must be the instant the batch itself
+    /// was recorded at, or the pin has no lifetime to go by.
+    #[test]
+    fn a_manifest_line_cannot_hide_its_bytes_or_move_its_time() {
+        let root = testkit::root("cases-manifest-claims");
+        let config = Config::load(&root.dir).unwrap();
+        let project = config.principal.clone();
+        let alex = exo_access::caller_from_flags(&config.org, "person:alex", None).unwrap();
+        let event_1 = setup_store(&root.dir, &project, "org", &["person:alex"], 1_003_600);
+        let store = root.dir.join(STORE);
+        let good_head = fs::read(store.join(HEAD)).unwrap();
+        let pin_1 = parse_bytes(&good_head).unwrap()["pins"][0].clone();
+        let mut tools = crate::Tools::new();
+        let case = ObjectBuilder::new().field("event", &event_1).into_map();
+        let mut codes = |head: &[u8], now: i64| -> (String, String) {
+            replace_file(&store.join(HEAD), head);
+            let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+            let code = |result: ToolResult| match result {
+                Ok(answer) => answer["status"].as_str().unwrap().to_string(),
+                Err(error) => error.code.to_string(),
+            };
+            (
+                code(answer_at(&mut ctx, &Map::new(), now)),
+                code(answer_at(&mut ctx, &case, now)),
+            )
+        };
+        let complete = ("complete".to_string(), "complete".to_string());
+        let unavailable = (
+            "case_unavailable".to_string(),
+            "case_unavailable".to_string(),
+        );
+        assert_eq!(codes(&good_head, 1_000_100), complete);
+
+        // The healthy pin beside a line that declares 33 MiB. The line is set aside for
+        // its id or its lifetime, and its bytes count all the same.
+        let line = |id: Value, at: i64, expires: i64, bytes: u64| {
+            ObjectBuilder::new()
+                .field("id", id)
+                .field("at", at)
+                .field("expires", expires)
+                .field("bytes", bytes)
+                .build()
+        };
+        let big = 33u64 << 20;
+        for (what, extra) in [
+            ("no id", line(Value::Null, 1_000_000, 1_003_600, big)),
+            (
+                "an id that is no digest",
+                line(Value::from("../head.json"), 1_000_000, 1_003_600, big),
+            ),
+            (
+                "ends before it starts",
+                line(Value::from(hash("big")), 1_000_000, 999_999, big),
+            ),
+            (
+                "ends as it starts",
+                line(Value::from(hash("big")), 1_000_000, 1_000_000, big),
+            ),
+            (
+                "no times",
+                ObjectBuilder::new()
+                    .field("id", hash("big"))
+                    .field("bytes", big)
+                    .build(),
+            ),
+        ] {
+            let head = head_with(&good_head, vec![pin_1.clone(), extra.clone()]);
+            assert_eq!(codes(&head, 1_000_100), unavailable, "{what}");
+            // The control: the same line within the bound is one damaged pin beside a
+            // healthy one, which the list says and the healthy case does not suffer from.
+            let mut small = extra;
+            small.as_object_mut().unwrap().insert("bytes", 16u64);
+            let head = head_with(&good_head, vec![pin_1.clone(), small]);
+            assert_eq!(
+                codes(&head, 1_000_100),
+                ("incomplete".to_string(), "complete".to_string()),
+                "{what}"
+            );
+        }
+
+        // The pin was recorded at 1_000_000 and ends at 1_003_600. A manifest that moves
+        // `at` (and with it the end) is refused at every time, before and after the true
+        // end, and so is one that moves `at` back.
+        for (at, expires) in [
+            (1_003_000i64, 1_006_600i64),
+            (1_000_001, 1_003_601),
+            (999_000, 1_002_600),
+        ] {
+            let mut moved = pin_1.clone();
+            let fields = moved.as_object_mut().unwrap();
+            fields.insert("at", at);
+            fields.insert("expires", expires);
+            let head = head_with(&good_head, vec![moved]);
+            for now in [1_000_100, 1_004_000, 1_007_000] {
+                assert_eq!(codes(&head, now), unavailable, "at {at}, now {now}");
+            }
+        }
+        // The end alone cannot be moved past the retention either: it counts from `at`.
+        let mut longer = pin_1.clone();
+        longer
+            .as_object_mut()
+            .unwrap()
+            .insert("expires", 1_009_000i64);
+        let head = head_with(&good_head, vec![longer]);
+        replace_file(&store.join(HEAD), &head);
+        let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+        assert_eq!(
+            answer_at(&mut ctx, &case, 1_004_000).unwrap_err().code,
+            "case_expired"
+        );
+    }
+
+    /// A batch that lists one write twice is no evidence of an order: its case is
+    /// unavailable, not served in whichever order the last entry gives.
+    #[test]
+    fn a_pin_whose_batch_lists_a_write_twice_is_unavailable() {
+        let root = testkit::root("cases-write-twice");
+        let config = Config::load(&root.dir).unwrap();
+        let project = config.principal.clone();
+        let alex = exo_access::caller_from_flags(&config.org, "person:alex", None).unwrap();
+        let event_1 = setup_store(&root.dir, &project, "org", &["person:alex"], 1_003_600);
+        let store = root.dir.join(STORE);
+        let good_head = fs::read(store.join(HEAD)).unwrap();
+        let pin_1 = parse_bytes(&good_head).unwrap()["pins"][0].clone();
+        let pin_1_bytes = fs::read(store.join(pin_1["id"].as_str().unwrap())).unwrap();
+        let mut tools = crate::Tools::new();
+        let case = ObjectBuilder::new().field("event", &event_1).into_map();
+
+        // The decisions were written by `w2` (seating) and `w3` (music), in that order.
+        {
+            let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+            let page = answer_at(&mut ctx, &case, 1_000_100).unwrap();
+            let notes: Vec<&str> = page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["candidate"]["revision"]["note"].as_str().unwrap())
+                .collect();
+            assert_eq!(notes, vec!["seating.md", "music.md"]);
+        }
+        // The same batch, with `w2` once more at the order 4: every order is distinct,
+        // and `through` is the highest of them.
+        let mut batch = parse_bytes(&pin_1_bytes).unwrap();
+        batch.as_object_mut().unwrap().insert("commit", 5u64);
+        let before = batch.get_mut("before").unwrap().as_object_mut().unwrap();
+        before.insert("through", 4u64);
+        let mut writes = before.get("writes").unwrap().as_array().unwrap().to_vec();
+        writes.push(
+            ObjectBuilder::new()
+                .field("write", "w2")
+                .field("order", 4)
+                .field("log_time", "2026-06-01T00:00:03Z")
+                .build(),
+        );
+        before.insert("writes", Value::Array(writes));
+        let bytes = to_vec(&batch);
+        let id = sha256_hex(&bytes);
+        write_private_file(&store.join(&id), &bytes);
+        let mut twice = pin_1.clone();
+        let fields = twice.as_object_mut().unwrap();
+        fields.insert("id", &id);
+        fields.insert("bytes", bytes.len() as u64);
+        replace_file(&store.join(HEAD), &head_with(&good_head, vec![twice]));
+        let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+        for args in [&Map::new(), &case] {
+            assert_eq!(
+                answer_at(&mut ctx, args, 1_000_100).unwrap_err().code,
+                "case_unavailable"
+            );
+        }
+    }
+
+    // ----- A page of exactly the answer limit ----------------------------------------
+
+    /// One candidate whose page, with the cursor it really carries, is exactly
+    /// `ANSWER_MAX_BYTES` long. It is served whole, with every path, whether the case has
+    /// 9 candidates or 10 or 100: the cursor of the next page says 1, not their number.
+    #[test]
+    fn a_page_of_exactly_the_limit_keeps_every_path_whatever_the_candidate_count() {
+        let root = testkit::root("cases-exact-page");
+        let config = Config::load(&root.dir).unwrap();
+        let project = config.principal.clone();
+        let alex = exo_access::caller_from_flags(&config.org, "person:alex", None).unwrap();
+        let event_1 = setup_store(&root.dir, &project, "org", &["person:alex"], 1_003_600);
+        let policy = read_policy(&root.dir, &project).unwrap().unwrap();
+        let reach = exo_access::reach(&config.org, &alex.chain).unwrap();
+        let loaded = load_store(&root.dir, &project, &policy, 1_000_100).unwrap();
+        let perms = perms_digest(&policy, &reach);
+        let (meta, batch, ev) = match &loaded.pins[0] {
+            LoadedPin::Active { meta, batch } => (meta, batch.as_ref(), &batch.events[0]),
+            _ => panic!("expected active pin"),
+        };
+        let binding = cursor_binding("cases-read", &project, "org", &event_1, 1, &alex);
+        let snap = sha256_hex_prefix(b"exact-page", 32);
+        let hop = |kind: String| PathHop {
+            from_note: 1,
+            from_line: 5,
+            from_line_id: Some("bbbbbbbbbbbb".to_string()),
+            kind,
+            target: Target::Line(0, 5),
+            to_line_id: Some("aaaaaaaaaaaa".to_string()),
+        };
+        let candidate = |paths: Vec<Vec<PathHop>>| CandidateItem {
+            note: 1,
+            line: 5,
+            line_id: "bbbbbbbbbbbb".to_string(),
+            reason: "decision",
+            observed: Some("2026-06-01".to_string()),
+            from: Some("2026-06-01".to_string()),
+            to: None,
+            paths,
+            paths_truncated: false,
+            path_limit_hit: false,
+        };
+        let page = |item: &CandidateItem, total: usize, max_bytes: usize| {
+            format_case_page(
+                &project,
+                "org",
+                &alex,
+                &perms,
+                &binding,
+                &snap,
+                meta,
+                batch,
+                ev,
+                std::slice::from_ref(item),
+                false,
+                0,
+                total,
+                false,
+                false,
+                max_bytes,
+            )
+            .unwrap()
+        };
+
+        for total in [2usize, 9, 10, 11, 99, 100, 101] {
+            // 51 paths of 8 hops; then the last path's last kind is made as long as it
+            // takes for the whole page to be exactly the limit.
+            let mut paths = vec![vec![hop("mentions".to_string()); 8]; 51];
+            let unpadded = json_len(&page(&candidate(paths.clone()), total, usize::MAX));
+            assert!(unpadded < ANSWER_MAX_BYTES, "{unpadded}");
+            let pad = ANSWER_MAX_BYTES - unpadded;
+            paths[50][7] = hop(format!("mentions{}", "s".repeat(pad)));
+            let item = candidate(paths);
+            let roomy = page(&item, total, usize::MAX);
+            assert_eq!(json_len(&roomy), ANSWER_MAX_BYTES, "{total} candidates");
+
+            let exact = page(&item, total, ANSWER_MAX_BYTES);
+            assert_eq!(exact, roomy, "{total} candidates");
+            assert_eq!(exact["items"][0]["paths"].as_array().unwrap().len(), 51);
+            assert_eq!(exact["status"].as_str(), Some("partial"));
+            assert!(exact.get("cut").is_none() && exact.get("incomplete_reasons").is_none());
+            let next = decode_cursor(exact["cursor"].as_str().unwrap()).unwrap();
+            assert_eq!(next.offset, 1);
+
+            // One byte less, and the last path no longer fits: the page says so.
+            let short = page(&item, total, ANSWER_MAX_BYTES - 1);
+            assert_eq!(short["cut"].as_bool(), Some(true), "{total} candidates");
+            assert!(json_len(&short) < ANSWER_MAX_BYTES);
+            assert_eq!(short["items"][0]["paths"].as_array().unwrap().len(), 50);
+        }
+
+        // The same at an offset whose cursor is longer than the first page's, and for a
+        // candidate whose own path limit puts a flag into that cursor.
+        for (start, limit_hit) in [(9usize, false), (99, false), (0, true), (99, true)] {
+            let total = 200;
+            let sized = |item: &CandidateItem, max_bytes: usize| {
+                format_case_page(
+                    &project,
+                    "org",
+                    &alex,
+                    &perms,
+                    &binding,
+                    &snap,
+                    meta,
+                    batch,
+                    ev,
+                    std::slice::from_ref(item),
+                    false,
+                    start,
+                    total,
+                    false,
+                    false,
+                    max_bytes,
+                )
+                .unwrap()
+            };
+            let with_flag = |paths: Vec<Vec<PathHop>>| {
+                let mut item = candidate(paths);
+                item.paths_truncated = limit_hit;
+                item.path_limit_hit = limit_hit;
+                item
+            };
+            let mut paths = vec![vec![hop("mentions".to_string()); 8]; 51];
+            let unpadded = json_len(&sized(&with_flag(paths.clone()), usize::MAX));
+            let pad = ANSWER_MAX_BYTES - unpadded;
+            paths[50][7] = hop(format!("mentions{}", "s".repeat(pad)));
+            let item = with_flag(paths);
+            let roomy = sized(&item, usize::MAX);
+            assert_eq!(json_len(&roomy), ANSWER_MAX_BYTES);
+            let exact = sized(&item, ANSWER_MAX_BYTES);
+            assert_eq!(exact, roomy, "from {start}, path limit {limit_hit}");
+            assert!(exact.get("cut").is_none());
+            assert_eq!(exact["items"][0]["paths"].as_array().unwrap().len(), 51);
+            let next = decode_cursor(exact["cursor"].as_str().unwrap()).unwrap();
+            assert_eq!((next.offset, next.prior_truncated), (start + 1, limit_hit));
+        }
+    }
+
+    // ----- An expiry that was told stays told ----------------------------------------
+
+    fn append(
+        tools: &mut crate::Tools,
+        root: &testkit::TestRoot,
+        config: &Config,
+        caller: &Caller,
+        args: Map,
+    ) -> Value {
+        tools
+            .run(
+                "note_append",
+                &args,
+                &args,
+                Some(caller),
+                None,
+                &root.dir,
+                config,
+            )
+            .unwrap()
+            .unwrap()
+    }
+
+    fn observation(category: &str, text: &str) -> Value {
+        Value::Array(vec![
+            ObjectBuilder::new()
+                .field("category", category)
+                .field("text", text)
+                .field("provenance", "stated")
+                .field("unsourced", "test")
+                .build(),
+        ])
+    }
+
+    /// Real writes leave a case and, as after a publication that did not get through, a
+    /// logged write whose manifest is still pending. Retention is cut, and the first
+    /// attempt to persist the shorter expiry cannot write the pending manifest. The
+    /// reader says `unavailable`, then `expired` once both manifests are written, and
+    /// `expired` again after retention is raised and maintenance has published the
+    /// pending manifest: the pin does not come back with its old lifetime.
+    #[test]
+    fn an_expiry_told_once_outlasts_the_recovery_of_a_pending_write() {
+        let root = testkit::root("cases-pending-expiry");
+        let config = Config::load(&root.dir).unwrap();
+        let project = config.principal.clone();
+        let alex = exo_access::caller_from_flags(&config.org, "person:alex", None).unwrap();
+        write_policy(&root.dir, &project, "org", 3600, &["person:alex"]);
+        crate::sync::sync_vault(&root.dir, &config).unwrap();
+        let mut tools = crate::Tools::new();
+
+        let fact = append(
+            &mut tools,
+            &root,
+            &config,
+            &alex,
+            ObjectBuilder::new()
+                .field("vault", "org")
+                .field("note", "capacity.md")
+                .field("title", "Capacity")
+                .field("observations", observation("fact", "The hall seats 80."))
+                .into_map(),
+        );
+        let line_id = fact["written"][0]["line_id"].as_str().unwrap();
+        append(
+            &mut tools,
+            &root,
+            &config,
+            &alex,
+            ObjectBuilder::new()
+                .field("vault", "org")
+                .field("note", "capacity.md")
+                .field("expected_checksum", fact["checksum"].as_str().unwrap())
+                .field(
+                    "observations",
+                    observation(
+                        "supersedes",
+                        &format!("The hall seats 60. Replaces [[Capacity#^{line_id}]]"),
+                    ),
+                )
+                .into_map(),
+        );
+        let store = root.dir.join(STORE);
+        let committed = fs::read(store.join(HEAD)).unwrap();
+        let pin = parse_bytes(&committed).unwrap()["pins"][0].clone();
+        let at = pin["at"].as_i64().unwrap();
+        assert_eq!(pin["expires"].as_i64(), Some(at + 3600));
+        // One more write. Its manifest is put back to pending, with the one before it
+        // committed: the state in which the rename of `next.json` did not happen.
+        append(
+            &mut tools,
+            &root,
+            &config,
+            &alex,
+            ObjectBuilder::new()
+                .field("vault", "org")
+                .field("note", "music.md")
+                .field("title", "Music")
+                .field("observations", observation("decision", "Book a quartet."))
+                .into_map(),
+        );
+        let pending = fs::read(store.join(HEAD)).unwrap();
+        assert_ne!(pending, committed);
+        assert_eq!(parse_bytes(&pending).unwrap()["pins"][0], pin);
+        assert!(!store.join("next.json").exists());
+        write_private_file(&store.join("next.json"), &pending);
+        replace_file(&store.join(HEAD), &committed);
+
+        let event = {
+            let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+            let listed = answer_at(&mut ctx, &Map::new(), at + 61).unwrap();
+            assert_eq!(listed["cases"].as_array().unwrap().len(), 1);
+            listed["cases"][0]["event"].as_str().unwrap().to_string()
+        };
+        let case = ObjectBuilder::new().field("event", &event).into_map();
+        let expiry_in = |file: &str| {
+            parse_bytes(&fs::read(store.join(file)).unwrap()).unwrap()["pins"][0]["expires"]
+                .as_i64()
+        };
+
+        // Retention is cut to 60 s, and the case is looked up 61 s after it was recorded.
+        write_policy(&root.dir, &project, "org", 60, &["person:alex"]);
+        let failed = std::cell::Cell::new(0);
+        {
+            let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+            let result = answer_with(
+                &mut ctx,
+                &case,
+                &Outside {
+                    now: &|| at + 61,
+                    clamp: &|root_dir, config| {
+                        crate::capture::clamp_expiries_saving(
+                            root_dir,
+                            config,
+                            CLAMP_WAIT,
+                            &mut |path, bytes| {
+                                if path.ends_with("next.json") {
+                                    failed.set(failed.get() + 1);
+                                    return Err("the pending manifest cannot be written");
+                                }
+                                replace_file(path, bytes);
+                                Ok(())
+                            },
+                        )
+                    },
+                },
+            );
+            assert_eq!(result.unwrap_err().code, "case_unavailable");
+        }
+        assert_eq!(failed.get(), 1);
+        // Nothing was told, and nothing may be half done that a later call would not redo.
+        assert_eq!(expiry_in("next.json"), Some(at + 3600));
+        assert_eq!(expiry_in(HEAD), Some(at + 3600));
+        {
+            let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+            assert_eq!(
+                answer_at(&mut ctx, &case, at + 61).unwrap_err().code,
+                "case_expired"
+            );
+        }
+        assert_eq!(expiry_in("next.json"), Some(at + 60));
+        assert_eq!(expiry_in(HEAD), Some(at + 60));
+
+        // Retention is raised again, and maintenance recovers the logged write.
+        write_policy(&root.dir, &project, "org", 3600, &["person:alex"]);
+        crate::capture::maintain(&root.dir, &config, true).unwrap();
+        assert!(
+            !store.join("next.json").exists(),
+            "the write was not recovered"
+        );
+        let recovered = parse_bytes(&fs::read(store.join(HEAD)).unwrap()).unwrap();
+        assert_eq!(recovered["write"], parse_bytes(&pending).unwrap()["write"]);
+        assert_eq!(expiry_in(HEAD), Some(at + 60));
+        let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+        assert_eq!(
+            answer_at(&mut ctx, &case, at + 61).unwrap_err().code,
+            "case_expired"
+        );
+        assert!(
+            store.join(GAP).symlink_metadata().is_err(),
+            "a gap was marked"
+        );
     }
 }

@@ -84,6 +84,11 @@ team-vault and credential revocation, cycles, duplicated origins, distinct edge
 kinds, incomplete captures, missing pins, damaged manifests and expiry.
 Service-persisted verdicts remain outside this check (issue #1078).
 
+For the expiry step the check holds the indexer lease of the portable build
+(`index/rattle-v1/sync.lock`) and requires `status` to report the server as a
+`reader`. A reader runs no maintenance, so the expired pins are still in the
+store when the case is looked up, and the `410` is the reader's own answer.
+
 ## Live baseline on main
 
 ```sh

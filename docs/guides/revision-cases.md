@@ -162,7 +162,12 @@ without changing `docs/contract/api-v1.json` or the eight frozen v2 MCP tools:
   from `cursor = null` through `more = false`.
 - Callers without both an explicit `readers` grant and current vault read access
   receive a generic `404 not_found` without revealing store state, counts,
-  identifiers or query validation details.
+  identifiers or query validation details. Both are read from
+  `revision-cases.json` and `exograph.toml` when the reader starts, and again,
+  with the time, after it has waited for the write lock to persist a shortened
+  expiry. A grant or a team membership withdrawn while a request waits ends in
+  the same `404`, and a case that expires during the wait is reported as
+  expired by that request.
 - Cursors are opaque and bound to the route, event, page size (`limit`), caller
   chain, immutable snapshot (including effective expiry), offset, prior
   cut/truncation flags, and caller permissions. Replaying another identity's
@@ -185,7 +190,10 @@ without changing `docs/contract/api-v1.json` or the eight frozen v2 MCP tools:
     returns `503 case_unavailable` for any absent valid event ID.
   - Damaged manifests (including duplicate pin IDs, duplicate event IDs across
     pins, missing/invalid vault fingerprint, or aggregate retained bytes above
-    32 MiB) return `503 case_unavailable`. When a valid manifest mixes healthy
+    32 MiB, counting what every pin line declares, a malformed one too) return
+    `503 case_unavailable`. A pin whose manifest line gives another `at` than
+    the `recorded_at` of its digest-verified batch, or whose batch lists one
+    write twice, counts as corrupt. When a valid manifest mixes healthy
     active pins with missing or corrupt pins, list returns `200` with
     `status: "incomplete"`, `complete: false`, and
     `incomplete_reasons: ["missing_or_damaged_boundary"]`, while an all-damaged

@@ -205,12 +205,17 @@ def paginate_case(addr, token, event_id, limit=1):
     return pages
 
 
+INDEXER_LEASE = "index/rattle-v1/sync.lock"
+
+
 @contextmanager
 def hold_indexer_lease(root):
-    """Hold `<root>/index/sync.lock` exclusively so background indexer maintenance does not race expiry checks."""
-    lock_path = root / "index" / "sync.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fh = open(lock_path, "a+b")
+    """Hold the indexer lease of the portable build, so that a server started meanwhile serves
+    as a reader and runs no maintenance: an expired pin stays in the store until `sync`.
+
+    The file is the one an earlier `sync` of this root made. It is opened, never created:
+    a lock on any other file holds nobody off, and that must fail here and not later."""
+    fh = open(root / INDEXER_LEASE, "r+b")
     try:
         fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
@@ -219,6 +224,24 @@ def hold_indexer_lease(root):
             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
         finally:
             fh.close()
+
+
+def assert_serves_as_reader(addr, token):
+    """The server says itself that it does not hold the lease, so it purges nothing."""
+    conn = http.client.HTTPConnection(addr, timeout=15)
+    try:
+        conn.request(
+            "POST",
+            "/api/status",
+            body=b"{}",
+            headers={"Host": addr, "Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+        resp = conn.getresponse()
+        body = json.loads(resp.read())
+    finally:
+        conn.close()
+    assert resp.status == 200, f"status: {resp.status} {body}"
+    assert body["server"]["role"] == "reader", f"the server holds the indexer lease: {body['server']}"
 
 
 def paginate_list(addr, token, limit=1):
@@ -776,18 +799,25 @@ def check_hall_lifecycle(binary, work):
         st, e1_ok, _ = api_get(addr, "/api/cases", alex_cred["token"], {"event": e1})
         assert st == 200 and e1_ok["status"] == "complete"
 
-    # 7. Deterministic pre-cleanup expiry: backdate pins in head.json while server is stopped
-    # and hold the indexer lease so background maintenance cannot purge before our lookup.
-    now_s = int(time.time())
+    # 7. Pre-cleanup expiry: with the server stopped, end every pin one second after it was
+    # recorded. `at` stays what the batch says (`recorded_at`): the reader refuses a pin whose
+    # manifest line moves it. The indexer lease is held, so the server that starts is a reader
+    # and nothing purges the expired pins before the lookup.
     head_path = root / STORE / "head.json"
     head_doc = json.loads(head_path.read_bytes())
     for pin in head_doc["pins"]:
-        pin["at"] = now_s - 7200
-        pin["expires"] = now_s - 3600
+        pin["expires"] = pin["at"] + 1
     head_path.write_text(json.dumps(head_doc), encoding="utf-8")
+    last_expiry = max(pin["expires"] for pin in head_doc["pins"])
+    while time.time() < last_expiry:
+        time.sleep(0.05)
     with hold_indexer_lease(root), api_server(binary, root) as addr:
+        assert_serves_as_reader(addr, alex_cred["token"])
         st, err, _ = api_get(addr, "/api/cases", alex_cred["token"], {"event": e1})
-        assert st == 410 and err["error"]["code"] == "case_expired"
+        assert st == 410 and err["error"]["code"] == "case_expired", f"{st} {err}"
+        # Still a reader, and the pins still in the manifest: the 410 came before any cleanup.
+        assert_serves_as_reader(addr, alex_cred["token"])
+        assert json.loads(head_path.read_bytes())["pins"] == head_doc["pins"]
 
     # Release lease and run maintenance to physically purge expired pins, then verify post-cleanup behavior.
     probe.sync(binary, root)
@@ -940,6 +970,7 @@ def check_team_scope_and_graph_semantics(binary, work):
     )
     write_policy(root, "acme", vault, 3600, ["person:bea"])
     with hold_indexer_lease(root), api_server(binary, root) as addr:
+        assert_serves_as_reader(addr, bea_cred["token"])
         long_cursor = api_get(
             addr, "/api/cases", bea_cred["token"], {"event": event_id, "limit": "1"}
         )[1]["cursor"]
