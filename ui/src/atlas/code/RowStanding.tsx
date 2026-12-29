@@ -27,6 +27,73 @@ function RowButton({ onClick, children }: { onClick: () => void; children: React
 
 const RECORDED = 'A line that replaces it is recorded, but';
 
+/** "42 seconds", "1 minute 5 seconds", as the wait of a failure that is shown counts. */
+function waitText(seconds: number): string {
+  const unit = (n: number, one: string) => `${String(n)} ${one}${n === 1 ? '' : 's'}`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  if (minutes === 0) return unit(rest, 'second');
+  return rest === 0
+    ? unit(minutes, 'minute')
+    : `${unit(minutes, 'minute')} ${unit(rest, 'second')}`;
+}
+
+function secondsTo(until: number): number {
+  return Math.max(0, Math.ceil((until - Date.now()) / 1000));
+}
+
+/**
+ * A line that replaces a linked one and was not asked for, since the server had asked for
+ * time. The row says only that, and how long the wait still is: the answer that asked for
+ * the time was to another read, maybe of another vault or sign-in, and none of its words
+ * are kept (`Held`). Try again does nothing until the wait is over. The count changes each
+ * second, so it is shown and not read out.
+ */
+function HeldBack({ until, onAgain }: { until: number; onAgain: () => void }) {
+  const [left, setLeft] = useState(() => secondsTo(until));
+  const waiting = left > 0;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => {
+      setLeft(secondsTo(until));
+    }, 1000);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [until, waiting]);
+  const why = useId();
+  return (
+    <li className="flex flex-col gap-1" data-held="">
+      <span id={why}>
+        {RECORDED} it was not asked for: the server asked for time before more is read.
+      </span>
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <Button
+          className={`h-7 px-2 text-sm ${
+            waiting
+              ? 'cursor-not-allowed border-line-control bg-surface-2 text-fg-subtle hover:bg-surface-2'
+              : ''
+          }`}
+          aria-disabled={waiting || undefined}
+          aria-describedby={waiting ? why : undefined}
+          onClick={() => {
+            if (!waiting) onAgain();
+          }}
+        >
+          Try again
+        </Button>
+        <span aria-hidden="true" className="tabular-nums">
+          {waiting ? `You can try again in ${waitText(left)}.` : 'You can try again now.'}
+        </span>
+      </span>
+      {/* Said once, when the wait is over. */}
+      <span role="status" className="sr-only">
+        {waiting ? '' : 'You can try again now.'}
+      </span>
+    </li>
+  );
+}
+
 /**
  * A line that replaces a linked one. It is named and linked only once it was read as the
  * caller: of one that cannot be read, nothing is shown but that it is recorded.
@@ -35,6 +102,9 @@ function Replacement({ view, onAgain }: { view: ReplacementView; onAgain: () => 
   if (view.kind === 'unasked') {
     return <li>{RECORDED} the server shortened where it is, so it cannot be read from here.</li>;
   }
+  // A later wait is another count.
+  if (view.kind === 'held')
+    return <HeldBack key={view.until} until={view.until} onAgain={onAgain} />;
   if (view.kind === 'failed') {
     return view.error.code === 'not_found' ? (
       <li className="flex flex-col gap-1">

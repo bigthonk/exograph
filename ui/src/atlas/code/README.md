@@ -83,8 +83,13 @@ the clock again for all rows whenever one of them reads.
   waits for **Try again**, which reads the whole row again. When the server refused a
   read and asked for time, the schedule is told at once. Until that time is over, or an hour
   at the most, no view on the page reads again by itself, and no row asks for a line that
-  replaces another: such a row shows the refusal with the time that is left. No failed read hides the definition, its text or
-  the references.
+  replaces another. Such a row still shows a replacement that the read of its own line gave
+  with it: one in the same note, when the whole note was read. Of any other it says that
+  the line was not asked for and how long the wait still is, and **Try again** works once
+  the wait is over. The server's message is shown only in the row whose read was refused.
+  Nothing of it is kept, only the time: the wait lasts over a sign-in in the same tab, and
+  what the server answered one person is not shown to the next. No failed read hides the
+  definition, its text or the references.
 - The part of a row that asks is fetched when a symbol with linked lines is first shown, so
   that the map does not carry it (`RowStanding.tsx`). If it cannot be fetched, each row says
   so, and that it is not known whether a newer line replaces its line. It still says how the

@@ -47,6 +47,22 @@ function lineAmong(lines: readonly ObsLine[], loc: NoteLoc): ObsLine | undefined
   return same.find((l) => l.loc.lines?.[0] === loc.lines?.[0]) ?? same[0];
 }
 
+/**
+ * Whether what was read for `asked` holds the line at `to` as a read of `to` would give it:
+ * a line of that vault, note and id, at the place `to` names. Where `to` names no place,
+ * only a read of the whole note tells. Identical lines of one note share an id, so one
+ * elsewhere in the note, the replaced line too, is not it.
+ */
+function holds(read: ReadResult, asked: ReadArgs, to: NoteLoc): boolean {
+  return (read.lines ?? []).some(
+    ({ loc }) =>
+      loc.vault === to.vault &&
+      loc.note === to.note &&
+      loc.line_id === to.line_id &&
+      (to.lines ? loc.lines?.[0] === to.lines[0] : asked.lines === undefined),
+  );
+}
+
 /** Whether a line that was not found may be in a part of the note the answer left out. */
 export function readInPart(read: ReadResult): boolean {
   return read.truncated || read.cut === true;
@@ -58,44 +74,55 @@ export function readInPart(read: ReadResult): boolean {
 export type Answer =
   { data: ReadResult; error?: undefined } | { data?: undefined; error: ApiError };
 
+/**
+ * A read that was not made: the server had asked for time, and that time is over at `until`
+ * (as `Date.now()` counts). It says nothing of the answer that asked for the time.
+ */
+export interface Held {
+  until: number;
+  data?: undefined;
+  error?: undefined;
+}
+
 /** What was read for one linked line: its note, then the first lines that replace it. */
 export interface RowReading {
   line: Answer;
   /** `answer` is null for a place that cannot be asked for (`lineRead`). */
-  by: Array<{ loc: NoteLoc; answer: Answer | null }>;
+  by: Array<{ loc: NoteLoc; answer: Answer | Held | null }>;
 }
 
 /** The longest wait kept from one refusal, as the views' schedule keeps it (changes.ts). */
 const LONGEST_WAIT_MS = 3_600_000;
 
 /**
- * For each client, the last failure with which its server asked for time (`Retry-After`),
- * and when that time is over. Until then no line that replaces another is asked for of
- * that server. The schedule keeps new readings away for that long, but a row whose reading
- * was on its way when the refusal came would go on to ask, also for the very line that
- * was refused.
+ * For each client, when the time its server last asked for with a failure (`Retry-After`)
+ * is over. Until then no line that replaces another is asked for of that server. The
+ * schedule keeps new readings away for that long, but a row whose reading was on its way
+ * when the refusal came would go on to ask, also for the very line that was refused.
+ *
+ * Only that time is kept, and nothing of the failure. The client is the tab's and outlasts
+ * a sign-in, and the failure answered one caller about one note: its message, code and
+ * body are not for the row of another line to show, nor for whoever signs in next.
  */
-const refusals = new WeakMap<object, { error: ApiError; until: number }>();
+const waits = new WeakMap<object, number>();
 
 function refused(api: object, error: unknown) {
   if (!(error instanceof ApiError) || error.retryAfter === undefined || !(error.retryAfter > 0)) {
     return;
   }
   const until = Date.now() + Math.min(error.retryAfter * 1000, LONGEST_WAIT_MS);
-  if ((refusals.get(api)?.until ?? 0) < until) refusals.set(api, { error, until });
+  if ((waits.get(api) ?? 0) < until) waits.set(api, until);
 }
 
-/** The refusal whose wait is still running for `api`, with the time that is left of it. */
-function stillRefused(api: object): ApiError | undefined {
-  const known = refusals.get(api);
-  if (!known) return undefined;
-  const left = known.until - Date.now();
-  if (left <= 0) {
-    refusals.delete(api);
+/** When the wait that is still running for `api` is over. */
+function waiting(api: object): number | undefined {
+  const until = waits.get(api);
+  if (until === undefined) return undefined;
+  if (until <= Date.now()) {
+    waits.delete(api);
     return undefined;
   }
-  const { status, code, message, body, field } = known.error;
-  return new ApiError(status, code, message, body, field, Math.ceil(left / 1000));
+  return until;
 }
 
 /**
@@ -104,9 +131,11 @@ function stillRefused(api: object): ApiError | undefined {
  * one line that cannot be read hides nothing but itself. `failed` hears of each failure
  * when it happens, before the reading is whole: a wait the server asks for with it must not
  * depend on how long the other reads take. While such a wait runs, a line that replaces
- * another is not asked for: its answer is that refusal, with the time that is left, and
- * `failed` does not hear of it again. `loc` must be a place that can be asked for
- * (`lineRead`): for another, nothing is read and the call throws.
+ * another is not asked for, and `failed` hears nothing of it. Its answer is the read of the
+ * line itself where that holds it already, as the read of a whole note holds a line that
+ * replaces another in the same note. Else it is the time the wait is over (`Held`). `loc`
+ * must be a place that can be asked for (`lineRead`): for another, nothing is read and the
+ * call throws.
  */
 export async function readRow(
   api: Pick<ApiClient, 'call'>,
@@ -114,10 +143,8 @@ export async function readRow(
   signal?: AbortSignal,
   failed?: (error: ApiError, of: 'line' | 'replacement') => void,
 ): Promise<RowReading> {
-  const ask = (args: ReadArgs, of: 'line' | 'replacement'): Promise<Answer> => {
-    const waiting = of === 'replacement' ? stillRefused(api) : undefined;
-    if (waiting) return Promise.resolve({ error: waiting });
-    return api.call('read', args, signal ? { signal } : undefined).then(
+  const ask = (args: ReadArgs, of: 'line' | 'replacement'): Promise<Answer> =>
+    api.call('read', args, signal ? { signal } : undefined).then(
       (data) => ({ data }),
       (error: unknown) => {
         refused(api, error);
@@ -125,7 +152,6 @@ export async function readRow(
         return { error: error as ApiError };
       },
     );
-  };
   const args = lineRead(loc);
   if (args === null) throw new Error('a line that cannot be asked for');
   const line = await ask(args, 'line');
@@ -134,7 +160,12 @@ export async function readRow(
   const by = await Promise.all(
     first.map(async (to) => {
       const read = lineRead(to);
-      return { loc: to, answer: read === null ? null : await ask(read, 'replacement') };
+      if (read === null) return { loc: to, answer: null };
+      const until = waiting(api);
+      if (until === undefined) return { loc: to, answer: await ask(read, 'replacement') };
+      // Not asked for. What the caller was just given of it is shown all the same.
+      const inHand = line.data !== undefined && holds(line.data, args, to);
+      return { loc: to, answer: inHand ? line : { until } };
     }),
   );
   return { line, by };
@@ -210,6 +241,8 @@ export type ReplacementView =
   /** Its place was shortened, so it was not asked for. */
   | { kind: 'unasked' }
   | { kind: 'failed'; error: ApiError }
+  /** Not asked for until `until` (`Date.now()`): the server asked for time (`Held`). */
+  | { kind: 'held'; until: number }
   /** Not in the answer: `inPart` when the answer left a part of the note out. */
   | { kind: 'absent'; inPart: boolean }
   | { kind: 'line'; loc: NoteLoc; raw: string | undefined; standing: LineStanding };
@@ -245,6 +278,7 @@ export function rowView(reading: RowReading, loc: NoteLoc, day: string): RowView
   const view = standingOf(found.line, found.raw, read, startOf, day);
   const by = reading.by.map(({ loc: to, answer }): ReplacementView => {
     if (answer === null) return { kind: 'unasked' };
+    if ('until' in answer) return { kind: 'held', until: answer.until };
     if (answer.error) return { kind: 'failed', error: answer.error };
     const line = lineIn(answer.data, to);
     if (!line) return { kind: 'absent', inPart: readInPart(answer.data) };

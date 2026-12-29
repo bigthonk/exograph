@@ -300,15 +300,15 @@ describe('the reading of a row', () => {
     await calls(3);
     await settle(2, answer(LOC, [BY]));
     // The line is read. The line that replaces it is not asked for again in the wait: the
-    // answer is the refusal, with the time that is left of it.
+    // answer is when that wait is over, and nothing of the refusal.
     await waitFor(() => {
-      expect(result.current.reading?.by[0]?.answer?.error).toBeDefined();
+      expect(result.current.reading?.by[0]?.answer).toHaveProperty('until');
     });
-    const held = result.current.reading?.by[0]?.answer?.error;
-    expect(held).not.toBe(later);
-    expect(held).toMatchObject({ status: 429, code: 'refused', message: 'Later.' });
-    expect(held?.retryAfter).toBeGreaterThan(55);
-    expect(held?.retryAfter).toBeLessThanOrEqual(60);
+    const held = result.current.reading?.by[0]?.answer;
+    expect(held).toStrictEqual({ until: expect.any(Number) as number });
+    const left = (held && 'until' in held ? held.until : 0) - Date.now();
+    expect(left).toBeGreaterThan(55_000);
+    expect(left).toBeLessThanOrEqual(60_000);
     expect(pending).toHaveLength(3);
     // The schedule was told once, of the refusal the server gave.
     expect(quietFailure).toHaveBeenCalledTimes(1);
@@ -528,15 +528,16 @@ describe('rows on the schedule all views share', () => {
     // The first row is refused the replacement, for a minute. Only then does the second
     // row's line come back: the line that replaces it is not asked for in that minute.
     await give('pricing.md', answer(LOC, [C]));
+    const refusedAt = Date.now();
     await give('latest.md', later);
     await give('limits.md', answer(OTHER, [C]));
     expect(open()).toEqual([]);
     expect(pending).toHaveLength(7);
-    // Both rows show the refusal, the second with the time that is left.
+    // The first row shows the refusal it was given. The second shows only when the wait
+    // is over: the refusal was not an answer to it.
     expect(result.current[0]?.reading?.by[0]?.answer?.error).toBe(later);
-    expect(result.current[1]?.reading?.by[0]?.answer?.error).toMatchObject({
-      status: 429,
-      retryAfter: 60,
+    expect(result.current[1]?.reading?.by[0]?.answer).toStrictEqual({
+      until: refusedAt + 60_000,
     });
     // The reading the second change asked for is owed. No row makes it in the wait.
     await step(58_000);
