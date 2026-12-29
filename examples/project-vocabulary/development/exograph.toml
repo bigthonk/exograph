@@ -1,0 +1,12 @@
+schema = 2
+organisation = "tidal"
+
+[people.noor]
+[people.olek]
+[agents.deck]
+kind = "ai"
+owner = "person:noor"
+
+[legacy]
+noor = "human"
+olek = "human"

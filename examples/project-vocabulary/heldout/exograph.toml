@@ -1,0 +1,12 @@
+schema = 2
+organisation = "brindle"
+
+[people.noor]
+[people.sefa]
+[agents.deck]
+kind = "ai"
+owner = "person:noor"
+
+[legacy]
+noor = "human"
+sefa = "human"

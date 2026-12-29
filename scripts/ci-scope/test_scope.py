@@ -158,7 +158,7 @@ class Required(unittest.TestCase):
             "props": "== 'full'",
             "examples": "== 'full'",
         }.items():
-            self.assertIn("    needs: scope\n", self.jobs[name])
+            self.assertTrue("    needs: scope\n" in self.jobs[name] or "    needs: [scope, place]\n" in self.jobs[name], name)
             self.assertIn(f"    if: needs.scope.outputs.route {selector}\n", self.jobs[name])
 
     def test_workflow_cancels_superseded_pull_request_and_main_runs(self):
