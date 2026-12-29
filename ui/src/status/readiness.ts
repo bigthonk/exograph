@@ -10,7 +10,7 @@ export type ReadinessTaskId = 'read-notes' | 'check-code-pins' | 'save-shared-de
  * `not-set-up` and `no-notes` are neither a fault nor a doubt: an optional part is absent,
  * or the memory is new. A fault in the same task takes the state instead, where the task
  * can be done at all: with no shared vault in reach, saving a shared decision stays
- * `not-set-up` and lists the faults of the connection's own vaults.
+ * `not-set-up` and lists what else was found.
  */
 export type ReadinessState =
   'ready' | 'caveats' | 'blocked' | 'unconfirmed' | 'not-set-up' | 'no-notes';
@@ -817,7 +817,7 @@ function evaluateCodePins(
         ? `${plural(status.vault.drifted, 'code anchor', 'code anchors')} in readable vaults cannot be resolved, because no repository is configured to check ${status.vault.drifted === 1 ? 'it' : 'them'} against.`
         : `${plural(status.vault.drifted, 'code anchor has', 'code anchors have')} drifted across readable vaults: the pinned code changed, is gone, or could not be resolved.`,
       nextCheck: noRepository
-        ? 'Check Drifted anchors under Notes and find the affected code:// pins in Review. A pin can be checked once its repository is added.'
+        ? 'Check Drifted anchors under Notes and find the affected code:// pins in Review. Once the repository of a pin is added and synced, check whether the pinned commit is available.'
         : 'Check Drifted anchors under Notes and compare affected code:// pins in Review or Inspector before citing them.',
       links: [
         { kind: 'section', target: 'status-notes', label: 'Notes' },
@@ -1053,8 +1053,9 @@ function evaluateSaveSharedDecision(
   }
 
   // With no shared vault in reach there is nowhere to save a shared decision: "ready with
-  // caveats" would claim the task for what is listed about the connection's own vaults.
-  const ownVaultFaults = notSetUp === 'no-shared-vault' && warnings.some(isFault);
+  // caveats" would claim the task. What else was found is listed, and each entry says what
+  // it is about: a failed commit, or a write reach that changed since sign-in.
+  const listedFaults = notSetUp === 'no-shared-vault' && warnings.some(isFault);
   const state: ReadinessState = blockReason
     ? 'blocked'
     : notSetUp === 'no-shared-vault'
@@ -1070,8 +1071,8 @@ function evaluateSaveSharedDecision(
       ? 'At least one team vault is readable and writable on this connection with no commit or author failures observed.'
       : state === 'not-set-up' && notSetUp === 'no-team-vault'
         ? 'No team vault is in this connection’s reach, which is optional. It can save a shared decision to org.'
-        : ownVaultFaults
-          ? 'No shared vault is in this connection’s reach, so it has nowhere to save a shared decision. The warnings below are about what it saves to its own vaults.'
+        : listedFaults
+          ? 'No shared vault is in this connection’s reach, so it has nowhere to save a shared decision. The warnings below still apply.'
           : state === 'not-set-up'
             ? 'No shared vault is in this connection’s reach, which is optional. What it saves stays in its own vaults.'
             : blockReason === 'tool'

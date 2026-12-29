@@ -41,14 +41,14 @@ is absent, or the index has no note yet, as in a new memory. A memory that `exog
 just made for one person shows all three tasks that way. A fault in the same task
 takes the verdict, and the entry stays in the list. One case differs: with no shared
 vault in reach there is nowhere to save a shared decision, so that task stays **Not
-set up**, and a failed commit or a changed write reach is listed as a warning about the
-connection’s own vaults.
+set up**, and a failed commit or a write reach that changed since sign-in is listed as
+a warning.
 
-| Verdict          | Task                     | When                                                                                                                                                                                                                                                            |
-| ---------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **No notes yet** | Reading notes            | `vault.notes = 0` and no entry is reported as left out of the index, which is how the Atlas tells a memory without a first note. The entry links to the Atlas, which has the prompt for a first one, when the first vault the connection writes is one it reads |
-| **Not set up**   | Checking code pins       | No repository (`totals.repos = 0`, no refs) and `vault.drifted = 0`                                                                                                                                                                                             |
-| **Not set up**   | Saving a shared decision | The connection writes some vault, no `team/<name>` vault is in its reach, and `org` is writable or out of reach as well                                                                                                                                         |
+| Verdict          | Task                     | When                                                                                                                                                                                                                                                                                     |
+| ---------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **No notes yet** | Reading notes            | `vault.notes = 0` and no entry is reported as left out of the index, which is how the Atlas tells a memory without a first note. The entry links to the Atlas, which has the prompt for a first one, when the connection has `note_append` and the first vault it writes is one it reads |
+| **Not set up**   | Checking code pins       | No repository (`totals.repos = 0`, no refs) and `vault.drifted = 0`                                                                                                                                                                                                                      |
+| **Not set up**   | Saving a shared decision | The connection writes some vault, no `team/<name>` vault is in its reach, and `org` is writable or out of reach as well                                                                                                                                                                  |
 
 What this connection has and cannot use stays amber or red. With no repository,
 an anchor in a note counts as drifted (`unresolved`), so `vault.drifted > 0` means

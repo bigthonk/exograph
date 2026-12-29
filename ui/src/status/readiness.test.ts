@@ -200,7 +200,7 @@ describe('readiness helpers', () => {
       '2 code anchors in readable vaults cannot be resolved, because no repository is configured to check them against.',
     );
     expect(pinned.warnings[1]?.nextCheck).toBe(
-      'Check Drifted anchors under Notes and find the affected code:// pins in Review. A pin can be checked once its repository is added.',
+      'Check Drifted anchors under Notes and find the affected code:// pins in Review. Once the repository of a pin is added and synced, check whether the pinned commit is available.',
     );
     // With a repository, the count does not say which of the three it is.
     const drifted = taskById(
@@ -531,7 +531,7 @@ describe('readiness helpers', () => {
     const aloneFailing = alone('local', 3);
     expect(aloneFailing.state).toBe('not-set-up');
     expect(aloneFailing.summary).toBe(
-      'No shared vault is in this connection’s reach, so it has nowhere to save a shared decision. The warnings below are about what it saves to its own vaults.',
+      'No shared vault is in this connection’s reach, so it has nowhere to save a shared decision. The warnings below still apply.',
     );
     expect(aloneFailing.warnings.map((w) => [w.id, w.neutral])).toEqual([
       ['save-shared-none-in-reach', true],
@@ -558,7 +558,13 @@ describe('readiness helpers', () => {
       'save-shared-decision',
     );
     expect(lost.state).toBe('not-set-up');
-    expect(lost.summary).toContain('nowhere to save a shared decision');
+    // The warning here is about a shared vault that was lost: the summary says of none what it is about.
+    expect(lost.summary).toBe(
+      'No shared vault is in this connection’s reach, so it has nowhere to save a shared decision. The warnings below still apply.',
+    );
+    expect(lost.warnings[0]?.detail).toBe(
+      'Writable vaults returned by status differ from the vaults cached when this tab signed in.',
+    );
     expect(lost.warnings.map((w) => [w.id, w.neutral])).toEqual([
       ['save-shared-write-drift', undefined],
       ['save-shared-none-in-reach', true],
