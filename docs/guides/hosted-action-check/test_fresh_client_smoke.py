@@ -126,7 +126,7 @@ class Runs(unittest.TestCase):
 
     def guide(self, change):
         path = os.path.join(self.work, "guide.md")
-        with open(path, "w", encoding="utf-8") as file:
+        with open(path, "w", encoding="utf-8", newline="") as file:      # line ends as they are given
             file.write(change(GUIDE))
         return path
 
@@ -182,6 +182,21 @@ class Runs(unittest.TestCase):
         self.assertEqual(opened, {"```json": len(BLOCKS), "```sh": 1, "```toml": 1, "```markdown": 1})
         self.assertEqual(lines.count("```"), sum(opened.values()))
         self.assertEqual(sum("```" in line or "~~~" in line for line in lines), 2 * sum(opened.values()))
+        # Outside its blocks the guide has no tab, no four spaces in a row and no "<" but in a block mark.
+        outside = re.sub(r"^```(json|sh|toml|markdown)\n.*?\n```$", "", GUIDE, flags=re.M | re.S)
+        self.assertEqual(re.findall(r"\t| {4}|\r|^---", outside), [])
+        self.assertEqual(outside.count("<"), len(re.findall(r"^<!-- block: [a-z-]+ -->$", outside, re.M)))
+        self.assertEqual(outside.count("<"), len(BLOCKS))
+        # As the guide says of its names in angle brackets: only in blocks, and this one first.
+        self.assertEqual(re.search(r"<[a-z-]+>", GUIDE).group(), "<decision-line>")
+
+    def test_a_guide_with_other_line_ends_is_replayed_the_same(self):
+        path = self.guide(lambda text: text.replace("\n", "\r\n"))
+        with open(path, "rb") as written:
+            self.assertEqual(written.read().count(b"\r\n"), GUIDE.count("\n"))
+        verdict = self.smoke("--guide", path)
+        self.assertEqual((verdict["verdict"], len(verdict["steps"])), ("pass", len(STEPS)), self.output)
+        self.assertEqual(self.shows(verdict, "guide")["blocks"], BLOCKS)
 
     def test_the_companion_runs_from_two_folders_of_a_checkout(self):
         verdict = self.smoke("--checkout", self.checkout(*FOLDERS))
@@ -350,16 +365,20 @@ wait $!""")
     def test_a_service_that_dies_under_the_walk_fails_a_step_and_nothing_is_left(self):
         pid = os.path.join(self.work, "service.pid")
         binary = self.slow("serve", 'echo $$ > "%s"; exec "%%(binary)s" "$@"' % pid)
-        # A companion that takes three seconds to start: the service is killed while the walk waits for it.
+        # A companion that says when it starts and then takes three seconds: the service is
+        # killed while the walk waits for it. The tools of the service are listed by then.
         root = self.checkout(*FOLDERS)
         folder = os.path.join(root, FOLDERS[0])
+        started = os.path.join(self.work, "companion-started")
         os.rename(os.path.join(folder, "server.py"), os.path.join(folder, "real_server.py"))
         with open(os.path.join(folder, "server.py"), "w") as late:
-            late.write("import os, runpy, time\ntime.sleep(3)\n"
-                       "runpy.run_path(os.path.join(os.path.dirname(__file__), 'real_server.py'), run_name='__main__')\n")
+            late.write("import os, runpy, time\nopen(%r, 'w').close()\ntime.sleep(3)\n"
+                       "runpy.run_path(os.path.join(os.path.dirname(__file__), 'real_server.py'), run_name='__main__')\n"
+                       % started)
         command = self.command("--binary", binary, "--checkout", root)
-        self.until(command, "pass  empty")
-        time.sleep(1)
+        while not os.path.exists(started):
+            self.assertIsNone(command.poll())
+            time.sleep(0.05)
         with open(pid) as written:
             service = int(written.read())
         running = subprocess.run(["ps", "-o", "args=", "-p", str(service)], capture_output=True, text=True)
@@ -370,12 +389,11 @@ wait $!""")
         self.assertNotIn("Traceback", err)
         verdict = json.loads(out)
         self.assertEqual((command.returncode, verdict["verdict"]), (1, "fail"), self.output)
-        last = verdict["steps"][-1]
-        self.assertEqual(last["result"], "fail", self.output)
-        # The companion needs no service to list its tool, so the first call for a note is what fails.
-        self.assertIn(last["step"], ("discover", "capture"))
-        if last["step"] == "capture":
-            self.assertEqual(last["failure"]["kind"], "transport", self.output)
+        # The late companion started and lists its tool without the service. The first call for a note fails.
+        self.assertEqual([(step["step"], step["result"]) for step in verdict["steps"]],
+                         [("service", "pass"), ("empty", "pass"), ("discover", "pass"), ("capture", "fail")],
+                         self.output)
+        self.assertEqual(verdict["steps"][-1]["failure"]["kind"], "transport", self.output)
         self.nothing_left()
 
 
@@ -494,7 +512,6 @@ OPEN = "```sh\ntrue\n```\n"
 # Ways to show a block of code that the guide may not use, since the reader of its blocks would miss them.
 OTHER_CODE = ('  ```json\n  {"status": "proceed"}\n  ```\n',
               '```json \n{"status": "proceed"}\n```\n',
-              '```json\r\n{"status": "proceed"}\r\n```\r\n',
               '~~~json\n{"status": "proceed"}\n~~~\n',
               '````json\n{"status": "proceed"}\n````\n',
               '```JSON\n{"status": "proceed"}\n```\n',
@@ -516,11 +533,28 @@ OTHER_CODE = ('  ```json\n  {"status": "proceed"}\n  ```\n',
               '- step\n\n      {"status": "proceed"}\n',
               '-     {"status": "proceed"}\n',
               '>     {"status": "proceed"}\n',
+              '-\t    {"status":"proceed"}\n',
+              '-\t\t{"status": "proceed"}\n',
+              '1.\t    {"status": "proceed"}\n',
+              '1)     {"status": "proceed"}\n',
+              '- - \t{"status": "proceed"}\n',
+              '>\t\t{"status": "proceed"}\n',
+              '> 1. step\n>\n>        {"status": "proceed"}\n',
+              ' \t{"status": "proceed"}\n',
               '<pre>{"status": "proceed"}</pre>\n',
               '<PRE lang="json">\n{"status": "proceed"}\n</PRE>\n',
-              'Then <code>{"status": "proceed"}</code>\n')
+              'Then <code>{"status": "proceed"}</code>\n',
+              '<samp>{"status": "proceed"}</samp>\n',
+              '<div>\n<xmp>{"status": "proceed"}</xmp>\n</div>\n',
+              '`` ` `` <code>{"status": "proceed"}</code> `` ` ``\n',
+              '<!--\n```sh\n-->\n<p>{"status": "proceed"}</p>\n```\n',
+              '<!-- a comment -->\n',
+              '<?x\n```sh\n?>\n```\n',
+              '</p>\n')
 # Lines that end a block for Markdown and are not the one line that ends it for the reader.
-OTHER_ENDS = ("````\n", "``` \n", " ```\n", "   ```\n", "```\r\n", "`````\n", "~~~\n", "```sh\n", "```json\n")
+OTHER_ENDS = ("````\n", "``` \n", " ```\n", "   ```\n", "```\x0c\n", "`````\n", "~~~\n", "```sh\n", "```json\n")
+# A page that starts with --- may be shown with those lines as a header of settings, and what follows as Markdown.
+HEADER = '---\n```sh\n---\n\n%s\n```\n```sh\n```\n'
 
 
 class Parts(unittest.TestCase):
@@ -549,8 +583,16 @@ class Parts(unittest.TestCase):
 
     def test_block_marks_are_read_strictly(self):
         self.assertEqual(blocks('<!-- block: a -->\n```json\n{"b": 1}\n```\n'), {"a": {"b": 1}})
-        others = "```sh\nls\n```\n```toml\na = 1\n```\n\n```markdown\n# a\n```\n"
-        self.assertEqual(blocks(others + '<!-- block: a -->\n```json\n{"b": 1}\n```\n' + others), {"a": {"b": 1}})
+        others = "```sh\nls\n```\n```toml\na = 1\n```\n\n```markdown\n# a\n```\n```sh\ntrue\n```\n```sh\n1\n```\n"
+        page = "# A page\n\n- a list\n  - in a list\n\n> quoted\n\n" + others
+        page += '<!-- block: a -->\n```json\n{"b": 1}\n```\n' + others + "---\n\n| a | b |\n| --- | --- |\n"
+        self.assertEqual(blocks(page), {"a": {"b": 1}})
+        # The line ends that Markdown knows are line ends here, and the text holds what the blocks hold.
+        self.assertEqual(blocks(page.replace("\n", "\r\n")), {"a": {"b": 1}})
+        self.assertEqual(blocks(page.replace("\n", "\r")), {"a": {"b": 1}})
+        self.assertEqual(blocks(HEADER[4:] % "true"), {})      # the same page without its first line of ---
+        for end in ("\r\n", "\r"):
+            self.assertEqual(blocks(GUIDE.replace("\n", end)), blocks(GUIDE))
         for text, reason in (('<!-- block: a -->\n```json\n{"b": 1}\n```\n' * 2, "guide_block_twice"),
                              ('<!-- block: a -->\n```json\n{"b": }\n```\n', "guide_block_not_json"),
                              ('<!-- block: a -->\n\n```json\n{}\n```\n', "guide_block_unread"),
@@ -561,7 +603,20 @@ class Parts(unittest.TestCase):
                              ('```json\n{}\n```\n', "guide_block_unnamed"),
                              ('```json\n```\n', "guide_block_unnamed"),
                              ('<!-- block: a -->\n```json\n```\n', "guide_block_not_json"),
-                             ('text <!-- block: a -->\n```json\n{}\n```\n', "guide_block_unnamed"),
+                             ('text <!-- block: a -->\n```json\n{}\n```\n', "guide_fence"),
+                             (' <!-- block: a -->\n```json\n{}\n```\n', "guide_fence"),
+                             (HEADER % '<pre>{"status": "proceed"}</pre>', "guide_fence"),
+                             (HEADER.replace("---\n", "--- \n", 1) % '    {"status": "proceed"}', "guide_fence"),
+                             ("\ufeff" + HEADER % '<pre>{"status": "proceed"}</pre>', "guide_fence"),
+                             ("\ufeff" + OPEN, "guide_fence"),
+                             *((NAMED + opening + body + "\n```\n", "guide_block_unnamed")
+                               for opening in ("```sh\n", "```toml\n", "```markdown\n")
+                               for body in ('{"status": "proceed"}', '\n{\n  "status": "proceed"\n}\n', "[]",
+                                            '[{"status": "proceed"}]')),
+                             *((text.replace("\n", end), "guide_block_unnamed") for end in ("\r\n", "\r")
+                               for text in ('```json\n{"status": "proceed"}\n```\n',
+                                            NAMED + '\n```json\n{"status": "proceed"}\n```\n')),
+                             ("Then:\r    {}\r", "guide_fence"),
                              ('<!-- block: a --> \n```json\n{}\n```\n', "guide_block_unread"),
                              ('<!-- block: a -->', "guide_block_unread"),
                              *((before + code, "guide_fence") for before in ("", NAMED, OPEN) for code in OTHER_CODE),

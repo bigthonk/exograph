@@ -9,8 +9,9 @@ provides it, what to keep while you search, how to call it and when to stop.
 Everything here is invented: the server `memory.example.org`, the organisation
 `juniper-works`, Alice who records a launch day, and Bob whose assistant `agent:codex`
 takes over. The [smoke example](hosted-action-check/README.md) replays every JSON block
-of this page on a disposable service on your own machine. A name in angle brackets, such
-as `<decision-line>`, stands for an id, a checksum or a day that differs from run to run.
+of this page on a disposable service on your own machine. Inside the blocks, a name in
+angle brackets stands for an id, a checksum or a day that differs from run to run. The
+first one you will meet is the line id of the decision.
 
 ## Which process answers what
 

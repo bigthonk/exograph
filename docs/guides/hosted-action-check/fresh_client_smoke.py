@@ -72,10 +72,11 @@ MAX_LINE = 1 << 20
 # of ``` alone ends it. A block of JSON has a line `<!-- block: name -->` right above it.
 OPENINGS = {"```" + language: language for language in ("json", "sh", "toml", "markdown")}
 MARK = re.compile(r"<!-- block: ([a-z-]+) -->")
-# What else Markdown shows as a block of code, by the line: a line indented by four spaces
-# or a tab, also in a quote or a list item, and an HTML element for code.
-INDENTED = re.compile(r"(?:[ \t>]|[-*+] |\d+[.)] )*(?: {4}|\t)")
-ELEMENT = re.compile(r"<\s*(?:pre|code|script|textarea)\b", re.I)
+# Every other way Markdown has to show a block of code needs one of these in a line: three
+# backticks or tildes for a fence, a tab or four spaces in a row for an indented block, or
+# the start of an HTML tag. Outside the blocks no line may have one, but for a block mark.
+FENCE = re.compile(r"```|~~~")
+OTHER_CODE = re.compile(r"```|~~~|\t| {4}|<[A-Za-z/!?]")
 NAME = re.compile(r"(<[a-z-]+>)")
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 LIKE_A_TOKEN = re.compile(r"exg_\w+")
@@ -101,42 +102,53 @@ def blocks(text):
     """The guide's JSON blocks by name: a `<!-- block: name -->` line, then a json fence.
 
     Every mark needs its fence and every json fence its mark, so that no JSON of the page
-    stays out of the replay. So that no block is missed, the page is read line by line and
-    may hold code blocks of four exact forms only: a line ```json, ```sh, ```toml or
-    ```markdown opens one and the next line of ``` alone ends it. Three backticks or tildes
-    in any other line, inside a block or outside, are refused, and so is every other way to
-    show a block of code.
+    stays out of the replay. So that no block is missed, the page is read line by line, with
+    the line ends Markdown knows, and may hold code blocks of four exact forms only: a line
+    ```json, ```sh, ```toml or ```markdown opens one and the next line of ``` alone ends it.
+    Inside a block no other line may hold three backticks or tildes. Outside the blocks no
+    line may hold what any other block of code needs (OTHER_CODE). A block of another kind
+    may not be JSON, and the page may not start with ---, which a site may take for a
+    header of settings and not for Markdown.
     """
-    other = misconfigured("guide_fence", "the guide has a block of code that is not opened by a line ```json, "
-                          "```sh, ```toml or ```markdown and ended by a line ``` alone")
+    other = misconfigured("guide_fence", "the guide may show code only in blocks opened by a line ```json, ```sh, "
+                          "```toml or ```markdown and ended by a line ``` alone: no other fence, no tab, no four "
+                          "spaces in a row and no HTML outside them, and no --- at the start")
     unread = misconfigured("guide_block_unread", "a block mark of the guide has no json fence under it")
-    found, lines, language = {}, text.split("\n"), None
+    unnamed = misconfigured("guide_block_unnamed", "a block of JSON in the guide has no block mark above it")
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if lines[0].lstrip("\ufeff").startswith("---"):
+        raise other
+    found, language = {}, None
     for number, line in enumerate(lines):
-        fence = "```" in line or "~~~" in line
         if language is None:                    # outside a block
             if line in OPENINGS:
                 language, body = OPENINGS[line], []
                 mark = MARK.fullmatch(lines[number - 1]) if number else None
-            elif fence or INDENTED.match(line) or ELEMENT.search(line):
-                raise other
             elif line.startswith("<!-- block:"):
                 if not MARK.fullmatch(line) or lines[number + 1:number + 2] != ["```json"]:
                     raise unread
+            elif OTHER_CODE.search(line):
+                raise other
         elif line != "```":                     # inside one
-            if fence:
+            if FENCE.search(line):
                 raise other
             body.append(line)
         else:                                   # at its end
-            if language == "json":
-                if not mark:
-                    raise misconfigured("guide_block_unnamed", "a json fence of the guide has no block mark above it")
-                name = mark.group(1)
-                if name in found:
-                    raise misconfigured("guide_block_twice", "the guide has two blocks named '%s'" % name)
-                try:
-                    found[name] = json.loads("\n".join(body))
-                except ValueError:
-                    raise misconfigured("guide_block_not_json", "the guide's block '%s' is not JSON" % name) from None
+            try:
+                read = [json.loads("\n".join(body))]
+            except ValueError:
+                read = []
+            if language != "json":
+                if read and isinstance(read[0], (dict, list)):
+                    raise unnamed
+            elif not mark:
+                raise unnamed
+            elif mark.group(1) in found:
+                raise misconfigured("guide_block_twice", "the guide has two blocks named '%s'" % mark.group(1))
+            elif not read:
+                raise misconfigured("guide_block_not_json", "the guide's block '%s' is not JSON" % mark.group(1))
+            else:
+                found[mark.group(1)] = read[0]
             language = None
     if language is not None:
         raise other

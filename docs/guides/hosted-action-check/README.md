@@ -51,12 +51,15 @@ differ from run to run. No token is printed.
 ## How the guide is held to the run
 
 Every JSON block of the guide is under a line `<!-- block: name -->`. So that none is
-missed, the guide is read line by line and may hold code blocks of four exact forms only:
-a line of three backticks and `json`, `sh`, `toml` or `markdown` opens one, and the next
-line of three backticks alone ends it. A JSON block without a block line is refused. So
-are three backticks or tildes in any other line, inside a block or outside, a line
-indented by four spaces or a tab, and an HTML element for code. A block is one of two
-things. The smoke either sends it (`config`,
+missed, the guide is read line by line and may hold code blocks of four exact forms
+only: a line of three backticks and `json`, `sh`, `toml` or `markdown` opens one, and
+the next line of three backticks alone ends it. A JSON block without a block line is
+refused, and so is a block of another kind whose whole text is a JSON object or list.
+Every other way Markdown has to show a block of code needs a fence, an indentation or an
+HTML tag. So outside the blocks no line may hold three backticks or tildes, a tab, four
+spaces in a row, or a `<` before a letter, `/`, `!` or `?`, but for a block line. Inside
+a block no other line may hold three backticks or tildes, and the page may not start
+with `---`. A block is one of two things. The smoke either sends it (`config`,
 `search`), or compares it with what it built or got.
 `status`, `found`, `line` and `source-loc` show part of an answer: every member they
 show must be in the answer with that value, and a list is shown whole. All other blocks
