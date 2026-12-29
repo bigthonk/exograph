@@ -30,6 +30,112 @@ class Handoff(unittest.TestCase):
     def evaluate(self):
         return handoff.evaluate(self.binary, self.home, self.approval, self.execute)
 
+    def test_a_single_copy_only_answers_the_matching_question(self):
+        action = dict(operation="note_append", retry_policy="refresh checksum then retry once",
+                      measurement_point="after index rebuild", revision="build-1")
+        source = dict(request_id=self.request["id"], attempt_id="run", result_ref="receipt",
+                      counts=[1, 1, 1], limitations=["Synthetic trial."])
+        row = dict(source=source, current=True, failed=False, protocol=action)
+
+        def decide(trial):
+            return handoff.read(dict(complete=True, action=action, findings=[trial]))
+
+        self.assertEqual(decide(row)["recommendation"], "consider one retry")
+        self.assertEqual(decide(dict(row, source=dict(counts=[1, 1, 1])))["basis"],
+                         "missing citation")
+        self.assertEqual(decide(dict(row, protocol=None))["basis"], "missing protocol")
+        self.assertEqual(decide(dict(row, source=dict(source, counts=[True, 1, 1])))["basis"],
+                         "inconclusive")
+        for field in action:
+            for value in ("other", None):
+                with self.subTest(field=field, value=value):
+                    protocol = action.copy()
+                    if value:
+                        protocol[field] = value
+                    else:
+                        del protocol[field]
+                    answer = decide(dict(row, protocol=protocol))
+                    self.assertEqual(answer["recommendation"], "defer")
+                    self.assertIsNone(answer["citation"])
+                    comparison, = answer["comparisons"]
+                    self.assertEqual(comparison["source"], source)
+                    self.assertEqual(comparison["different" if value else "missing"], [field])
+
+    def test_incomplete_and_superseded_views_withhold_sources(self):
+        create = json.loads((HERE / "create.json").read_bytes())
+        for complete, current in ((False, True), (True, False)):
+            view = dict(complete=complete, action=create["protocol"],
+                        findings=[dict(create, current=current, failed=False)])
+            answer = handoff.read(view)
+            self.assertEqual(answer["recommendation"], "defer")
+            self.assertEqual(answer["comparisons"], [])
+            self.assertIsNone(answer["citation"])
+
+    def test_same_request_different_experiments(self):
+        report = self.evaluate()
+        arms = report["arms"]
+        append = arms["measured"]["answer"]["citation"]
+        create = json.loads((HERE / "create.json").read_bytes())
+        artifact = create["source"]
+        self.assertEqual(artifact["request_id"], append["request_id"])
+        self.assertEqual(artifact["saved_ids"], [append["request_id"]])
+        self.assertEqual(report["action"]["revision"], report["build"])
+        self.assertEqual(arms["create only"]["answer"]["basis"], "no applicable result")
+        self.assertEqual(arms["create only"]["answer"]["recommendation"], "defer")
+        for name in ("append first", "create first"):
+            answer = arms[name]["answer"]
+            self.assertEqual(answer["recommendation"], "check first")
+            self.assertEqual(answer["citation"], append)
+            self.assertCountEqual(answer["comparisons"], [
+                dict(source=append, protocol=report["action"], missing=[], different=[]),
+                dict(create, missing=[], different=["operation", "retry_policy",
+                                                     "measurement_point", "revision"]),
+            ])
+        conflict = arms["disputed"]["answer"]
+        self.assertEqual(conflict["basis"], "review")
+        self.assertIsNone(conflict["citation"])
+        self.assertCountEqual([c["source"]["counts"] for c in conflict["comparisons"]],
+                              [[1, 1, 1], [1, 2, 2]])
+
+    def test_renaming_a_copy_does_not_change_what_was_tested(self):
+        report = self.evaluate()
+        create = json.loads((HERE / "create.json").read_bytes())
+        copy = self.home / "note_append.json"
+        copy.write_text(json.dumps(dict(create, current=True, failed=False)))
+        row = json.loads(copy.read_bytes())
+        row["source"]["result_ref"] = copy.name
+        answer = handoff.read(dict(complete=True, action=report["action"], findings=[row]))
+        self.assertEqual(answer["recommendation"], "defer")
+        comparison, = answer["comparisons"]
+        self.assertEqual(comparison["source"], row["source"])
+        self.assertIn("operation", comparison["different"])
+
+    def test_receipt_only_reader_and_dropped_control_fail_scoring(self):
+        read = handoff.read
+
+        def mistaken(view):
+            if len(view["findings"]) == 1:
+                source = view["findings"][0]["source"]
+                # Receipt-only baseline: same request, one stored ID.
+                if source.get("saved_ids") == [self.request["id"]]:
+                    return dict(basis="refuted", recommendation="consider one retry",
+                                citation=source, comparisons=[])
+            answer = read(view)
+            if len(view["findings"]) == 2 and answer["basis"] == "supported":
+                answer["comparisons"] = [c for c in answer["comparisons"]
+                                         if c["source"] == answer["citation"]]
+            return answer
+
+        with patch.object(handoff, "read", side_effect=mistaken):
+            report = self.evaluate()
+        self.assertEqual(report["exchanges"], len(report["arms"]))
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["arms"]["create only"]["answer"]["recommendation"],
+                         "consider one retry")
+        self.assertEqual(report["correct"], len(report["arms"]) - 3)
+        for arm in ("create only", "create first", "append first"):
+            self.assertFalse(report["arms"][arm]["correct"])
+
     def test_direct_run_requires_a_different_request(self):
         args = SimpleNamespace(command="read", binary=self.binary, state=self.home,
                                records=EXAMPLES / "investigations/records.json")
@@ -98,12 +204,19 @@ class Handoff(unittest.TestCase):
             self.evaluate()
         for call in reader.call_args_list:
             view, = call.args
-            self.assertEqual(set(view), {"complete", "findings"})
+            self.assertEqual(set(view), {"complete", "findings", "action"})
+            self.assertEqual(set(view["action"]),
+                             {"operation", "retry_policy", "measurement_point", "revision"})
             for row in view["findings"]:
-                self.assertEqual(set(row), {"source", "failed", "current"})
-                self.assertEqual(set(row["source"]), {
-                    "request_id", "attempt_id", "result_ref", "counts", "limitations",
-                })
+                self.assertEqual(set(row), {"source", "failed", "current", "protocol"})
+                self.assertLessEqual(row["protocol"].keys(), view["action"].keys())
+                if "saved_ids" in row["source"]:
+                    self.assertEqual(row["source"],
+                                     json.loads((HERE / "create.json").read_bytes())["source"])
+                else:
+                    self.assertEqual(set(row["source"]), {
+                        "request_id", "attempt_id", "result_ref", "counts", "limitations",
+                    })
                 self.assertNotIn(self.request["question"], json.dumps(row))
 
     def test_a_well_formed_answer_needs_both_the_choice_and_current_citation(self):
@@ -184,6 +297,10 @@ class Handoff(unittest.TestCase):
         first = run(*approved)
         self.assertEqual(first["counts"], [1, 2, 2])
         self.assertEqual(first["result"]["outcome"], "supported")
+        for name in ("create first", "append first"):
+            answer = first["arms"][name]["answer"]
+            self.assertEqual(answer["recommendation"], "check first")
+            self.assertEqual(answer["citation"], first["arms"]["measured"]["answer"]["citation"])
         self.assertEqual(first["executions"], 1)
         again = run(*approved)
         self.assertEqual(again["executions"], 0)
