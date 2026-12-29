@@ -1,4 +1,5 @@
 """Run with python3 scripts/example-compatibility/test_check.py -v."""
+import ast
 import hashlib
 import io
 import json
@@ -185,6 +186,21 @@ for line in sys.stdin:
             with self.assertRaises(check.Stop) as caught:
                 check.smoke(case, FIXTURE, case.commands)
         self.assertEqual(caught.exception.status, "inconclusive")
+
+    def test_handoff_copies_every_module_of_its_folder_that_it_imports(self):
+        case = check.CASES[1]
+        folder = Path(case.driver).parent
+        copied = {case.driver, *case.files}
+        for name in sorted(copied):
+            if Path(name).parent != folder:
+                continue
+            for node in ast.walk(ast.parse((check.REPO / name).read_text(encoding="utf-8"))):
+                modules = [alias.name for alias in node.names] if isinstance(node, ast.Import) else (
+                    [node.module] if isinstance(node, ast.ImportFrom) and not node.level else [])
+                for module in modules:
+                    local = (folder / f"{module.split('.')[0]}.py").as_posix()
+                    if (check.REPO / local).is_file():
+                        self.assertIn(local, copied, f"{name} imports {module}")
 
     def test_group_cleanup_does_not_mask_the_result_of_an_exited_child(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(
