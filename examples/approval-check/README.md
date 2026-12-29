@@ -110,16 +110,34 @@ owner-fiat approvals.
     file (including beyond line 2,000). Every `#` heading of any level is a
     title, not only the first, and its text is checked for CI markers too, so
     `# GitHub Actions run` or `# GITHUB_ACTIONS=true` after a neutral first
-    heading marks the source as automated for every citation form. Automated
+    heading marks the source as automated for every citation form. A line with
+    `===` or `---` directly under it is a title in the same way, at any
+    indentation and with an underline of any length. Markdown joins the lines
+    of the paragraph above the underline into one heading, so they are read
+    together for the title check. Automated
     speakers (`agent:`, `[bot]`, `ci`, etc.) and unattributed test output are
     checked across the entire source for whole-document citations (no `at`) and
     frontmatter-date citations, and within the cited `m<N>` message block,
     `p.<N>` page section, or delimited `YYYY-MM-DD` date section for targeted
     citations. Heading text follows the same speaker policy, and a heading is
-    never the cited content. Repeated leading location prefixes (such as
+    never the cited content. An underlined line is never the cited content
+    either, and it still counts as a line of the message, page or dated section
+    it ends. Leave an empty line above a `---` that only separates, or the line
+    above it is a title: a citation of that line returns `empty_cited_location`.
+    Repeated leading location prefixes (such as
     `m1 Date: 2026-06-15 agent:helper:`) are all stripped before speaker and
     marker inspection, and every citation form requires substantive non-empty
     content.
+  - **Markup that is not read**: a title can be written in more ways than the
+    checker reads. If any line of a source has an HTML tag, a code fence, a
+    heading or underline inside a quotation or a list item, a line of three or
+    more symbols other than a rule of dashes (an underline of other characters,
+    a `***` rule, a table line), a `= Title` line, or a line that is only
+    emphasis (`**Title**`), the source is not classified. Every citation of it
+    returns `unknown_source_coverage` (`unsupported_source_markup`, exit `2`),
+    and the source entry gives the first such line as `unsupported_markup_line`.
+    A marker of automation found in the same source still gives
+    `automated_evidence`.
   - **Direct owner-fiat (`unsourced`)**: allowed only for `--expected-actor`
     directly. Use exactly `review YYYY-MM-DD` or `direct owner sign-off YYYY-MM-DD`
     with the observation date. Free-form rationales could qualify or contradict
@@ -146,7 +164,7 @@ owner-fiat approvals.
 | `1` | `missing_pointer` | Negative | Approval has no pointer, an unresolved pointer (including one whose target note does not match), or points to itself. |
 | `1` | `rejected` | Negative | Approval is a contradiction, contains rejection/negation phrasing, or there is an active stated human contradiction against the approval or decision. |
 | `1` | `not_approved` | Negative | Wrong human actor, non-human actor, non-decision/wrong category, multiple pointers, statement or owner rationale outside the accepted grammar, non-canonical suffix, undated or not-yet-effective line, duplicate stamp/effective token, or missing evidence. |
-| `2` | `unknown_source_coverage` | Incomplete | Unfinished pagination or `cut` response, pagination cap reached, incomplete/malformed `status.vault.skipped` index counters, unverified or ambiguous served revisions (including a hand-written approval line whose author is only implied), changed source, unsupported YAML frontmatter, unresolved source, missing or empty cited `@mN`/`p.N`/date, drifted decision or approval `code://` anchor, duplicate `line_id`, or mid-check snapshot/link change. |
+| `2` | `unknown_source_coverage` | Incomplete | Unfinished pagination or `cut` response, pagination cap reached, incomplete/malformed `status.vault.skipped` index counters, unverified or ambiguous served revisions (including a hand-written approval line whose author is only implied), changed source, unsupported YAML frontmatter, source markup that is not read, unresolved source, missing or empty cited `@mN`/`p.N`/date, drifted decision or approval `code://` anchor, duplicate `line_id`, or mid-check snapshot/link change. |
 | `2` | `missing_data` | Missing | Vault unavailable/out of reach, missing decision or approval note/line, or unavailable server session. |
 | `2` | `invalid_input` | Invalid CLI | Malformed vault, path, checksum, line id, date, or non-person `--expected-actor`. |
 
@@ -197,9 +215,11 @@ independently of automation classification).
 - **Closed approval grammar and automated heuristics**: free-form prose
   approvals outside the closed grammar are refused and require human review;
   unmarked machine-generated prose with no automated metadata, speaker, or CI
-  marker cannot be distinguished from human text by inspection alone. Only
-  lines that start with `#` are read as headings. A heading underlined with
-  `===` or `---` is read as a body line and is not checked as a title.
+  marker cannot be distinguished from human text by inspection alone. A title
+  is read from a `#` heading or an underlined line. A line without any markup
+  is body text, whatever it says. Other markup that can make a title is not
+  interpreted: such a source returns `unknown_source_coverage` until the
+  markup is removed, even when the title is harmless.
 - **Vault-aggregate skipped counts**: `status.vault.skipped` sums skipped files
   across all vaults the caller can read, so an unreadable or oversize file in
   another readable vault also triggers `incomplete_vault_index` until resolved.

@@ -358,18 +358,27 @@ class ApprovalCheckTests(unittest.TestCase):
         self.assertGreater(res["approval"]["evidence"]["sources"][0]["automated_marker_line"], 2000)
 
     def test_later_automated_heading_beyond_line_2000(self):
-        # The first heading is neutral. Only a heading on line 2,008 shows the
-        # automation. The control differs in that one line and is approved.
+        # The first heading is neutral. Only a title on line 2,008 shows the
+        # automation. The controls differ in that one line and are approved.
         headings = (
-            ("# Follow-up notes", None),
-            ("# GITHUB_ACTIONS=true", "automated_source_marker"),
-            ("# GitHub Actions run", "automated_source_metadata"),
+            (("# Follow-up notes",), None),
+            (("# GITHUB_ACTIONS=true",), "automated_source_marker"),
+            (("# GitHub Actions run",), "automated_source_metadata"),
+            # The same titles with the underline on line 2,009 in place of the `#`.
+            (("Follow-up notes", "==="), None),
+            (("Follow-up notes", "---"), None),
+            (("GITHUB_ACTIONS=true", "==="), "automated_source_marker"),
+            (("GitHub Actions run", "==="), "automated_source_metadata"),
+            (("GitHub Actions run", "---"), "automated_source_metadata"),
+            # A title in a form the checker does not read is never approved.
+            (("<h1>GitHub Actions run</h1>",), "unsupported_source_markup"),
         )
-        for number, (heading, reason) in enumerate(headings, start=1):
+        for number, (heading_lines, reason) in enumerate(headings, start=1):
+            heading = heading_lines[0]
             title = f"Deploy notes {number}"
             lines = [f"# {title}\n", "\n", "m1 Nora: I approve shipping v2 on June 15.\n"]
             lines += [f"m{i} Nora: Checking deployment detail {i}.\n" for i in range(2, 2006)]
-            lines.append(heading + "\n")
+            lines += [line + "\n" for line in heading_lines]
             self.assertEqual(lines.index(heading + "\n") + 1, 2008)
             path = f"sources/deploy-notes-{number}.md"
             self.write_source(path, "".join(lines))
@@ -387,20 +396,34 @@ class ApprovalCheckTests(unittest.TestCase):
                     caller=["--as", "person:nora"],
                     read_first=["decisions/release.md", path],
                 )
-                with self.subTest(heading=heading, at=at):
-                    code, res = self.run_cli(approval=app)
+                with self.subTest(heading=heading_lines, at=at):
+                    # The cases after the first three run as the adjudication ran them.
+                    code, res = self.run_cli(approval=app, require_source=number > 3)
                     src = res["approval"]["evidence"]["sources"][0]
+                    self.assertGreaterEqual(src["lines_read"], 2007 + len(heading_lines))
                     self.assertGreater(src["lines_read"], 2000)
                     self.assertTrue(src["file_complete"])
                     if reason is None:
                         self.assertEqual(code, 0, res)
                         self.assertEqual(res["status"], "approved")
                         self.assertEqual(src["classification"], "human")
+                        self.assertNotIn("unsupported_markup_line", src)
+                        continue
+                    self.assertFalse(res["approved"])
+                    self.assertEqual(res["reasons"], [reason])
+                    if reason == "unsupported_source_markup":
+                        self.assertEqual(code, 2, res)
+                        self.assertEqual(res["status"], "unknown_source_coverage")
+                        self.assertEqual(src["classification"], "unknown")
+                        self.assertFalse(src["complete"])
+                        self.assertEqual(src["unsupported_markup_line"], 2008)
+                        code_t, text_out = self.run_cli(approval=app, fmt="text")
+                        self.assertEqual(code_t, 2, text_out)
+                        self.assertIn("classification=unknown, complete=false", text_out)
+                        self.assertIn(", unsupported_markup_line=2008", text_out)
                         continue
                     self.assertEqual(code, 1, res)
-                    self.assertFalse(res["approved"])
                     self.assertEqual(res["status"], "automated_evidence")
-                    self.assertEqual(res["reasons"], [reason])
                     self.assertEqual(src["classification"], "automated")
                     if reason == "automated_source_marker":
                         self.assertEqual(src["automated_marker_line"], 2008)
@@ -455,6 +478,163 @@ class ApprovalCheckTests(unittest.TestCase):
                 self.assertEqual(classification, "unknown")
                 self.assertIn(reason, reasons)
                 self.assertFalse(complete)
+
+    def test_underlined_titles_and_markup_that_is_not_read(self):
+        opening = "# Deploy notes\n\nm1 Nora: Approved.\nm2 Omar: Noted.\n"
+        dated = opening + "2026-06-15 Nora: Approved.\n"
+        # A line with `===` or `---` under it is a title for every citation form,
+        # whatever the indentation, the length of the underline or the line breaks.
+        for title in (
+            "GitHub Actions run\n===",
+            "GitHub Actions run\n---",
+            "GitHub Actions run\n=",
+            "GitHub Actions run\n-",
+            "GitHub Actions run  \n==================  ",
+            "  Test results\n  ------------",
+            "    GitHub Actions run\n    ===",
+            "\tGitHub Actions run\n\t---",
+            "GitHub Actions run\n      ===",
+            "GitHub Actions\nrun\n===",
+            "GitHub\nActions\nrun\n---",
+            "\nGitHub Actions run\n===\n\nm3 Nora: Noted.",
+            "==================\nGitHub Actions run\n==================",
+            "- GitHub Actions run\n  ===",
+            "> GitHub Actions run\n===",
+            "m3 Workflow run 512\n---",
+            "p.2 Test results\n===",
+            "GITHUB_ACTIONS=true\n===",
+            "CI=true\n---",
+            "m3 CI: green\n===",
+            "GitHub Actions run\r\n===\r",
+        ):
+            for at in (None, "m1", "2026-06-15"):
+                with self.subTest(title=title, at=at):
+                    classification, reasons, _, _ = ac.analyze_source(
+                        {"text": dated + title + "\n"}, at)
+                    self.assertEqual(classification, "automated", reasons)
+        # A neutral underlined title changes nothing.
+        for title in ("Follow-up notes\n===", "Follow-up notes\n---", "  Rollback\n  --",
+                      "Notes: Nora\n=====", "\nFollow-up notes\n===\n\nm3 Nora: Noted."):
+            for at in (None, "m1", "2026-06-15"):
+                with self.subTest(title=title, at=at):
+                    text = dated + title + "\n"
+                    self.assertEqual(ac.analyze_source({"text": text}, at),
+                                     ("human", [], None, True))
+                    self.assertIsNone(ac.unsupported_markup_line(text))
+        # An underlined line is never the cited content, like a `#` heading.
+        for text, at, reason in (
+            ("Nora: Approved.\n===\n", None, "empty_source"),
+            ("Nora: Approved.\n---\n", None, "empty_source"),
+            ("m1 Nora: Approved.\n===\n", "m1", "empty_cited_location"),
+            ("m1 Nora: Approved.\n---\n", "m1", "empty_cited_location"),
+            ("m1\nNora: Approved.\n---\n", "m1", "empty_cited_location"),
+            ("p.1 Nora: Approved.\n===\n", "p.1", "empty_cited_location"),
+            ("p.1\nApproved by Nora\n-\n", "p.1", "empty_cited_location"),
+            ("2026-06-15 Nora: Approved.\n---\n", "2026-06-15", "empty_cited_location"),
+        ):
+            with self.subTest(text=text):
+                classification, reasons, _, complete = ac.analyze_source({"text": text}, at)
+                self.assertEqual(classification, "unknown")
+                self.assertIn(reason, reasons)
+                self.assertFalse(complete)
+        # A rule that is not directly under a line of text underlines nothing.
+        for text in ("m1 Nora: Approved.\n\n---\nm2 Omar: Noted.\n",
+                     "# Notes\n---\nm1 Nora: Approved.\n",
+                     "m1 Nora: Approved.\n\n---\n---\n",
+                     "m1 Nora: Approved.\n\n-----\n- - -\n--\n"):
+            for at in (None, "m1"):
+                with self.subTest(text=text, at=at):
+                    self.assertEqual(ac.analyze_source({"text": text}, at),
+                                     ("human", [], None, True))
+        # An underlined line still counts as a line of the message, page or dated
+        # section above it, as it did before it was read as a title.
+        for title in ("ci-bot: Pipeline passed.\n===", "All 214 checks passed\n---",
+                      "agent:helper: Approved.\n-"):
+            for cited, at in (("m1 Nora: Approved.", "m1"), ("p.1 Nora: Approved.", "p.1"),
+                              ("2026-06-15 Nora: Approved.", "2026-06-15"),
+                              ("m1 Nora: Approved.", None)):
+                with self.subTest(title=title, at=at):
+                    text = f"# Deploy notes\n\n{cited}\n{title}\n\nm2 Omar: Noted.\n"
+                    classification, reasons, line, _ = ac.analyze_source({"text": text}, at)
+                    self.assertEqual(classification, "automated", reasons)
+                    self.assertEqual(line, 4)
+        # Under another message it does not count for the cited one.
+        text = opening + "\nci-bot: Pipeline passed.\n===\n"
+        for at, expected in ((None, "automated"), ("m1", "human")):
+            with self.subTest(at=at):
+                self.assertEqual(ac.analyze_source({"text": text}, at)[0], expected)
+        # Markup that can make a title in a way the checker does not read: the
+        # source is not classified, whatever the title says and wherever it is cited.
+        for markup, found in (
+            ("<h1>GitHub Actions run</h1>", 6),
+            ("<h2>Follow-up notes</h2>", 6),
+            ("<H3 class=\"run\">GitHub Actions run", 6),
+            ("  <title>GitHub Actions run</title>", 6),
+            ("m3 Nora: see <b>GitHub Actions run</b>", 6),
+            ("<h1\nclass=\"run\">GitHub Actions run", 6),
+            ("GitHub Actions run\n</h1>", 7),
+            ("<!-- GitHub Actions run -->", 6),
+            ("<div align=\"center\">", 6),
+            ("> # GitHub Actions run", 6),
+            (">## Follow-up notes", 6),
+            ("> GitHub Actions run\n> ===", 7),
+            ("> GitHub Actions run\n> ---", 7),
+            ("- # GitHub Actions run", 6),
+            ("* ## Follow-up notes", 6),
+            ("1. # GitHub Actions run", 6),
+            ("- > # GitHub Actions run", 6),
+            ("- GitHub Actions run\n- ===", 7),
+            ("**GitHub Actions run**", 6),
+            ("__Follow-up notes__", 6),
+            ("*GitHub Actions run*", 6),
+            ("m3 **GitHub Actions run**", 6),
+            ("= GitHub Actions run", 6),
+            ("== GitHub Actions run ==", 6),
+            ("GitHub Actions run\n~~~~~~~~~~~~~~~~~~", 7),
+            ("GitHub Actions run\n^^^^^^^^^^^^^^^^^^", 7),
+            ("GitHub Actions run\n******************", 7),
+            ("GitHub Actions run\n=-=-=-=-=-=-=-=-=-", 7),
+            ("GitHub Actions run\n\u2550\u2550\u2550\u2550\u2550\u2550", 7),
+            ("| GitHub Actions run |\n| --- |", 7),
+            ("+++\ntitle = \"GitHub Actions run\"\n+++", 6),
+            ("GitHub Actions run\n\n===", 8),
+            ("# Follow-up notes\n===", 7),
+            ("```\nGitHub Actions run\n```", 6),
+            ("\n```text", 7),
+            ("~~~\nGitHub Actions run\n~~~", 6),
+            ("\n* * *", 7),
+            ("\n___", 7),
+        ):
+            for at in (None, "m1", "2026-06-15"):
+                with self.subTest(markup=markup, at=at):
+                    text = dated + markup + "\n"
+                    self.assertEqual(ac.analyze_source({"text": text}, at),
+                                     ("unknown", ["unsupported_source_markup"], None, False))
+                    self.assertEqual(ac.unsupported_markup_line(text), found)
+        self.assertEqual(ac.classify_status(["unsupported_source_markup"]),
+                         ("unknown_source_coverage", 2))
+        # The line is counted from the top of the file, after any frontmatter.
+        self.assertEqual(ac.unsupported_markup_line(
+            "---\ntitle: Notes\n---\n\nm1 Nora: Approved.\n<h1>Notes</h1>\n"), 6)
+        # A marker of automation still decides when both are found.
+        classification, reasons, _, _ = ac.analyze_source(
+            {"text": dated + "<h1>Notes</h1>\nGitHub Actions run\n===\n"}, "m1")
+        self.assertEqual(classification, "automated")
+        self.assertEqual(reasons, ["automated_source_metadata", "unsupported_source_markup"])
+        self.assertEqual(ac.classify_status(reasons), ("automated_evidence", 1))
+        # Text the checker reads as plain lines is not held to be markup.
+        for line in ("Nora <nora@example.org>: Approved.", "See <https://example.org/run/5>.",
+                     "m3 Nora: 2 < 3 and 5 > 4", "- Nora: Approved.", "* Omar: Noted.",
+                     "1. Nora: Approved.", "> Omar asked for sign-off.",
+                     "**Nora:** I **approve**.", "Nora: **Approved.**", "**2026-06-16**",
+                     "a = b", "#42 is closed", "## Rollback ##", "##", "--", "-",
+                     "==", ":)", "Nora: ...", "| Nora | Approved. |"):
+            for at in (None, "m1", "2026-06-15"):
+                with self.subTest(line=line, at=at):
+                    text = dated + "\n" + line + "\n"
+                    self.assertEqual(ac.analyze_source({"text": text}, at),
+                                     ("human", [], None, True))
+                    self.assertIsNone(ac.unsupported_markup_line(text))
 
     def test_multiline_yaml_quoted_yaml_and_unsupported_yaml_and_automated_categories(self):
         # 1. Multiline YAML (#918 finding 4).

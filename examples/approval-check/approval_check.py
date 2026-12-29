@@ -146,6 +146,19 @@ UNATTRIBUTED_TEST_OUTPUT_RE = re.compile(
     re.IGNORECASE,
 )
 
+# A title written as a line with `===` or `---` directly under it.
+UNDERLINE_RE = re.compile(r"^(?:=+|-+)$")
+# Markup that can make a title, a quotation or a code block in a way this checker
+# does not read. A source with such a line is not classified.
+HTML_TAG_RE = re.compile(r"<(?:[!?/]|[A-Za-z][A-Za-z0-9-]*(?=[\s/>]|$))")
+CONTAINER_RE = re.compile(r"^(?:>|(?:[-*+]|[0-9]+[.)])(?=\s))\s*")
+UNREAD_BLOCK_RE = re.compile(
+    r"^(?:`{3,}|~{3,}"                      # code fence
+    r"|(?:(?:[^\w\s]|_)\s*){3,}$"          # rule, underline or table line: symbols only
+    r"|=+\s+\S"                             # `= Title`
+    r"|(\*{1,3}|_{1,3})[^*_]+\1$)"          # a line that is only emphasis
+)
+
 # Supported YAML frontmatter grammar (fail closed on unsupported constructs or duplicate keys).
 FM_KEY_RE = re.compile(
     r"""^(?:"([^"\n]+)"|'([^'\n]+)'|([A-Za-z0-9_-]+))\s*:(.*)$"""
@@ -863,6 +876,68 @@ def heading_text(line):
     return stripped.lstrip("#").rstrip("#").strip()
 
 
+def underlined_titles(body_lines):
+    """Map the index of each line with `===` or `---` directly under it to its title text.
+
+    The underline is the next line. Markdown makes one heading of the whole paragraph
+    that ends at the underline, so the title text is that paragraph with its lines joined.
+    """
+    titles = {}
+    paragraph = []
+    for idx, line in enumerate(body_lines):
+        stripped = line.strip()
+        if UNDERLINE_RE.fullmatch(stripped):
+            if paragraph:
+                titles[idx - 1] = " ".join(paragraph)
+            paragraph = []
+        elif not stripped or heading_text(line) is not None:
+            paragraph = []
+        else:
+            paragraph.append(stripped)
+    return titles
+
+
+def has_unsupported_markup(line):
+    """Whether a body line has markup that could make a title this checker does not read.
+
+    These are HTML tags, code fences, a heading or an underline inside a quotation or a
+    list item, a line of three or more symbols that is not a rule of dashes, `= Title`,
+    and a line that is only emphasis. A `#` heading, a rule of dashes and plain text are read.
+    """
+    stripped = line.strip()
+    if HTML_TAG_RE.search(stripped):
+        return True
+    if stripped.startswith("#") or not stripped.strip("- \t"):
+        return False
+    inner = strip_location_prefixes(stripped)
+    contained = False
+    while True:
+        if UNREAD_BLOCK_RE.match(inner):
+            return True
+        if contained and (inner.startswith("#") or UNDERLINE_RE.fullmatch(inner)):
+            return True
+        container = CONTAINER_RE.match(inner)
+        if not container:
+            return False
+        inner = inner[container.end():]
+        contained = True
+
+
+def first_unsupported_markup(body_lines, body_start):
+    """Line number of the first body line with unsupported markup, or None."""
+    underlines = {idx + 1 for idx in underlined_titles(body_lines)}
+    for idx, line in enumerate(body_lines):
+        if idx not in underlines and has_unsupported_markup(line):
+            return body_start + idx
+    return None
+
+
+def unsupported_markup_line(text):
+    """Line number in a source of the first line with unsupported markup, or None."""
+    _, body_lines, body_start, _ = parse_frontmatter(text)
+    return first_unsupported_markup(body_lines, body_start)
+
+
 def frontmatter_automated_reasons(fm, body_lines):
     reasons = []
     fm_type = fm.get("type")
@@ -896,11 +971,11 @@ def frontmatter_automated_reasons(fm, body_lines):
     if isinstance(title, str) and AUTOMATED_TITLE_RE.search(title):
         reasons.append("automated_source_metadata")
     # Every heading is a title, not only the first: a neutral one may come before it.
-    for line in body_lines:
-        text = heading_text(line)
-        if text and AUTOMATED_TITLE_RE.search(text):
-            reasons.append("automated_source_metadata")
-            break
+    # It is one whether it starts with `#` or has `===` or `---` under it.
+    titles = [heading_text(line) for line in body_lines]
+    titles += underlined_titles(body_lines).values()
+    if any(text and AUTOMATED_TITLE_RE.search(text) for text in titles):
+        reasons.append("automated_source_metadata")
     return sorted(set(reasons))
 
 
@@ -937,12 +1012,13 @@ def has_doc_marker(line):
     return any(form and DOC_AUTOMATED_MARKER_RE.search(form) for form in forms)
 
 
-def inspect_lines_block(lines_with_no):
+def inspect_lines_block(lines_with_no, not_content=frozenset()):
     """Inspect a block of `(lineno, text)` lines uniformly across all citation forms.
 
     Checks both raw lines and prefix-stripped content for document-level CI markers,
     automated speakers, unattributed test output, and substantive non-empty content.
     The text of a heading is inspected the same way, but is never substantive content.
+    Nor is a line whose number is in `not_content`: an underlined title or its underline.
     """
     automated_line = None
     has_substantive = False
@@ -951,6 +1027,7 @@ def inspect_lines_block(lines_with_no):
         if not stripped or stripped == "---":
             continue
         heading = heading_text(raw_line)
+        is_content = heading is None and lineno not in not_content
         if has_doc_marker(raw_line):
             if automated_line is None:
                 automated_line = lineno
@@ -963,13 +1040,13 @@ def inspect_lines_block(lines_with_no):
             if is_automated_speaker(speaker):
                 if automated_line is None:
                     automated_line = lineno
-            if heading is None and spoken.strip(" \t:.,;-()[]"):
+            if is_content and spoken.strip(" \t:.,;-()[]"):
                 has_substantive = True
         else:
             if UNATTRIBUTED_TEST_OUTPUT_RE.search(content):
                 if automated_line is None:
                     automated_line = lineno
-            if heading is None and content.strip(" \t:.,;-()[]"):
+            if is_content and content.strip(" \t:.,;-()[]"):
                 has_substantive = True
     return automated_line, has_substantive
 
@@ -1044,10 +1121,19 @@ def analyze_source(doc, at):
             reasons.append("automated_source_marker")
             break
 
-    whole_auto_line, body_substantive = inspect_lines_block(all_body_lines)
+    # A line with `===` or `---` under it is a title and never the cited content.
+    # It still counts as a line of the message, page or dated section it ends.
+    not_content = frozenset(
+        body_start + idx + step for idx in underlined_titles(body_lines) for step in (0, 1)
+    )
+    whole_auto_line, body_substantive = inspect_lines_block(all_body_lines, not_content)
     citation_resolved = True
     if not body_substantive:
         reasons.append("empty_source")
+        citation_resolved = False
+    # No form of the citation is classified while some markup may hide a title.
+    if first_unsupported_markup(body_lines, body_start) is not None:
+        reasons.append("unsupported_source_markup")
         citation_resolved = False
 
     if at is None:
@@ -1064,7 +1150,7 @@ def analyze_source(doc, at):
             reasons.append("ambiguous_message_number")
             citation_resolved = False
         else:
-            found_line, has_content = inspect_lines_block(matched[0]["lines"])
+            found_line, has_content = inspect_lines_block(matched[0]["lines"], not_content)
             if found_line is not None:
                 if marker_line is None:
                     marker_line = found_line
@@ -1081,7 +1167,7 @@ def analyze_source(doc, at):
             reasons.append("ambiguous_page_number")
             citation_resolved = False
         else:
-            found_line, has_content = inspect_lines_block(matched[0]["lines"])
+            found_line, has_content = inspect_lines_block(matched[0]["lines"], not_content)
             if found_line is not None:
                 if marker_line is None:
                     marker_line = found_line
@@ -1126,12 +1212,12 @@ def analyze_source(doc, at):
                             or date_re.search(nxt)):
                         break
                     section_lines.append((body_start + j, nxt))
-            found_line, has_content = inspect_lines_block(section_lines)
+            found_line, has_content = inspect_lines_block(section_lines, not_content)
             if has_content:
                 cleaned_section = [
                     (ln_no, date_re.sub("", ln)) for ln_no, ln in section_lines
                 ]
-                cleaned_auto, has_content = inspect_lines_block(cleaned_section)
+                cleaned_auto, has_content = inspect_lines_block(cleaned_section, not_content)
                 if found_line is None:
                     found_line = cleaned_auto
             if found_line is not None:
@@ -1212,7 +1298,8 @@ def classify_status(reasons):
         return "expired_endorsement", 1
     if rset & {
         "decision_revision_unverified", "cited_source_version_unverified",
-        "unsupported_frontmatter", "unresolved_source", "non_source_citation",
+        "unsupported_frontmatter", "unsupported_source_markup",
+        "unresolved_source", "non_source_citation",
         "source_unavailable", "cited_source_changed_since_write",
         "cited_message_missing", "ambiguous_message_number",
         "cited_page_missing", "ambiguous_page_number", "cited_date_missing",
@@ -1867,6 +1954,8 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
                 }
                 if marker_line is not None:
                     src_entry["automated_marker_line"] = marker_line
+                if "unsupported_source_markup" in src_reasons:
+                    src_entry["unsupported_markup_line"] = unsupported_markup_line(src_doc["text"])
                 source_reports.append(src_entry)
 
             approval_report["evidence"] = {
@@ -2011,8 +2100,10 @@ def render_text(report):
         ev = app.get("evidence") or {}
         for src in ev.get("sources") or []:
             at = f" {src['at']}" if src.get("at") else ""
-            marker = (f", automated_marker_line={src['automated_marker_line']}"
-                      if "automated_marker_line" in src else "")
+            marker = "".join(
+                f", {key}={src[key]}"
+                for key in ("automated_marker_line", "unsupported_markup_line") if key in src
+            )
             lines.append(
                 f"  Source: {src.get('target')}{at} -> "
                 f"classification={src.get('classification')}, complete={str(src.get('complete')).lower()}"
