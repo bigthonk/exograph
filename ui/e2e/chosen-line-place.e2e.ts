@@ -1,0 +1,385 @@
+// Choosing a line leaves it where it is (issue 1518). The status of the chosen line used to
+// be put above the note, so the list moved down under the pointer by the height of the
+// status: 188 px for a plain line at 1440x900, 486 px for a line with two replacements,
+// which left it behind the date bar. Here the top of the line is read at every frame from
+// before the choice until its status and its lineage are drawn, in the windows of that
+// report, and the status has to be in sight wherever the note is scrolled to.
+
+import type { Locator, Page } from '@playwright/test';
+
+import { type UiServer, call, removeRoot, run, startUi, tempRoot } from './support/exograph.ts';
+import { expect, expectAccessible, open, test } from './support/test.ts';
+
+const VAULT = 'person/alice';
+const AS = ['--as', 'person:alice'];
+const SHOWN = { timeout: 30_000 };
+
+const PLAIN = [
+  'The desk opens at nine.',
+  'The desk closes at five.',
+  'Visitors sign in at the door.',
+  'Parcels go to the back room.',
+] as const;
+const MONDAY = 'Lunch is on Monday.';
+const TUESDAY = 'Lunch is on Tuesday.';
+const FRIDAY = 'Lunch is on Friday.';
+const rule = (n: number) => `Rule ${String(n)} of the house holds.`;
+
+const WIDE = [
+  { width: 1440, height: 900 },
+  { width: 1366, height: 768 },
+] as const;
+const NARROW = [
+  { width: 800, height: 900 },
+  { width: 390, height: 844 },
+] as const;
+
+interface Written {
+  checksum: string;
+  written: { line_id: string }[];
+}
+
+const href = (note: string, line?: string) =>
+  `/inspect?${new URLSearchParams({ vault: VAULT, note, ...(line ? { line } : {}) }).toString()}`;
+
+const lines = (page: Page) => page.getByRole('listbox').first();
+const line = (page: Page, text: string) => lines(page).getByRole('option', { name: text });
+const statuses = (page: Page) => page.getByRole('region', { name: 'Decision status' });
+const panel = (page: Page) => page.getByRole('complementary', { name: 'Why this line' });
+const drawer = (page: Page) => page.getByRole('dialog', { name: 'Why this line' });
+
+/** The top of `row` in the window, once it is the same in two frames running. */
+async function topOf(row: Locator): Promise<number> {
+  let last = Number.NaN;
+  await expect(async () => {
+    const top = (await row.boundingBox())?.y ?? Number.NaN;
+    const same = top === last;
+    last = top;
+    expect(same, 'the line has come to rest').toBe(true);
+  }).toPass(SHOWN);
+  return last;
+}
+
+/**
+ * Reads the top of `row` at every frame from now on. The function it answers stops the
+ * reading, two frames later, and gives every top seen.
+ */
+async function watchTop(row: Locator): Promise<() => Promise<number[]>> {
+  await row.evaluate((el) => {
+    const seen = { tops: [] as number[], on: true };
+    (window as unknown as { seen1518: typeof seen }).seen1518 = seen;
+    const frame = () => {
+      seen.tops.push(el.isConnected ? el.getBoundingClientRect().top : Number.NaN);
+      if (seen.on) requestAnimationFrame(frame);
+    };
+    frame();
+  });
+  return () =>
+    row.page().evaluate(
+      () =>
+        new Promise<number[]>((resolve) => {
+          const { seen1518: seen } = window as unknown as {
+            seen1518: { tops: number[]; on: boolean };
+          };
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              seen.on = false;
+              resolve(seen.tops);
+            });
+          });
+        }),
+    );
+}
+
+/** Every top seen is the one before the choice: the line never moved, not for a frame. */
+function expectUnmoved(tops: number[], before: number, what: string) {
+  expect(tops.length, `${what}: frames were read`).toBeGreaterThan(2);
+  const moved = [...new Set(tops)].filter((top) => top !== before);
+  expect(moved, `${what}: tops other than ${String(before)} px`).toEqual([]);
+  test.info().annotations.push({
+    type: 'line top',
+    description: `${what}: ${String(before)} px in ${String(tops.length)} frames`,
+  });
+}
+
+/** What is drawn at the middle of `part` is `part`: in the window, with nothing over it. */
+async function expectInSight(part: Locator, what: string) {
+  await expect(part, what).toBeInViewport({ ratio: 1 });
+  const uncovered = await part.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const at = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return at !== null && (at === el || el.contains(at));
+  });
+  expect(uncovered, `${what}: nothing lies over it`).toBe(true);
+}
+
+/** Waits for the one status on the page to be `state`, wherever it is shown. */
+async function statusIs(page: Page, state: string, what: string) {
+  await expect(statuses(page), what).toHaveCount(1, SHOWN);
+  await expect(statuses(page), what).toHaveAttribute('data-current-state', state, SHOWN);
+}
+
+/** The one status on the page is in `holder`, in `state`, with its badge in sight. */
+async function expectStatus(page: Page, holder: Locator, state: string, what: string) {
+  await statusIs(page, state, what);
+  const status = holder.getByRole('region', { name: 'Decision status' });
+  await expect(status, `${what}: where the status is`).toHaveAttribute(
+    'data-current-state',
+    state,
+  );
+  await expectInSight(status.locator('[data-status-badge]'), `${what}: the status badge`);
+}
+
+test.describe('choosing a line leaves it where it is', () => {
+  let root = '';
+  let alice: UiServer | null = null;
+  let monday = '';
+  const server = () => {
+    if (!alice) throw new Error('no server');
+    return alice;
+  };
+
+  test.beforeAll(async () => {
+    root = tempRoot('chosen-line-place');
+    run(['init', '--root', root, '--name', 'alice', '--no-clients']);
+    const said = { category: 'decision', provenance: 'stated', unsourced: 'Alice said so' };
+    /** Appends `texts` to `note`; answers what was written, or fails with the refusal. */
+    const append = (note: string, texts: readonly string[], more = {}) => {
+      const answer = call(root, AS, 'note_append', {
+        vault: VAULT,
+        note,
+        observations: texts.map((text) => ({ ...said, text })),
+        ...more,
+      }) as Partial<Written>;
+      expect(answer.written, JSON.stringify(answer)).toHaveLength(texts.length);
+      return answer as Written;
+    };
+    append('plain.md', PLAIN, { title: 'Plain' });
+    append(
+      'long.md',
+      Array.from({ length: 41 }, (_, i) => rule(i + 1)),
+      { title: 'Long' },
+    );
+    const fork = append('fork.md', [MONDAY], { title: 'Fork' });
+    monday = fork.written[0]?.line_id ?? '';
+    expect(monday).toMatch(/^[0-9a-f]{12}$/);
+    // Two lines that both replace it: a status with two branches, the tallest there is.
+    said.category = 'supersedes';
+    append(
+      'fork.md',
+      [TUESDAY, FRIDAY].map((text) => `${text} Replaces [[Fork#^${monday}]]`),
+      { expected_checksum: fork.checksum },
+    );
+    run(['sync', '--root', root, '--no-fetch']);
+    alice = await startUi(root, 'person:alice');
+  });
+
+  test.afterAll(async () => {
+    await alice?.stop();
+    if (root) removeRoot(root);
+  });
+
+  test('from 1100px, a clicked line stays under the pointer while its status is checked and shown beside the note', async ({
+    page,
+  }) => {
+    test.slow();
+    const cases = [
+      { note: 'plain.md', text: PLAIN[0], state: 'current' },
+      { note: 'fork.md', text: MONDAY, state: 'replaced' },
+    ] as const;
+    for (const viewport of WIDE) {
+      for (const { note, text, state } of cases) {
+        const what = `${note} at ${String(viewport.width)}x${String(viewport.height)}`;
+        await test.step(what, async () => {
+          await page.setViewportSize(viewport);
+          await open(page, server(), href(note));
+          const row = line(page, text);
+          await expect(row).toBeVisible(SHOWN);
+          const before = await topOf(row);
+          const box = await row.boundingBox();
+          if (!box) throw new Error('no line');
+          const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+          const stop = await watchTop(row);
+          await page.mouse.click(at.x, at.y);
+          await expect(row).toHaveAttribute('aria-selected', 'true');
+          // Checked, and the lineage under it drawn: all that a choice puts on the page.
+          await statusIs(page, state, what);
+          await expect(panel(page).getByRole('blockquote')).toContainText(text, SHOWN);
+          await expect(panel(page).getByRole('heading', { name: 'Evidence' })).toBeVisible(SHOWN);
+          expectUnmoved(await stop(), before, what);
+          await expectStatus(page, panel(page), state, what);
+          // The next click at the same place is on the same line.
+          const under = await row.evaluate(
+            (el, point) => el.contains(document.elementFromPoint(point.x, point.y)),
+            at,
+          );
+          expect(under, `${what}: the line is still under the pointer`).toBe(true);
+          await expectInSight(row, `${what}: the chosen line`);
+        });
+      }
+    }
+    await expectAccessible(page, 'the status of a chosen line beside the note');
+  });
+
+  test('from 1100px, a bookmarked line has its status in sight beside the note, and the next line chosen does not move', async ({
+    page,
+  }) => {
+    for (const viewport of WIDE) {
+      const what = `fork.md by its address at ${String(viewport.width)}x${String(viewport.height)}`;
+      await test.step(what, async () => {
+        await page.setViewportSize(viewport);
+        await open(page, server(), href('fork.md', monday));
+        await expect(line(page, MONDAY)).toHaveAttribute('aria-selected', 'true', SHOWN);
+        await expectStatus(page, panel(page), 'replaced', what);
+        await expect(panel(page).getByRole('heading', { name: 'Evidence' })).toBeVisible(SHOWN);
+        // Both branches are named, and none is picked.
+        const status = panel(page).getByRole('region', { name: 'Decision status' });
+        await expect(status.getByRole('link', { name: 'Follow branch 1' })).toBeVisible();
+        await expect(status.getByRole('link', { name: 'Follow branch 2' })).toBeVisible();
+        const row = line(page, TUESDAY);
+        const before = await topOf(row);
+        const stop = await watchTop(row);
+        await row.click();
+        await expect(row).toHaveAttribute('aria-selected', 'true');
+        await statusIs(page, 'current', what);
+        await expect(panel(page).getByRole('blockquote')).toContainText(TUESDAY, SHOWN);
+        expectUnmoved(await stop(), before, what);
+        await expectStatus(page, panel(page), 'current', what);
+        // Back is the bookmark again, as it was.
+        await page.goBack();
+        await expect(line(page, MONDAY)).toHaveAttribute('aria-selected', 'true');
+        await expectStatus(page, panel(page), 'replaced', `${what}, after Back`);
+      });
+    }
+  });
+
+  test('the arrow keys move the mark and never the list, beside the note and below 1100px', async ({
+    page,
+  }) => {
+    test.slow();
+    for (const viewport of [WIDE[0], ...NARROW]) {
+      const what = `plain.md at ${String(viewport.width)}x${String(viewport.height)}`;
+      const wide = viewport.width >= 1100;
+      await test.step(what, async () => {
+        await page.setViewportSize(viewport);
+        await open(page, server(), href('plain.md'));
+        const first = line(page, PLAIN[0]);
+        const last = line(page, PLAIN[3]);
+        await expect(last).toBeVisible(SHOWN);
+        // The focus first: it may scroll the list into the window, which is no choice.
+        await lines(page).focus();
+        const before = { first: await topOf(first), last: await topOf(last) };
+        const stops = { first: await watchTop(first) };
+        for (const text of PLAIN.slice(0, 3)) {
+          await page.keyboard.press('ArrowDown');
+          await expect(line(page, text)).toHaveAttribute('aria-selected', 'true');
+          if (wide) {
+            await expect(panel(page).getByRole('blockquote')).toContainText(text, SHOWN);
+            await statusIs(page, 'current', `${what}, on “${text}”`);
+          } else {
+            // Nothing on the page waits for the check here. It answers well within this.
+            await page.waitForTimeout(700);
+          }
+        }
+        expectUnmoved(await stops.first(), before.first, what);
+        expect(await topOf(last), `${what}: the last line`).toBe(before.last);
+        if (wide) await expectStatus(page, panel(page), 'current', what);
+        else await expect(statuses(page), `${what}: no status above the note`).toHaveCount(0);
+        if (!wide) {
+          // Enter opens the drawer of the marked line, with its status first.
+          await page.keyboard.press('Enter');
+          await expectStatus(page, drawer(page), 'current', `${what}, in the drawer`);
+          await expect(drawer(page).getByRole('blockquote')).toContainText(PLAIN[2], SHOWN);
+          await page.keyboard.press('Escape');
+          await expect(drawer(page)).toHaveCount(0);
+          expect(await topOf(first), `${what}: after the drawer`).toBe(before.first);
+        }
+      });
+    }
+  });
+
+  test('a line far down a long note stays in place when clicked, with its status in sight', async ({
+    page,
+  }) => {
+    for (const viewport of [WIDE[0], NARROW[1]]) {
+      const what = `line 32 of 41 at ${String(viewport.width)}x${String(viewport.height)}`;
+      const holder = viewport.width >= 1100 ? panel(page) : drawer(page);
+      await test.step(what, async () => {
+        await page.setViewportSize(viewport);
+        await open(page, server(), href('long.md'));
+        const row = line(page, rule(32));
+        await expect(line(page, rule(41))).toBeAttached(SHOWN);
+        await row.evaluate((el) => {
+          el.scrollIntoView({ block: 'center' });
+        });
+        const before = await topOf(row);
+        const stop = await watchTop(row);
+        await row.click();
+        await expect(row).toHaveAttribute('aria-selected', 'true');
+        // In sight: beside the note, or in the drawer, and not far above the window.
+        await expectStatus(page, holder, 'current', what);
+        await expect(holder.getByRole('blockquote')).toContainText(rule(32), SHOWN);
+        await expect(holder.getByRole('heading', { name: 'Evidence' })).toBeVisible(SHOWN);
+        if (viewport.width < 1100) {
+          await page.keyboard.press('Escape');
+          await expect(drawer(page)).toHaveCount(0);
+        }
+        expectUnmoved(await stop(), before, what);
+      });
+    }
+  });
+
+  test('below 1100px, a clicked line has its status in its drawer and is where it was when the drawer closes', async ({
+    page,
+  }) => {
+    for (const viewport of NARROW) {
+      const what = `fork.md at ${String(viewport.width)}x${String(viewport.height)}`;
+      await test.step(what, async () => {
+        await page.setViewportSize(viewport);
+        await open(page, server(), href('fork.md'));
+        const row = line(page, MONDAY);
+        await expect(row).toBeVisible(SHOWN);
+        const before = await topOf(row);
+        const stop = await watchTop(row);
+        await row.click();
+        await expectStatus(page, drawer(page), 'replaced', what);
+        const status = drawer(page).getByRole('region', { name: 'Decision status' });
+        await expect(status.getByRole('link', { name: 'Follow branch 2' })).toBeVisible();
+        await expect(drawer(page).getByRole('heading', { name: 'Evidence' })).toBeVisible(SHOWN);
+        if (viewport.width === 390) await expectAccessible(page, 'the status in the drawer');
+        // Its citation is in the same drawer.
+        await status.getByRole('button', { name: 'Inspect historical citation' }).click();
+        await expect(drawer(page).getByRole('heading', { name: 'Evidence' })).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(drawer(page)).toHaveCount(0);
+        await expect(statuses(page)).toHaveCount(0);
+        expectUnmoved(await stop(), before, what);
+        await expect(row).toHaveAttribute('aria-selected', 'true');
+      });
+    }
+  });
+
+  test('below 1100px, a bookmarked line still has its status above the note, in sight with no drawer open', async ({
+    page,
+  }) => {
+    for (const viewport of NARROW) {
+      const what = `fork.md by its address at ${String(viewport.width)}x${String(viewport.height)}`;
+      await test.step(what, async () => {
+        await page.setViewportSize(viewport);
+        await open(page, server(), href('fork.md', monday));
+        await expect(line(page, MONDAY)).toHaveAttribute('aria-selected', 'true', SHOWN);
+        await expectStatus(page, page.getByRole('main'), 'replaced', what);
+        await expect(drawer(page)).toHaveCount(0);
+        const above = await statuses(page).evaluate(
+          (status) =>
+            (status.compareDocumentPosition(
+              document.getElementById('inspector-note-title') ?? status,
+            ) &
+              Node.DOCUMENT_POSITION_FOLLOWING) !==
+            0,
+        );
+        expect(above, `${what}: the status comes before the note`).toBe(true);
+      });
+    }
+  });
+});

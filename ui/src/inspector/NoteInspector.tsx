@@ -288,6 +288,15 @@ function WatchedNote({
   const focusedProvisional = asOf ? undefined : activeProvisional;
   const current: Observation | undefined = focusedProvisional === undefined ? selected : undefined;
   const listRef = useRef<HTMLUListElement>(null);
+  // The lines named by something done on this page: a click, a key, a write made here.
+  // Their status is shown in their panel, never above the note, which would move the list
+  // under the pointer (issue 1518). A line the address opened is not one of these. Once
+  // chosen here a line stays so, also between two keys, when the address still names the
+  // line before, and when Back returns to it.
+  const [chosenHere, setChosenHere] = useState<ReadonlySet<string | undefined>>(() => new Set());
+  const chooseHere = useCallback((id: string | undefined) => {
+    setChosenHere((had) => (had.has(id) ? had : new Set(had).add(id)));
+  }, []);
 
   // Below 1100px the lineage is a modal drawer, opened with Enter, a click, or the
   // Why this line / Inspect historical citation button; j and k only move the selection.
@@ -300,6 +309,12 @@ function WatchedNote({
   if (drawer === 'opening' && drawerHasTarget) setDrawer('open');
   if (drawer === 'open' && !drawerHasTarget) setDrawer('closed');
   const drawerShown = !wide && drawer !== 'closed' && drawerHasTarget;
+  // A line that arrives under the open drawer (a link in it, or Back) is read there too.
+  const [lineSeen, setLineSeen] = useState(lineParam);
+  if (lineSeen !== lineParam) {
+    setLineSeen(lineParam);
+    if (drawerShown && lineParam !== undefined) chooseHere(lineParam);
+  }
   // What opened the drawer gets the focus back (spec 7): the list, or the button.
   const drawerOpener = useRef<HTMLElement | null>(null);
   const openDrawer = useCallback(() => {
@@ -331,6 +346,8 @@ function WatchedNote({
       if (!row) return;
       setSelectedNumber(number);
       setActiveProvisional(undefined);
+      // The line the address already names keeps its status where it is shown.
+      if (row.line.loc.line_id !== lineParam) chooseHere(row.line.loc.line_id);
       // A new line is a new entry in the history, so Back returns to the last one (spec 2).
       update((next) => {
         if (row.line.loc.line_id) next.set('line', row.line.loc.line_id);
@@ -338,7 +355,7 @@ function WatchedNote({
       });
       document.getElementById(optionId(number))?.scrollIntoView({ block: 'nearest' });
     },
-    [observations, update],
+    [observations, update, lineParam, chooseHere],
   );
 
   // ---- writes ----
@@ -600,6 +617,15 @@ function WatchedNote({
   // enabled and navigating to another line does not unexpectedly reopen a stale drawer.
   if (drawer !== 'closed' && lineAccessDenied) setDrawer('closed');
   const effectiveDrawerShown = drawerShown && !lineAccessDenied;
+  // Where the status of the inspected line is shown. From 1100px it is in the panel beside
+  // the note, which is in sight wherever the note is scrolled to. Below, the panel is a
+  // drawer: it holds the status of a line chosen here, and a line the address opened has
+  // it above the note, where it is read without opening anything. So does a line this
+  // session is refused, whose drawer closes.
+  const statusAboveNote =
+    !wide &&
+    inspectedRow !== undefined &&
+    (lineAccessDenied || noteRefused || !chosenHere.has(inspectedRow.line.loc.line_id));
   const effectiveRequest: ComposeRequest | undefined = request && !composeOff ? request : undefined;
   // Clear rejected compose URL params so navigating away from a denied line does not
   // activate a stale compose=replace/new on the next readable selection.
@@ -685,6 +711,11 @@ function WatchedNote({
           focusEvidenceIn(asideRef.current);
         });
       }
+    } else if (effectiveDrawerShown) {
+      // Asked from the drawer itself: it is open, and Evidence is in it now or a frame on.
+      const inDrawer = () =>
+        focusEvidenceIn(document.querySelector('[role="dialog"][aria-label="Why this line"]'));
+      if (!inDrawer()) window.requestAnimationFrame(inDrawer);
     } else {
       focusCitationInDrawer.current = true;
       openDrawer();
@@ -701,6 +732,16 @@ function WatchedNote({
       window.cancelAnimationFrame(frame);
     };
   }, [effectiveDrawerShown, focusEvidenceIn]);
+  // A link in the open drawer that leads to another line of the note (the status's Follow
+  // applicable successor, say) goes with the line it was about. The drawer takes the focus
+  // it had, so that Escape and Tab still reach it: the page behind is inert.
+  useEffect(() => {
+    if (!effectiveDrawerShown) return;
+    const dialog = document.querySelector<HTMLElement>(
+      '[role="dialog"][aria-label="Why this line"]',
+    );
+    if (dialog && !dialog.contains(document.activeElement)) dialog.focus();
+  }, [effectiveDrawerShown, lineParam]);
   const listedIds = new Set(allObservations.map((o) => o.line.loc.line_id));
   const caughtUp =
     pending !== undefined &&
@@ -722,6 +763,7 @@ function WatchedNote({
     const first = observations.find((o) => o.line.loc.line_id === pending.ids[0]);
     if (first) setSelectedNumber(first.number);
     setLineToName(pending.ids[0]);
+    chooseHere(pending.ids[0]);
   }
   const named = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -993,6 +1035,18 @@ function WatchedNote({
     </SessionContext.Provider>
   );
 
+  const status = inspectedRow ? (
+    <CurrentStateBanner
+      line={inspectedRow.line}
+      raw={lineAccessDenied || noteRefused ? undefined : inspectedRow.raw}
+      asOf={asOf}
+      hiddenByDate={hiddenByDateRow !== undefined}
+      accessDenied={lineAccessDenied || noteRefused}
+      query={currentState}
+      onInspectCitation={inspectCitation}
+    />
+  ) : null;
+
   return (
     <div className="flex flex-col">
       {live}
@@ -1018,15 +1072,9 @@ function WatchedNote({
       ) : null}
 
       {inspectedRow ? (
-        <CurrentStateBanner
-          line={inspectedRow.line}
-          raw={lineAccessDenied || noteRefused ? undefined : inspectedRow.raw}
-          asOf={asOf}
-          hiddenByDate={hiddenByDateRow !== undefined}
-          accessDenied={lineAccessDenied || noteRefused}
-          query={currentState}
-          onInspectCitation={inspectCitation}
-        />
+        statusAboveNote ? (
+          status
+        ) : null
       ) : !wide && lineParam && focusedProvisional === undefined && !noteAccessDenied ? (
         // Beside the note from 1100px, the panel says this; below, the panel is a drawer
         // nothing opens for a line that is not listed.
@@ -1059,7 +1107,9 @@ function WatchedNote({
             className="min-w-0 rounded-lg border border-line bg-surface shadow-sm"
           >
             <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line p-4">
-              <div className="min-w-0">
+              {/* Below 1100px the title has the first row to itself, and the buttons the
+                  second, so that the header is as high with a line chosen as without. */}
+              <div className="min-w-0 basis-full min-[1100px]:basis-auto">
                 {/* Of a note refused as a whole, only where it is: the address names that. */}
                 <h2 id="inspector-note-title" className="text-lg break-words text-fg">
                   {noteRefused ? note.path : note.title}
@@ -1108,11 +1158,24 @@ function WatchedNote({
                   ) : null}
                 </p>
               </div>
-              {!wide && current && !lineAccessDenied ? (
+              {wide ? null : current && !lineAccessDenied ? (
                 <Button variant="secondary" onClick={openDrawer}>
                   Why this line
                 </Button>
-              ) : null}
+              ) : (
+                // The place of that button, kept while there is no line for it: a button
+                // that appeared with the first line chosen moved the list down (issue 1518).
+                // Not shown, so it is neither reached nor read.
+                <Button
+                  variant="secondary"
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  disabled
+                  style={{ visibility: 'hidden' }}
+                >
+                  Why this line
+                </Button>
+              )}
               {!noteRefused && (gate.open || !gate.hidden) ? (
                 <div className="flex flex-col items-end gap-2">
                   <ActionButton
@@ -1270,6 +1333,8 @@ function WatchedNote({
                 : 'min-[1100px]:max-h-[calc(100dvh-248px)]'
             }`}
           >
+            {/* The status is first, and is not held back: it says at once that it checks. */}
+            {status}
             {/* A key marks the line at once; its lineage follows when it stays. */}
             <AtRest about={currentKey} onShown={setRestedKey}>
               {lineage}
@@ -1282,6 +1347,7 @@ function WatchedNote({
 
       {effectiveDrawerShown ? (
         <LineageDrawer onClose={closeDrawer} returnFocus={drawerOpener}>
+          {statusAboveNote ? null : status}
           {lineage}
         </LineageDrawer>
       ) : null}

@@ -259,9 +259,18 @@ describe('the inspector', () => {
     renderApp(server({ links }), HREF);
     const list = await listbox();
     const panel = screen.getByRole('complementary', { name: 'Why this line' });
-    // What is drawn, whether or not it is held back (compose.test.tsx has what that means).
-    const drawn = () => panel.innerHTML.replace(' inert=""', '');
+    // The status of the line comes first in the panel and is not held back (issue 1518): in
+    // the frame of the key it only says that it checks, and nothing is asked for it.
+    const status = () => panel.querySelector('[aria-label="Decision status"]');
+    // What is drawn under it, whether or not it is held back (compose.test.tsx has what
+    // that means).
+    const drawn = () => {
+      const copy = panel.cloneNode(true) as HTMLElement;
+      copy.querySelector('[aria-label="Decision status"]')?.remove();
+      return copy.innerHTML.replace(' inert=""', '');
+    };
     const empty = drawn();
+    expect(status()).toBeNull();
     // No frame is painted until the test says so.
     const frames = new Map<number, FrameRequestCallback>();
     let last = 0;
@@ -279,6 +288,9 @@ describe('the inspector', () => {
     const first = selected();
     expect(first).toHaveLength(1);
     expect(drawn()).toBe(empty);
+    const checking = status()?.outerHTML;
+    expect(status()).toHaveAttribute('data-current-state', 'loading');
+    expect(status()).toHaveTextContent(/^Checking status…Verifying/);
     // A next key moves the mark. Until its frame is painted, no wait has begun.
     await user.keyboard('j');
     expect(selected()).toHaveLength(1);
@@ -287,16 +299,20 @@ describe('the inspector', () => {
       window.setTimeout(resolve, REST_MS + 50);
     });
     expect(drawn()).toBe(empty);
+    expect(status()?.outerHTML).toBe(checking);
+    expect(asked.size).toBe(0);
     act(() => {
       for (const run of frames.values()) run(performance.now());
     });
     expect(drawn()).toBe(empty);
+    expect(status()?.outerHTML).toBe(checking);
     expect(await within(panel).findByRole('heading', { name: AI_HEADLINE })).toBeInTheDocument();
     // The server was not asked about the line passed on the way.
     expect([...asked]).toEqual(['7eb7bae91f7a']);
     // With nothing selected there is nothing to wait for.
     await user.keyboard('{Escape}');
     expect(drawn()).toBe(empty);
+    expect(status()).toBeNull();
   });
 
   it('clears the selection on Escape, from the list or anywhere on the page', async () => {

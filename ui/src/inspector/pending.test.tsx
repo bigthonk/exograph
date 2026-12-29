@@ -201,6 +201,31 @@ describe('after an append', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('below 1100px, puts no status above the note for the line written here once it is listed', async () => {
+    setViewportWidth(900);
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    const { router } = setup(1);
+    const list = await screen.findByRole('listbox', { name: 'Lines of Refund window' });
+    // The line the address opened has its status above the note.
+    const bookmarked = await screen.findByRole('region', { name: 'Decision status' });
+    expect(
+      bookmarked.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await user.keyboard('c');
+    await user.click(await screen.findByRole('button', { name: 'Append' }));
+    await screen.findByText('Appended (indexing…)');
+    await tick(3);
+    expect(new URLSearchParams(router.state.location.search).get('line')).toBe('eeeeeeeeeeee');
+    expect(within(list).getAllByRole('option', { selected: true })).toHaveLength(1);
+    // The new line was named by this page (issue 1518): its status is in its drawer.
+    await tick(1);
+    expect(screen.queryByRole('region', { name: 'Decision status' })).toBeNull();
+    list.focus();
+    await user.keyboard('{Enter}');
+    const drawer = await screen.findByRole('dialog', { name: 'Why this line' });
+    expect(within(drawer).getByRole('region', { name: 'Decision status' })).toBeInTheDocument();
+  });
+
   it('follows the selected line at a past day, not the provisional row it hides', async () => {
     const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
     const { router } = setup(100);

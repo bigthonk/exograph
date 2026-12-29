@@ -66,7 +66,9 @@ export function LineageDrawer({
     const back = returnFocus.current;
     panel.current?.focus();
     return () => {
-      if (back?.isConnected) back.focus();
+      // Without scrolling: the opener is where it was when the drawer opened, and a list
+      // higher than the window would be moved by taking the focus (issue 1518).
+      if (back?.isConnected) back.focus({ preventScroll: true });
     };
   }, [returnFocus]);
 
