@@ -18,7 +18,8 @@ def git(*args):
     # Only names and object IDs. In particular, never ask for a patch or fetch missing objects.
     try:
         return subprocess.check_output(
-            ["git", "--literal-pathspecs", *args], env=dict(os.environ, GIT_ALLOW_PROTOCOL=""),
+            ["git", "--literal-pathspecs", "--no-optional-locks", "--no-replace-objects", *args],
+            env=dict(os.environ, GIT_ALLOW_PROTOCOL=""),
             stderr=subprocess.DEVNULL, timeout=30,
         ).decode()
     except (OSError, UnicodeError, subprocess.SubprocessError):
@@ -32,10 +33,14 @@ def check_paths(paths):
         raise Stop("Use exact repository-relative paths without . or .. components.")
 
 
+def resolve(revision):
+    return git("rev-parse", "--verify", "--end-of-options", revision + "^{commit}").strip()
+
+
 def proposal(args):
     if git("rev-parse", "--show-prefix", "--is-inside-work-tree") != "\ntrue\n":
         raise Stop("Run in the top directory of the proposed checkout.")
-    base = git("rev-parse", "--verify", "--end-of-options", args.base + "^{commit}").strip()
+    base = resolve(args.base)
     paths = args.path
     if args.diff:
         names = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", base, "--")
@@ -43,6 +48,41 @@ def proposal(args):
     paths = sorted(set(paths))
     check_paths(paths)
     return base, paths
+
+
+def integration_check(base, revision, paths):
+    """Keep the topic diff anchored at base. Only retain upstream changes touching this work."""
+    head = resolve(revision)
+    git_dir = Path(git("rev-parse", "--absolute-git-dir").removesuffix("\n"))
+    pending = ("MERGE_HEAD", "SQUASH_MSG", "CHERRY_PICK_HEAD", "REVERT_HEAD",
+               "rebase-apply", "rebase-merge", "sequencer")
+    if any((git_dir / name).exists() for name in pending) or git("ls-files", "--unmerged", "-z"):
+        raise Stop("Finish the Git operation in progress before checking the topic.")
+    try:
+        ancestors = git("merge-base", "--all", "HEAD", head).splitlines()
+    except Stop:
+        raise Stop("Could not establish a common ancestor of HEAD and integration.") from None
+    if git("rev-parse", "--is-shallow-repository").strip() != "false" or ancestors != [base]:
+        raise Stop("Need full history with the original base as the sole merge base of HEAD and integration.")
+    names = git("diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--name-status", "-z",
+                base, head, "--")
+    parts = iter(names.rstrip("\0").split("\0") if names else [])
+    changes = {}
+    for status in parts:
+        path = next(parts, None)
+        if not path or (status not in ("A", "D", "M", "T") and not status.startswith("R")):
+            raise Stop("Incomplete upstream Git metadata.")
+        if status.startswith("R"):
+            target = next(parts, None)
+            if not target:
+                raise Stop("Incomplete upstream rename.")
+            if path in paths:
+                changes[path] = {"path": path, "status": "R", "renamed_to": target}
+            if target in paths:
+                changes[target] = {"path": target, "status": "R", "renamed_from": path}
+        elif path in paths:
+            changes[path] = {"path": path, "status": status}
+    return {"base": head, "upstream_changes": [changes[p] for p in sorted(changes)]}
 
 
 def former_names(path, base, gaps):
@@ -75,10 +115,19 @@ def citation(loc):
 
 
 class Lookup:
-    def __init__(self, memory, today):
+    def __init__(self, memory, today, integration=None):
         self.memory, self.today = memory, today
         self.gaps = set()
         self.lines, self.relations, self.matches, self.alternatives = {}, {}, {}, {}
+        self.integration = integration
+        self.applies = {}
+        self.base_names = {}
+        self.upstream = {}
+        if integration:
+            for change in integration["upstream_changes"]:
+                self.upstream[change["path"]] = change
+                if change["status"] == "D":
+                    self.gaps.add("Upstream deletion or undetected rename")
 
     def line(self, loc):
         """Read just the cited line. Refuse to join different versions of a note."""
@@ -152,7 +201,13 @@ class Lookup:
                 self.gaps.add("Replacement without a decision category")
             return
         loc = line["loc"]
-        rank = (via["pin"]["drift"] != "none" or "renamed_from" in via,
+        if self.integration:
+            # Keep all paths, even when another pin wins the single best route.
+            path = via["path"]
+            name = via.get("renamed_from", via.get("renamed_to", path))
+            matches = self.applies.setdefault(key(loc), {})
+            matches[path] = matches.get(path, False) or name in self.base_names[path]
+        rank = (via["pin"]["drift"] != "none" or "renamed_from" in via or "renamed_to" in via,
                 ("direct", "replacement", "indirect").index(via["kind"]), key(loc))
         if key(loc) not in self.matches or rank < self.matches[key(loc)][0]:
             self.matches[key(loc)] = rank, line, via
@@ -160,8 +215,10 @@ class Lookup:
     def consider(self, edge, path):
         pin = edge["drift"]
         via = {"kind": "direct", "path": path, "pin": pin}
-        if edge["to"]["path"] != path:
-            via["renamed_from"] = edge["to"]["path"]
+        name = edge["to"]["path"]
+        if name != path:
+            forward = "renamed_to" in self.upstream.get(path, {}) and name not in self.base_names[path]
+            via["renamed_to" if forward else "renamed_from"] = name
         if pin["drift"] == "unresolved":
             self.gaps.add("Unresolved code pin")
         start = edge["from"]
@@ -209,26 +266,32 @@ class Lookup:
                                                            "lines": loc["lines"], "verbosity": "detailed"}},
                             {"tool": "read", "arguments": {"anchor": via["pin"]["anchor"]}}]}
 
-    def run(self, base, paths, limit):
+    def indexed_head(self):
         repo = self.memory.repo
         status = self.memory.must("status", repo=[repo], verbosity="detailed")
         project = next((r for r in status["repos"] if r["repo"] == repo), None)
         if not project or not project.get("indexed"):
             raise Stop("The configured project has no visible index.")
-        if project["indexed"] != base:
-            self.gaps.add("Drift compares against the indexed head, which differs from base")
+        if self.integration and project["indexed"] != self.integration["base"]:
+            raise Stop("The current reader needs a visible index at the integration base.")
         if (status.get("cut") or status["server"].get("config_error")
                 or project.get("sync_error") or project.get("lag_seconds") != 0):
             self.gaps.add("Index status incomplete or behind")
         skipped = project.get("skipped", {})
         if any(status["vault"]["skipped"].values()) or any(skipped.get(k) for k in ("oversize", "not_utf8", "commits")):
             self.gaps.add("Index skipped some inputs")
+        return project["indexed"]
+
+    def run(self, base, paths, limit):
+        indexed = self.indexed_head()
+        if not self.integration and indexed != base:
+            self.gaps.add("Drift compares against the indexed head, which differs from base")
         if git("rev-parse", "--is-shallow-repository").strip() == "true":
             self.gaps.add("Shallow Git history")
         missing = self.visit(base, paths)
         rows = sorted(self.matches.values())
         decisions = [self.describe(line, via) for _, line, via in rows[:limit]]
-        return {"repo": repo, "base": base, "indexed": project["indexed"], "as_of": self.today,
+        return {"repo": self.memory.repo, "base": base, "indexed": indexed, "as_of": self.today,
                 "paths": paths, "decisions": decisions, "omitted": len(rows) - len(decisions),
                 "no_visible_pin": missing, "gaps": sorted(self.gaps)}
 
@@ -237,7 +300,14 @@ class Lookup:
         missing = []
         for path in paths:
             pinned = False
-            for name in [path, *former_names(path, base, self.gaps)]:
+            names = [path, *former_names(path, base, self.gaps)]
+            if self.integration:
+                self.base_names[path] = set(names)
+                change = self.upstream.get(path, {})
+                target = change.get("renamed_to", path)
+                names.extend([target, change.get("renamed_from", path),
+                              *former_names(target, self.integration["base"], self.gaps)])
+            for name in dict.fromkeys(names):
                 edges, _ = self.memory.pages("links", "edges", repo=repo, path=name,
                                              direction="in", kind=["anchor"])
                 for edge in edges:
@@ -247,6 +317,12 @@ class Lookup:
             if not pinned:
                 missing.append(path)
         return missing
+
+    def applicability(self, row):
+        if self.integration:
+            matches = self.applies[key(row["loc"])]
+            row["applies_to"] = sorted(matches)
+            row["integration_only"] = sorted(path for path, at_base in matches.items() if not at_base)
 
 
 def identity(loc):
@@ -265,6 +341,7 @@ def read_prior(path, repo, base):
         if prior["repo"] != repo or prior["base"] != base:
             raise Stop("Prior brief must match the configured repository and resolved base.")
         if (not isinstance(prior["paths"], list) or not isinstance(prior["gaps"], list)
+                or not isinstance(prior.get("no_visible_pin", []), list)
                 or type(prior["omitted"]) is not int or prior["omitted"] < 0
                 or not isinstance(prior["decisions"], list) or len(prior["decisions"]) > 20):
             raise ValueError
@@ -306,9 +383,20 @@ def pair_occurrences(rows, lookup):
     return pairs
 
 
-def changed_fields(row, old):
-    return [k for k in ("loc", "via", "sources", "source_versions", "conflicts", "statement", "reason")
-            if k in old and old[k] != row[k]]
+def changed_fields(row, old, prior):
+    fields = [k for k in ("loc", "via", "sources", "source_versions", "conflicts", "statement", "reason")
+              if k in old and old[k] != row[k]]
+    if "applies_to" in row:
+        # A different indexed commit alone says nothing about this pin.
+        def route(via):
+            return dict(via, pin={k: v for k, v in via["pin"].items() if k != "head"})
+
+        if "via" in fields and route(row["via"]) == route(old["via"]):
+            fields.remove("via")
+        if row["integration_only"] or any(path not in prior["paths"] or path in prior.get("no_visible_pin", [])
+                                          for path in row["applies_to"]):
+            fields.append("applies_to")
+    return fields
 
 
 def recheck(prior, result, lookup, limit):
@@ -317,13 +405,16 @@ def recheck(prior, result, lookup, limit):
     untouched = sorted(set(prior["paths"]).difference(result["paths"]))
     lookup.visit(result["base"], untouched)
     previous = pair_occurrences(prior["decisions"], lookup)
+    for row in result["decisions"]:
+        lookup.applicability(row)
     extra = []
     for _, line, via in sorted(lookup.matches.values()):
         k = key(line["loc"])
         if k in patch:
             continue
         row = lookup.describe(line, via)
-        if k in previous and not changed_fields(row, previous[k]):
+        lookup.applicability(row)
+        if k in previous and not changed_fields(row, previous[k], prior):
             continue
         if len(extra) == limit:
             lookup.gaps.add("Untouched decisions omitted")
@@ -338,6 +429,8 @@ def compare(prior, result, lookup, previous, extra):
     gaps = lookup.gaps
     if prior["omitted"] or prior["gaps"]:
         gaps.add("Prior brief incomplete")
+    if lookup.integration and "no_visible_pin" not in prior:
+        gaps.add("Prior pin coverage unavailable")
     if result["omitted"]:
         gaps.add("Current decisions omitted")
     if any(row["sources"] and "source_versions" not in row for row in prior["decisions"]):
@@ -357,7 +450,7 @@ def compare(prior, result, lookup, previous, extra):
         if not old:
             new.append(row["loc"])
             continue
-        fields = changed_fields(row, old)
+        fields = changed_fields(row, old, prior)
         if fields:
             changed.append({"loc": row["loc"], "fields": fields})
     result["comparison"] = {"new_paths": sorted(touched - proposed),
@@ -373,6 +466,7 @@ def main():
     parser.add_argument("--repo", required=True, help="exact configured project ID")
     parser.add_argument("--base", required=True, help="local Git revision")
     parser.add_argument("--compare", metavar="FILE", help="compare --diff with a saved brief at the same base")
+    parser.add_argument("--integration-base", metavar="REV", help="recheck --compare against a local integration tip")
     parser.add_argument("--limit", type=int, choices=range(1, 21), default=5, metavar="1..20")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--path", action="append", help="proposed repository-relative file (repeatable)")
@@ -380,17 +474,25 @@ def main():
     args = parser.parse_args()
     if args.compare is not None and not args.diff:
         parser.error("--compare requires --diff")
+    if args.integration_base is not None and args.compare is None:
+        parser.error("--integration-base requires --diff --compare")
     try:
         config = load(args.config)
         if config["project"] != args.repo:
             raise Stop("Repository does not match the configured project.")
         base, paths = proposal(args)
         prior = read_prior(args.compare, args.repo, base) if args.compare is not None else None
+        integration = None
+        if args.integration_base is not None:
+            integration = integration_check(base, args.integration_base, set(paths).union(prior["paths"]))
         with Session(config, [config["person"], config["agent"]]) as memory:
-            lookup = Lookup(memory, datetime.date.today().isoformat())
+            lookup = Lookup(memory, datetime.date.today().isoformat(), integration)
             result = lookup.run(base, paths, args.limit)
             if prior is not None:
                 previous, extra = recheck(prior, result, lookup, args.limit)
+            if integration:
+                lookup.indexed_head()  # Recheck the reader's index after the last page.
+                result["integration"] = integration
         while True:
             if prior is not None:
                 compare(prior, result, lookup, previous, extra)
