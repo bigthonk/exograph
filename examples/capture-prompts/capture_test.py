@@ -1,22 +1,37 @@
-"""capture-1. Simulate replies and inspect a real, disposable memory."""
+"""capture-1 and capture-2 tests: direct choices, assistant proposals, adoption and boundaries."""
+from collections import Counter
+from dataclasses import replace
+import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
-from collections import Counter
 from unittest.mock import patch
 
 import capture
 
 BINARY = capture.replay.find_binary(os.environ.get("EXOGRAPH_BINARY"))
 EDIT = "Tuesday is the Juniper rollback rehearsal"
+WEDNESDAY = "The Juniper rollback rehearsal is on Wednesday"
 NOTE = "person/alice/decisions/juniper/rollback-rehearsal.md"
 
 
-def accept(prompt):
-    return re.search(r"Type (save \d+-[0-9a-f]{4}) to confirm", prompt).group(1)
+def accept(prompt, verb="save"):
+    match = re.search(rf"Type ({verb} \d+-[0-9a-f]{{4}}) to ", prompt)
+    if not match:
+        raise AssertionError(f"Expected {verb} confirmation code in prompt:\n{prompt}")
+    return match.group(1)
+
+
+def accept_proposal(prompt):
+    return accept(prompt, "propose")
+
+
+def accept_adoption(prompt):
+    return accept(prompt, "adopt")
 
 
 class Capture(unittest.TestCase):
@@ -24,8 +39,7 @@ class Capture(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = os.path.join(tmp.name, "empty")
-        subprocess.run([BINARY, "init", "--root", self.root, "--name", "alice", "--no-clients"],
-                       check=True, capture_output=True)
+        capture._init_disposable_root(BINARY, self.root)
         self.counts = Counter()
 
     def offer(self, *replies, **options):
@@ -38,7 +52,9 @@ class Capture(unittest.TestCase):
                 raise reply
             return reply(prompt) if callable(reply) else reply
 
-        args = dict(enabled_project="juniper", handoff=True, decision=capture.REHEARSAL)
+        args = dict(enabled_project="juniper", handoff=True)
+        if not any(k in options for k in ("decision", "proposal", "adoption")):
+            args["decision"] = capture.REHEARSAL
         args.update(options)
         result = capture.offer(BINARY, self.root, self.counts, ask=ask, **args)
         return result, prompts
@@ -46,19 +62,35 @@ class Capture(unittest.TestCase):
     def disk(self):
         return capture.replay.on_disk(self.root)
 
+    def inspect(self, project="juniper", topic="rollback-rehearsal", **kwargs):
+        return capture.inspect_topic(BINARY, self.root, project, topic, **kwargs)
+
+    # ---- existing capture-1 invariants (direct user choice)
+
     def test_disabled_or_not_at_handoff(self):
         with patch.object(capture.replay, "Client", side_effect=AssertionError("contacted server")):
-            for options in ({"enabled_project": None}, {"enabled_project": "spruce"},
-                            {"handoff": False}, {"decision": None}):
+            for options in (
+                {"enabled_project": None},
+                {"enabled_project": "spruce"},
+                {"handoff": False},
+                {"decision": None},
+                {"proposal": capture.PROPOSAL, "enabled_project": "spruce"},
+                {"proposal": capture.PROPOSAL, "handoff": False},
+                {"adoption": capture.ProposalAdoption("juniper", "rollback-rehearsal", "0123456789ab"),
+                 "handoff": False},
+            ):
                 self.assertEqual(self.offer(**options), (None, []))
         self.assertEqual(self.counts, {})
         self.assertEqual(self.disk(), {})
 
     def test_piped_save_does_not_run(self):
-        run = subprocess.run([sys.executable, capture.__file__, "--enable", "juniper", "--binary", BINARY],
-                             input="save\n", text=True, capture_output=True)
-        self.assertNotEqual(run.returncode, 0)
-        self.assertIn("interactive terminal", run.stderr)
+        for extra in ([], ["--mode", "proposal"], ["--mode", "adopt"]):
+            run = subprocess.run(
+                [sys.executable, capture.__file__, "--enable", "juniper", "--binary", BINARY, *extra],
+                input="save\n", text=True, capture_output=True,
+            )
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn("interactive terminal", run.stderr)
 
     @unittest.skipUnless(hasattr(os, "openpty"), "needs a pseudo-terminal")
     def test_multiline_paste_cannot_approve_an_edit(self):
@@ -88,27 +120,34 @@ class Capture(unittest.TestCase):
 
         with patch.object(capture.replay.Client, "call", record):
             self.offer("edit", EDIT, "dismiss")
+            self.offer("I saw this", proposal=capture.PROPOSAL)
+            self.offer("edit", WEDNESDAY, "I saw this", proposal=capture.PROPOSAL)
         self.assertEqual({tool for tool, _ in calls}, {"status", "read"})
         self.assertNotIn(capture.REHEARSAL.text, str(calls))
         self.assertNotIn(EDIT, str(calls))
+        self.assertNotIn(WEDNESDAY, str(calls))
 
     def check_preview_and_note(self, prompt, text):
         self.assertEqual(prompt.splitlines()[:-1], [
-            "Save this decision?",
+            "Save this direct user decision?",
             f"  {text}",
-            "  Author: person:alice > agent:codex",
-            "  Private: person/alice / decisions/juniper/rollback-rehearsal.md",
+            "  Role: direct user choice (records a human decision)",
+            "  Attribution: chosen by person:alice; recorded by person:alice > agent:codex",
+            "  Destination: person/alice / decisions/juniper/rollback-rehearsal.md",
+            "  Category: decision",
             "  Source: unsourced (the user, during this task)",
             "  Uncertainty: stated",
         ])
         disk = self.disk()
         self.assertEqual(list(disk), [NOTE])
         normalized = re.sub(r" \(\d{4}-\d\d-\d\d\)\n\Z", " (DAY)\n", disk[NOTE])
-        self.assertEqual(normalized,
-                         "---\ntitle: juniper rollback-rehearsal\ntype: note\nderived: true\n"
-                         "author: codex\ncreated: DAY\n---\n# juniper rollback-rehearsal\n\n"
-                         f"## Observations\n\n- [decision] {text} #stated (by:codex) "
-                         "(unsourced - owner fiat, the user, during this task) (DAY)\n")
+        self.assertEqual(
+            normalized,
+            "---\ntitle: juniper rollback-rehearsal\ntype: note\nderived: true\n"
+            "author: codex\ncreated: DAY\n---\n# juniper rollback-rehearsal\n\n"
+            f"## Observations\n\n- [decision] {text} #stated (by:codex) "
+            "(unsourced - owner fiat, the user, during this task) (DAY)\n",
+        )
 
     def test_accept(self):
         result, prompts = self.offer(accept)
@@ -116,6 +155,15 @@ class Capture(unittest.TestCase):
         self.check_preview_and_note(prompts[0], "The Juniper rollback rehearsal is on Tuesday")
         self.assertIn("person/alice decisions/juniper/rollback-rehearsal.md line 12", result)
         self.assertEqual(self.counts, {"shown": 1, "accepted": 1, "saved": 1})
+        seen = self.inspect()
+        self.assertEqual(seen["status"], "recorded")
+        self.assertEqual(seen["decisions"], 1)
+        self.assertEqual(seen["direct_choices"], 1)
+        self.assertEqual(seen["adopted_proposals"], 0)
+        self.assertEqual(seen["assistant_proposals"], 0)
+        self.assertEqual([e["role"] for e in seen["entries"]], [capture.ROLE_DIRECT])
+        self.assertEqual(seen["entries"][0]["decided_by"], "person:alice")
+        self.assertEqual(seen["entries"][0]["recorded_by"], "agent:codex")
 
     def test_read_back_must_match(self):
         read = capture.replay.Client.read_line
@@ -201,7 +249,7 @@ class Capture(unittest.TestCase):
         self.assertEqual(self.disk(), {})
 
     def test_edit_is_not_consent(self):
-        for response in ("dismiss", "", "yes", EOFError(), KeyboardInterrupt()):
+        for response in ("dismiss", "", "yes", "I saw this", EOFError(), KeyboardInterrupt()):
             self.offer("edit", EDIT, response)
         self.offer("edit", EOFError())
         self.offer("edit", "")
@@ -229,14 +277,15 @@ class Capture(unittest.TestCase):
             self.offer("edit", EDIT, accept)
             return accept(prompt)
 
-        capture.offer(BINARY, self.root, self.counts, enabled_project="juniper", handoff=True,
-                      decision=capture.REHEARSAL, ask=concurrent_save)
+        capture.offer(
+            BINARY, self.root, self.counts, enabled_project="juniper", handoff=True,
+            decision=capture.REHEARSAL, ask=concurrent_save,
+        )
         self.assertEqual(self.counts["saved"], 1)
         self.assertIn(EDIT, self.disk()[NOTE])
         self.assertEqual(self.disk()[NOTE].count("- [decision]"), 1)
 
     def test_note_created_after_last_check(self):
-        # Hold the approved request until a different session has won the race.
         call = capture.replay.Client.call
         requests = []
 
@@ -254,6 +303,437 @@ class Capture(unittest.TestCase):
         self.assertEqual(self.counts["saved"], 1)
         self.assertIn(EDIT, self.disk()[NOTE])
         self.assertNotIn(capture.REHEARSAL.text, self.disk()[NOTE])
+
+    # ---- assistant proposals, ambiguous acknowledgements and explicit adoption
+
+    def test_assistant_proposal_preview_and_save_counts_zero_decisions(self):
+        result, prompts = self.offer(accept_proposal, proposal=capture.PROPOSAL)
+        self.assertEqual(len(prompts), 1)
+        self.assertEqual(prompts[0].splitlines()[:-1], [
+            "Save this assistant proposal (NOT a decision)?",
+            "  The Juniper rollback rehearsal is on Tuesday",
+            "  Role: assistant proposal (records an unapproved suggestion; not a human decision)",
+            "  Attribution: proposed by agent:codex; recorded by person:alice > agent:codex (not chosen by person:alice)",
+            "  Destination: person/alice / decisions/juniper/rollback-rehearsal.md",
+            "  Category: proposal",
+            "  Source: unsourced (assistant proposal, not adopted by the user)",
+            "  Uncertainty: hunch",
+        ])
+        self.assertIn("person/alice decisions/juniper/rollback-rehearsal.md line 12", result)
+        self.assertEqual(self.counts, {"shown": 1, "accepted": 1, "saved": 1})
+
+        seen = self.inspect()
+        self.assertEqual(seen["status"], "recorded")
+        self.assertEqual(seen["decisions"], 0)
+        self.assertEqual(seen["direct_choices"], 0)
+        self.assertEqual(seen["adopted_proposals"], 0)
+        self.assertEqual(seen["assistant_proposals"], 1)
+        self.assertEqual(seen["unknown"], 0)
+        self.assertEqual(len(seen["entries"]), 1)
+        entry = seen["entries"][0]
+        self.assertEqual(entry["role"], capture.ROLE_PROPOSAL)
+        self.assertEqual(entry["text"], capture.PROPOSAL.text)
+        self.assertEqual(entry["proposed_by"], "agent:codex")
+        self.assertIsNone(entry["decided_by"])
+        self.assertEqual(entry["adopted_by"], [])
+
+        # Repeating the exact same proposal shows no new prompt.
+        again, again_prompts = self.offer(proposal=capture.PROPOSAL)
+        self.assertEqual(again_prompts, [])
+        self.assertIn("Already at", again)
+
+    def test_ambiguous_acknowledgements_cannot_save_or_adopt(self):
+        ambiguous = (
+            "I saw this", "seen", "noted", "ok", "okay", "thanks", "got it",
+            "yes", "looks good", "save", "propose", "adopt", "dismiss", "",
+        )
+        for reply in ambiguous:
+            result, _ = self.offer(reply, proposal=capture.PROPOSAL)
+            self.assertEqual(result, "Skipped.")
+        self.assertEqual(self.disk(), {})
+        self.assertEqual(self.inspect()["status"], "missing")
+        self.assertEqual(self.inspect()["decisions"], 0)
+
+        # Save the proposal explicitly, then verify ambiguous replies at adoption still leave 0 decisions.
+        self.offer(accept_proposal, proposal=capture.PROPOSAL)
+        pid = self.inspect()["entries"][0]["line_id"]
+        disk_before = self.disk()
+        for reply in ambiguous:
+            result, _ = self.offer(
+                reply,
+                adoption=capture.ProposalAdoption("juniper", "rollback-rehearsal", pid),
+            )
+            self.assertEqual(result, "Skipped.")
+        self.assertEqual(self.disk(), disk_before)
+        seen = self.inspect()
+        self.assertEqual(seen["status"], "recorded")
+        self.assertEqual(seen["decisions"], 0)
+        self.assertEqual(seen["assistant_proposals"], 1)
+        self.assertEqual([e["role"] for e in seen["entries"]], [capture.ROLE_PROPOSAL])
+
+    def test_explicit_subsequent_adoption_preserves_original_proposal_and_survives_rebuild(self):
+        self.offer(accept_proposal, proposal=capture.PROPOSAL)
+        before = self.inspect()
+        pid = before["entries"][0]["line_id"]
+        original_line = self.disk()[NOTE].splitlines()[-1]
+
+        result, prompts = self.offer(
+            accept_adoption,
+            adoption=capture.ProposalAdoption("juniper", "rollback-rehearsal", pid),
+        )
+        self.assertEqual(len(prompts), 1)
+        self.assertEqual(prompts[0].splitlines()[:-1], [
+            "Adopt this assistant proposal as your decision?",
+            "  The Juniper rollback rehearsal is on Tuesday",
+            f"  Role: explicit adoption (records a human decision; preserves original proposal #^{pid} as a proposal)",
+            f"  Original proposal: proposed by agent:codex (hunch) at person/alice / decisions/juniper/rollback-rehearsal.md line 12 #^{pid}",
+            "  Attribution: adopted by person:alice; recorded by person:alice > agent:codex",
+            "  Destination: person/alice / decisions/juniper/rollback-rehearsal.md",
+            "  Category: decision",
+            "  Source: unsourced (user adopted assistant proposal, during review)",
+            "  Uncertainty: stated",
+        ])
+        self.assertIn("person/alice decisions/juniper/rollback-rehearsal.md line 13", result)
+
+        # Original proposal line stayed verbatim on disk.
+        disk_lines = self.disk()[NOTE].splitlines()
+        self.assertEqual(disk_lines[-2], original_line)
+        self.assertIn(f"[[juniper rollback-rehearsal#^{pid}]]", disk_lines[-1])
+
+        after = self.inspect()
+        self.assertEqual(after["status"], "recorded")
+        self.assertEqual(after["decisions"], 1)
+        self.assertEqual(after["direct_choices"], 0)
+        self.assertEqual(after["adopted_proposals"], 1)
+        self.assertEqual(after["assistant_proposals"], 1)
+        self.assertEqual(after["unknown"], 0)
+        self.assertEqual([e["role"] for e in after["entries"]], [capture.ROLE_PROPOSAL, capture.ROLE_ADOPTION])
+        self.assertEqual(after["entries"][0]["line_id"], pid)
+        self.assertEqual(after["entries"][0]["adopted_by"], [after["entries"][1]["line_id"]])
+        self.assertEqual(after["entries"][1]["adopted_from"], pid)
+        self.assertEqual(after["entries"][1]["proposed_by"], "agent:codex")
+        self.assertEqual(after["entries"][1]["decided_by"], "person:alice")
+
+        # Rebuild the index and confirm identical read-back.
+        capture._delete_index(self.root)
+        rebuilt = self.inspect()
+        self.assertEqual(rebuilt, after)
+
+        # Subsequent handoffs do not prompt or write a second decision.
+        self.assertEqual(self.offer(decision=capture.REHEARSAL)[1], [])
+        self.assertEqual(self.offer(proposal=capture.PROPOSAL)[1], [])
+        self.assertEqual(
+            self.offer(adoption=capture.ProposalAdoption("juniper", "rollback-rehearsal", pid))[1],
+            [],
+        )
+
+    def test_direct_human_adoption_of_assistant_proposal(self):
+        self.offer(accept_proposal, proposal=capture.PROPOSAL)
+        pid = self.inspect()["entries"][0]["line_id"]
+        _, prompts = self.offer(
+            accept_adoption,
+            adoption=capture.ProposalAdoption("juniper", "rollback-rehearsal", pid),
+            chain=["person:alice"],
+        )
+        self.assertIn("Attribution: adopted by person:alice; recorded by person:alice", prompts[0])
+        seen = self.inspect(chain=["person:alice"])
+        self.assertEqual(seen["decisions"], 1)
+        self.assertEqual(seen["adopted_proposals"], 1)
+        self.assertEqual(seen["entries"][0]["author"]["kind"], "ai")
+        self.assertEqual(seen["entries"][1]["author"]["kind"], "human")
+        self.assertEqual(seen["entries"][1]["author"]["chain"], ["person:alice"])
+
+    def test_edited_proposal_never_silently_becomes_decision(self):
+        # 1. Stale code after editing a proposal does not write.
+        first_code = []
+
+        def take_edit(prompt):
+            first_code.append(accept_proposal(prompt))
+            return "edit"
+
+        self.offer(take_edit, WEDNESDAY, lambda _: first_code[0], proposal=capture.PROPOSAL)
+        self.assertEqual(self.disk(), {})
+        self.assertEqual(self.inspect()["status"], "missing")
+
+        # 2. Confirming an edited proposal records a proposal (0 decisions), not a decision.
+        _, prompts = self.offer("edit", WEDNESDAY, accept_proposal, proposal=capture.PROPOSAL)
+        self.assertEqual(len(prompts), 3)  # preview 1, edit prompt, preview 2
+        self.assertIn("Save this assistant proposal (NOT a decision)?", prompts[-1])
+        self.assertIn(WEDNESDAY, prompts[-1])
+        self.assertIn("Type propose 2-", prompts[-1])
+        seen = self.inspect()
+        self.assertEqual(seen["status"], "recorded")
+        self.assertEqual(seen["decisions"], 0)
+        self.assertEqual(seen["assistant_proposals"], 1)
+        self.assertEqual(seen["entries"][0]["role"], capture.ROLE_PROPOSAL)
+        self.assertEqual(seen["entries"][0]["text"], WEDNESDAY)
+
+    def test_edit_after_adoption_preview_cancels_adoption_and_requires_fresh_direct_confirmation(self):
+        self.offer(accept_proposal, proposal=capture.PROPOSAL)
+        pid = self.inspect()["entries"][0]["line_id"]
+        adoption = capture.ProposalAdoption("juniper", "rollback-rehearsal", pid)
+
+        # 1. Stale adopt code or ambiguous acknowledgement after edit writes nothing.
+        stale = []
+
+        def edit_with_capture(prompt):
+            stale.append(accept_adoption(prompt))
+            return "edit"
+
+        self.offer(edit_with_capture, WEDNESDAY, lambda _: stale[0], adoption=adoption)
+        self.offer("edit", WEDNESDAY, "I saw this", adoption=adoption)
+        self.assertEqual(self.inspect()["decisions"], 0)
+        self.assertEqual(self.inspect()["assistant_proposals"], 1)
+
+        # 2. Explicitly confirming the switched direct-choice preview saves a direct choice,
+        #    NOT an adoption of the Tuesday proposal, while preserving the original proposal.
+        _, prompts = self.offer("edit", WEDNESDAY, accept, adoption=adoption)
+        self.assertIn("Save this direct user decision?", prompts[-1])
+        self.assertIn(f"editing cancelled adoption of proposal #^{pid}", prompts[-1])
+        self.assertIn("Type save 2-", prompts[-1])
+
+        seen = self.inspect()
+        self.assertEqual(seen["status"], "recorded")
+        self.assertEqual(seen["decisions"], 1)
+        self.assertEqual(seen["direct_choices"], 1)
+        self.assertEqual(seen["adopted_proposals"], 0)
+        self.assertEqual(seen["assistant_proposals"], 1)
+        self.assertEqual([e["role"] for e in seen["entries"]], [capture.ROLE_PROPOSAL, capture.ROLE_DIRECT])
+        self.assertEqual(seen["entries"][0]["text"], capture.PROPOSAL.text)
+        self.assertEqual(seen["entries"][0]["adopted_by"], [])
+        self.assertEqual(seen["entries"][1]["text"], WEDNESDAY)
+        self.assertIsNone(seen["entries"][1]["adopted_from"])
+
+    def test_confirmation_binding_rejects_mismatched_text_or_destination(self):
+        note, title = capture.topic_note("juniper", "rollback-rehearsal")
+        response, approval = capture.review(
+            note,
+            capture.REHEARSAL.text,
+            lambda p: accept(p),
+            role=capture.ROLE_DIRECT,
+            chain=capture.CHAIN,
+            vault=capture.VAULT,
+        )
+        self.assertEqual(response, "accepted")
+        self.assertIsNotNone(approval)
+
+        # Mutated text fails binding check.
+        with self.assertRaisesRegex(capture.replay.Stop, "binding"):
+            capture.commit_approval(
+                BINARY, self.root, self.counts,
+                replace(approval, text=WEDNESDAY),
+                title=title, expected_note=note,
+            )
+        # Mutated destination note fails check.
+        with self.assertRaisesRegex(capture.replay.Stop, "destination note"):
+            capture.commit_approval(
+                BINARY, self.root, self.counts,
+                approval,
+                title=title, expected_note="decisions/juniper/other.md",
+            )
+        # Mutated destination vault fails check.
+        with self.assertRaisesRegex(capture.replay.Stop, "destination vault"):
+            capture.commit_approval(
+                BINARY, self.root, self.counts,
+                replace(approval, vault="org"),
+                title=title, expected_note=note,
+            )
+        # Mutated role fails binding check.
+        with self.assertRaisesRegex(capture.replay.Stop, "binding"):
+            capture.commit_approval(
+                BINARY, self.root, self.counts,
+                replace(approval, role=capture.ROLE_PROPOSAL),
+                title=title, expected_note=note,
+            )
+        self.assertEqual(self.disk(), {})
+
+    def test_concurrent_change_during_adoption_review_blocks_write(self):
+        self.offer(accept_proposal, proposal=capture.PROPOSAL)
+        pid = self.inspect()["entries"][0]["line_id"]
+        adoption = capture.ProposalAdoption("juniper", "rollback-rehearsal", pid)
+
+        def concurrent_decision(prompt):
+            self.offer(accept, decision=capture.OwnerDecision("juniper", "rollback-rehearsal", WEDNESDAY))
+            return accept_adoption(prompt)
+
+        result, _ = self.offer(concurrent_decision, adoption=adoption)
+        self.assertIn("changed during review", result)
+        seen = self.inspect()
+        self.assertEqual(seen["decisions"], 1)
+        self.assertEqual(seen["direct_choices"], 1)
+        self.assertEqual(seen["adopted_proposals"], 0)
+
+    def test_stale_checksum_race_during_adoption_append(self):
+        self.offer(accept_proposal, proposal=capture.PROPOSAL)
+        pid = self.inspect()["entries"][0]["line_id"]
+        adoption = capture.ProposalAdoption("juniper", "rollback-rehearsal", pid)
+
+        call = capture.replay.Client.call
+        append_calls = []
+
+        def race(client, tool, **args):
+            if tool == "note_append":
+                append_calls.append(args)
+                if len(append_calls) == 1:
+                    self.offer(
+                        accept,
+                        decision=capture.OwnerDecision("juniper", "rollback-rehearsal", WEDNESDAY),
+                    )
+            return call(client, tool, **args)
+
+        with patch.object(capture.replay.Client, "call", race):
+            with self.assertRaisesRegex(capture.replay.Stop, "note_append"):
+                self.offer(accept_adoption, adoption=adoption)
+        seen = self.inspect()
+        self.assertEqual(seen["decisions"], 1)
+        self.assertEqual(seen["direct_choices"], 1)
+        self.assertEqual(seen["adopted_proposals"], 0)
+
+    def test_pointer_smuggling_and_tampered_adoption_rejected(self):
+        smuggled = f"{WEDNESDAY} [[juniper rollback-rehearsal#^0123456789ab]]"
+        with self.assertRaisesRegex(ValueError, "wiki links"):
+            self.offer(accept, decision=capture.OwnerDecision("juniper", "rollback-rehearsal", smuggled))
+        with self.assertRaisesRegex(ValueError, "wiki links"):
+            self.offer(accept_proposal, proposal=capture.AssistantProposal("juniper", "rollback-rehearsal", smuggled))
+
+        # Write a proposal, then directly append a tampered adoption line whose text differs.
+        self.offer(accept_proposal, proposal=capture.PROPOSAL)
+        before = self.inspect()
+        pid = before["entries"][0]["line_id"]
+        with capture.replay.Client(BINARY, self.root, capture.CHAIN) as client:
+            client.identify(capture.CHAIN)
+            client.must(
+                "note_append",
+                vault=capture.VAULT,
+                note="decisions/juniper/rollback-rehearsal.md",
+                expected_checksum=before["checksum"],
+                observations=[{
+                    "category": "decision",
+                    "text": f"{WEDNESDAY} [[juniper rollback-rehearsal#^{pid}]]",
+                    "provenance": "stated",
+                    "unsourced": capture.ADOPTION_SOURCE,
+                }],
+            )
+        seen = self.inspect()
+        self.assertEqual(seen["status"], "recorded")
+        self.assertEqual(seen["decisions"], 0)
+        self.assertEqual(seen["adopted_proposals"], 0)
+        self.assertEqual(seen["unknown"], 1)
+        self.assertEqual([e["role"] for e in seen["entries"]], [capture.ROLE_PROPOSAL, capture.ROLE_UNKNOWN])
+
+    def test_missing_proposal_cannot_be_adopted(self):
+        with self.assertRaisesRegex(capture.replay.Stop, "No proposal note"):
+            self.offer(
+                accept_adoption,
+                adoption=capture.ProposalAdoption("juniper", "rollback-rehearsal", "0123456789ab"),
+            )
+        self.offer(accept_proposal, proposal=capture.PROPOSAL)
+        with self.assertRaisesRegex(capture.replay.Stop, "No active assistant proposal"):
+            self.offer(
+                accept_adoption,
+                adoption=capture.ProposalAdoption("juniper", "rollback-rehearsal", "0123456789ab"),
+            )
+
+    def test_proposal_attribution_requires_matching_active_agent(self):
+        with self.assertRaisesRegex(capture.replay.Stop, "active proposing agent"):
+            self.offer(accept_proposal, proposal=capture.PROPOSAL, chain=["person:alice"])
+        wrong_agent = capture.AssistantProposal(
+            "juniper", "rollback-rehearsal", capture.PROPOSAL.text, proposed_by="agent:claude-code",
+        )
+        with self.assertRaisesRegex(capture.replay.Stop, "active proposing agent"):
+            self.offer(accept_proposal, proposal=wrong_agent)
+
+    # ---- access boundaries & missing data vs negative result
+
+    def test_access_boundaries_and_missing_vs_unavailable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.join(tmp, "team")
+            capture._init_disposable_root(BINARY, root, with_bob=True)
+            counts = Counter()
+
+            # Non-private vault or agent-only chain cannot write private capture.
+            with self.assertRaisesRegex(capture.replay.Stop, "private vault"):
+                capture.offer(
+                    BINARY, root, counts, decision=capture.REHEARSAL,
+                    enabled_project="juniper", handoff=True, ask=accept, vault="org",
+                )
+            with self.assertRaisesRegex(capture.replay.Stop, "person caller"):
+                capture.offer(
+                    BINARY, root, counts, decision=capture.REHEARSAL,
+                    enabled_project="juniper", handoff=True, ask=accept, chain=["agent:codex"],
+                )
+
+            # Alice records a private decision.
+            capture.offer(
+                BINARY, root, counts, decision=capture.REHEARSAL,
+                enabled_project="juniper", handoff=True, ask=accept,
+            )
+
+            # Bob cannot inspect person/alice: must report unavailable (None), not 0,
+            # and never leak Alice's text.
+            bob_chain = ["person:bob", "agent:bob-codex"]
+            bob_alice = capture.inspect_topic(
+                BINARY, root, "juniper", "rollback-rehearsal",
+                chain=bob_chain, vault="person/alice",
+            )
+            self.assertEqual(bob_alice["status"], "unavailable")
+            self.assertIsNone(bob_alice["decisions"])
+            self.assertIsNone(bob_alice["assistant_proposals"])
+            self.assertIsNone(bob_alice["entries"])
+            self.assertNotIn("Tuesday", json.dumps(bob_alice))
+
+            # Bob inspecting his own accessible vault gets missing (0), distinct from unavailable.
+            bob_own = capture.inspect_topic(
+                BINARY, root, "juniper", "rollback-rehearsal",
+                chain=bob_chain, vault="person/bob",
+            )
+            self.assertEqual(bob_own["status"], "missing")
+            self.assertEqual(bob_own["decisions"], 0)
+            self.assertEqual(bob_own["assistant_proposals"], 0)
+            self.assertEqual(bob_own["entries"], [])
+
+            # Bob cannot adopt Alice's private proposal either.
+            with self.assertRaisesRegex(capture.replay.Stop, "private vault"):
+                capture.offer(
+                    BINARY, root, counts,
+                    adoption=capture.ProposalAdoption("juniper", "rollback-rehearsal", "0123456789ab"),
+                    enabled_project="juniper", handoff=True, ask=accept_adoption,
+                    chain=bob_chain, vault="person/alice",
+                )
+
+    def test_incomplete_links_reports_unavailable_not_zero(self):
+        self.offer(accept_proposal, proposal=capture.PROPOSAL)
+
+        def truncated_links(client, vault, note, *, line_id=None):
+            raise capture.replay.Incomplete("truncated")
+
+        with patch.object(capture, "read_links_strict", truncated_links):
+            seen = self.inspect()
+        self.assertEqual(seen["status"], "unavailable")
+        self.assertIsNone(seen["decisions"])
+        self.assertIsNone(seen["assistant_proposals"])
+        self.assertIsNone(seen["entries"])
+
+    def test_cli_replay_in_isolated_home(self):
+        with tempfile.TemporaryDirectory() as home:
+            env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": home}
+            run = subprocess.run(
+                [sys.executable, capture.__file__, "--replay", "--json", "--binary", BINARY],
+                env=env, text=True, capture_output=True, check=True,
+            )
+        summary = json.loads(run.stdout)
+        self.assertEqual(summary["direct_selection"]["decisions"], 1)
+        self.assertEqual(summary["i_saw_this_proposal"]["decisions"], 0)
+        self.assertEqual(summary["i_saw_this_adoption"]["decisions"], 0)
+        self.assertEqual(summary["explicit_adoption"]["decisions"], 1)
+        self.assertTrue(summary["explicit_adoption"]["rebuild_identical"])
+        self.assertEqual(summary["edit_after_proposal_preview"]["decisions"], 0)
+        self.assertEqual(summary["edit_after_adoption_stale_code"]["decisions"], 0)
+        self.assertEqual(summary["edit_after_adoption_direct_choice"]["decisions"], 1)
+        self.assertEqual(summary["edit_after_adoption_direct_choice"]["adopted_proposals"], 0)
+        self.assertEqual(summary["access_boundary_other_user"]["status"], "unavailable")
+        self.assertIsNone(summary["access_boundary_other_user"]["decisions"])
+        self.assertEqual(summary["missing_own_vault"]["status"], "missing")
 
 
 if __name__ == "__main__":
