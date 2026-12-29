@@ -43,6 +43,31 @@ three. It keeps no copy of their rules.
   goes to its day. A screen reader is told of a day when the reader stops on it, and not
   while it plays.
 
+## Inspecting evidence against a selected historical day
+
+From **Atlas → Timelapse**, pause on any day (or select a day with **Previous day**, **Next
+day**, the slider, or **Every day in words**) and activate **Evidence** beside a note.
+
+- A sticky header keeps **Selected day: YYYY-MM-DD** and **Back to the timelapse** visible
+  while reading the evidence and scrolling through the reflection cards below.
+- **Evidence availability for `<day>`** classifies every read evidence line for the note
+  (its reflection-card items, including linked replacements, outcomes and disputes, plus any
+  other observation lines of the note itself) against the selected day using **only each
+  line's stamp (`written`)**:
+  - **Recorded after `<day>` (by stamp)**: lines whose stamp falls strictly after the
+    selected day, noting when a non-prediction line applies on that day by effective dates
+    (backdated).
+  - **Recording time unknown**: lines with no stamp, an unreadable stamp, or a coarse
+    month/year stamp that spans the selected day. Recording time is never inferred from an
+    effective (`valid`) or observation (`date`) date.
+  - **Already recorded by `<day>` (by stamp)**: lines whose stamp falls on or before the
+    selected day (inclusive).
+- Pressing **Escape** or activating **Back to the timelapse** returns keyboard focus to the
+  **Evidence** button on that day so you can move past the recording day and re-open
+  **Evidence** to see later items clear.
+- Below the availability section, the current shared **ReflectionCards** remain unchanged and
+  usable for inspecting today's reversals and predictions.
+
 ## What stays as it was
 
 The timelapse is no part of the address. It writes no history entry and moves no camera, and
@@ -79,6 +104,12 @@ ends with the sheet.
   and listed, and not drawn.
 - Evidence is read from the note and at most eight notes linked with it either way, in its
   vault. The sheet says how many it did not read, and when more may be linked than it knows.
+  When any part of the note or its linked evidence was skipped, failed, cut, truncated, or
+  left an unread replacement, the availability summary says that evidence is incomplete rather
+  than reporting a negative result.
+- Availability compares each line's stamp (`written`) against the selected day; a stamp is
+  what the line says about when it was written down and does not prove when the vault first
+  held it. Endorsements and withdrawals outside reflection cards are not evaluated here.
 - When the reader leaves the evidence before the note itself has been read, the reads of its
   linked notes are still sent, at most eight.
 - A sheet left open past midnight does not offer to open the map on the new day. Close it and

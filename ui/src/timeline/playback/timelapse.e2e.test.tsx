@@ -127,6 +127,181 @@ describe('the late correction', () => {
     await closed();
     expect(await toggle()).toHaveFocus();
   });
+
+  it('marks evidence recorded after the selected day, clears it past recording, and returns focus with the keyboard', async () => {
+    const { user } = setup();
+    await open(user);
+    await show(user, '2026-02-01', '2026-06-01');
+    await day();
+
+    // Pause on 2026-02-16 (when the backdated 80-euro correction applies, before its 2026-03-10 stamp).
+    const feb16 = await screen.findByRole('button', { name: 'Show 2026-02-16' });
+    feb16.focus();
+    await user.keyboard('{Enter}');
+    expect(await day()).toHaveTextContent('2026-02-16');
+
+    const openEvidence = screen.getByRole('button', { name: 'Evidence: Harbor refunds' });
+    openEvidence.focus();
+    await user.keyboard('{Enter}');
+    const evidence = within(
+      await screen.findByRole('region', { name: 'Evidence: Harbor refunds' }),
+    );
+    expect(evidence.getByRole('heading', { name: 'Evidence: Harbor refunds' })).toHaveFocus();
+    expect(evidence.getByTestId('evidence-selected-day')).toHaveTextContent(
+      'Selected day: 2026-02-16',
+    );
+    const afterGroup = within(
+      await evidence.findByRole('group', { name: 'Recorded after 2026-02-16 (by stamp)' }),
+    );
+    expect(afterGroup.getByText('line limit-80')).toBeVisible();
+    expect(
+      afterGroup.getByText(
+        /Stamped 2026-03-10 \(22 days after 2026-02-16\)\. Applies on 2026-02-16 by effective dates \(backdated\)\./,
+      ),
+    ).toBeVisible();
+    const byGroup = within(
+      evidence.getByRole('group', { name: 'Already recorded by 2026-02-16 (by stamp)' }),
+    );
+    expect(byGroup.getByText('line limit-50')).toBeVisible();
+    expect(byGroup.getByText(/Stamped 2026-02-02 \(on or before 2026-02-16\)\./)).toBeVisible();
+    expect(evidence.getByRole('heading', { name: 'Changes of position' })).toBeVisible();
+
+    // Return with Escape: focus goes back to the Evidence button.
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: 'Evidence: Harbor refunds' })).toHaveFocus();
+
+    // Move past recording (2026-03-10) in knowledge mode and re-inspect with the keyboard.
+    await user.selectOptions(screen.getByLabelText('Read time by'), 'When written down');
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    const mar10 = await screen.findByRole('button', { name: 'Show 2026-03-10' });
+    mar10.focus();
+    await user.keyboard('{Enter}');
+    expect(await day()).toHaveTextContent('2026-03-10');
+
+    const openPast = screen.getByRole('button', { name: 'Evidence: Harbor refunds' });
+    openPast.focus();
+    await user.keyboard('{Enter}');
+    const pastEvidence = within(
+      await screen.findByRole('region', { name: 'Evidence: Harbor refunds' }),
+    );
+    expect(pastEvidence.getByTestId('evidence-selected-day')).toHaveTextContent(
+      'Selected day: 2026-03-10',
+    );
+    expect(
+      await pastEvidence.findByText(
+        'All 2 read items carry stamps on or before 2026-03-10; none is stamped after 2026-03-10.',
+      ),
+    ).toBeVisible();
+    expect(pastEvidence.queryByRole('group', { name: /^Recorded after/ })).toBeNull();
+    const pastBy = within(
+      pastEvidence.getByRole('group', { name: 'Already recorded by 2026-03-10 (by stamp)' }),
+    );
+    expect(pastBy.getByText('line limit-50')).toBeVisible();
+    expect(pastBy.getByText('line limit-80')).toBeVisible();
+
+    // Return via keyboard on "Back to the timelapse": focus returns to the Evidence button.
+    await user.tab();
+    const back = pastEvidence.getByRole('button', { name: 'Back to the timelapse' });
+    expect(back).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: 'Evidence: Harbor refunds' })).toHaveFocus();
+  });
+
+  it('labels unknown and coarse recording times explicitly without inferring from effective dates', async () => {
+    const vaults: SyntheticVaults = {
+      [HARBOR]: [
+        {
+          path: REFUNDS,
+          title: 'Harbor refunds',
+          lines: [
+            {
+              id: 'unstamped',
+              category: 'decision',
+              date: '2026-01-10',
+              effective: { from: '2026-01-10' },
+            },
+            {
+              id: 'month-stamp',
+              category: 'fact',
+              written: '2026-02',
+              date: '2026-02-05',
+            },
+            {
+              id: 'day-stamp',
+              category: 'fact',
+              written: '2026-02-01',
+              date: '2026-02-01',
+            },
+          ],
+        },
+      ],
+    };
+    const { user } = setup(vaults);
+    await open(user);
+    await show(user, '2026-02-16', '2026-03-01');
+    await day();
+
+    await user.click(screen.getByRole('button', { name: 'Evidence: Harbor refunds' }));
+    const feb = within(await screen.findByRole('region', { name: 'Evidence: Harbor refunds' }));
+    expect(feb.getByTestId('evidence-selected-day')).toHaveTextContent('Selected day: 2026-02-16');
+    const unknownFeb = within(await feb.findByRole('group', { name: 'Recording time unknown' }));
+    expect(unknownFeb.getByText('line unstamped')).toBeVisible();
+    expect(
+      unknownFeb.getByText(/Effective and observation dates do not establish recording time/),
+    ).toBeVisible();
+    expect(unknownFeb.getByText('line month-stamp')).toBeVisible();
+    expect(unknownFeb.getByText(/Stamp 2026-02 spans 2026-02-16/)).toBeVisible();
+    const byFeb = within(
+      feb.getByRole('group', { name: 'Already recorded by 2026-02-16 (by stamp)' }),
+    );
+    expect(byFeb.getByText('line day-stamp')).toBeVisible();
+    expect(feb.queryByRole('group', { name: /^Recorded after/ })).toBeNull();
+    expect(
+      feb.getByText(
+        /recording time is unknown for 2 items, so whether they became available after 2026-02-16 is not known/,
+      ),
+    ).toBeVisible();
+
+    await user.keyboard('{Escape}');
+    await show(user, '2026-03-01', '2026-03-01');
+    await day();
+    await user.click(screen.getByRole('button', { name: 'Evidence: Harbor refunds' }));
+    const mar = within(await screen.findByRole('region', { name: 'Evidence: Harbor refunds' }));
+    expect(mar.getByTestId('evidence-selected-day')).toHaveTextContent('Selected day: 2026-03-01');
+    const byMar = within(
+      await mar.findByRole('group', { name: 'Already recorded by 2026-03-01 (by stamp)' }),
+    );
+    expect(byMar.getByText('line day-stamp')).toBeVisible();
+    expect(byMar.getByText('line month-stamp')).toBeVisible();
+    const unknownMar = within(mar.getByRole('group', { name: 'Recording time unknown' }));
+    expect(unknownMar.getByText('line unstamped')).toBeVisible();
+    expect(unknownMar.queryByText('line month-stamp')).toBeNull();
+  });
+
+  it('distinguishes missing linked evidence from a negative result', async () => {
+    const { user, server } = setup();
+    await open(user);
+    await show(user, '2026-02-01', '2026-06-01');
+    await user.selectOptions(screen.getByLabelText('Read time by'), 'When written down');
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    await user.click(await screen.findByRole('button', { name: 'Show 2026-03-10' }));
+    // Linked note fails while the vault itself remains open.
+    server.onCall = (call) => {
+      if (call.route === 'read' && call.args.note === SHIPPING) {
+        throw new ApiError(404, 'not_found', 'none');
+      }
+    };
+    await user.click(screen.getByRole('button', { name: 'Evidence: Harbor refunds' }));
+    const evidence = within(
+      await screen.findByRole('region', { name: 'Evidence: Harbor refunds' }),
+    );
+    expect(
+      await evidence.findByText(
+        /None of the 2 read items is stamped after 2026-03-10, but some evidence was not read whole/,
+      ),
+    ).toBeVisible();
+    expect(evidence.getByText(/1 linked note could not be read/)).toBeVisible();
+  });
 });
 
 describe('the original viewpoint', () => {

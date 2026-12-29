@@ -8,7 +8,15 @@ import { SyntheticServer, type SyntheticVaults } from '../history/synthetic';
 import { HARBOR, HARBOR_VAULTS, REFUNDS, SHIPPING, YEAR, readerFor } from '../history/testing';
 import { reflect } from '../reflections';
 import { made, text } from '../reflections/testing';
-import { MAX_LINKED, about, isEmpty, readEvidence } from './evidence';
+import {
+  MAX_LINKED,
+  about,
+  availabilitySummary,
+  evidenceAvailability,
+  isEmpty,
+  itemRecordingText,
+  readEvidence,
+} from './evidence';
 import { overviewOf, paint } from './paint';
 import { choicesFor, rangeFor, rangeProblem } from './range';
 import { LAND_MS, STEP_MS, landedAt, pictureAt, stageOf, stepAt } from './stage';
@@ -579,5 +587,200 @@ describe('the evidence', () => {
     const gone = api(linked([]), { 'later.md': out });
     await expect(readEvidence(gone, note, signal, quiet)).rejects.toBe(out);
     await expect(readEvidence(api(out), note, signal, quiet)).rejects.toBe(out);
+  });
+
+  it('marks a backdated correction as recorded after the selected day, and already recorded past its stamp', () => {
+    const harbor = made({
+      'refunds.md': [
+        { id: A, text: `[decision] ${text('Limit is 50 euros', '2026-02-02')}` },
+        {
+          id: B,
+          text: `[supersedes] @effective[2026-02-16,) ${text(`[[refunds#^${A}]] Limit is 80 euros`, '2026-02-13', '#stated', '2026-03-10')}`,
+        },
+      ],
+    });
+    const evidence = { reads: harbor, path: 'refunds.md', skipped: 0, failed: 0, unsure: false };
+    const cards = about(reflect({ reads: harbor, today: '2026-06-01' }), 'team/yard', 'refunds.md');
+
+    const before = evidenceAvailability(evidence, cards, 'team/yard', '2026-02-16');
+    expect(before.incomplete).toBe(false);
+    expect(before.after.map((item) => item.loc.line_id)).toEqual([B]);
+    expect(before.by.map((item) => item.loc.line_id)).toEqual([A]);
+    expect(before.unknown).toEqual([]);
+    const [late] = before.after;
+    if (!late) throw new Error('expected late item');
+    expect(late).toMatchObject({
+      roles: ['Replacement'],
+      daysAfter: 22,
+      backdatedOnDay: true,
+    });
+    expect(itemRecordingText(late, '2026-02-16')).toBe(
+      'Stamped 2026-03-10 (22 days after 2026-02-16). Applies on 2026-02-16 by effective dates (backdated).',
+    );
+    expect(availabilitySummary(before)).toBe(
+      '1 item stamped after 2026-02-16; 1 item stamped on or before 2026-02-16.',
+    );
+
+    const onDay = evidenceAvailability(evidence, cards, 'team/yard', '2026-03-10');
+    expect(onDay.after).toEqual([]);
+    expect(onDay.unknown).toEqual([]);
+    expect(onDay.by.map((item) => item.loc.line_id)).toEqual([A, B]);
+    expect(availabilitySummary(onDay)).toBe(
+      'All 2 read items carry stamps on or before 2026-03-10; none is stamped after 2026-03-10.',
+    );
+  });
+
+  it('never infers recording time from effective or observation dates, and labels coarse stamps unknown when spanning the day', () => {
+    const unstamped = made({
+      'policy.md': [
+        {
+          id: A,
+          text: '[decision] @effective[2026-01-05,2026-02-01) Early effective rule #stated src:[[Log]] @m1 (2026-01-05)',
+        },
+        {
+          id: B,
+          text: `[fact] ${text('Month stamped note', '2026-02-04', '#stated', '2026-02')}`,
+        },
+        {
+          id: 'cccccccccccc',
+          text: `[fact] ${text('Day stamped note', '2026-02-01', '#stated', '2026-02-01')}`,
+        },
+      ],
+    });
+    const evidence = { reads: unstamped, path: 'policy.md', skipped: 0, failed: 0, unsure: false };
+    const cards = about(
+      reflect({ reads: unstamped, today: '2026-06-01' }),
+      'team/yard',
+      'policy.md',
+    );
+
+    const midFeb = evidenceAvailability(evidence, cards, 'team/yard', '2026-02-16');
+    expect(midFeb.after).toEqual([]);
+    expect(midFeb.by.map((item) => item.loc.line_id)).toEqual(['cccccccccccc']);
+    expect(midFeb.unknown.map((item) => [item.loc.line_id, item.status])).toEqual([
+      [A, 'unknown'],
+      [B, 'unclear'],
+    ]);
+    const [missingStamp, coarseStamp] = midFeb.unknown;
+    if (!missingStamp || !coarseStamp) throw new Error('expected unknown items');
+    expect(itemRecordingText(missingStamp, '2026-02-16')).toMatch(
+      /No stamp on this line.*Effective and observation dates do not establish recording time/,
+    );
+    expect(itemRecordingText(coarseStamp, '2026-02-16')).toMatch(/Stamp 2026-02 spans 2026-02-16/);
+    expect(availabilitySummary(midFeb)).toBe(
+      'No read item is stamped after 2026-02-16, but recording time is unknown for 2 items, so whether they became available after 2026-02-16 is not known.',
+    );
+
+    // Moving to March places the February month stamp on or before 2026-03-01, while the
+    // unstamped line stays unknown despite its January effective range.
+    const march = evidenceAvailability(evidence, cards, 'team/yard', '2026-03-01');
+    expect(march.by.map((item) => item.loc.line_id)).toEqual(['cccccccccccc', B]);
+    expect(march.unknown.map((item) => item.loc.line_id)).toEqual([A]);
+
+    // Moving to January places the February month stamp strictly after 2026-01-31.
+    const jan = evidenceAvailability(evidence, cards, 'team/yard', '2026-01-31');
+    expect(jan.after.map((item) => item.loc.line_id)).toEqual(['cccccccccccc', B]);
+    expect(jan.unknown.map((item) => item.loc.line_id)).toEqual([A]);
+  });
+
+  it('includes cross-note replacements and standalone lines of the note without pulling unrelated linked lines', async () => {
+    const client = api(linked(['aside.md'], ['later.md']));
+    const found = await readEvidence(client, note, signal, quiet);
+    const cards = about(
+      reflect({ reads: found.reads, today: '2026-10-20' }),
+      'team/yard',
+      found.path,
+    );
+    const info = evidenceAvailability(found, cards, 'team/yard', '2026-03-15');
+    // plan.md#A is stamped 2026-03-02 (by); later.md#B is stamped 2026-04-02 (after);
+    // aside.md#cccccccccccc is unrelated and must not appear.
+    expect(info.by.map((item) => `${item.loc.note}#${item.loc.line_id ?? ''}`)).toEqual([
+      `plan.md#${A}`,
+    ]);
+    expect(info.after.map((item) => `${item.loc.note}#${item.loc.line_id ?? ''}`)).toEqual([
+      `later.md#${B}`,
+    ]);
+    expect(info.unknown).toEqual([]);
+  });
+
+  it('does not treat a prediction period as a backdated effective range, and handles invalid days safely', () => {
+    const pred = made({
+      'forecast.md': [
+        {
+          id: A,
+          text: `[prediction] @effective[2026-03-01,2026-05-01) ${text('Forty crates arrive', '2026-03-10', '#stated', '2026-04-01')}`,
+        },
+      ],
+    });
+    const evidence = { reads: pred, path: 'forecast.md', skipped: 0, failed: 0, unsure: false };
+    const cards = about(reflect({ reads: pred, today: '2026-06-01' }), 'team/yard', 'forecast.md');
+    const info = evidenceAvailability(evidence, cards, 'team/yard', '2026-03-15');
+    const [afterPred] = info.after;
+    if (!afterPred) throw new Error('expected prediction item');
+    expect(afterPred.backdatedOnDay).toBe(false);
+    expect(itemRecordingText(afterPred, '2026-03-15')).not.toMatch(/backdated/);
+
+    const badDay = evidenceAvailability(evidence, cards, 'team/yard', 'not-a-day');
+    expect(badDay.validDay).toBe(false);
+    expect(badDay.unknown).toHaveLength(1);
+    expect(availabilitySummary(badDay)).toMatch(/not a calendar day/);
+  });
+
+  it('distinguishes missing or incomplete data from a negative result', () => {
+    const complete = made({
+      'plan.md': [{ id: A, text: `[decision] ${text('We paint it red', '2026-03-02')}` }],
+    });
+    const cards = about(reflect({ reads: complete, today: '2026-06-01' }), 'team/yard', 'plan.md');
+
+    const failedLink = evidenceAvailability(
+      { reads: complete, path: 'plan.md', skipped: 0, failed: 1, unsure: false },
+      cards,
+      'team/yard',
+      '2026-04-01',
+    );
+    expect(failedLink.incomplete).toBe(true);
+    expect(availabilitySummary(failedLink)).toMatch(/some evidence was not read whole/);
+    expect(availabilitySummary(failedLink)).not.toMatch(/All 1 read item/);
+
+    const skippedLink = evidenceAvailability(
+      { reads: complete, path: 'plan.md', skipped: 2, failed: 0, unsure: false },
+      cards,
+      'team/yard',
+      '2026-04-01',
+    );
+    expect(skippedLink.incomplete).toBe(true);
+
+    const truncatedMain = complete.map((read) => ({ ...read, truncated: true }));
+    const truncatedCards = about(
+      reflect({ reads: truncatedMain, today: '2026-06-01' }),
+      'team/yard',
+      'plan.md',
+    );
+    const partial = evidenceAvailability(
+      { reads: truncatedMain, path: 'plan.md', skipped: 0, failed: 0, unsure: false },
+      truncatedCards,
+      'team/yard',
+      '2026-04-01',
+    );
+    expect(partial.incomplete).toBe(true);
+    expect(availabilitySummary(partial)).toMatch(/some evidence was not read whole/);
+
+    // Unread replacement (in a note not in `reads`) prevents a clean negative result.
+    const [planOnly] = notes;
+    if (!planOnly) throw new Error('expected plan read');
+    const unreadCards = about(
+      reflect({ reads: [planOnly], today: '2026-06-01' }),
+      'team/yard',
+      'plan.md',
+    );
+    const unread = evidenceAvailability(
+      { reads: [planOnly], path: 'plan.md', skipped: 0, failed: 0, unsure: false },
+      unreadCards,
+      'team/yard',
+      '2026-04-01',
+    );
+    expect(unread.hasUnread).toBe(true);
+    expect(unread.incomplete).toBe(true);
+    expect(availabilitySummary(unread)).toMatch(/some evidence was not read whole/);
   });
 });
