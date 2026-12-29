@@ -195,7 +195,7 @@ export const UNRESOLVED_REASONS: Record<UnresolvedReason, string> = {
   'session-unknown':
     'The session identity of a line is missing, so cross-session reuse cannot be verified.',
   'evidence-unplaced':
-    'An edge could not be matched to one writing of this line, so the records do not say which writing the evidence belongs to. The note changed while it was read, an edge gives no version or no lines, or two writes stand at the same lines.',
+    'An edge could not be matched to one writing of this line, so the records do not say which writing the evidence belongs to. The note changed while it was read, an edge or the line gives no version or no lines, or two writes stand at the same lines.',
 };
 
 export function citationCountText(count: number): string {

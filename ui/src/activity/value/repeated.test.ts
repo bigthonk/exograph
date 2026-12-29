@@ -82,7 +82,18 @@ type Answer = (route: string, place: { note: string; line_id: string }, nth: num
 /** The page's snapshot over one recorded case. `answer` may say something else instead. */
 async function inspect(
   name: string,
-  { reversed = false, answer, session }: { reversed?: boolean; answer?: Answer; session?: Session },
+  {
+    reversed = false,
+    answer,
+    session,
+    until,
+  }: {
+    reversed?: boolean;
+    answer?: Answer;
+    session?: Session;
+    /** The last day of the window, when it is not the day of the recording. None: to now. */
+    until?: string | null;
+  },
 ) {
   const record = CASES[name];
   if (!record) throw new Error(`no recording of ${name}`);
@@ -113,7 +124,12 @@ async function inspect(
   const input = await snapshot(
     api,
     session ?? record.session,
-    { agent: 'relay', vault: 'org', since: day, until: day },
+    {
+      agent: 'relay',
+      vault: 'org',
+      since: day,
+      ...(until === null ? {} : { until: until ?? day }),
+    },
     { items: order(record.log.writes), more: false, cut: false, error: undefined },
     new AbortController().signal,
   );
@@ -312,27 +328,46 @@ describe('a decision written twice, from what a real server answered', () => {
     expect(input.lines.state === 'read' && input.lines.gaps).toContain('more');
   });
 
-  it('does not date a line by the end of a window it was read after', async () => {
-    // The window is a past day, and the notes are read as they stand now. Here the log to
-    // date does not list the write of the rule: it was made after the window, and its day
-    // stamp is still the window's day where the server is.
+  it('does not date a line by a log that does not list its write', async () => {
+    // The notes are read after the end of the window is fixed. The log to that end does
+    // not list the write of the rule here: it was made after it, or it dropped out of the
+    // log since. The rule's day stamp is the day of the decision.
     const name = 'once, first writing served';
-    const rule = CASES[name]?.reads['berths.md']?.lines?.[0]?.write_id;
-    const answer: Answer = (route) => {
-      const history = CASES[name]?.activity;
-      return route === 'activity' && history
+    const record = CASES[name];
+    const rule = record?.reads['berths.md']?.lines?.[0]?.write_id;
+    if (!record || !rule) throw new Error('no recording');
+    let moves = true;
+    const unlisted: Answer = (route) => {
+      // The clock moves on while the page waits for its answers, or it is too coarse to.
+      if (moves) vi.setSystemTime(Date.now() + 1000);
+      const history = record.activity;
+      return route === 'activity'
         ? { ...history, writes: history.writes.filter((write) => write.write_id !== rule) }
         : undefined;
     };
-    // With the write in the log, the rule was there before the decision, which cites it.
-    expect(await inspect(name, {})).toMatchObject({ reuse: 'complete 1 of 1', decisions: 1 });
-    // Without it, nothing says the rule was there before.
-    expect(await inspect(name, { answer })).toMatchObject({
-      reuse: 'partial 0 of 0',
-      citations: 0,
-      decisions: 0,
-      open: ['time-unknown'],
-    });
+    const day = new Date(record.window.until);
+    const next = new Date(day.getTime() + 86_400_000).toISOString().slice(0, 10);
+    for (const [window, now, clock] of [
+      // A past window that ends on the day of the decision, or on the day after it.
+      [{}, '2027-01-01T00:00:00Z', true],
+      [{ until: next }, '2027-01-01T00:00:00Z', true],
+      // A window to now, opened just after the decision.
+      [{ until: null }, record.window.until, true],
+      [{ until: null }, record.window.until, false],
+    ] as const) {
+      moves = clock;
+      // With the write in the log, the rule was there before the decision, which cites it.
+      vi.setSystemTime(new Date(now));
+      expect(await inspect(name, window)).toMatchObject({ reuse: 'complete 1 of 1', decisions: 1 });
+      // Without it, nothing says the rule was there before.
+      vi.setSystemTime(new Date(now));
+      expect(await inspect(name, { ...window, answer: unlisted })).toMatchObject({
+        reuse: 'partial 0 of 0',
+        citations: 0,
+        decisions: 0,
+        open: ['time-unknown'],
+      });
+    }
   });
 
   it('says what a call that was asked again left out', async () => {

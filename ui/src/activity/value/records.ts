@@ -294,8 +294,11 @@ export function linesOf(input: ValueInput): Lines {
       }
     }
     // Activity lists every agent's write of the time it covers. An agent's line that a
-    // whole reading does not list was written before it.
-    const listed = input.writes.state === 'read' ? wholeSpan(input.writes) : undefined;
+    // whole reading does not list was written before it, when the line was read no later
+    // than the listing ends. A line read after that may have been written after it, and the
+    // listing drops a write whose lines are gone.
+    const whole = input.writes.state === 'read' ? wholeSpan(input.writes) : undefined;
+    const listed = whole && at <= whole.until ? whole : undefined;
     for (const obs of input.lines.records) {
       const { vault, note, line_id } = obs.loc;
       if (!can(vault)) continue;

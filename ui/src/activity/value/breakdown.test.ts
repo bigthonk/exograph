@@ -1681,4 +1681,94 @@ describe('downstream decision breakdown', () => {
       });
     }
   });
+
+  it('keeps open what one tied writer names when only the other was served the note', () => {
+    // The rule's own session and another wrote the decision in one second, and both name
+    // the rule. Only the rule's session was served the rule note: to it the rule is no
+    // memory of another session, and the other names what no record shows it was served.
+    const rule = written(BERTH, `${S1}.1`, '2026-03-03T08:00:00Z', { category: 'rule' });
+    const own = foundAt(
+      written(PLAN, `${S1}.2`, '2026-03-04T09:00:00Z', { category: 'decision' }),
+      12,
+    );
+    const other = foundAt(
+      written(PLAN, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'decision' }),
+      13,
+    );
+    const links = [
+      linkFrom(12, 'relation', PLAN, BERTH, 'mentions'),
+      linkFrom(13, 'relation', PLAN, BERTH, 'mentions'),
+      linkFrom(12, 'evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+    ];
+    const results = inBothOrders([rule, own, other], links).map(reusedOf);
+    for (const value of results) {
+      expect(value.state).toBe('partial');
+      expect(value.state === 'partial' && [value.count, value.of]).toEqual([0, 0]);
+      expect(value.state === 'partial' && value.undecided.map((i) => i.miss)).toEqual([
+        'time-unknown',
+      ]);
+      // Neither is listed as having used the note: one was served it, the other wrote.
+      const parts = value.state === 'partial' ? (value.undecided[0]?.cited ?? []) : [];
+      expect(
+        parts.flatMap((c) => (c.kind === 'place' ? [`${c.role} ${String(c.write_id)}`] : [])),
+      ).toEqual([`memory ${S1}.1`, `served ${S1}.2`, `write ${S2}.1`]);
+      expect(value).toEqual(results[0]);
+    }
+    // Alone, the other writer names it and was not served it, and its line is the one listed.
+    const alone = reusedOf(inputOf({ lines: [rule, other], links: links.slice(1, 2) }));
+    expect(alone.state === 'partial' && alone.undecided.map((i) => i.miss)).toEqual(['not-served']);
+    expect(
+      (alone.state === 'partial' ? (alone.undecided[0]?.cited ?? []) : []).flatMap((c) =>
+        c.kind === 'place' ? [`${c.role} ${String(c.write_id)}`] : [],
+      ),
+    ).toEqual([`memory ${S1}.1`, `used-in ${S2}.1`]);
+  });
+
+  it('leaves a citation of a whole note open when its only other writer is gone from it', () => {
+    // The log lists a write of another session to the rule note, and `read` returns nothing
+    // of it any more. The decision was served the note and names it as a whole.
+    const gone = written(BERTH, `${S1}.1`, '2026-03-03T08:00:00Z', { category: 'rule' });
+    const decision = written(PLAN, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const note = { vault: VAULT, note: BERTH.note };
+    const served = link('evidence', PLAN, note);
+    const cited = withLog(
+      inputOf({ lines: [decision], links: [served, link('relation', PLAN, note, 'mentions')] }),
+      [gone],
+    );
+    const value = reusedOf(cited);
+    expect(value.state).toBe('partial');
+    expect(value.state === 'partial' && [value.count, value.of]).toEqual([0, 0]);
+    expect(value.state === 'partial' && value.undecided.map((i) => i.miss)).toEqual([
+      'line-missing',
+    ]);
+    expect(breakdownOf(cited)).toMatchObject({
+      citations: 0,
+      decisions: [],
+      unresolved: [
+        {
+          place: PLAN,
+          write_id: `${S2}.1`,
+          unresolvedReasons: ['line-missing'],
+          citations: [{ relation: 'mentions', target: note, unresolvedReason: 'line-missing' }],
+        },
+      ],
+    });
+    // Served the note and naming nothing in it: no citation is open, and the note is.
+    const passed = withLog(inputOf({ lines: [decision], links: [served] }), [gone]);
+    expect(breakdownOf(passed).unresolved).toEqual([]);
+    const open = reusedOf(passed);
+    expect(open.state === 'partial' && [open.count, open.of]).toEqual([0, 0]);
+    expect(open.state === 'partial' && open.undecided.map((i) => i.miss)).toEqual(['line-missing']);
+    // A line of another session that is still there confirms, whatever else is gone.
+    const still = written(at(BERTH.note, '111111111114'), `${S3}.1`, '2026-03-03T07:00:00Z');
+    const confirmed = withLog(
+      inputOf({
+        lines: [still, decision],
+        links: [served, link('relation', PLAN, note, 'mentions')],
+      }),
+      [gone],
+    );
+    const sure = reusedOf(confirmed);
+    expect(sure.state === 'complete' && [sure.count, sure.of]).toEqual([1, 1]);
+  });
 });

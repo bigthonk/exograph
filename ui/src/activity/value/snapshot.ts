@@ -49,7 +49,6 @@ async function citations(
   filters: ActivityFilters,
   readable: string[],
   window: ValueInput['window'],
-  readAt: string,
   signal: AbortSignal,
 ): Promise<Evidence> {
   if (log.error) return NO_EVIDENCE;
@@ -171,6 +170,11 @@ async function citations(
   // A note the second answer named, with no call left to read it.
   if ([...notes.keys()].some((key) => !asked.has(key))) lineGaps.add('more');
 
+  // The notes and links are as they stood when the last of them was answered, which is
+  // after the end of the window was taken, also when the clock has not moved since. A line
+  // in them may have been written after the window, and the log to its end says nothing of
+  // such a line (`linesOf` in records.ts).
+  const readAt = new Date(Math.max(Date.now(), Date.parse(at) + 1)).toISOString();
   const visible = new Set(read.keys());
   const lines = [...read.values()].flat();
   if (lines.some((line) => line.cut)) lineGaps.add('cut');
@@ -219,8 +223,6 @@ async function citations(
   }
   return {
     writes: { state: 'read', since: window.since, until: at, records: times, gaps: [...writeGaps] },
-    // The notes and links are read as they stand now, also for a window that ended earlier:
-    // a line in them may have been written after it.
     lines: { state: 'read', at: readAt, records: lines, gaps: [...lineGaps] },
     destinationWrites,
     links: {
@@ -255,10 +257,9 @@ export async function snapshot(
     }
   }
   const window = { since: new Date(start).toISOString(), until: new Date(end).toISOString() };
-  const readAt = new Date(now).toISOString();
   const [calls, evidence] = await Promise.all([
-    recall(api, filters, readAt, signal).catch(() => FAILED),
-    citations(api, log, filters, readable, window, readAt, signal),
+    recall(api, filters, new Date(now).toISOString(), signal).catch(() => FAILED),
+    citations(api, log, filters, readable, window, signal),
   ]);
   return {
     window,

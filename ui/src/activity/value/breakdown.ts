@@ -499,19 +499,19 @@ export function reuseOf(rule: Rule): Reuse {
       const said = new Set(left.map((l) => l?.miss));
       const [only] = said.size === 1 ? [...said] : [];
       if (said.size === 1 && only === undefined) continue;
-      const cited = writes((c) => (served(c) ? 'served' : names(c) ? 'used-in' : 'write'));
-      if (only === 'not-named') {
-        item('missed', cited, [], only);
-        continue;
-      }
       // What is not on record comes first. Candidates that are each sure and do not agree
       // leave open which of them was the first.
       const why =
         MISSES.find((m) => m !== 'not-named' && m !== 'not-served' && said.has(m)) ??
         only ??
         'time-unknown';
-      const sources = [...new Set(left.flatMap((l) => l?.sources ?? []))];
-      item('aside', cited, sources, why);
+      // Where the item says that a line names the note and was not served it, that line is
+      // the one it was used in. Nowhere else does naming alone give a writing that part.
+      const cited = writes((c) =>
+        served(c) ? 'served' : why === 'not-served' && names(c) ? 'used-in' : 'write',
+      );
+      if (why === 'not-named') item('missed', cited, [], why);
+      else item('aside', cited, [...new Set(left.flatMap((l) => l?.sources ?? []))], why);
     }
   };
 
