@@ -37,6 +37,52 @@ jobs:
   # runs everything. See scripts/ci-scope/README.md.
   scope:
     name: CI scope
+    runs-on: ubuntu-24.04
+    outputs:
+      route: ${{ steps.range.outputs.route }}
+    steps:
+      # Keep the scanner, its imports and its tests outside the inspected tree.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha || 'main' }}
+          path: trusted
+          sparse-checkout: |
+            scripts/ci-scope
+            .github/workflows
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: inspected
+          fetch-depth: 0
+          filter: blob:none
+      - run: |
+          python3 -Es trusted/scripts/ci-scope/test_audit.py
+          python3 -Es trusted/scripts/ci-scope/test_scope.py
+      - id: range
+        working-directory: inspected
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if python3 -Es ../trusted/scripts/ci-scope/audit.py "$GITHUB_SHA"; then
+            python3 -Es ../trusted/scripts/ci-scope/scope.py
+          else
+            case $? in
+              1) echo "::warning::Build-input audit failed. Check the log for omitted consumers. Running everything." ;;
+              2) echo "::warning::Incomplete build-input audit. Running everything." ;;
+              *) exit 1 ;;
+            esac
+            echo "route=full" >> "$GITHUB_OUTPUT"
+          fi
+
+
+  # Chooses which heavy jobs share the self-hosted runners. Separate from CI scope,
+  # whose job definition is pinned to the trusted base. The job itself always runs
+  # and its steps continue on error, so a placement failure leaves self_hosted empty
+  # and the jobs stay on GitHub-hosted runners.
+  place:
+    name: CI placement
+    needs: scope
     # Always hosted: this job reads the queue to decide where the others run.
     runs-on: ubuntu-24.04
     permissions:
@@ -45,40 +91,35 @@ jobs:
       # public repository. It grants no write.
       actions: read
     outputs:
-      route: ${{ steps.range.outputs.route }}
       self_hosted: ${{ steps.place.outputs.self_hosted }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: vars.SELF_HOSTED_CI_RUNNERS != '' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner))
+        continue-on-error: true
         with:
           persist-credentials: false
-          fetch-depth: 0
-          filter: blob:none
-      - run: python3 scripts/ci-scope/test_scope.py
-      - id: range
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: python3 scripts/ci-scope/scope.py
       - id: place
         if: vars.SELF_HOSTED_CI_RUNNERS != '' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner))
+        continue-on-error: true
         env:
-          ROUTE: ${{ steps.range.outputs.route }}
+          ROUTE: ${{ needs.scope.outputs.route }}
           SLOTS: ${{ vars.SELF_HOSTED_CI_RUNNERS }}
           TRUSTED: "true"
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-scope/placement.py
 
   web:
-    needs: scope
+    needs: [scope, place]
     if: needs.scope.outputs.route != 'editorial'
     uses: ./.github/workflows/web.yml
     with:
-      self_hosted: ${{ needs.scope.outputs.self_hosted }}
+      self_hosted: ${{ needs.place.outputs.self_hosted }}
 
   checks:
     name: web (editorial checks)
-    needs: scope
+    needs: [scope, place]
     if: needs.scope.outputs.route == 'editorial'
-    runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.scope.outputs.self_hosted, ',checks,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-24.04"') }}
+    runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.place.outputs.self_hosted, ',checks,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-24.04"') }}
     timeout-minutes: 30
     env:
       CARGO_INCREMENTAL: "0"
@@ -107,11 +148,11 @@ jobs:
 
   content:
     name: site and README contracts
-    needs: scope
+    needs: [scope, place]
     if: needs.scope.outputs.route != 'full'
-    runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.scope.outputs.self_hosted, ',content,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-24.04"') }}
+    runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.place.outputs.self_hosted, ',content,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-24.04"') }}
     # Only self-hosted jobs get the shorter limit; 360 is GitHub's default.
-    timeout-minutes: ${{ contains(needs.scope.outputs.self_hosted, ',content,') && 30 || 360 }}
+    timeout-minutes: ${{ contains(needs.place.outputs.self_hosted, ',content,') && 30 || 360 }}
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -125,11 +166,11 @@ jobs:
 
   rust:
     name: fmt, clippy, build, test
-    needs: scope
+    needs: [scope, place]
     if: needs.scope.outputs.route == 'full'
-    runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.scope.outputs.self_hosted, ',rust,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.place.outputs.self_hosted, ',rust,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-latest"') }}
     # Only self-hosted jobs get the shorter limit; 360 is GitHub's default.
-    timeout-minutes: ${{ contains(needs.scope.outputs.self_hosted, ',rust,') && 90 || 360 }}
+    timeout-minutes: ${{ contains(needs.place.outputs.self_hosted, ',rust,') && 90 || 360 }}
     # With the audit's test files there are about 55 test binaries. Built with full debug
     # info and incremental data, they filled the runner's disk ("No space left on
     # device") during Build. Line tables keep file and line numbers in backtraces;
@@ -172,11 +213,11 @@ jobs:
 
   rewrite:
     name: Rattle rewrite (fmt, clippy, build, test)
-    needs: scope
+    needs: [scope, place]
     if: needs.scope.outputs.route == 'full'
-    runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.scope.outputs.self_hosted, ',rewrite,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-24.04"') }}
+    runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.place.outputs.self_hosted, ',rewrite,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-24.04"') }}
     # Only self-hosted jobs get the shorter limit; 360 is GitHub's default.
-    timeout-minutes: ${{ contains(needs.scope.outputs.self_hosted, ',rewrite,') && 90 || 360 }}
+    timeout-minutes: ${{ contains(needs.place.outputs.self_hosted, ',rewrite,') && 90 || 360 }}
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -229,11 +270,11 @@ jobs:
   # it checks. 64 cases take about 90 seconds in a release build, after the build.
   props:
     name: property tests (audit P1 harness, 64 cases)
-    needs: scope
+    needs: [scope, place]
     if: needs.scope.outputs.route == 'full'
-    runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.scope.outputs.self_hosted, ',props,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.place.outputs.self_hosted, ',props,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-latest"') }}
     # Only self-hosted jobs get the shorter limit; 360 is GitHub's default.
-    timeout-minutes: ${{ contains(needs.scope.outputs.self_hosted, ',props,') && 90 || 360 }}
+    timeout-minutes: ${{ contains(needs.place.outputs.self_hosted, ',props,') && 90 || 360 }}
     # The same lean build settings as the Rust job, for the same reason.
     env:
       CARGO_INCREMENTAL: "0"

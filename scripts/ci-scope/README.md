@@ -19,7 +19,7 @@ event file list, path filter or last-commit shortcut is involved.
 | Inspector sources, public assets, journeys or entry page (`ui/src/`, `ui/public/`, `ui/e2e/`, `ui/index.html`) | ui | The same Cargo content tests and all of Web |
 | Anything else, including a mix of the two rows | full | Both complete Cargo suites, audit properties, demo and all of Web |
 
-Every route runs the scope tests, installer ShellCheck, cargo-deny and the
+Every route runs the scope tests and build-input audit, installer ShellCheck, cargo-deny and the
 comparison job. Its `eval/compare/report_test.py` recomputes the published
 blocks in the README, homepage and benchmarks with `publish.py` from committed
 results. It needs no model. Both Cargo site suites check links and compare
@@ -42,6 +42,38 @@ when selected. A missing, skipped, cancelled or failed required job fails
 the aggregate. GitHub displays called Web jobs under the caller's prefix.
 Use **Required checks** for branch protection. Individual jobs can be
 skipped, including **web (editorial checks)** on UI and full runs.
+
+## How CI scope guards reduced routes
+
+Before selecting jobs, **CI scope** runs the static [audit](audit.py) on
+the entire tested Git tree. This covers changes to Cargo inputs, globs,
+route definitions and workflows without a second list of path filters.
+It also catches the next copy edit if a gap remains on main. The scan
+doesn't compile binaries. A clean scan leaves the usual routing in place.
+
+| Audit result | CI scope |
+| --- | --- |
+| 0 | Compare the range as usual. Uncertain history still selects full. |
+| 1 | Log the file, route, skipped job and source, warn and select full. |
+| 2 | Warn that evidence is incomplete and select full, even if some gaps are known. |
+
+Other failures of the step fail **CI scope** and therefore **Required checks**.
+A warning keeps all full-route checks required while the gap is repaired.
+
+The job checks out the PR base (main for pushes and manual runs) under
+`trusted/` and the tested commit under `inspected/`. From `inspected/`
+it runs `python3 -Es ../trusted/scripts/ci-scope/audit.py "$GITHUB_SHA"`.
+Both the audit and the range comparison use the trusted route function.
+The scope tests read the proposed workflow blob directly from the tested
+commit as data. The job never imports
+Python or runs a build script from the inspected tree. A PR changing
+routing itself selects full. Its new Python rules are first exercised in
+CI once trusted on main, so also run the checks below locally after
+reviewing those changes. As with any PR workflow, review changes to the
+workflow instructions themselves. The scope tests compare the proposed
+scope job with the trusted one, including the shell block replayed by the
+audit tests. To change this job, first land a test that accepts and checks
+the new form alongside the old one.
 
 ## Audit build inputs locally
 
@@ -73,11 +105,10 @@ Resolve unknowns before relying on a reduced route. Move an affected path
 to full coverage or cover the consumer on the reduced route and update its
 tests. Use the manual full run above for an immediate check.
 
-The existing **CI scope** job has the tested tree checked out. To replay the
-audit there, the command alongside `test_scope.py` would be
-`python3 scripts/ci-scope/audit.py "$GITHUB_SHA"`. The checkout must have
-the relevant blobs locally. This is a local check today. It does not change
-the workflow, its outputs or the required checks.
+To replay the workflow's range step on synthetic PR merges, run
+`python3 scripts/ci-scope/test_audit.py -k guard` in a trusted checkout.
+The tests run the shell block from that checkout's CI workflow in isolated
+temporary repositories. They need Bash, Git and Python, with no Actions run.
 
 ### What the scan covers
 
@@ -196,7 +227,8 @@ keep waiting. If a run is left waiting, cancel it and push again.
 
 ## Verify
 
-From the repository root, run `python3 scripts/ci-scope/test_scope.py` and
+From the repository root, run `python3 scripts/ci-scope/test_scope.py`,
+`python3 scripts/ci-scope/test_audit.py` and
 `actionlint .github/workflows/ci.yml .github/workflows/web.yml`. To replay a
 pull request merge, substitute commit IDs for the two arguments (the first parent and the merge
 commit below, a website change).
