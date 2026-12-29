@@ -75,12 +75,15 @@ register (`team/executor`) and replays five checks:
    ```
 
    All visible approvals for a mapping must reside in one approval note and
-   checksum, and no other active approval with the same `mapping_id` may exist
-   in that vault. An AI agent acting with `--for` cannot author a mapping
-   approval. Record approvals and run verification with UTC calendar dates
-   (strictly no future `written` or observation dates relative to UTC today).
-   To revoke a mapping, append a `supersedes` observation in the same vault
-   pointing at the approval line ID (`[[<Title>#^<line_id>]]`).
+   checksum, commit to the same `spec` digest, and have no other active
+   (non-superseded, currently effective on the verification date) approval with
+   the same `mapping_id` in that vault. Expired or future-dated historical
+   approvals with the same `mapping_id` do not conflict with an active record.
+   An AI agent acting with `--for` cannot author a mapping approval. Record
+   approvals and run verification with UTC calendar dates (strictly no future
+   `written` or observation dates relative to UTC today). To revoke a mapping,
+   append a `supersedes` observation in the same vault pointing at the approval
+   line ID (`[[<Title>#^<line_id>]]`).
 4. Prepare `handoff.json` with scoped project identifiers and exact line
    references (`vault/path.md#^line_id`) for the scheduled request and cited
    findings, and prepare `mapping.json` with each approval entry's note
@@ -140,15 +143,16 @@ The JSON report always separates three top-level sections:
 | --- | --- | ---: | --- |
 | `verified` | `complete` | 0 | Both endpoints, register records, destination, active interval, issuer, operation, complete mapping `spec` digest, single approval record, and cited evidence (including complete source digest verification) checked out across two identical read passes. |
 | `rejected` | `complete` | 1 | A definitive negative result on visible records: `ambiguous_alias` (many-to-one, one-to-many, or duplicate), `expired`, `not_yet_valid`, `interval_mismatch`, `revoked`, `destination_mismatch`, `operation_mismatch`, `issuer_mismatch`, `endpoint_mismatch`, `unmapped_alias`, `checksum_mismatch`, `source_mismatch`, `evidence_mismatch`, or `register_mismatch`. |
-| `unknown` | `incomplete` | 2 | Missing (including absent `[scope]` or `[project]` markers), inaccessible, disputed (`contradicts`, taking precedence over both `supersedes` and approval-note checksum drift), truncated, cut, skipped, inconsistent, unstable, or invalid input/session data. Never treated as a negative result and never passes. |
+| `unknown` | `incomplete` | 2 | Missing (including absent `[scope]` or `[project]` markers), inaccessible, disputed (`contradicts`, always taking precedence over rejections such as `supersedes`, checksum drift, operation mismatch, or endpoint mismatch on visible aliases), truncated, cut, skipped, inconsistent, unstable, or invalid input/session data. Never treated as a negative result and never passes. |
 
 Visibility requires BOTH `principal == status.server.principal` AND
 `vault in status.server.vaults`. Effective visibility is computed per joined
 handoff/mapping alias BEFORE conflict grouping and full-request comparisons.
 When any endpoint or evidence entry is outside the caller's visible scope, the
 verifier does not probe that vault, excludes inaccessible rows from conflict
-grouping and full-request set checks (while still enforcing per-alias request
-membership on every visible row), omits unverified mapping/request metadata,
+grouping, full-request set checks, and complete `spec` digest comparisons
+(while still enforcing per-alias request membership and shared `spec` digest
+consistency on every visible row), omits unverified mapping/request metadata,
 and emits only `{"alias": "...", "status": "unknown", "reason": "unavailable"}`.
 
 ## Limitations
@@ -169,12 +173,14 @@ and emits only `{"alias": "...", "status": "unknown", "reason": "unavailable"}`.
   rollover) when writing and verifying approvals on the same day.
 - **No cross-call atomic snapshot.** The verifier runs two complete read passes
   and compares the entire `status` response (including `server`, `vault`
-  counts/defects/skipped, `repos`, and `totals`), every inspected note checksum
-  and relation edge list, every verified source checksum, and the mapping-ID
-  vault search result. Any change, truncation, `cut` flag, inconsistent
-  top-level `superseded` summary, inconsistent `by` attribution, or missing/stale
-  relation locator fails closed as `unknown`. Still recheck immediately before
-  acting.
+  counts/defects/skipped, `repos`, and `totals`), every inspected note's
+  checksum, detailed observation metadata (`lines`), top-level `superseded`
+  summary, and relation edge list, every verified source checksum, and the
+  reconciled mapping-ID vault search result. Any change, truncation, `cut`
+  flag, inconsistent top-level `superseded` summary, inconsistent `by`
+  attribution, missing/unknown relation name, out-of-traversal relation edge,
+  or missing/stale relation locator fails closed as `unknown`. Still recheck
+  immediately before acting.
 - **No transitive or inferred mappings.** Every alias must be explicitly
   approved in one-to-one correspondence under one `spec` digest and approval
   note. The verifier checks exact canonical wording and digests, not free-form

@@ -20,16 +20,29 @@ post-change results.
 
 ## Baseline on `main` (before this change)
 
-On `main`, the existing single-vault collector (`examples/exploration/collect.py`)
-verifies one register at a time (`--vault <vault> --project ...`), and the
-handoff reader (`eval/exploration_handoff/reader.py`) compares execution
-protocols without project-identity mappings. Running `examples/exploration/collect.py`
-independently on two differently named registers (`River`/`Peak`/`Delta` and
-`Elm`/`Pine`/`Ash`, as in `bigthonk/factory#354`) returns `coverage: "complete"`
-for both registers while providing no mechanism to verify whether `Quill`
-corresponds to `Peak` or `Ash`, reject an exchanged destination, detect a
-revoked alias mapping, or check scoped project mappings across access
-boundaries. That gap is the motivating problem stated in issue #1380.
+On `main`, the existing exploration tools operate on one register at a time and
+have no executor-to-receiving project-identity mapping verifier:
+
+```sh
+python3 -I examples/exploration/explore.py < examples/exploration/sample.json
+python3 -B examples/exploration/collect.py --help
+```
+
+Measured baseline behavior on `main`:
+- `examples/exploration/explore.py` emits single-register proposals referencing
+  only the local register's project names (`Quill`, `Atlas`, `Loft`) with no
+  cross-register mapping or destination verification.
+- `examples/exploration/collect.py` accepts a single `--vault` and `--project`
+  list with no `--mapping`, `--handoff`, issuer, validity-interval, or
+  destination-correspondence options.
+- `eval/exploration_handoff/reader.py` compares execution protocols without
+  project-identity mappings.
+
+None of the existing tools can establish whether executor alias `Quill` maps to
+receiving project `Peak` or `Ash` (the two-register gap noted in
+`bigthonk/factory#354` and `bigthonk/exograph#1380`), reject an exchanged
+destination, detect a revoked alias mapping, or check scoped project mappings
+across access boundaries.
 
 ## Measured results after this change
 
@@ -51,9 +64,14 @@ Measured outcomes with Exograph 0.2.0:
 - **Same-name / matching-measurement control (`team/twin`)**: rejected
   (`endpoint_mismatch`, `destination_mismatch`, exit 1) despite identical
   project names and finding measurements.
-- **Cross-mapping hybrid with same `mapping_id`**: rejected
-  (`evidence_mismatch`, exit 1) via the canonical `spec` digest, single
-  approval-record requirement, and same-vault active-approval search.
+- **Cross-mapping hybrid & active same-ID conflict**: combining approvals
+  across two notes with the same `mapping_id` is rejected
+  (`evidence_mismatch`, exit 1) via the canonical `spec` digest and single
+  approval-record requirement; adding an independently valid active conflicting
+  approval with the same `mapping_id` in another note rejects an otherwise
+  valid single-note mapping solely via the same-vault active-approval search
+  (while expired historical approvals with the same `mapping_id` do not
+  conflict).
 - **Exchanged destination (`Peak -> Delta` and `Peak -> Ash`)**: rejected
   (`destination_mismatch`, exit 1) while reporting `supported_aliases`
   separately.

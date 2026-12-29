@@ -126,6 +126,53 @@ class OfflineValidationTests(unittest.TestCase):
         self.assertEqual(rep["status"], "unknown")
         self.assertEqual(rep["reasons"], ["invalid_input"])
 
+    def test_mapping_spec_digest_fixed_vector_and_order_invariance(self):
+        # Independently computed SHA-256 vector (N1) so canonical encoding cannot silently drift.
+        canonical_json = (
+            '{"aliases":['
+            '{"alias":"a1","executor_project":{"principal":"city","project":"Quill","vault":"team/executor"},'
+            '"receiving_project":{"principal":"city","project":"Peak","vault":"team/peak"}},'
+            '{"alias":"b1","executor_project":{"principal":"city","project":"Atlas","vault":"team/executor"},'
+            '"receiving_project":{"principal":"city","project":"River","vault":"team/peak"}}'
+            '],'
+            '"allowed_operation":"trial_closure",'
+            '"destination":{"alias":"a1","executor_project":{"principal":"city","project":"Quill","vault":"team/executor"},'
+            '"receiving_project":{"principal":"city","project":"Peak","vault":"team/peak"}},'
+            '"issuer":"person:carol","mapping_id":"map-vec-1",'
+            '"valid_from":"2025-05-01","valid_to":"2099-01-01"}'
+        )
+        expected = "sha256:9f10038d22b975d53d78008ae46432fc9fbd7b765aaca51b59c732b9c85b533a"
+        import hashlib
+        self.assertEqual("sha256:" + hashlib.sha256(canonical_json.encode("utf-8")).hexdigest(), expected)
+        mapping = {
+            "mapping_id": "map-vec-1",
+            "issuer": "person:carol",
+            "allowed_operation": "trial_closure",
+            "valid_from": "2025-05-01",
+            "valid_to": "2099-01-01",
+            "destination": {
+                "alias": "a1",
+                "executor_project": ("city", "team/executor", "Quill"),
+                "receiving_project": ("city", "team/peak", "Peak"),
+            },
+            "aliases": [
+                {
+                    "alias": "a1",
+                    "executor_project": ("city", "team/executor", "Quill"),
+                    "receiving_project": ("city", "team/peak", "Peak"),
+                },
+                {
+                    "alias": "b1",
+                    "executor_project": ("city", "team/executor", "Atlas"),
+                    "receiving_project": ("city", "team/peak", "River"),
+                },
+            ],
+        }
+        self.assertEqual(verify.mapping_spec_digest(mapping), expected)
+        permuted = copy.deepcopy(mapping)
+        permuted["aliases"].reverse()
+        self.assertEqual(verify.mapping_spec_digest(permuted), expected)
+
     def test_missing_cli_files_return_unknown_without_leaking_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             secret_dir = Path(tmp) / "private-dir-token"
@@ -401,6 +448,73 @@ class LiveExecutorMappingTests(unittest.TestCase):
         code, report, err = self.fx.run_verify(self.fx.peak_handoff, self.fx.peak_mapping)
         self.assertEqual((err, code, report["status"]), ("", 0, "verified"))
 
+        # 4. S3 + S6: Valid single-note mapping verifies; an EXPIRED approval with the exact
+        #    same mapping_id in another note does NOT reject it; an ACTIVE conflicting approval
+        #    with the exact same mapping_id in another note DOES reject it via the vault search.
+        unique_map = self.fx.approve_mapping(
+            mapping_id="map-unique-v1",
+            issuer="person:carol",
+            ev_vault="team/peak",
+            ev_note="mappings/unique-v1.md",
+            ev_title="Unique V1",
+            source_rel="sources/unique-v1.md",
+            source_title="Unique V1 Review",
+            source_text="Valid single-note mapping.",
+            valid_from="2025-05-01",
+            valid_to="2099-01-01",
+            obs_date="2025-05-07",
+            operation=replay.OPERATION,
+            pairs=self.fx.peak_pairs,
+            dest_alias="a1",
+        )
+        self.fx.sync()
+        code, report, err = self.fx.run_verify(self.fx.peak_handoff, unique_map)
+        self.assertEqual((err, code, report["status"]), ("", 0, "verified"))
+
+        # Add an expired approval with the same mapping_id="map-unique-v1" in another note (S3).
+        self.fx.approve_mapping(
+            mapping_id="map-unique-v1",
+            issuer="person:carol",
+            ev_vault="team/peak",
+            ev_note="mappings/unique-v1-expired.md",
+            ev_title="Unique V1 Historical",
+            source_rel="sources/unique-v1-expired.md",
+            source_title="Unique V1 Historical Review",
+            source_text="Historical expired approval for same ID.",
+            valid_from="2020-01-01",
+            valid_to="2025-01-01",
+            obs_date="2020-01-01",
+            operation=replay.OPERATION,
+            pairs=self.fx.peak_pairs,
+            dest_alias="a1",
+        )
+        self.fx.sync()
+        code, report, err = self.fx.run_verify(self.fx.peak_handoff, unique_map)
+        self.assertEqual((err, code, report["status"]), ("", 0, "verified"))
+
+        # Now add an independently valid ACTIVE approval with the exact same mapping_id (S6).
+        self.fx.approve_mapping(
+            mapping_id="map-unique-v1",
+            issuer="person:carol",
+            ev_vault="team/peak",
+            ev_note="mappings/unique-v1-conflict.md",
+            ev_title="Unique V1 Conflict",
+            source_rel="sources/unique-v1-conflict.md",
+            source_title="Unique V1 Conflict Review",
+            source_text="Active conflicting approval for same ID.",
+            valid_from="2025-05-01",
+            valid_to="2099-01-01",
+            obs_date="2025-05-07",
+            operation=replay.OPERATION,
+            pairs=self.fx.peak_pairs,
+            dest_alias="c1",
+        )
+        self.fx.sync()
+        code, report, err = self.fx.run_verify(self.fx.peak_handoff, unique_map)
+        self.assertEqual((err, code, report["status"]), ("", 1, "rejected"))
+        self.assertEqual(report["reasons"], ["evidence_mismatch"])
+        self.assertEqual(report["mapping_evidence"]["supported_aliases"], [])
+
     def test_exchanged_forged_and_conflicting_destinations(self):
         # 1. Swap destination within the Peak register (Peak -> Delta).
         swapped = copy.deepcopy(self.fx.peak_handoff)
@@ -541,6 +655,21 @@ class LiveExecutorMappingTests(unittest.TestCase):
         self.assertEqual((err, code, report["status"], report["coverage"]), ("", 2, "unknown", "incomplete"))
         self.assertEqual(report["reasons"], ["disputed"])
         self.assertEqual(report["mapping_evidence"]["supported_aliases"], ["a1", "c1"])
+        self.assertEqual(report["mapping_evidence"]["unknown_aliases"], ["b1"])
+
+        # S4: Disputed b1 must NOT be masked by an earlier operation_mismatch or endpoint_mismatch.
+        other_op = copy.deepcopy(self.fx.peak_handoff)
+        other_op["operation"] = "note_append"
+        code, report, err = self.fx.run_verify(other_op, self.fx.peak_mapping)
+        self.assertEqual((err, code, report["status"], report["coverage"]), ("", 2, "unknown", "incomplete"))
+        self.assertEqual(report["reasons"], ["disputed"])
+        self.assertEqual(report["mapping_evidence"]["unknown_aliases"], ["b1"])
+
+        bad_ep = copy.deepcopy(self.fx.peak_handoff)
+        bad_ep["aliases"][1]["receiving_project"]["project"] = "Delta"
+        code, report, err = self.fx.run_verify(bad_ep, self.fx.peak_mapping)
+        self.assertEqual((err, code, report["status"], report["coverage"]), ("", 2, "unknown", "incomplete"))
+        self.assertEqual(report["reasons"], ["disputed"])
         self.assertEqual(report["mapping_evidence"]["unknown_aliases"], ["b1"])
 
     def test_rejects_ambiguous_many_to_one_one_to_many_and_duplicates(self):
@@ -803,6 +932,17 @@ class LiveExecutorMappingTests(unittest.TestCase):
         for hidden in ("team/ash", "Ash", "Pine"):
             self.assertNotIn(hidden, json.dumps(report))
 
+        # 3b. B1 regression: changing ONLY hidden c1's receiving_project from Pine to Elm
+        #     in shared_mapping must NOT alter visible alias or destination results for Alex.
+        shared_mapping_elm = copy.deepcopy(shared_mapping)
+        shared_mapping_elm["aliases"][2]["receiving_project"]["project"] = "Elm"
+        code_elm, report_elm, err_elm = self.fx.run_verify(
+            shared_handoff, shared_mapping_elm, actor="person:alex"
+        )
+        self.assertEqual((err_elm, code_elm), ("", 2))
+        self.assertEqual(report_elm, report, "hidden endpoint change must not alter visible results")
+        self.assertEqual(report_elm["mapping_evidence"]["supported_aliases"], ["a1", "b1"])
+
         # 4. No oracle when c1 has inaccessible evidence in team/ash and c1.receiving_finding_ref
         #    changes from Delta to Peak (B3 regression).
         mixed_ev_mapping = copy.deepcopy(self.fx.peak_mapping)
@@ -975,6 +1115,20 @@ class LiveExecutorMappingTests(unittest.TestCase):
         hist_path.write_text(orig_hist, encoding="utf-8")
         self.fx.sync()
 
+        # 2b. S1: Duplicate-JSON-key or malformed [request] line in history.md must fail closed.
+        for bad_req_text in (
+            f'{{"id":"{replay.REQUEST_ID}","question":"A","question":"B"}}',
+            '{malformed-json',
+        ):
+            with self.subTest(malformed_history_request=bad_req_text):
+                self.fx.add_register_line("team/peak", "history", "request", bad_req_text, "2025-05-08")
+                self.fx.sync()
+                code, report, err = self.fx.run_verify(self.fx.peak_handoff, self.fx.peak_mapping)
+                self.assertEqual((err, code, report["status"]), ("", 1, "rejected"))
+                self.assertEqual(report["reasons"], ["register_mismatch"])
+                hist_path.write_text(orig_hist, encoding="utf-8")
+                self.fx.sync()
+
         # 3. Wrong trigger on executor finding directly exercises the trigger check.
         wrong_exec_finding = self.fx.add_register_line(
             "team/executor", "Quill", "finding", "99 rename stale_hit", "2025-05-07"
@@ -1080,8 +1234,31 @@ class LiveExecutorMappingTests(unittest.TestCase):
         )
         self.assertEqual(passes[0], passes[1])
         self.assertEqual((rep["status"], rep["reasons"]), ("rejected", ["register_mismatch"]))
-        self.assertEqual(rep["mapping_evidence"]["supported_aliases"], ["b1", "c1"])
-        self.assertEqual(rep["mapping_evidence"]["rejected_aliases"], ["a1"])
+        self.assertEqual(rep["mapping_evidence"]["registers"]["receiving"]["status"], "rejected")
+
+        # 3c. Unreferenced finding in Peak.md carrying expired valid.to (S2) -> register rejected.
+        peak_path = self.fx.root / "vaults/team/peak/exploration/Peak.md"
+        orig_peak_text = peak_path.read_text(encoding="utf-8")
+        self.fx.add_register_line(
+            "team/peak", "Peak", "finding", f"77 {replay.TEST_ID} duplicate_save", "2025-05-07"
+        )
+        self.fx.sync()
+        unref_calls, _ = self.record_calls(
+            "person:carol", self.fx.peak_handoff, self.fx.peak_mapping, check_today=check_today
+        )
+        mutated = copy.deepcopy(unref_calls)
+        for p in (0, 1):
+            for tool, args, reply in mutated[p]:
+                if tool == "read" and args.get("note") == "exploration/Peak.md":
+                    reply[1]["lines"][-1]["valid"] = {"from": "2025-05-07", "to": "2025-06-01"}
+        rep, passes = self.replay_recorded(
+            mutated, self.fx.peak_handoff, self.fx.peak_mapping, check_today=check_today
+        )
+        self.assertEqual(passes[0], passes[1])
+        self.assertEqual((rep["status"], rep["reasons"]), ("rejected", ["register_mismatch"]))
+        self.assertEqual(rep["mapping_evidence"]["registers"]["receiving"]["status"], "rejected")
+        peak_path.write_text(orig_peak_text, encoding="utf-8")
+        self.fx.sync()
 
         # 4. Top-level read.superseded disagrees with per-line superseded_by -> unknown/incomplete.
         mutated = copy.deepcopy(pass_calls)
@@ -1095,6 +1272,37 @@ class LiveExecutorMappingTests(unittest.TestCase):
         )
         self.assertEqual(passes[0], passes[1])
         self.assertEqual((rep["status"], rep["reasons"]), ("unknown", ["incomplete"]))
+
+        # 4b. S5: Author metadata (identity_trust) changes on pass 2 only -> unknown/incomplete.
+        mutated = copy.deepcopy(pass_calls)
+        for tool, args, reply in mutated[1]:
+            if tool == "read" and args.get("note") == "mappings/peak-register.md":
+                reply[1]["lines"][0]["author"]["identity_trust"] = "credential"
+        rep, _ = self.replay_recorded(
+            mutated, self.fx.peak_handoff, self.fx.peak_mapping, check_today=check_today
+        )
+        self.assertEqual((rep["status"], rep["reasons"]), ("unknown", ["incomplete"]))
+
+        # 4c. B3: Search returns empty hits, superseded mismatch, or missing text -> unknown/incomplete.
+        for search_mode in ("empty_hits", "superseded_hit", "missing_text"):
+            with self.subTest(search_mutation=search_mode):
+                mutated = copy.deepcopy(pass_calls)
+                for p in (0, 1):
+                    for tool, args, reply in mutated[p]:
+                        if tool == "search":
+                            if search_mode == "empty_hits":
+                                reply[1]["hits"] = []
+                            elif search_mode == "superseded_hit":
+                                fake_sup = [copy.deepcopy(reply[1]["hits"][0]["loc"])]
+                                reply[1]["hits"][0]["superseded_by"] = fake_sup
+                                reply[1]["hits"][0]["line"]["superseded_by"] = fake_sup
+                            else:
+                                reply[1]["hits"][0].pop("text", None)
+                rep, passes = self.replay_recorded(
+                    mutated, self.fx.peak_handoff, self.fx.peak_mapping, check_today=check_today
+                )
+                self.assertEqual(passes[0], passes[1])
+                self.assertEqual((rep["status"], rep["reasons"]), ("unknown", ["incomplete"]))
 
         # 5. Contradictory `by` attribution on outgoing src edge (S3) -> unknown/incomplete.
         mutated = copy.deepcopy(pass_calls)
@@ -1160,6 +1368,8 @@ class LiveExecutorMappingTests(unittest.TestCase):
             "wrong_line_id",
             "wrong_line_id_no_lines",
             "missing_line_id_and_lines",
+            "other_note",
+            "missing_name",
             "stale_checksum",
         ):
             with self.subTest(contradiction_edge_mutation=mode):
@@ -1180,6 +1390,10 @@ class LiveExecutorMappingTests(unittest.TestCase):
                                     elif mode == "missing_line_id_and_lines":
                                         edge["to"].pop("line_id", None)
                                         edge["to"].pop("lines", None)
+                                    elif mode == "other_note":
+                                        edge["to"]["note"] = "mappings/other.md"
+                                    elif mode == "missing_name":
+                                        edge.pop("name", None)
                                     else:
                                         edge["to"]["checksum"] = "sha256:" + "e" * 64
                                     touched += 1
@@ -1193,6 +1407,7 @@ class LiveExecutorMappingTests(unittest.TestCase):
     def test_replay_script_isolates_every_subprocess_env_under_optimization(self):
         # Instrument the exograph binary via a wrapper script that logs HOME and XDG_CONFIG_HOME
         # for EVERY spawned exograph process (sync, note_append serve, verify serve).
+        resolved_binary = shutil.which(BINARY) or BINARY
         with tempfile.TemporaryDirectory() as outer:
             outer_path = Path(outer)
             sentinel_home = outer_path / "caller-sentinel-home"
@@ -1206,7 +1421,7 @@ class LiveExecutorMappingTests(unittest.TestCase):
                 "    f.write(json.dumps({'home': os.environ.get('HOME'), "
                 "'xdg': os.environ.get('XDG_CONFIG_HOME'), "
                 "'tz': os.environ.get('TZ'), 'argv': sys.argv[1:]}) + '\\n')\n"
-                f"os.execv({BINARY!r}, [{BINARY!r}, *sys.argv[1:]])\n",
+                f"os.execvp({resolved_binary!r}, [{resolved_binary!r}, *sys.argv[1:]])\n",
                 encoding="utf-8",
             )
             shim.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
