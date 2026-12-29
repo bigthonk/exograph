@@ -129,21 +129,33 @@ Follow [the existing memory workflow](../memory-workflow/WORKFLOW.md) first:
   - Hearsay (`rumour.md`, `[claim]`, or non-`stated` observations) is ignored.
 - **Access boundaries and live rechecking**:
   - Every `tools/call` runs pre-call `status` (checking caller chain, readable
-    vaults, vault note/line counts, defects, and skips), two consistent passes
-    of read-only `exograph call read` sharing per-note checksum checks (plus
-    repeated `search` before and after reads in query mode), and a matching
-    post-call `status` check under the configured identity — zero cached
-    permissions and zero mutations to the root tree.
+    vaults, vault note/line counts, and required clean integrity fields
+    `defects: 0`, `rejected_authors: 0`, and
+    `skipped: {oversize: 0, unreadable: 0}`), two consistent passes of read-only
+    `exograph call read` sharing per-note checksum and canonical source
+    resolution tracking (plus repeated `search` before and after reads in query
+    mode), and a matching post-call `status` check under the configured identity
+    — zero cached permissions and zero mutations to the root tree.
+  - Each verified observation's text is bound to its canonical `line_id`
+    (matching Exograph's SHA-256 line-body digest), its textual category and
+    provenance tags are cross-checked against structured metadata, and in query
+    mode detailed `search` hit text/locations must agree with the subsequent
+    `read` (a persistent `not_found` or text disagreement for a search hit fails
+    closed as `incomplete_retrieval`).
   - Only `org/rules.md`, `org/dispatch.md`, and `org/safety.md` are treated as
     authoritative harbour logs (matching `eval/reasoning_gate/control.py`);
     team vaults cannot override organizational Dispatch or Safety authority,
     while team-scoped alternative plans are included only for callers with live
-    access to that team vault.
-  - Any citation or declared `src:[[...]]` source that Exograph confirms is
-    absent or inaccessible is omitted (`omitted_unavailable_count`), without
-    revealing whether it was restricted or nonexistent. Unexpected backend
-    errors, crashes, or cut/truncated responses fail closed as
-    `incomplete_retrieval` rather than omitting alternatives.
+    access to that team vault. Endorsement-to-proposal pointers are validated
+    against included proposals, and team-vault proposals require an explicit
+    resolved proposal pointer rather than inheriting an organizational
+    endorsement by name alone.
+  - Any caller-supplied citation or declared `src:[[...]]` source that Exograph
+    confirms is absent or inaccessible is omitted (`omitted_unavailable_count`),
+    without revealing whether it was restricted or nonexistent. Unexpected
+    backend errors, crashes, missing integrity fields, or cut/truncated
+    responses fail closed as `incomplete_retrieval` rather than omitting
+    alternatives.
   - Restricted and absent records produce identical outputs for callers without
     access, and unavailable alternatives are omitted from `alternatives` and
     from evaluation.
@@ -214,11 +226,26 @@ cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
 EXOGRAPH=rattle/rust/target/debug/exograph python3 -m unittest discover -s examples/followup-mcp -v
 ```
 
-All tests use public synthetic fixtures in temporary homes, run real stdio
-discovery and tool calls, drive the `#1253` two-turn Kestrel evaluation through
-the live `suggest_followup` MCP server (10/10 questions, 7/7 decisions, 8/10
-requests vs. 1/10 questions and 3/7 decisions for the naive first-proposal
-policy and 1/4 answers for the direct-search baseline), test restricted
-sources, mid-call consistency, backend failure isolation, and live access
-revocation, and assert that every temporary root's files, directories, and
-symlinks remain unchanged.
+All tests use public synthetic fixtures in temporary roots and run every
+Exograph and MCP subprocess with an isolated temporary `HOME` environment
+(inheriting only `PATH`, matching `eval/reasoning_gate/run.py`). They verify:
+
+- **Before-companion MCP gap**: Exograph's default `exograph serve` MCP server
+  exposes only its 8 default tools and rejects `suggest_followup` (0/10 MCP
+  follow-up suggestions; the direct-search baseline in
+  `eval/reasoning_gate/run.py` scores 1/4 answers and 0/3 abstentions). There is
+  no separate failing question ID in `eval/` beyond `#1253`'s scripted gate.
+- **Live MCP companion scores** (`suggest_followup` over real stdio on the 10
+  `#1253` Kestrel cases): 10/10 request selections (8 requests, 2 skips), 10/10
+  settled flags and unresolved prerequisite sets, 8/8 exact canonical
+  `cited_evidence` sets, 10/10 proposal refs, and 0 decisions answered
+  (read-only boundary).
+- **Downstream `#1253` reference evaluator compatibility** (feeding the live MCP
+  requests into `eval/reasoning_gate/followup.py`'s `Case.respond` and
+  `control.decide`): 7/7 decisions, 10/10 evidence, and 10/10 abstention
+  (compared with `#1253`'s naive `first` policy: 1/10 questions, 3/7 decisions,
+  10/10 requests).
+- Restricted sources, provenance/text/pointer consistency, source resolution
+  stability, status integrity validation, mid-call consistency, backend failure
+  isolation, live access revocation, and zero byte-for-byte mutations under
+  every temporary root.

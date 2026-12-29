@@ -1,6 +1,7 @@
 """Read-only follow-up suggestion engine consuming the #1253 Kestrel evaluator."""
 
 from dataclasses import dataclass
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -35,7 +36,11 @@ VAULT_RE = re.compile(r"^(org|(team|person|agent)/[a-z0-9][a-z0-9-]*)$")
 LINE_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 CHECKSUM_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 OBS_MARKER_RE = re.compile(r"^\s*-\s*\[([a-z][a-z0-9_-]*)\]\s")
-SRC_RE = re.compile(r"src:\[\[([^\[\]\r\n]+)\]\]")
+WIKI_LINK_RE = re.compile(r"\[\[([^\[\]]+)\]\]")
+CITATION_AT_RE = re.compile(
+    r" (?:@m[0-9]+\b|@[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?\b|p\.[0-9]+\b)"
+)
+ASCII_WS = frozenset(" \t\n\x0c\r")
 
 RULE_RE = re.compile(
     r"^- \[rule\] Kestrel requires a standing Dispatch endorsement for the plan "
@@ -86,7 +91,114 @@ class VerifiedLine:
     note: str
     line: int
     superseded_by: tuple
-    supersedes_targets: frozenset
+    supersedes_pointers: tuple
+    endorses_pointers: tuple
+    resolved_sources: tuple
+
+
+def _compute_line_id(line_text):
+    """Match exo_hash::line_id: strip leading ws, one '- ', trailing ws, SHA-256[:12]."""
+    body = line_text.lstrip()
+    if body.startswith("- "):
+        body = body[2:]
+    body = body.rstrip()
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:12]
+
+
+def _parse_wiki_target(inner):
+    target = inner.split("|", 1)[0].strip()
+    if "#^" in target:
+        title, ident = target.rsplit("#^", 1)
+        if LINE_ID_RE.fullmatch(ident):
+            return title.strip(), ident
+    return target, None
+
+
+def _find_anchor_spans(line_text):
+    """Locate whitespace-delimited code:// anchor spans matching exo_vault::parse."""
+    spans = []
+    pos = 0
+    n = len(line_text)
+    while True:
+        idx = line_text.find("code://", pos)
+        if idx == -1:
+            break
+        if spans and idx < spans[-1][1]:
+            pos = idx + 7
+            continue
+        if idx > 0 and line_text[idx - 1].isalnum():
+            pos = idx + 7
+            continue
+        end = idx + 7
+        while end < n and not line_text[end].isspace():
+            end += 1
+        spans.append((idx, end))
+        pos = end
+    return spans
+
+
+def _parse_observation_tokens(line_text, text_start):
+    """Extract declared src targets, line pointers, and masked text per exo_vault::parse."""
+    anchor_spans = _find_anchor_spans(line_text)
+    link_spans = []
+    declared_sources = []
+    textual_line_pointer_ids = []
+    next_anchor = 0
+
+    for match in WIKI_LINK_RE.finditer(line_text):
+        whole_start, whole_end = match.span()
+        while next_anchor < len(anchor_spans) and anchor_spans[next_anchor][1] <= whole_start:
+            next_anchor += 1
+        if (next_anchor < len(anchor_spans)
+                and whole_start < anchor_spans[next_anchor][1]
+                and whole_end > anchor_spans[next_anchor][0]):
+            continue
+        if link_spans and whole_start < link_spans[-1][1]:
+            continue
+        target, to_line_id = _parse_wiki_target(match.group(1))
+        if not target:
+            continue
+        start, end = whole_start, whole_end
+        is_src = (
+            whole_start >= 4
+            and line_text[whole_start - 4:whole_start] == "src:"
+            and (whole_start == 4
+                 or not (line_text[whole_start - 5].isalnum() or line_text[whole_start - 5] == "_"))
+        )
+        if is_src:
+            start -= 4
+            declared_sources.append(target)
+            at_match = CITATION_AT_RE.match(line_text, whole_end)
+            if at_match:
+                end = at_match.end()
+        elif to_line_id is not None:
+            textual_line_pointer_ids.append(to_line_id)
+        link_spans.append((start, end))
+
+    chars = list(line_text)
+    for spans in (anchor_spans, link_spans):
+        for span_start, span_end in spans:
+            for idx in range(span_start, min(span_end, len(chars))):
+                chars[idx] = " "
+    masked = "".join(chars[text_start:])
+    return declared_sources, textual_line_pointer_ids, masked
+
+
+def _extract_text_provenance(masked):
+    """Match exo_vault::parse::provenance_in: last #stated/#inferred/#hunch token."""
+    found = None
+    for pos, ch in enumerate(masked):
+        if ch != "#":
+            continue
+        if pos > 0 and masked[pos - 1] not in ASCII_WS:
+            continue
+        tail = masked[pos + 1:]
+        for prov in ("stated", "inferred", "hunch"):
+            if tail.startswith(prov):
+                after = tail[len(prov):]
+                if not after or not (after[0].isalnum() or after[0] in ("_", "-")):
+                    found = prov
+    return found
 
 
 def _parse_backend_object(pairs):
@@ -289,14 +401,27 @@ def _check_status(command, expected_chain, deadline):
     vaults = server.get("vaults")
     if not isinstance(vaults, list) or not all(isinstance(v, str) and VAULT_RE.fullmatch(v) for v in vaults):
         raise BackendError("malformed vaults")
-    if vault_info.get("defects", 0) != 0:
+    if "defects" not in vault_info:
+        raise BackendError("missing vault defects")
+    defects = vault_info["defects"]
+    if type(defects) is not int or defects != 0:
         raise BackendError("vault defects")
-    skipped = vault_info.get("skipped", {})
-    if isinstance(skipped, dict):
-        if any(bool(v) for v in skipped.values()):
-            raise BackendError("skipped files")
-    elif skipped:
-        raise BackendError("skipped files")
+    if "rejected_authors" not in vault_info:
+        raise BackendError("missing rejected authors")
+    rejected_authors = vault_info["rejected_authors"]
+    if type(rejected_authors) is not int or rejected_authors != 0:
+        raise BackendError("rejected authors")
+    if "skipped" not in vault_info:
+        raise BackendError("missing vault skipped")
+    skipped = vault_info["skipped"]
+    if (not isinstance(skipped, dict)
+            or not {"oversize", "unreadable"} <= skipped.keys()
+            or any(type(v) is not int or v != 0 for v in skipped.values())):
+        raise BackendError("malformed or non-zero skipped files")
+    if "failed_commits" in vault_info:
+        failed_commits = vault_info["failed_commits"]
+        if type(failed_commits) is not int or failed_commits != 0:
+            raise BackendError("failed commits")
     notes_count = vault_info.get("notes")
     lines_count = vault_info.get("lines")
     if type(notes_count) is not int or type(lines_count) is not int or notes_count < 0 or lines_count < 0:
@@ -304,11 +429,12 @@ def _check_status(command, expected_chain, deadline):
     return tuple(chain), frozenset(vaults), notes_count, lines_count
 
 
-def _sources_accessible(command, vault, obs, line_text, note_checksums, deadline):
+def _sources_accessible(
+    command, vault, obs, declared_targets, note_checksums, source_resolutions, deadline
+):
     sources = obs.get("sources")
     if not isinstance(sources, list):
         raise BackendError("malformed observation sources")
-    declared_targets = SRC_RE.findall(line_text)
     if declared_targets and len(sources) < len(declared_targets):
         raise BackendError("missing structured source metadata for declared src citation")
     parsed_targets = set()
@@ -328,7 +454,8 @@ def _sources_accessible(command, vault, obs, line_text, note_checksums, deadline
     if any(target not in parsed_targets for target in declared_targets):
         raise BackendError("declared src target missing from structured source metadata")
     if len(sources) > MAX_SOURCES_PER_LINE or unresolved_found:
-        return False
+        return False, ()
+    resolved_entries = []
     for src in sources:
         target = src["target"]
         ok, body = _call_exograph(
@@ -339,19 +466,28 @@ def _sources_accessible(command, vault, obs, line_text, note_checksums, deadline
             allow_not_found=True,
         )
         if not ok:
-            return False
+            return False, ()
         loc = body.get("loc")
         if (body.get("truncated") is not False or "next" in body
                 or body.get("vaults") != [vault] or not isinstance(loc, dict)
                 or loc.get("vault") != vault
-                or not isinstance(loc.get("note"), str)
+                or not _valid_note_path(loc.get("note"))
+                or loc.get("lines") != [1, 1]
+                or not isinstance(body.get("text"), str)
                 or not isinstance(loc.get("checksum"), str)
                 or not CHECKSUM_RE.fullmatch(loc["checksum"])):
             raise BackendError("malformed source read")
         if not loc["note"].startswith("sources/"):
-            return False
+            return False, ()
         _record_note_checksum(note_checksums, vault, loc["note"], loc["checksum"])
-    return True
+        res_key = (vault, target)
+        res_val = (loc["vault"], loc["note"], loc["checksum"])
+        prior = source_resolutions.get(res_key)
+        if prior is not None and prior != res_val:
+            raise BackendError("source target resolution changed during call")
+        source_resolutions[res_key] = res_val
+        resolved_entries.append((target, loc["vault"], loc["note"], loc["checksum"]))
+    return True, tuple(resolved_entries)
 
 
 def _extract_superseded_by(obs):
@@ -385,23 +521,53 @@ def _extract_superseded_by(obs):
     return tuple(entries)
 
 
-def _extract_supersedes_targets(obs):
-    pointers = obs.get("pointers", [])
-    if not isinstance(pointers, list):
+def _extract_review_pointers(obs, category, textual_line_pointer_ids):
+    if "pointers" not in obs or not isinstance(obs["pointers"], list):
         raise BackendError("malformed pointers")
-    targets = set()
-    for ptr in pointers:
+    supersedes_entries = []
+    endorses_entries = []
+    for ptr in obs["pointers"]:
         if not isinstance(ptr, dict):
             raise BackendError("malformed pointer entry")
-        if (ptr.get("type") == "supersedes"
-                and ptr.get("resolved") is True
-                and isinstance(ptr.get("line_id"), str)
-                and LINE_ID_RE.fullmatch(ptr["line_id"])):
-            targets.add(ptr["line_id"])
-    return frozenset(targets)
+        ptr_type = ptr.get("type")
+        resolved = ptr.get("resolved")
+        if not isinstance(ptr_type, str) or not ptr_type or type(resolved) is not bool:
+            raise BackendError("malformed pointer metadata")
+        line_id = ptr.get("line_id")
+        if line_id is not None and (not isinstance(line_id, str) or not LINE_ID_RE.fullmatch(line_id)):
+            raise BackendError("malformed pointer line_id")
+        if ptr_type == "supersedes":
+            if line_id is None:
+                raise BackendError("missing supersedes pointer line_id")
+            supersedes_entries.append((resolved, line_id))
+        elif ptr_type == "endorses":
+            if line_id is None:
+                raise BackendError("missing endorses pointer line_id")
+            endorses_entries.append((resolved, line_id))
+
+    if category == "supersedes":
+        structured_ids = [lid for _, lid in supersedes_entries]
+        for tid in set(textual_line_pointer_ids):
+            if structured_ids.count(tid) < textual_line_pointer_ids.count(tid):
+                raise BackendError("missing structured supersedes pointer")
+    elif category == "endorsed":
+        structured_ids = [lid for _, lid in endorses_entries]
+        for tid in set(textual_line_pointer_ids):
+            if structured_ids.count(tid) < textual_line_pointer_ids.count(tid):
+                raise BackendError("missing structured endorses pointer")
+    return tuple(supersedes_entries), tuple(endorses_entries)
 
 
-def _read_verified_ref(command, ref, readable_vaults, note_checksums, deadline):
+def _read_verified_ref(
+    command,
+    ref,
+    readable_vaults,
+    note_checksums,
+    source_resolutions,
+    deadline,
+    *,
+    allow_missing_ref=True,
+):
     ok, body = _call_exograph(
         command,
         "read",
@@ -412,7 +578,7 @@ def _read_verified_ref(command, ref, readable_vaults, note_checksums, deadline):
             "verbosity": "detailed",
         },
         deadline,
-        allow_not_found=True,
+        allow_not_found=allow_missing_ref,
     )
     if not ok:
         return "unavailable", None
@@ -442,13 +608,19 @@ def _read_verified_ref(command, ref, readable_vaults, note_checksums, deadline):
     line_text = text.rstrip("\r\n")
     if "\n" in line_text or "\r" in line_text:
         raise BackendError("multi-line text in single-line read")
+    if "expected_text" in ref and line_text != ref["expected_text"]:
+        raise BackendError("read text disagreed with search hit text")
 
     if not lines:
         if line_text.lstrip().startswith("- ["):
             raise BackendError("observation line missing structured metadata")
         if "checksum" in ref and loc["checksum"] != ref["checksum"]:
+            if not allow_missing_ref:
+                raise BackendError("read checksum disagreed with search hit")
             return "stale", None
         if "line_id" in ref:
+            if not allow_missing_ref:
+                raise BackendError("search observation missing metadata on read")
             return "stale", None
         return "ignored", None
     if len(lines) != 1:
@@ -459,6 +631,10 @@ def _read_verified_ref(command, ref, readable_vaults, note_checksums, deadline):
     category = obs.get("category") if isinstance(obs, dict) else None
     provenance = obs.get("provenance") if isinstance(obs, dict) else None
     text_marker = OBS_MARKER_RE.match(line_text)
+    text_category = None
+    if text_marker is not None:
+        raw_cat = text_marker.group(1)
+        text_category = "supersedes" if raw_cat == "superseded" else raw_cat
     if (not isinstance(obs_loc, dict)
             or obs_loc.get("vault") != ref["vault"]
             or obs_loc.get("note") != ref["note"]
@@ -467,25 +643,49 @@ def _read_verified_ref(command, ref, readable_vaults, note_checksums, deadline):
             or not isinstance(obs_loc.get("line_id"), str)
             or not LINE_ID_RE.fullmatch(obs_loc["line_id"])
             or not isinstance(category, str) or not category
-            or text_marker is None or text_marker.group(1) != category
+            or text_marker is None or text_category != category
             or not isinstance(provenance, str) or provenance not in PROVENANCES):
         raise BackendError("malformed observation metadata")
 
+    if _compute_line_id(line_text) != obs_loc["line_id"]:
+        raise BackendError("observation text does not match canonical line_id")
+
+    declared_sources, textual_line_pointer_ids, masked = _parse_observation_tokens(
+        line_text, text_marker.end()
+    )
+    if _extract_text_provenance(masked) != provenance:
+        raise BackendError("contradictory observation provenance")
+
     # Check source accessibility BEFORE staleness so an observation unavailable
     # via a restricted or missing source behaves identically to an absent ref.
-    if not _sources_accessible(command, ref["vault"], obs, line_text, note_checksums, deadline):
+    src_ok, resolved_sources = _sources_accessible(
+        command,
+        ref["vault"],
+        obs,
+        declared_sources,
+        note_checksums,
+        source_resolutions,
+        deadline,
+    )
+    if not src_ok:
         return "unavailable", None
 
     if "checksum" in ref and loc["checksum"] != ref["checksum"]:
+        if not allow_missing_ref:
+            raise BackendError("read checksum disagreed with search hit")
         return "stale", None
     if "line_id" in ref and obs_loc["line_id"] != ref["line_id"]:
+        if not allow_missing_ref:
+            raise BackendError("read line_id disagreed with search hit")
         return "stale", None
 
     if provenance != "stated":
         return "ignored", None
 
     superseded_by = _extract_superseded_by(obs)
-    supersedes_targets = _extract_supersedes_targets(obs)
+    supersedes_pointers, endorses_pointers = _extract_review_pointers(
+        obs, category, textual_line_pointer_ids
+    )
 
     canonical_loc = {
         "vault": obs_loc["vault"],
@@ -502,14 +702,35 @@ def _read_verified_ref(command, ref, readable_vaults, note_checksums, deadline):
         note=ref["note"],
         line=ref["lines"][0],
         superseded_by=superseded_by,
-        supersedes_targets=supersedes_targets,
+        supersedes_pointers=supersedes_pointers,
+        endorses_pointers=endorses_pointers,
+        resolved_sources=resolved_sources,
     )
 
 
-def _read_pass(command, refs, readable_vaults, note_checksums, deadline):
+def _read_pass(
+    command,
+    refs,
+    readable_vaults,
+    note_checksums,
+    source_resolutions,
+    deadline,
+    *,
+    allow_missing_ref=True,
+):
     results = []
     for ref in refs:
-        results.append(_read_verified_ref(command, ref, readable_vaults, note_checksums, deadline))
+        results.append(
+            _read_verified_ref(
+                command,
+                ref,
+                readable_vaults,
+                note_checksums,
+                source_resolutions,
+                deadline,
+                allow_missing_ref=allow_missing_ref,
+            )
+        )
     return results
 
 
@@ -544,7 +765,7 @@ def _search_refs(command, query, vault, readable_vaults, deadline):
     if not isinstance(hits, list) or len(hits) > MAX_SEARCH_HITS:
         raise BackendError("malformed or oversize search hits")
     refs = []
-    seen = set()
+    seen = {}
     for hit in hits:
         if not isinstance(hit, dict):
             raise BackendError("malformed hit")
@@ -554,32 +775,78 @@ def _search_refs(command, query, vault, readable_vaults, deadline):
         h_vault = loc.get("vault")
         h_note = loc.get("note")
         h_lines = loc.get("lines")
+        h_checksum = loc.get("checksum")
+        hit_text = hit.get("text")
         if (not isinstance(h_vault, str) or h_vault not in page_vault_set
                 or (vault is not None and h_vault != vault)
                 or not _valid_note_path(h_note)
                 or not isinstance(h_lines, list) or len(h_lines) != 2
                 or type(h_lines[0]) is not int or type(h_lines[1]) is not int
-                or not (1 <= h_lines[0] == h_lines[1] <= MAX_LINE_NUMBER)):
-            raise BackendError("unexpected hit location")
-        key = (h_vault, h_note, h_lines[0])
-        if key in seen:
-            continue
-        seen.add(key)
-        ref = {"vault": h_vault, "note": h_note, "lines": [h_lines[0], h_lines[0]]}
-        if isinstance(loc.get("checksum"), str) and CHECKSUM_RE.fullmatch(loc["checksum"]):
-            ref["checksum"] = loc["checksum"]
+                or not (1 <= h_lines[0] == h_lines[1] <= MAX_LINE_NUMBER)
+                or not isinstance(h_checksum, str) or not CHECKSUM_RE.fullmatch(h_checksum)
+                or not isinstance(hit_text, list) or len(hit_text) != 1
+                or not isinstance(hit_text[0], str)):
+            raise BackendError("unexpected hit location or text")
+        expected_text = hit_text[0].rstrip("\r\n")
+        if "\n" in expected_text or "\r" in expected_text:
+            raise BackendError("multi-line text in search hit")
+
+        loc_line_id = loc.get("line_id")
+        if loc_line_id is not None and (
+            not isinstance(loc_line_id, str) or not LINE_ID_RE.fullmatch(loc_line_id)
+        ):
+            raise BackendError("malformed search hit line_id")
+
+        hit_line_id = loc_line_id
         line_meta = hit.get("line")
-        if isinstance(line_meta, dict):
+        if line_meta is not None:
+            if not isinstance(line_meta, dict):
+                raise BackendError("malformed search hit line metadata")
             meta_loc = line_meta.get("loc")
-            if (isinstance(meta_loc, dict) and isinstance(meta_loc.get("line_id"), str)
-                    and LINE_ID_RE.fullmatch(meta_loc["line_id"])):
-                ref["line_id"] = meta_loc["line_id"]
+            if (not isinstance(meta_loc, dict)
+                    or meta_loc.get("vault") != h_vault
+                    or meta_loc.get("note") != h_note
+                    or meta_loc.get("lines") != h_lines
+                    or meta_loc.get("checksum") != h_checksum
+                    or not isinstance(meta_loc.get("line_id"), str)
+                    or not LINE_ID_RE.fullmatch(meta_loc["line_id"])):
+                raise BackendError("malformed search hit line loc")
+            if hit_line_id is not None and hit_line_id != meta_loc["line_id"]:
+                raise BackendError("contradictory search hit line_id")
+            hit_line_id = meta_loc["line_id"]
+
+        if hit_line_id is not None and _compute_line_id(expected_text) != hit_line_id:
+            raise BackendError("search hit text does not match canonical line_id")
+
+        ref = {
+            "vault": h_vault,
+            "note": h_note,
+            "lines": [h_lines[0], h_lines[0]],
+            "checksum": h_checksum,
+            "expected_text": expected_text,
+        }
+        if hit_line_id is not None:
+            ref["line_id"] = hit_line_id
+        key = (h_vault, h_note, h_lines[0])
+        prior = seen.get(key)
+        if prior is not None:
+            if prior != ref:
+                raise BackendError("contradictory duplicate search hit")
+            continue
+        seen[key] = ref
         refs.append(ref)
     return refs
 
 
 def _ref_sort_key(ref):
-    return (ref["vault"], ref["note"], ref["lines"][0], ref.get("line_id", ""), ref.get("checksum", ""))
+    return (
+        ref["vault"],
+        ref["note"],
+        ref["lines"][0],
+        ref.get("line_id", ""),
+        ref.get("checksum", ""),
+        ref.get("expected_text", ""),
+    )
 
 
 def _is_shared_vault(vault):
@@ -869,6 +1136,8 @@ def _validate_supersessions(official_items):
     by_loc = {(item.vault, item.note, item.line): item for item in official_items}
     endorsed_by_id = {}
     for item in official_items:
+        if any(not resolved for resolved, _ in item.supersedes_pointers):
+            return False
         if item.vault == "org" and item.note == "dispatch.md" and item.category == "endorsed":
             m_end = ENDORSE_RE.match(item.text)
             if m_end:
@@ -884,23 +1153,26 @@ def _validate_supersessions(official_items):
                     or rep.loc["line_id"] != s_line_id
                     or rep.loc["checksum"] != s_checksum
                     or rep.category != "supersedes"
-                    or item.loc["line_id"] not in rep.supersedes_targets):
+                    or rep.supersedes_pointers != ((True, item.loc["line_id"]),)):
                 return False
             if item_endorse:
                 rep_withdraw = WITHDRAW_RE.match(rep.text)
                 if not rep_withdraw or rep_withdraw.group(1) != item_endorse.group(1):
                     return False
 
-    # Reverse check: every withdrawal must reference a verified, matching
-    # endorsement in official_items whose superseded_by points back to it.
+    # Reverse check: every withdrawal must have exactly one well-formed,
+    # resolved supersedes pointer to an included verified endorsement for the
+    # same plan whose superseded_by points back to it.
     for item in official_items:
         if item.vault == "org" and item.note == "dispatch.md" and item.category == "supersedes":
             m_wd = WITHDRAW_RE.match(item.text)
             if not m_wd:
                 return False
-            if len(item.supersedes_targets) != 1:
+            if len(item.supersedes_pointers) != 1:
                 return False
-            (target_id,) = tuple(item.supersedes_targets)
+            ((resolved, target_id),) = item.supersedes_pointers
+            if not resolved:
+                return False
             target = endorsed_by_id.get(target_id)
             if target is None:
                 return False
@@ -919,6 +1191,34 @@ def _validate_supersessions(official_items):
     return True
 
 
+def _validate_endorsements(plans, dispatch_lines):
+    """Validate endorsement-to-proposal pointers so endorsements cannot cross proposals."""
+    plan_by_name = {plan: item for item, plan, _ in plans}
+    plan_by_id = {item.loc["line_id"]: plan for item, plan, _ in plans}
+
+    for row in dispatch_lines:
+        m_end = ENDORSE_RE.match(row.text)
+        if not m_end:
+            continue
+        plan_name = m_end.group(1)
+        if plan_name in plan_by_name:
+            if row.endorses_pointers:
+                if len(row.endorses_pointers) != 1:
+                    return "incomplete_retrieval"
+                ((resolved, target_id),) = row.endorses_pointers
+                if not resolved:
+                    return "incomplete_retrieval"
+                if target_id != plan_by_name[plan_name].loc["line_id"]:
+                    return "ambiguous_alternatives"
+            elif plan_by_name[plan_name].vault != "org":
+                # A team-vault proposal requires an explicit resolved proposal
+                # pointer so an unpointed org endorsement cannot bleed across vaults.
+                return "ambiguous_alternatives"
+        elif any(target_id in plan_by_id for _, target_id in row.endorses_pointers):
+            return "ambiguous_alternatives"
+    return None
+
+
 def _suggest_impl(launch, args, choice):
     binary, root, who = launch
     expected_chain = _expected_chain_from_who(who)
@@ -928,7 +1228,8 @@ def _suggest_impl(launch, args, choice):
     status_before = _check_status(command, expected_chain, deadline)
     _, readable_vaults, _, _ = status_before
 
-    if "query" in args:
+    is_query_mode = "query" in args
+    if is_query_mode:
         refs = _search_refs(command, args["query"], args.get("vault"), readable_vaults, deadline)
     else:
         seen = set()
@@ -939,14 +1240,32 @@ def _suggest_impl(launch, args, choice):
                 seen.add(key)
                 refs.append(item)
 
-    # Two-pass verification with shared note-checksum tracking, repeated query
-    # search, and pre/post status check.
+    # Two-pass verification with shared note-checksum and source-resolution
+    # tracking, repeated query search, and pre/post status check.
     note_checksums = {}
-    pass1 = _read_pass(command, refs, readable_vaults, note_checksums, deadline)
-    pass2 = _read_pass(command, refs, readable_vaults, note_checksums, deadline)
+    source_resolutions = {}
+    allow_missing_ref = not is_query_mode
+    pass1 = _read_pass(
+        command,
+        refs,
+        readable_vaults,
+        note_checksums,
+        source_resolutions,
+        deadline,
+        allow_missing_ref=allow_missing_ref,
+    )
+    pass2 = _read_pass(
+        command,
+        refs,
+        readable_vaults,
+        note_checksums,
+        source_resolutions,
+        deadline,
+        allow_missing_ref=allow_missing_ref,
+    )
     if pass1 != pass2:
         raise BackendError("inconsistent reads across passes")
-    if "query" in args:
+    if is_query_mode:
         refs_after = _search_refs(command, args["query"], args.get("vault"), readable_vaults, deadline)
         if sorted(refs, key=_ref_sort_key) != sorted(refs_after, key=_ref_sort_key):
             raise BackendError("search results changed during call")
@@ -1011,6 +1330,10 @@ def _suggest_impl(launch, args, choice):
 
     if not _validate_supersessions(official_items):
         return unavailable("superseded_evidence", choice, omitted)
+
+    endorsement_err = _validate_endorsements(plans, dispatch_lines)
+    if endorsement_err is not None:
+        return unavailable(endorsement_err, choice, omitted)
 
     plan_names = {plan for _, plan, _ in plans}
     plan_berths = {berth for _, _, berth in plans}

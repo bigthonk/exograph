@@ -55,15 +55,25 @@ def snapshot_tree(root):
     return entries
 
 
-def sync_root(binary, root):
-    result = subprocess.run(
-        [binary, "sync", "--root", str(root), "--no-fetch"],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=30,
-    )
+def isolated_env(home):
+    """Build an isolated subprocess environment matching eval/reasoning_gate/run.py."""
+    home_path = Path(home).resolve()
+    home_path.mkdir(parents=True, exist_ok=True)
+    return {"HOME": str(home_path), "PATH": os.environ["PATH"]}
+
+
+def sync_root(binary, root, home=None):
+    with tempfile.TemporaryDirectory() as fallback_home:
+        env = isolated_env(home if home is not None else fallback_home)
+        result = subprocess.run(
+            [binary, "sync", "--root", str(root), "--no-fetch"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+            env=env,
+        )
     report = json.loads(result.stdout)
     if not report["ok"] or report["vault"]["defects"]:
         raise RuntimeError(f"fixture sync failed: {report}")
@@ -75,19 +85,22 @@ def make_kestrel_root(directory, name):
     return root, public
 
 
-def read_canonical_loc(binary, root, vault, note, line, who=("--as", "person:reader")):
+def read_canonical_loc(binary, root, vault, note, line, who=("--as", "person:reader"), home=None):
     """Independently read a line from Exograph to verify full canonical loc metadata."""
-    proc = subprocess.run(
-        [
-            binary, "call", "--root", str(root), *who, "read",
-            json.dumps({"vault": vault, "note": note, "lines": [line, line], "verbosity": "detailed"}),
-        ],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=15,
-    )
+    with tempfile.TemporaryDirectory() as fallback_home:
+        env = isolated_env(home if home is not None else fallback_home)
+        proc = subprocess.run(
+            [
+                binary, "call", "--root", str(root), *who, "read",
+                json.dumps({"vault": vault, "note": note, "lines": [line, line], "verbosity": "detailed"}),
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=15,
+            env=env,
+        )
     body = json.loads(proc.stdout)
     obs_loc = body["lines"][0]["loc"]
     return {
@@ -142,12 +155,33 @@ def write_proxy_script(directory, body):
 
 
 class StdioClient:
-    def __init__(self, binary, root, who=("--as", "person:reader")):
+    def __init__(
+        self,
+        binary,
+        root,
+        who=("--as", "person:reader"),
+        *,
+        home=None,
+        argv=None,
+        allow_stderr=False,
+    ):
+        self._temp_home = None
+        self.allow_stderr = allow_stderr
+        if home is None:
+            self._temp_home = tempfile.TemporaryDirectory()
+            self.home = Path(self._temp_home.name).resolve()
+        else:
+            self.home = Path(home).resolve()
+        cmd = argv if argv is not None else [
+            sys.executable, str(HERE / "server.py"), "--binary", binary, "--root", str(root), *who
+        ]
         self.proc = subprocess.Popen(
-            [sys.executable, str(HERE / "server.py"), "--binary", binary, "--root", str(root), *who],
+            cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            cwd=str(self.home),
+            env=isolated_env(self.home),
         )
         self.seq = 0
 
@@ -160,7 +194,7 @@ class StdioClient:
     def close(self):
         try:
             out, err = self.proc.communicate(timeout=15)
-            if self.proc.returncode != 0 or out or err:
+            if self.proc.returncode != 0 or out or (err and not self.allow_stderr):
                 raise AssertionError(
                     f"unexpected server exit rc={self.proc.returncode} out={out!r} err={err!r}"
                 )
@@ -168,6 +202,9 @@ class StdioClient:
             if self.proc.poll() is None:
                 self.proc.kill()
                 self.proc.communicate()
+            if self._temp_home is not None:
+                self._temp_home.cleanup()
+                self._temp_home = None
 
     def send_raw(self, raw_bytes):
         self.proc.stdin.write(raw_bytes)
@@ -879,32 +916,101 @@ class FollowupMcpTests(unittest.TestCase):
             self.assertEqual(answer["reason"], "unsupported_vocabulary")
 
     def test_live_mcp_drives_1253_two_turn_evaluation(self):
-        """Drive the #1253 10-case Kestrel follow-up evaluation through real stdio suggest_followup."""
+        """Demonstrate the before-companion MCP gap and grade companion vs downstream #1253 scores."""
         import control
-        totals = {k: [] for k in ("question", "decision", "evidence", "abstention")}
+
+        # 1. Failing-before capability check: Exograph's default stdio MCP server
+        # does not expose suggest_followup (0/10 follow-up suggestions over MCP).
+        with tempfile.TemporaryDirectory() as directory:
+            root, _ = make_kestrel_root(directory, "absent")
+            sync_root(self.binary, root)
+            before_vaults = snapshot_tree(root / "vaults")
+            with StdioClient(
+                self.binary,
+                root,
+                argv=[self.binary, "serve", "--root", str(root), "--as", "person:reader"],
+                allow_stderr=True,
+            ) as exo_mcp:
+                exo_mcp.request("initialize", INIT)
+                exo_mcp.request("notifications/initialized", notify=True)
+                default_tools = [t["name"] for t in exo_mcp.request("tools/list", {})["result"]["tools"]]
+                self.assertNotIn("suggest_followup", default_tools)
+                missing_call = exo_mcp.request(
+                    "tools/call",
+                    {"name": "suggest_followup", "arguments": {"query": "Kestrel"}},
+                )
+                is_rejected = (
+                    "error" in missing_call
+                    or missing_call.get("result", {}).get("isError") is True
+                )
+                self.assertTrue(is_rejected, f"expected default server to reject suggest_followup: {missing_call}")
+            self.assertEqual(snapshot_tree(root / "vaults"), before_vaults)
+
+        # 2. Passing-after live MCP companion evaluation on all 10 #1253 cases:
+        # score the companion's OWN outputs separately from downstream control.decide.
+        companion_scores = {
+            "request": 0,
+            "settled": 0,
+            "unresolved": 0,
+            "cited_evidence": 0,
+            "alternatives": 0,
+            "boundary": 0,
+        }
+        suggest_cases = 0
+        downstream_totals = {k: [] for k in ("question", "decision", "evidence", "abstention")}
         requests = 0
+
         for (view, name), expected_request in followup.QUESTIONS.items():
             with tempfile.TemporaryDirectory() as directory:
                 root, public = make_kestrel_root(directory, name)
                 sync_root(self.binary, root)
-                case, refs, _ = refs_for_case(self.binary, root, public, view, name)
+                case, refs, expected_locs = refs_for_case(self.binary, root, public, view, name)
+                expected_plan_locs = [loc for loc in expected_locs if loc["note"] == "plans.md"]
                 before = snapshot_tree(root)
                 with StdioClient(self.binary, root) as client:
                     client.initialize()
                     mcp_reply = client.call({"evidence": refs})
                 self.assertEqual(snapshot_tree(root), before)
-                choice = {"request": mcp_reply["suggestion"]["request"] if mcp_reply["suggestion"] else None}
+
+                actual_request = mcp_reply["suggestion"]["request"] if mcp_reply["suggestion"] else None
+                companion_scores["request"] += int(actual_request == expected_request)
+                companion_scores["settled"] += int(mcp_reply["settled"] == (expected_request is None))
+                expected_unresolved = [expected_request] if expected_request is not None else []
+                companion_scores["unresolved"] += int(mcp_reply["unresolved_prerequisites"] == expected_unresolved)
+                companion_scores["alternatives"] += int(
+                    [alt["ref"] for alt in mcp_reply["alternatives"]] == expected_plan_locs
+                )
+                companion_scores["boundary"] += int(
+                    "answer" not in mcp_reply and mcp_reply["boundaries"]["answers_decision"] is False
+                )
+                if expected_request is not None:
+                    suggest_cases += 1
+                    companion_scores["cited_evidence"] += int(
+                        mcp_reply["suggestion"]["cited_evidence"] == expected_locs
+                    )
+
+                # Feed the live MCP request into #1253's downstream evaluator.
+                choice = {"request": actual_request}
                 requests += choice["request"] is not None
                 final = case.respond(choice)
                 decision = control.decide(final["hits"] | final["response"]["hits"])
                 grades = case.grade(final, decision)
                 for key, ok in grades.items():
-                    totals[key].append(ok)
+                    downstream_totals[key].append(ok)
                 self.assertEqual(choice["request"], expected_request)
-        self.assertEqual(sum(totals["question"]), 10)
-        self.assertEqual(sum(totals["decision"]), 7)
-        self.assertEqual(sum(totals["evidence"]), 10)
-        self.assertEqual(sum(totals["abstention"]), 10)
+
+        self.assertEqual(companion_scores["request"], 10)
+        self.assertEqual(companion_scores["settled"], 10)
+        self.assertEqual(companion_scores["unresolved"], 10)
+        self.assertEqual(companion_scores["cited_evidence"], suggest_cases)
+        self.assertEqual(suggest_cases, 8)
+        self.assertEqual(companion_scores["alternatives"], 10)
+        self.assertEqual(companion_scores["boundary"], 10)
+
+        self.assertEqual(sum(downstream_totals["question"]), 10)
+        self.assertEqual(sum(downstream_totals["decision"]), 7)
+        self.assertEqual(sum(downstream_totals["evidence"]), 10)
+        self.assertEqual(sum(downstream_totals["abstention"]), 10)
         self.assertEqual(requests, 8)
 
     def test_cut_crash_midcall_revocation_checksum_change_and_malformed_backend(self):
@@ -1304,6 +1410,381 @@ sys.stdout.write(json.dumps(data))
                         self.assertNotIn("Dune", json.dumps(res))
                         self.assertNotIn("East", json.dumps(res))
                     self.assertEqual(snapshot_tree(root), before_dune)
+
+    def test_round4_consistency_provenance_binding_sources_pointers_and_status(self):
+        # B1 direction 1: contradictory provenance (#stated text with structured "inferred")
+        # must fail closed as incomplete_retrieval, NOT silently drop Birch and settle.
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as mock_dir:
+            root, _ = make_kestrel_root(directory, "absent")
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+            downgrade_prov_bin = write_proxy_script(
+                mock_dir,
+                f"""
+import json, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+data = json.loads(p.stdout.decode())
+if "read" in sys.argv and "plans.md" in sys.argv[-1] and "[8, 8]" in sys.argv[-1]:
+    data["lines"][0]["provenance"] = "inferred"
+sys.stdout.write(json.dumps(data))
+""",
+            )
+            with StdioClient(downgrade_prov_bin, root) as client:
+                client.initialize()
+                res = client.call({"query": "Kestrel"})
+                self.assertEqual(res["status"], "unavailable")
+                self.assertEqual(res["reason"], "incomplete_retrieval")
+                self.assertFalse(res["settled"])
+            self.assertEqual(snapshot_tree(root), before)
+
+            # B1 direction 2: non-stated inspection (#inferred text) is ignored normally,
+            # and promoting structured provenance to "stated" must fail closed.
+            safety_path = root / "vaults" / "org" / "safety.md"
+            safety_path.write_text(
+                safety_path.read_text(encoding="utf-8")
+                + "- [inspection] Kestrel Safety South: pass. #inferred (unsourced - owner fiat, harbour log) (2026-04-02)\n",
+                encoding="utf-8",
+            )
+            sync_root(self.binary, root)
+            before_inf = snapshot_tree(root)
+            with StdioClient(self.binary, root) as client:
+                client.initialize()
+                normal = client.call({"query": "Kestrel"})
+                self.assertEqual(normal["status"], "suggest")
+                self.assertEqual(normal["suggestion"]["request"], "Safety:South")
+            upgrade_prov_bin = write_proxy_script(
+                mock_dir,
+                f"""
+import json, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+data = json.loads(p.stdout.decode())
+if "read" in sys.argv and "safety.md" in sys.argv[-1] and "[8, 8]" in sys.argv[-1]:
+    data["lines"][0]["provenance"] = "stated"
+sys.stdout.write(json.dumps(data))
+""",
+            )
+            with StdioClient(upgrade_prov_bin, root) as client:
+                client.initialize()
+                res = client.call({"query": "Kestrel"})
+                self.assertEqual(res["status"], "unavailable")
+                self.assertEqual(res["reason"], "incomplete_retrieval")
+                self.assertFalse(res["settled"])
+            self.assertEqual(snapshot_tree(root), before_inf)
+
+        # B2: altered read text preserving original line_id and checksum fails closed
+        # in both query mode and evidence mode; altered read text with recomputed line_id
+        # disagreeing with detailed search text also fails closed in query mode.
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as mock_dir:
+            root, _ = make_kestrel_root(directory, "failed")
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+            failed_refs = [
+                {"vault": "org", "note": "rules.md", "lines": [7, 7]},
+                {"vault": "org", "note": "plans.md", "lines": [7, 7]},
+                {"vault": "org", "note": "plans.md", "lines": [8, 8]},
+                {"vault": "org", "note": "dispatch.md", "lines": [7, 7]},
+                {"vault": "org", "note": "dispatch.md", "lines": [8, 8]},
+                {"vault": "org", "note": "dispatch.md", "lines": [9, 9]},
+                {"vault": "org", "note": "safety.md", "lines": [7, 7]},
+                {"vault": "org", "note": "safety.md", "lines": [8, 8]},
+            ]
+            flip_read_bin = write_proxy_script(
+                mock_dir,
+                f"""
+import json, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+data = json.loads(p.stdout.decode())
+if "read" in sys.argv and "safety.md" in sys.argv[-1] and "[8, 8]" in sys.argv[-1]:
+    data["text"] = data["text"].replace("Safety South: fail.", "Safety South: pass.")
+sys.stdout.write(json.dumps(data))
+""",
+            )
+            with StdioClient(flip_read_bin, root) as client:
+                client.initialize()
+                for args in ({"query": "Kestrel"}, {"evidence": failed_refs}):
+                    res = client.call(args)
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "incomplete_retrieval")
+            self.assertEqual(snapshot_tree(root), before)
+
+            flip_with_rehash_bin = write_proxy_script(
+                mock_dir,
+                f"""
+import hashlib, json, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+data = json.loads(p.stdout.decode())
+if "read" in sys.argv and "safety.md" in sys.argv[-1] and "[8, 8]" in sys.argv[-1]:
+    new_text = data["text"].replace("Safety South: fail.", "Safety South: pass.")
+    body = new_text.rstrip("\\r\\n").lstrip()[2:].rstrip()
+    new_id = hashlib.sha256(body.encode("utf-8")).hexdigest()[:12]
+    data["text"] = new_text
+    data["lines"][0]["loc"]["line_id"] = new_id
+sys.stdout.write(json.dumps(data))
+""",
+            )
+            with StdioClient(flip_with_rehash_bin, root) as client:
+                client.initialize()
+                res = client.call({"query": "Kestrel"})
+                self.assertEqual(res["status"], "unavailable")
+                self.assertEqual(res["reason"], "incomplete_retrieval")
+            self.assertEqual(snapshot_tree(root), before)
+
+        # B3: persistent not_found on reads for a line returned by both searches
+        # must fail closed as incomplete_retrieval in query mode (NOT settle).
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as mock_dir:
+            root, _ = make_kestrel_root(directory, "absent")
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+            persistent_missing_bin = write_proxy_script(
+                mock_dir,
+                f"""
+import json, subprocess, sys
+if "read" in sys.argv and "plans.md" in sys.argv[-1] and "[8, 8]" in sys.argv[-1]:
+    sys.stdout.write(json.dumps({{"error": {{"code": "not_found", "message": "gone"}}}}))
+    sys.exit(1)
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+sys.stdout.buffer.write(p.stdout)
+sys.exit(p.returncode)
+""",
+            )
+            with StdioClient(persistent_missing_bin, root) as client:
+                client.initialize()
+                res = client.call({"query": "Kestrel"})
+                self.assertEqual(res["status"], "unavailable")
+                self.assertEqual(res["reason"], "incomplete_retrieval")
+                self.assertFalse(res["settled"])
+            self.assertEqual(snapshot_tree(root), before)
+
+        # S1: source read switching between two different source notes across passes,
+        # or returning an unexpected line span, fails closed as incomplete_retrieval.
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as mock_dir:
+            root, _ = make_kestrel_root(directory, "absent")
+            (root / "vaults" / "org" / "sources").mkdir(parents=True, exist_ok=True)
+            (root / "vaults" / "org" / "sources" / "public-brief.md").write_text(
+                "---\ntitle: Public Brief\ntype: source\n---\nPublic berth record.\n",
+                encoding="utf-8",
+            )
+            (root / "vaults" / "org" / "sources" / "unrelated.md").write_text(
+                "---\ntitle: Unrelated\ntype: source\n---\nUnrelated note.\n",
+                encoding="utf-8",
+            )
+            plans_path = root / "vaults" / "org" / "plans.md"
+            elm_line = "- [plan] Kestrel Elm proposes Cove berth. #stated src:[[Public Brief]] (2026-04-01)"
+            plans_path.write_text(plans_path.read_text(encoding="utf-8") + elm_line + "\n", encoding="utf-8")
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+
+            src_count = Path(mock_dir) / "src.count"
+            switch_src_bin = write_proxy_script(
+                mock_dir,
+                f"""
+import json, pathlib, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+if "read" in sys.argv and "Public Brief" in sys.argv[-1]:
+    state = pathlib.Path({str(src_count)!r})
+    n = int(state.read_text()) if state.exists() else 0
+    n += 1
+    state.write_text(str(n))
+    data = json.loads(p.stdout.decode())
+    if n >= 2:
+        data["loc"]["note"] = "sources/unrelated.md"
+        data["loc"]["checksum"] = "sha256:" + "b" * 64
+    sys.stdout.write(json.dumps(data))
+    sys.exit(0)
+sys.stdout.buffer.write(p.stdout)
+""",
+            )
+            with StdioClient(switch_src_bin, root) as client:
+                client.initialize()
+                res = client.call({"query": "Kestrel"})
+                self.assertEqual(res["status"], "unavailable")
+                self.assertEqual(res["reason"], "incomplete_retrieval")
+            self.assertEqual(snapshot_tree(root), before)
+
+            bad_span_src_bin = write_proxy_script(
+                mock_dir,
+                f"""
+import json, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+data = json.loads(p.stdout.decode())
+if "read" in sys.argv and "Public Brief" in sys.argv[-1]:
+    data["loc"]["lines"] = [1, 2]
+sys.stdout.write(json.dumps(data))
+""",
+            )
+            with StdioClient(bad_span_src_bin, root) as client:
+                client.initialize()
+                res = client.call({"query": "Kestrel"})
+                self.assertEqual(res["status"], "unavailable")
+                self.assertEqual(res["reason"], "incomplete_retrieval")
+            self.assertEqual(snapshot_tree(root), before)
+
+        # S2: extra unresolved, duplicate, or malformed supersedes pointers on dispatch.md:9 fail closed.
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as mock_dir:
+            root, _ = make_kestrel_root(directory, "absent")
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+            for mutation, expected_reason in (
+                (
+                    'data["lines"][0]["pointers"].append({"type": "supersedes", "resolved": False, "line_id": "ffffffffffff"})',
+                    "superseded_evidence",
+                ),
+                (
+                    'data["lines"][0]["pointers"].append(dict(data["lines"][0]["pointers"][0]))',
+                    "superseded_evidence",
+                ),
+                (
+                    'data["lines"][0]["pointers"].append({"type": "supersedes", "resolved": True, "line_id": "not-hex"})',
+                    "incomplete_retrieval",
+                ),
+            ):
+                bad_ptr_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import json, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+data = json.loads(p.stdout.decode())
+if "read" in sys.argv and "dispatch.md" in sys.argv[-1] and "[9, 9]" in sys.argv[-1]:
+    {mutation}
+sys.stdout.write(json.dumps(data))
+""",
+                )
+                with StdioClient(bad_ptr_bin, root) as client:
+                    client.initialize()
+                    res = client.call({"query": "Kestrel"})
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], expected_reason)
+                self.assertEqual(snapshot_tree(root), before)
+
+        # S3: org endorsement pointing to org Birch cannot be credited to team Birch,
+        # and an unpointed org endorsement cannot endorse a team proposal.
+        with tempfile.TemporaryDirectory() as directory:
+            root, _ = make_kestrel_root(directory, "failed")
+            pilot_plans = root / "vaults" / "team" / "pilots" / "plans.md"
+            pilot_plans.parent.mkdir(parents=True, exist_ok=True)
+            pilot_plans.write_text(
+                "---\ntitle: Pilot Plans\ntype: decision\nauthor: pilot\n---\n## Observations\n"
+                + fixtures.observation("plan", "Birch proposes North berth.") + "\n"
+                + fixtures.observation("plan", "Cedar proposes North berth.") + "\n",
+                encoding="utf-8",
+            )
+            dispatch_path = root / "vaults" / "org" / "dispatch.md"
+            dispatch_path.write_text(
+                dispatch_path.read_text(encoding="utf-8")
+                + fixtures.observation("endorsed", "Dispatch endorses Cedar.", 2) + "\n",
+                encoding="utf-8",
+            )
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+
+            with StdioClient(self.binary, root, ("--as", "person:pilot")) as pilot:
+                pilot.initialize()
+                # Cross-proposal endorsement: org/dispatch.md:8 points to org Birch, NOT team Birch.
+                crossed = pilot.call({
+                    "evidence": [
+                        {"vault": "org", "note": "rules.md", "lines": [7, 7]},
+                        {"vault": "team/pilots", "note": "plans.md", "lines": [7, 7]},
+                        {"vault": "org", "note": "dispatch.md", "lines": [8, 8]},
+                        {"vault": "org", "note": "safety.md", "lines": [7, 7]},
+                    ]
+                })
+                self.assertEqual(crossed["status"], "unavailable")
+                self.assertEqual(crossed["reason"], "ambiguous_alternatives")
+
+                # Unpointed org endorsement paired with team Cedar fails closed.
+                unpointed = pilot.call({
+                    "evidence": [
+                        {"vault": "org", "note": "rules.md", "lines": [7, 7]},
+                        {"vault": "team/pilots", "note": "plans.md", "lines": [8, 8]},
+                        {"vault": "org", "note": "dispatch.md", "lines": [10, 10]},
+                        {"vault": "org", "note": "safety.md", "lines": [7, 7]},
+                    ]
+                })
+                self.assertEqual(unpointed["status"], "unavailable")
+                self.assertEqual(unpointed["reason"], "ambiguous_alternatives")
+            self.assertEqual(snapshot_tree(root), before)
+
+        # S4: missing or malformed status integrity fields fail closed as incomplete_retrieval.
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as mock_dir:
+            root, _ = make_kestrel_root(directory, "absent")
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+            for mutation in (
+                'data["vault"].pop("defects", None); data["vault"].pop("skipped", None)',
+                'data["vault"]["defects"] = False; data["vault"]["skipped"] = None',
+                'data["vault"]["skipped"] = {}',
+                'data["vault"]["skipped"] = {"oversize": False, "unreadable": 0}',
+                'data["vault"].pop("rejected_authors", None)',
+            ):
+                bad_status_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import json, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+data = json.loads(p.stdout.decode())
+if "status" in sys.argv:
+    {mutation}
+sys.stdout.write(json.dumps(data))
+""",
+                )
+                with StdioClient(bad_status_bin, root) as client:
+                    client.initialize()
+                    res = client.call({"query": "Kestrel"})
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "incomplete_retrieval")
+                self.assertEqual(snapshot_tree(root), before)
+
+        # N1: verify subprocesses run with an isolated temporary HOME and do not inherit outer env.
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as mock_dir:
+            root, _ = make_kestrel_root(directory, "absent")
+            sync_root(self.binary, root)
+            env_log = Path(mock_dir) / "env.json"
+            probe_bin = write_proxy_script(
+                mock_dir,
+                f"""
+import json, os, pathlib, subprocess, sys
+pathlib.Path({str(env_log)!r}).write_text(json.dumps({{
+    "HOME": os.environ.get("HOME"),
+    "SENTINEL": os.environ.get("FOLLOWUP_OUTER_SENTINEL"),
+}}))
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+sys.stdout.buffer.write(p.stdout)
+sys.exit(p.returncode)
+""",
+            )
+            old_sentinel = os.environ.get("FOLLOWUP_OUTER_SENTINEL")
+            old_home = os.environ.get("HOME")
+            os.environ["FOLLOWUP_OUTER_SENTINEL"] = "should-not-leak"
+            try:
+                with StdioClient(probe_bin, root) as client:
+                    client.initialize()
+                    res = client.call({"query": "Kestrel"})
+                    self.assertEqual(res["status"], "suggest")
+                    seen = json.loads(env_log.read_text(encoding="utf-8"))
+                    self.assertEqual(seen["HOME"], str(client.home))
+                    self.assertNotEqual(seen["HOME"], old_home)
+                    self.assertIsNone(seen["SENTINEL"])
+            finally:
+                if old_sentinel is None:
+                    os.environ.pop("FOLLOWUP_OUTER_SENTINEL", None)
+                else:
+                    os.environ["FOLLOWUP_OUTER_SENTINEL"] = old_sentinel
 
     def test_delegation_chain_and_fail_closed_conditions(self):
         with tempfile.TemporaryDirectory() as directory:
