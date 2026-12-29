@@ -6,14 +6,16 @@ use exo_json::Value;
 use super::fixture::{Fixture, Seen, TAB};
 
 /// Every route of `docs/contract/api-v1.json` (except `DELETE /api/session/{id}`)
-/// plus the opt-in `/api/cases` route: a method it takes, one it does not, and a body.
-const ROUTES: [(&str, &str, &str, &str); 21] = [
+/// plus opt-in case and review routes: a method it takes, one it does not, and a body.
+const ROUTES: [(&str, &str, &str, &str); 23] = [
     ("GET", "/api/session", "POST", ""),
     ("HEAD", "/api/session", "DELETE", ""),
     ("POST", "/api/session/new", "GET", "{}"),
     ("GET", "/api/graph", "POST", ""),
     ("GET", "/api/review", "HEAD", ""),
     ("GET", "/api/cases", "POST", ""),
+    ("GET", "/api/cases/reviews", "POST", ""),
+    ("POST", "/api/cases/review", "GET", "{}"),
     ("GET", "/api/activity", "PUT", ""),
     ("GET", "/api/trace", "POST", ""),
     ("GET", "/api/events", "POST", ""),
@@ -115,6 +117,7 @@ fn every_route_answers_its_method_alone() {
             "/api/graph?vault=org&folder=a+b",
             r#"{"vault":"org","folder":"a b"}"#,
         ),
+        ("/api/cases/reviews?event=e1", r#"{"event":"e1"}"#),
         ("/api/review?kind=inference", r#"{"kind":"inference"}"#),
         (
             "/api/cases?event=e1&limit=1",

@@ -557,6 +557,13 @@ pub(super) fn valid_interval_json(from: Option<&str>, to: Option<&str>) -> Value
     ])
 }
 
+impl BatchEvent {
+    pub(super) fn eligible(&self, obs: &LineObs) -> bool {
+        obs.category.as_deref() == Some("decision")
+            && (obs.note, obs.line) != (self.prior_note, self.prior.line)
+    }
+}
+
 impl<'a> CaseGraph<'a> {
     /// Builds the bounded pre-change graph, computes reverse-BFS distances to `event`'s
     /// corrected source, and freezes the ordered list of eligible decision candidates.
@@ -770,10 +777,7 @@ impl<'a> CaseGraph<'a> {
         // Eligible candidates: every visible decision line at the boundary except the corrected source.
         let mut eligible: Vec<(bool, u64, &str, u32, &str, usize)> = Vec::new();
         for (idx, obs) in before.lines.iter().enumerate() {
-            if obs.category.as_deref() != Some("decision") {
-                continue;
-            }
-            if (obs.note, obs.line) == prior_key {
+            if !event.eligible(obs) {
                 continue;
             }
             let order = match &obs.write {

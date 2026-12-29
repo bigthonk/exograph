@@ -1,0 +1,67 @@
+class	project	query	line
+rename	leafbell	Marrowpress cutting guide	14
+rename	leafbell	Pikefold covers	16
+rename	leafbell	Inkloom spoiled sheets	18
+rename	leafbell	Dustweave cork roller	22
+synonym	leafbell	cloth hinge atlas	23
+synonym	leafbell	printer scraps basket	24
+synonym	leafbell	journals fly sheets	25
+synonym	leafbell	trainee copies discount	26
+distractor	leafbell	Leafbell binding sample	28
+distractor	leafbell	vellum washing	30
+distractor	leafbell	paste kettle	32
+distractor	leafbell	sewn inserts holes	34
+exact	leafbell	register marks	36
+exact	leafbell	weigh the stacks	37
+acronym	leafbell	RBH clean hands	38
+acronym	leafbell	packing dispatch list sleeve counts	39
+unavailable	leafbell	gilt edges wax seal	-
+unavailable	leafbell	lenticular prints cost	-
+tied	leafbell	store the trial folio	-
+tied	leafbell	index cards punched	-
+future	leafbell	send proofs	44
+future	leafbell	rush orders signatures	47
+exact	cueberry	footlights dim	36
+exact	cueberry	every backdrop	37
+rename	cueberry	Clapper sets	13
+rename	cueberry	Reedmask hats understudies	16
+rename	cueberry	Briskstep bows	18
+rename	cueberry	Gloamdeck blackout	21
+acronym	cueberry	sdo lost props	38
+acronym	cueberry	mobile light chest spare bulbs	39
+distractor	cueberry	Cueberry prop cart	28
+distractor	cueberry	scene cuts	29
+distractor	cueberry	ushers masks	32
+distractor	cueberry	rehearsal notes binder	34
+synonym	cueberry	final bows orchestra	23
+synonym	cueberry	matinees cue script	24
+synonym	cueberry	costume staff seats	25
+synonym	cueberry	ripped outfit repairs	26
+future	cueberry	lantern cues	44
+future	cueberry	house seats sale	46
+tied	cueberry	balcony ledger	-
+tied	cueberry	encore lasts	-
+unavailable	cueberry	puppet matinee workshop	-
+unavailable	cueberry	orchestra parking	-
+synonym	podwick	crop haul scale	23
+synonym	podwick	irrigation schedule shed	24
+synonym	podwick	trade chits initials	25
+synonym	podwick	empty bags storage	26
+exact	podwick	pack bean seeds	36
+exact	podwick	deliver onion sets	37
+acronym	podwick	WCS closes	38
+acronym	podwick	GTR label	39
+rename	podwick	Mossbar seed packets	13
+rename	podwick	Dewplot woven pots	16
+rename	podwick	Briarbag sealed bags	19
+rename	podwick	Sproutgate surplus bulbs	22
+future	podwick	wash return jars	44
+future	podwick	summer fair entry	46
+distractor	podwick	Podwick compost deliveries	27
+distractor	podwick	pumpkin count	30
+distractor	podwick	working cold frame	32
+distractor	podwick	exchange tally	34
+tied	podwick	root cellar opens	-
+tied	podwick	tying bundles	-
+unavailable	podwick	orchard donations delivery bonus	-
+unavailable	podwick	pumpkin collection deadline	-
