@@ -7,7 +7,7 @@ is a comparison target. Removing it and moving the workspaces belong to
 [#352](https://github.com/bigthonk/exograph/issues/352) after release validation.
 These are repository changes. Leave existing roots and their SQLite files alone.
 
-## What can go now
+## Changes before retirement
 
 | Candidate | Consumer check and action |
 | --- | --- |
@@ -65,12 +65,14 @@ compare the normal dependency graphs, including non-default features.
 
 ```sh
 cargo tree --locked --all-features --target all -i libsqlite3-sys
+(
 for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin x86_64-apple-darwin
 do
   tree=$(cargo tree --manifest-path rattle/rust/Cargo.toml --locked --target "$target" --all-features -p exograph -e normal) || exit 1
   printf '%s\n' "$tree"
   if printf '%s\n' "$tree" | grep -i sqlite; then exit 1; fi
 done
+)
 ```
 
 On each release host use its archive target and a fresh output directory.

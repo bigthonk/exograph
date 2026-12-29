@@ -765,7 +765,7 @@ def setup_checks(tmp, binary):
             run = subprocess.run([sys.executable, setup, "--binary", binary, "--fresh"],
                                  capture_output=True, text=True)
             check("setup: --fresh respects " + lease,
-                  run.returncode == 2 and lease in run.stderr and os.path.isfile(path), run.stderr)
+                  run.returncode == 2 and lease in run.stderr and os.path.isfile(path), run.stderr.strip())
         check("setup: a released " + lease + " allows reseeding", in_use(root) is None)
 
 
@@ -967,6 +967,10 @@ def run_checks(viz, root, X, r, beats, seeded, L, a, tmp):
           "union %d notes / %d lines, disk %d / %d" % (len(u["notes"]), len(u["lines"]), dn, dl))
 
     gd, ge, ga = viz.graph(dario_lens), viz.graph(elif_lens), viz.graph(amara_lens)
+    # Viz writes its port outside the root. Only a real server lease can stop setup here.
+    reason = runpy.run_path(os.path.join(REPO, "demo", "setup"))["in_use"](root)
+    check("setup: a running visualization server holds an indexer lease",
+          reason and "lock" in reason, reason or "no lease")
     lines_d = {x["id"]: x for x in gd["lines"]}
     c1, c2, c3 = L("heron-launch-1"), L("heron-launch-2"), L("heron-launch-3")
     check("beat 2: the supersession chain heron-launch-1 > 2 > 3 is in Dario's graph",

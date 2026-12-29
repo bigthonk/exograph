@@ -159,7 +159,7 @@ As `person:amara` the page draws 441 of the 529 lines. The Claude Code folders
   [`scenario/beats.json`](scenario/beats.json) holds each beat's calls and assertions.
 - `demo/tour --check` runs 169 checks: the beats' facts, and every response field the
   tour reads, against `docs/CONTRACT.md` and `docs/contract/tools-v2.json`.
-- `python3 demo/viz/check.py` runs 78 checks with Chrome, including the
+- `python3 demo/viz/check.py` runs 79 checks with Chrome, including the
   `--fresh` safeguards for both indexer leases.
 - The `demo` job in [full CI](../.github/workflows/ci.yml) passes the frozen
   binary explicitly to setup, tour and the visualization check. Use the

@@ -308,7 +308,7 @@ watching.
 ## Self-test
 
 ```
-python3 demo/viz/check.py                  # 78 checks with Chrome, copies demo/.root first
+python3 demo/viz/check.py                  # 79 checks with Chrome, copies demo/.root first
 python3 demo/viz/check.py --no-chrome      # without the headless page checks
 python3 demo/viz/check.py --require-chrome # fail, not skip, without Chrome (CI)
 ```

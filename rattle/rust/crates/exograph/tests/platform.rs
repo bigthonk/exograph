@@ -106,13 +106,13 @@ fn text(bytes: &[u8]) -> String {
 fn portable_index_coexists_with_the_original() {
     use std::fs;
 
-    fn no_sqlite(dir: &Path) {
+    fn no_new_sqlite(dir: &Path, legacy: &[PathBuf]) {
         for entry in fs::read_dir(dir).unwrap() {
             let entry = entry.unwrap();
             let path = entry.path();
             if entry.file_type().unwrap().is_dir() {
-                no_sqlite(&path);
-            } else {
+                no_new_sqlite(&path, legacy);
+            } else if !legacy.contains(&path) {
                 let name = entry.file_name();
                 assert!(!name.to_string_lossy().contains(".sqlite"), "{path:?}");
                 assert!(
@@ -132,11 +132,11 @@ fn portable_index_coexists_with_the_original() {
     run(&["init", "--root", "r", "--no-clients", "--name", "alice"]);
     let index = sandbox.path("r/index");
     if index.exists() {
-        no_sqlite(&index);
+        no_new_sqlite(&index, &[]);
     }
     let sync = ["sync", "--root", "r", "--no-fetch"];
     run(&sync);
-    no_sqlite(&index);
+    no_new_sqlite(&index, &[]);
     for file in ["vault/index", "vault/stamp"] {
         let path = index.join("rattle-v1").join(file);
         assert!(!fs::read(&path).unwrap().is_empty(), "{path:?}");
@@ -162,6 +162,7 @@ fn portable_index_coexists_with_the_original() {
     );
     run(&sync);
     assert!(call("read", r#"{"note":"harbour.md"}"#).contains("The crane is teal."));
+    no_new_sqlite(&index, &legacy.map(|file| index.join(file)));
     for file in legacy {
         assert_eq!(fs::read_to_string(index.join(file)).unwrap(), file);
     }

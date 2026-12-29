@@ -10,7 +10,7 @@ The [release workspace](../rattle/rust/Cargo.toml) uses
 embeds the web UI in release archives. See the [cutover inventory](portable-cutover.md)
 for the release graph and the checks that still build the original.
 
-## Dependency history
+## Licence records by date
 
 The original root package added these on 2026-11-30. `Cargo.lock` resolved 216 packages
 besides `exograph` itself then; on 2026-12-06 it resolves 232, for all target platforms.
