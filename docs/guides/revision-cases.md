@@ -24,7 +24,8 @@ use the following file.
   Only that vault's decision graph and its same-vault served notes are in
   scope, even when the writer can read more.
 - `retention_seconds` is a whole number from 1 through 31536000. Install
-  policy changes atomically. Shortening retention also shortens the lifetime
+  policy changes atomically. Removing the file even briefly while a writer
+  runs can purge all cases. Shortening retention also shortens the lifetime
   of existing cases. Increasing it cannot extend a recorded expiry.
 
 Run `exograph sync --root ROOT --no-fetch` with the service stopped to establish
@@ -100,7 +101,9 @@ Join `served` to lines by write ID, keeping the served checksum. The
 taken under the lock. `through` is the highest numbered write represented
 in this graph (zero if none). A failed write can spend an order.
 The snapshot retains unlinked decisions too. It contains no note bodies,
-bearer credentials or reviewer judgments.
+bearer credentials or reviewer judgments. Hand-written brackets can contain
+prose. The service stores a null category for a label outside the writer’s
+category syntax and keeps the occurrence and its revision.
 
 Each scoped append and maintenance pass scans at most 4096 vault entries
 and 8 MiB of notes. Non-note entries count towards the traversal limit.

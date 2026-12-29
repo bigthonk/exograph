@@ -52,7 +52,8 @@ def batches(root):
         assert path.stat().st_mode & 0o077 == 0
         raw = path.read_bytes()
         assert sha256(raw).hexdigest() == pin["id"]
-        for hidden in (b"garage", b"Parking", b"The hall seats", b"credential", b"lentil"):
+        for hidden in (b"garage", b"Parking", b"The hall seats", b"credential", b"lentil",
+                       b"private bracket prose", b"private vault text"):
             assert hidden not in raw
         batch = json.loads(raw)
         assert batch["version"] == 1 and batch["scope"] == "org" and batch["project"] == "fair"
@@ -137,6 +138,22 @@ def race(binary, root, revisions):
         return unresolved["checksum"]
 
 
+def other_vault(binary, root):
+    store = root / STORE
+    expected = {p.name: p.read_bytes() for p in store.iterdir()}
+    with probe.client(binary, root, "alex") as writer:
+        obs = dict(category="fact", text="private vault text", provenance="stated",
+                   unsourced="fixture")
+        first = probe.call(writer, "note_append", note="personal.md", title="Personal",
+                           observations=[obs])
+        prior = first["written"][0]["line_id"]
+        obs.update(category="supersedes", text=f"Replace [[Personal#^{prior}]].")
+        second = probe.call(writer, "note_append", note="personal.md",
+                            expected_checksum=first["checksum"], observations=[obs])
+        assert second["vault"] == "person/alex" and not second.get("unresolved")
+    assert {p.name: p.read_bytes() for p in store.iterdir()} == expected
+
+
 def replay(binary, root, enabled):
     case = probe.load_case()
     probe.seed(root, case)
@@ -179,6 +196,12 @@ def new_note(binary, root, revisions, prior_checksum):
     assert event["prior"]["checksum"] == prior_checksum
     assert event["revision"]["checksum"] == receipt["checksum"]
     assert all(n["path"] != "announcement.md" for n in batch["before"]["notes"])
+    with probe.client(binary, root, "alex") as writer:
+        probe.call(writer, "note_append", vault="org", note="announcement.md",
+                   expected_checksum=receipt["checksum"],
+                   relations=[dict(type="supersedes", target="Capacity")])
+    assert "without a line target" in (root / STORE / "gap").read_text()
+    assert batches(root) == [batch]
 
 
 def maintenance(binary, root, reason):
@@ -301,6 +324,7 @@ def gaps(binary, root, revisions):
     policy.write_bytes(config)
     (vault / "ignored.md").symlink_to("capacity.md")
     (vault / "sources/import.md").write_text("# Import\n")
+    (vault / "hand.md").write_text("# Hand\n\n## Observations\n\n- [private bracket prose] detail\n")
     maintenance(binary, root, b"external")
     assert batches(root) == pair
     # Crossing a scan limit can withhold a new case, never the write or
@@ -324,6 +348,9 @@ def gaps(binary, root, revisions):
     captured = batches(root)
     assert len(captured) == 3 and captured[:2] == pair
     assert not captured[-1]["before"]["complete"] and captured[-1]["write"] == result["write_id"]
+    before = captured[-1]["before"]
+    hand, = [o for o in before["lines"] if before["notes"][o["note"]]["path"] == "hand.md"]
+    assert hand["category"] is None
     assert "missing" in (store / "gap").read_text()
     revisions["hall-2"] = result["written"][0]["line_id"], result["checksum"]
     with (writes / "large").open("wb") as f:
@@ -337,6 +364,45 @@ def gaps(binary, root, revisions):
     time.sleep(1.05)
     maintenance(binary, root, b"capture limit")
     assert not batches(root) and not any(len(p.name) == 64 for p in store.iterdir())
+
+
+def large_cases(binary, root, revisions):
+    # Exercise the larger store limits separately from the fast Cargo test.
+    vault = root / "vaults/org"
+    store = root / STORE
+    crowd = vault / "crowd.md"
+    source = (vault / "capacity.md").read_text()
+    prior, = [line for line in source.splitlines() if line.startswith("- [supersedes]")]
+    for count in (4097, 80000, 48000):
+        # One pointer would produce too many events. Then a single event
+        # with a large graph exceeds the batch limit. Finally fill the store.
+        line = prior if count == 4097 else "- [decision] vote"
+        crowd.write_text("---\ntitle: Crowd\n---\n" + (line + "\n") * count)
+        maintenance(binary, root, b"external")
+        base = len(batches(root))
+        with probe.client(binary, root, "alex") as writer:
+            for _ in range(10):
+                request = correction(revisions)
+                if count == 4097:
+                    request["observations"][0]["text"] = f"Revise [[Crowd#^{revisions['hall-2'][0]}]]."
+                result = probe.call(writer, "note_append", **request)
+                assert not result.get("unresolved")
+                revisions["hall-2"] = result["written"][0]["line_id"], result["checksum"]
+                if "limit" in (store / "gap").read_text():
+                    break
+        assert "limit" in (store / "gap").read_text()
+        pins = json.loads((store / "head.json").read_bytes())["pins"]
+        total = sum(p["bytes"] for p in pins)
+        assert total <= 32 << 20 and all(p["bytes"] <= 8 << 20 for p in pins)
+        if count == 48000:
+            assert len(pins) > base and total + pins[-1]["bytes"] > 32 << 20
+        else:
+            assert len(pins) == base
+        start = time.monotonic()
+        probe.sync(binary, root)
+        elapsed = (time.monotonic() - start) * 1000
+        assert json.loads((store / "head.json").read_bytes())["pins"] == pins
+        print(f"lines={count} pins={len(pins)} retained={total} bytes sync={elapsed:.2f} ms")
 
 
 def measure(binary, root, revisions, enabled, count):
@@ -381,7 +447,9 @@ def measure(binary, root, revisions, enabled, count):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
-    parser.add_argument("--measure", type=int)
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument("--measure", type=int)
+    options.add_argument("--limits", action="store_true")
     args = parser.parse_args()
     if args.measure is not None and not 1 <= args.measure <= 126:
         parser.error("--measure must be between 1 and 126")
@@ -398,7 +466,15 @@ def main():
         for enabled in (False, True):
             root = Path(work) / str(enabled)
             revisions = replay(binary, root, enabled)
-            if args.measure:
+            if not enabled:
+                baseline = revisions.copy()
+            else:
+                assert revisions == baseline
+                other_vault(binary, root)
+            if args.limits:
+                if enabled:
+                    large_cases(binary, root, revisions)
+            elif args.measure:
                 measure(binary, root, revisions, enabled, args.measure)
             elif enabled:
                 prior_checksum = race(binary, root, revisions)

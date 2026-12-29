@@ -46,6 +46,7 @@ part of `hall-before-v1` in an isolated home with loopback HTTP and stdio.
 cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --test revision_cases
 cargo build --manifest-path rattle/rust/Cargo.toml --locked --release -p exograph
 python3 eval/revision_cases/capture.py --binary rattle/rust/target/release/exograph --measure 30
+python3 eval/revision_cases/capture.py --binary rattle/rust/target/release/exograph --limits
 ```
 
 [The check](capture.py) reads the private capture files as a test operator.
@@ -55,9 +56,10 @@ occurrences, retries, scan limits, gaps and the on-disk states on either
 side of the note rename. The measurement accepts 1 through 126 calls.
 It times corrections and ordinary stdio appends on a growing hall fixture,
 excluding process startup, and sums retained file lengths immediately after
-the corrections. At 126 calls it probes one more correction at capacity. Five subsequent
-syncs include startup and index maintenance.
-Reader pagination and verdicts remain outside this check.
+the corrections. At 126 calls it probes one more correction at capacity.
+Five subsequent syncs include startup and index maintenance. The separate
+`--limits` run exercises the event, batch size and retained byte limits with
+larger synthetic notes. Reader pagination and verdicts remain outside this check.
 
 ## Live baseline on main
 

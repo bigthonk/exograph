@@ -267,7 +267,7 @@ fn a_write_that_fails_at_the_log_leaves_the_note_as_it_was() {
 }
 
 #[test]
-fn capture_brackets_the_note_replacement_and_never_publishes_a_failed_write() {
+fn observer_sees_replacement_only_on_success() {
     use crate::append::{Observer, append_observed};
     use crate::core::Plan;
     use crate::{AppendRequest, NoGit, ReadSet, Root};
@@ -340,11 +340,15 @@ fn capture_brackets_the_note_replacement_and_never_publishes_a_failed_write() {
 fn a_bounded_walk_marks_a_cut_and_keeps_path_order() {
     let kit = Kit::new();
     for name in ["z.md", "b.md", "a.md", "d.md", "f.md"] {
-        kit.write(VAULT, name, "x");
+        kit.write(VAULT, &format!("sample/{name}"), "x");
     }
-    let walk = crate::fsio::walk_notes_within(&kit.vault_dir(VAULT), 4);
+    let dir = kit.vault_dir(VAULT).join("sample");
+    let full = crate::fsio::walk_notes_within(&dir, 5);
+    assert!(!full.truncated);
+    assert_eq!(full.files.len(), 5);
+    let walk = crate::fsio::walk_notes_within(&dir, 4);
     assert!(walk.truncated);
     assert_eq!(walk.unreadable, 0);
-    assert!(walk.files.len() <= 4);
+    assert_eq!(walk.files.len(), 4);
     assert!(walk.files.windows(2).all(|pair| pair[0].rel < pair[1].rel));
 }

@@ -247,7 +247,7 @@
   "exo_tools/20": {
    "kind": "deliberate",
    "what": "An administrator can enable private correction capture for one vault in the portable Rust service (issue #1076). The original has no capture store.",
-   "not_recorded": "These fixtures use the default policy with capture off. The revision_cases integration test checks the private store and the unchanged tool responses across both transports."
+   "not_recorded": "These fixtures use the default policy with capture off. The revision_cases integration test checks the private store and compares returned line IDs and checksums with capture off and on across both transports."
   },
   "exograph/fallback": {
    "kind": "deliberate",

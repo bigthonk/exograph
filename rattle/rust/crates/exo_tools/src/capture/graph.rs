@@ -108,10 +108,16 @@ pub(super) fn logged(root: &Root<'_>, order: u64, write: &str) -> Result<bool> {
 }
 
 fn line(obs: &TObs) -> ObjectBuilder {
+    // Hand-edited brackets can contain arbitrary prose. Only a category
+    // accepted by the writer belongs in the retained graph.
+    let category = (obs.category.len() <= exo_write::validate::MAX_LINE_BYTES
+        && exo_write::validate::is_word(&obs.category, &['_', '-'])
+        && obs.category != "x")
+        .then_some(obs.category.as_str());
     ObjectBuilder::new()
         .field("line", obs.line)
         .field("line_id", &obs.line_id)
-        .field("category", &obs.category)
+        .field("category", category)
         .field("observed", obs.obs_date.as_deref())
         .field("from", obs.valid_from.as_deref())
         .field("to", obs.valid_to.as_deref())
