@@ -152,7 +152,7 @@ A dependency is a line of its own, in any note of the same vault.
   A disputed dependency can hold a question back. It can never
   invalidate one. The objection is cited under `contested`.
 - To withdraw a dependency, add a `[supersedes]` line that points at it
-  and begins `Withdrawn:`, as in the
+  and begins `Withdrawn:` ahead of every pointer on the line, as in the
   [decision watch](../decision-watch/README.md). The report lists it
   under `retired`, with any earlier objections to it, and no longer
   follows it.
@@ -192,10 +192,12 @@ A dependency is a line of its own, in any note of the same vault.
   authenticate an author or find a dependency nobody wrote down.
   Ordinary mentions, pointers in the prose of a note, keywords and
   citations supply no dependency.
-- A pointer that no longer resolves is caught only on a line the walk
-  reads. A dependency or objection whose pointer stopped resolving, for
-  example after its target's note was renamed, is not found at all. The
-  report cannot show what it leaves out.
+- A pointer that no longer resolves gives no relation, for example
+  after its target's note was renamed. In the notes the walk has read, a
+  dependency, objection or replacement that names a line of the walk by
+  ID and did not reach it gives exit 1. So does one that names an
+  identical line of another note. In a note the walk never read, such a
+  line is not found at all. The report cannot show what it leaves out.
 - Dates have day precision. A decision dated the same day as the answer
   it rests on counts as current. A future answer or withdrawal waits
   until its date.

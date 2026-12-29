@@ -672,6 +672,106 @@ class Bridge(unittest.TestCase):
         self.assertEqual((cycles["contested"], cycles["reasons"][0]["contested"]),
                          ({d.name("Depends", d.CYCLES_LOAD): both}, both))
 
+    def test_a_withdrawal_says_so_ahead_of_every_pointer(self):
+        d.seed(self.root, d.HELD, d.FAILED)
+        rails, tied = d.name("Checks", d.RAILS), d.pointer("Depends", d.RAILS_LOAD)
+        stamps = "#stated (unsourced - owner fiat, bridge log) (2026-04-02)"
+        withdrawn = d.observation("supersedes", "Withdrawn: bolted on instead " + tied, 2)
+        d.note(self.root, "Depends", *d.DEPENDS, withdrawn)
+        report = self.read(d.FAILED, [d.PARK, d.RAILS])
+        self.assertEqual(report["retired"], [dict(dependency=d.name("Depends", d.RAILS_LOAD),
+                                                  by=d.name("Depends", withdrawn), objections=[])])
+        self.assertEqual(self.entries(report)[rails]["status"], "independent")
+        # With the pointer in front the line does not begin `Withdrawn:`. It is a
+        # replacement that needs review, wherever in the line the pointer was put.
+        ahead = {
+            "the pointer first": d.observation("supersedes", tied + " Withdrawn: bolted on instead", 2),
+            "in the writer's stamp": f"- [supersedes] (by:{tied}) Withdrawn: bolted on instead {stamps}",
+            "in the fiat note": "- [supersedes] (unsourced - owner fiat, " + tied
+                                + ") Withdrawn: bolted on instead #stated (2026-04-02)",
+        }
+        for case, line in ahead.items():
+            with self.subTest(case):
+                d.note(self.root, "Depends", *d.DEPENDS, line)
+                self.read(d.FAILED, [d.PARK, d.RAILS], code=1)
+        # The same for each later line of the chain, so no such line puts a dependency back.
+        back = d.observation("supersedes", d.pointer("Depends", withdrawn)
+                             + " Withdrawn: the original requirement still applies", 3)
+        d.note(self.root, "Depends", *d.DEPENDS, withdrawn, back)
+        self.read(d.FAILED, [d.PARK, d.RAILS], code=1)
+        # A second pointer after the prefix does not undo it.
+        both = d.observation("supersedes", f"Withdrawn: bolted on instead {tied} as agreed {tied}", 2)
+        d.note(self.root, "Depends", *d.DEPENDS, both)
+        report = self.read(d.FAILED, [d.PARK, d.RAILS])
+        self.assertEqual(([item["by"] for item in report["retired"]],
+                          self.entries(report)[rails]["status"]),
+                         ([d.name("Depends", both)], "independent"))
+
+    def test_a_record_left_dangling_by_a_renamed_note_withholds_the_report(self):
+        # The objection sits beside the dependencies and is cited.
+        d.seed(self.root, d.HELD, d.FAILED)
+        d.note(self.root, "Depends", *d.DEPENDS, d.WALKING)
+        d.note(self.root, "Objections")
+        cycles = self.entries(self.read(d.FAILED, [d.CYCLES]))[d.name("Checks", d.CYCLES)]
+        self.assertEqual((cycles["status"], cycles["contested"]), ("awaiting", {
+            d.name("Depends", d.CYCLES_LOAD): [d.name("Depends", d.WALKING)]}))
+
+        # Renaming their note leaves its pointer to the old title unresolved, so no relation
+        # leads to the objection any more. The walk still reads the note it is in.
+        def renamed(*lines):
+            shutil.rmtree(self.root / "vaults")
+            d.seed(self.root, d.HELD, d.FAILED)
+            (self.root / "vaults/org/depends.md").unlink()
+            d.note(self.root, "Objections")
+            d.note(self.root, "Requirements", *d.DEPENDS, *lines)
+
+        renamed(d.WALKING)
+        self.read(d.FAILED, [d.CYCLES], code=1)
+        # With the pointer brought up to date the objection is cited again.
+        moved = d.WALKING.replace("[[Depends#", "[[Requirements#")
+        renamed(moved)
+        cycles = self.entries(self.read(d.FAILED, [d.CYCLES]))[d.name("Checks", d.CYCLES)]
+        self.assertEqual((cycles["status"], cycles["contested"]), ("awaiting", {
+            d.name("Requirements", d.CYCLES_LOAD): [d.name("Requirements", moved)]}))
+
+        # Every record that the walk follows is held to the same rule: a dependency, an
+        # answer or a withdrawal that still names a line of the walk and never reached it.
+        waiting = d.observation("supersedes", "Withdrawn: bolted on instead "
+                                + d.pointer("Requirements", d.RAILS_LOAD) + " "
+                                + d.pointer("Depends", d.CYCLES_LOAD), 2).replace("2026-", "2999-")
+        left = {
+            "an objection under an alias": d.WALKING.replace("]]", "|the walking rule]]"),
+            "a dependency": d.needs(d.PARK, d.LOAD).replace("[[Checks#", "[[Check#"),
+            "an answer": d.answer(d.FAILED, "yes", 4).replace("[[Checks#", "[[Check#"),
+            "a withdrawal": d.observation("supersedes", "Withdrawn: bolted on instead "
+                                          + d.pointer("Depends", d.RAILS_LOAD), 2),
+            # Nothing else reads a withdrawal that is dated ahead.
+            "a second pointer of a withdrawal for later": waiting,
+            "the old title beside the new one": waiting.replace(d.line_id(d.CYCLES_LOAD),
+                                                               d.line_id(d.RAILS_LOAD)),
+        }
+        for case, line in left.items():
+            with self.subTest(case):
+                renamed(line)
+                self.read(d.FAILED, [d.CYCLES], code=1)
+        # An objection can also point at a line that is listed and not read.
+        with self.subTest("a line that another objection points at"):
+            renamed(d.WALKING)
+            wide = d.observation("contradiction", "Neither was agreed with the council "
+                                 + d.pointer("Requirements", d.RAILS_LOAD) + " "
+                                 + d.pointer("Requirements", d.WALKING))
+            d.note(self.root, "Objections", wide)
+            self.read(d.FAILED, [d.CYCLES], code=1)
+        # A remark that names the same lines is no such record, resolved or not. The
+        # withdrawal for later still waits when each of its pointers resolves.
+        renamed(d.observation("report", "See " + d.pointer("Depends", d.CYCLES_LOAD)),
+                d.observation("report", "See " + d.pointer("Requirements", d.CYCLES_LOAD)),
+                waiting.replace("[[Depends#", "[[Requirements#"))
+        report = self.read(d.FAILED, [d.CYCLES])
+        cycles = self.entries(report)[d.name("Checks", d.CYCLES)]
+        self.assertEqual((cycles["status"], cycles["contested"], report["retired"]),
+                         ("invalidated", {}, []))
+
     def test_every_objection_read_is_listed_with_what_it_points_at(self):
         walking, tied = d.name("Objections", d.WALKING), d.name("Depends", d.CYCLES_LOAD)
         self.assertEqual(self.read()["objections"],

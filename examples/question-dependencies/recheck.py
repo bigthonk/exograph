@@ -5,6 +5,7 @@ from collections import Counter, deque
 from datetime import date
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -13,6 +14,10 @@ from watch import parse, read_line, record, ref, relations, require, server_scop
 
 MARKER = "measurable: "
 WITHDRAWN = "withdrawn:"
+# A line pointer as it is written, also one that goes on to an alias.
+NAMED = re.compile(r"\[\[([^\]\[#]+)#\^([0-9a-f]{12})")
+# The lines whose pointers the walk follows back to the line they point at.
+FOLLOWED = ("dependency", "contradiction", "supersedes")
 MAX_ROWS = 1024
 OPPOSITE = {"yes": "no", "no": "yes"}
 OUTGOING = {"supersedes": "supersedes", "contradiction": "contradicts"}
@@ -46,6 +51,7 @@ class Graph:
         self.lines = {}
         self.questions = {}
         self.edges = {}
+        self.arrivals = set()
         self.rows = 0
 
     def remember(self, loc):
@@ -81,6 +87,8 @@ class Graph:
             require(self.rows <= MAX_ROWS and edge["depth"] == 1 and edge["kind"] == "relation")
             source, target = edge["from"], edge["to"]
             require(obs["loc"] in (source, target))
+            if source != obs["loc"] and source.get("line_id") is not None:
+                self.arrivals.add((record.key_of(source), key))
             if source == obs["loc"]:
                 require(edge["name"] == OUTGOING.get(obs["category"], "mentions"))
                 outgoing.add(self.remember(target))
@@ -116,7 +124,10 @@ class Graph:
         # Only a question can be an end of a dependency.
         require(not mentions or obs["category"] == "question")
         shape = " ".join(record.POINTER.sub("\0", record.body_of(text)).split())
+        # What the line says ahead of its first pointer, wherever that pointer is written.
+        opening = record.body_of(record.POINTER.split(text, 1)[0] + "\0")
         line = dict(category=obs["category"], words=record.words_of(text), shape=shape,
+                    withdraws=opening.casefold().startswith(WITHDRAWN),
                     pointers=pointers, outgoing=outgoing, updates=updates,
                     disputes=disputes, mentions=mentions, day=obs["valid"]["from"])
         self.lines[key] = line
@@ -159,7 +170,7 @@ class Graph:
         objections = set(line["disputes"])
         doubted = set()
         for replacement in chain:
-            require(self.node(replacement)["words"].casefold().startswith(WITHDRAWN))
+            require(self.node(replacement)["withdraws"])
             doubted |= self.node(replacement)["disputes"]
         retired = len(chain) % 2 == 1 and not doubted
         edge = dict(ref=ref(key), dependent=ref(dependent), premise=ref(premise),
@@ -222,6 +233,24 @@ class Graph:
             for end in (edge["dependent"], edge["premise"]):
                 require(end not in self.questions or edge["ref"] in self.questions[end]["named"])
         return order, judged
+
+    def dangling(self):
+        """Stop at a record in a note already read that names a line of the walk in vain.
+
+        A pointer that stopped resolving gives no relation, so the walk never meets its
+        line. A dependency, objection or replacement must have reached each line of the
+        walk that it names by ID, once for every title it names it under.
+        """
+        walked = {key[2] for key in self.lines}
+        reached = Counter((source, target[2]) for source, target in self.arrivals)
+        for body in self.notes.values():
+            rows = record.lines_of(body["text"])
+            for obs in body.get("lines", []):
+                if obs["category"] in FOLLOWED:
+                    names = set(NAMED.findall(rows[obs["loc"]["lines"][0] - 1]))
+                    named = Counter(ident for _, ident in names if ident in walked)
+                    require(all(reached[record.key_of(obs["loc"]), ident] == count
+                                for ident, count in named.items()))
 
 
 def evaluate(questions, edges):
@@ -383,6 +412,7 @@ def inspect(reader, adopted, asked, limit):
         visited.add(start)
         line = graph.node(start)
     order, judged = graph.survey(start, asked)
+    graph.dangling()
     found = graph.questions[ref(start)]
     require(adopted in found["history"])
     questions, premises, standing = report(graph.questions, graph.edges.values(), ref(start),
