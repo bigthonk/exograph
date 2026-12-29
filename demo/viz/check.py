@@ -14,6 +14,7 @@ any failure.
 """
 import argparse
 import copy
+import fcntl
 import http.client
 import json
 import math
@@ -47,13 +48,13 @@ ON_CI = bool(os.environ.get("CI"))
 SLACK = 3.0 if ON_CI else 1.0
 
 
-def load_tour():
-    """demo/tour as a module, for its parser of docs/CONTRACT.md and its schema check."""
+def load_demo_script(name):
+    """Load the extensionless setup and tour scripts without running their main functions."""
     import importlib.machinery
     import importlib.util
-    path = os.path.join(REPO, "demo", "tour")
-    loader = importlib.machinery.SourceFileLoader("demo_tour", path)
-    spec = importlib.util.spec_from_loader("demo_tour", loader)
+    path = os.path.join(REPO, "demo", name)
+    loader = importlib.machinery.SourceFileLoader("demo_" + name, path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod
@@ -750,13 +751,30 @@ def big_union(n_notes):
     return {"notes": notes, "lines": lines, "edges": edges, "code": {}, "repos": [], "vaults": [v]}
 
 
+def setup_checks(tmp, binary):
+    """Exercise --fresh only on a disposable demo, with each server's lease."""
+    setup = shutil.copy(os.path.join(REPO, "demo", "setup"), tmp)
+    in_use = load_demo_script("setup").in_use
+    root = os.path.join(tmp, ".root")
+    for lease in ("index/lease.lock", "index/rattle-v1/sync.lock"):
+        path = os.path.join(root, lease)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            run = subprocess.run([sys.executable, setup, "--binary", binary, "--fresh"],
+                                 capture_output=True, text=True)
+            check("setup: --fresh respects " + lease,
+                  run.returncode == 2 and lease in run.stderr and os.path.isfile(path), run.stderr.strip())
+        check("setup: a released " + lease + " allows reseeding", in_use(root) is None)
+
+
 # ------------------------------------------------------------------------- main
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.path.join(REPO, "demo", ".root"))
     ap.add_argument("--exograph", "--binary", dest="exograph", default=os.environ.get("EXOGRAPH_BINARY") or
-                    os.path.join(REPO, "target", "release", "exograph"))
+                    os.path.join(REPO, "rattle", "rust", "target", "release", "exograph"))
     ap.add_argument("--chrome")
     ap.add_argument("--no-chrome", action="store_true")
     ap.add_argument("--require-chrome", action="store_true", help="fail, rather than skip, when no Chrome is found (CI)")
@@ -791,6 +809,7 @@ def main():
     except ValueError as e:
         check("roster: unsupported TOML raises with its line number", "line 2" in str(e), str(e))
 
+    setup_checks(tmp, X)
     tap_checks(root, X, beats, tmp)
     viz = Viz(root, X, tmp)
     try:
@@ -947,6 +966,10 @@ def run_checks(viz, root, X, r, beats, seeded, L, a, tmp):
           "union %d notes / %d lines, disk %d / %d" % (len(u["notes"]), len(u["lines"]), dn, dl))
 
     gd, ge, ga = viz.graph(dario_lens), viz.graph(elif_lens), viz.graph(amara_lens)
+    # Viz writes its port outside the root. Only a real server lease can stop setup here.
+    reason = load_demo_script("setup").in_use(root)
+    check("setup: a running visualization server holds an indexer lease",
+          reason and "lock" in reason, reason or "no lease")
     lines_d = {x["id"]: x for x in gd["lines"]}
     c1, c2, c3 = L("heron-launch-1"), L("heron-launch-2"), L("heron-launch-3")
     check("beat 2: the supersession chain heron-launch-1 > 2 > 3 is in Dario's graph",
@@ -1137,7 +1160,7 @@ def run_checks(viz, root, X, r, beats, seeded, L, a, tmp):
     fj = json.load(open(os.path.join(HERE, "fields.json")))
     fields = fj["fields"]
     gaps_declared = {(t, p) for t, ps in fj.get("contract_gaps", {}).items() if t != "about" for p in ps}
-    tour = load_tour()
+    tour = load_demo_script("tour")
     contract = tour.Contract(os.path.join(REPO, "docs", "CONTRACT.md"))
     resp = {
         "status": call(X, root, {"as": "person:amara", "for": []}, "status", {}),
