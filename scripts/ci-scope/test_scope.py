@@ -344,6 +344,28 @@ class Placement(unittest.TestCase):
         decided = self.choose([busy + [self.job("CI scope", "completed"),
                                       self.job("CI placement", "completed")]] * 3)
         self.assertEqual(set(decided), set(placement.ROUTES["full"]))
+        # Untrusted runs (forks, workflow_dispatch, other actors) still run CI scope
+        # and CI placement on hosted runners, but never claim self-hosted slots.
+        untrusted = self.choose([{"trusted": False,
+                                  "jobs": busy + [self.job("CI scope", "in_progress")]}] * 3)
+        self.assertEqual(set(untrusted), set(placement.ROUTES["full"]))
+        self.assertTrue(placement.trusted_run({
+            "event": "push", "head_branch": "main",
+            "actor": {"login": "bigthonk"}, "triggering_actor": {"login": "bigthonk"},
+        }))
+        self.assertTrue(placement.trusted_run({
+            "event": "pull_request", "head_repository": {"full_name": "bigthonk/exograph"},
+            "actor": {"login": "bigthonk"}, "triggering_actor": {"login": "bigthonk"},
+        }))
+        for run in (
+            {"event": "workflow_dispatch", "head_branch": "main", "actor": {"login": "bigthonk"}},
+            {"event": "pull_request", "head_repository": {"full_name": "other/exograph"},
+             "actor": {"login": "bigthonk"}},
+            {"event": "pull_request", "head_repository": {"full_name": "bigthonk/exograph"},
+             "actor": {"login": "other"}},
+            {"event": "push", "head_branch": "other", "actor": {"login": "bigthonk"}},
+        ):
+            self.assertFalse(placement.trusted_run(run), run)
 
 class RunnerGate(unittest.TestCase):
     gate = Path(__file__).resolve().parent / "runner-gate.sh"

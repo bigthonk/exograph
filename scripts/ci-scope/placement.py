@@ -104,20 +104,44 @@ def minutes_since(stamp, now):
     return max(0.0, (now - started).total_seconds() / 60)
 
 
+def trusted_run(run):
+    """Whether another run can place jobs on the self-hosted runners.
+
+    Same limits as the workflow and the runner gate: a push to main or a
+    pull request from this repository, started by the owner.
+    """
+    if run.get("event") not in ("push", "pull_request"):
+        return False
+    actor = (run.get("actor") or {}).get("login")
+    triggering = (run.get("triggering_actor") or {}).get("login") or actor
+    if actor != "bigthonk" or triggering != "bigthonk":
+        return False
+    if run.get("event") == "push":
+        return run.get("head_branch") == "main"
+    head = (run.get("head_repository") or {}).get("full_name")
+    return head == "bigthonk/exograph"
+
+
 def observe(runs, slots, now):
     """Pools filled with the unfinished jobs of other runs, and how many runs are undecided."""
     running = {False: [], True: []}
     queued = {False: [], True: []}
     undecided = 0
-    for jobs in runs:
-        # A run is still choosing while CI scope or CI placement has not finished.
-        # Placement moved out of CI scope, so an in-progress scope job alone misses
-        # a run whose placement job is queued or running.
-        choosing = False
+    for item in runs:
+        if isinstance(item, dict):
+            jobs = item.get("jobs") or []
+            trusted = item.get("trusted", True)
+        else:
+            jobs = item
+            trusted = True
+        # A trusted run is still choosing while CI scope or CI placement has not
+        # finished, and also before its jobs are listed. Untrusted runs never
+        # take the self-hosted runners, so they are not counted as choosing.
+        choosing = trusted and not jobs
         for job in jobs:
             if job["status"] == "completed":
                 continue
-            if job["name"] in (SCOPE, PLACE):
+            if trusted and job["name"] in (SCOPE, PLACE):
                 choosing = True
             local = LABEL in (job.get("labels") or [])
             key = NAMES.get(job["name"])
@@ -145,22 +169,24 @@ def fetch(path, token, end):
 
 def observe_queue(token, this_run):
     end = time.monotonic() + DEADLINE
-    ids = []
+    found = {}
     for status in ("in_progress", "queued"):
         page = fetch(f"workflows/ci.yml/runs?status={status}&per_page=100", token, end)
         for run in page["workflow_runs"]:
-            if str(run["id"]) != this_run and run["id"] not in ids:
-                ids.append(run["id"])
+            if str(run["id"]) != this_run and run["id"] not in found:
+                found[run["id"]] = trusted_run(run)
     # Each run read costs one request of the hourly allowance of GITHUB_TOKEN.
     # Read an even spread of at most MAX_RUNS and let them stand for the rest.
-    ids.sort()
+    ids = sorted(found)
     if len(ids) <= MAX_RUNS:
         sample = ids
     else:
         sample = [ids[i * len(ids) // MAX_RUNS] for i in range(MAX_RUNS)]
     with ThreadPoolExecutor(max_workers=8) as pool:
-        runs = list(pool.map(lambda i: fetch(f"runs/{i}/jobs?per_page=50", token, end)["jobs"], sample))
-    return [runs[i % len(runs)] for i in range(len(ids))]
+        jobs = list(pool.map(lambda i: fetch(f"runs/{i}/jobs?per_page=50", token, end)["jobs"], sample))
+    by_id = dict(zip(sample, jobs))
+    return [{"jobs": by_id[sample[i % len(sample)]], "trusted": found[ids[i]]}
+            for i in range(len(ids))]
 
 
 def choose(env, read=observe_queue):
