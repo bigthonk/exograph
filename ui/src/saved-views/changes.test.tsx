@@ -145,6 +145,80 @@ it('shows a late correction with an old date, and the entry it replaces', async 
   );
 });
 
+it('keeps the title of a line that an entry names within its words', async () => {
+  await saveView(memory.session, 'Launch', { pins: [A] });
+  await checkpoint();
+  // Without the title this would read as a decision to block every deployment.
+  const block = { id: '00000000cc01', write_id: 's3.1' };
+  const words = 'Block Legacy API deployments';
+  memory
+    .note(A.vault, A.path)
+    .lines.push({ ...block, text: `Block [[Legacy API#^${D30.id}]] deployments` });
+  await checked();
+  expect(panel()).toHaveTextContent(/: 1 new\./);
+  expect(names('New in this view')).toEqual([words]);
+  expect(within(panel()).getByRole('link', { name: `Evidence for ${words}` })).toHaveAttribute(
+    'href',
+    `/inspect?vault=eng&note=decisions%2Frefunds.md&line=${block.id}`,
+  );
+  expect(panel()).not.toHaveTextContent(D30.id);
+  await user.click(within(panel()).getByRole('button', { name: words }));
+  expect(selected).toHaveBeenCalledWith({ ...A, line: block.id, asOf: null });
+});
+
+it('leaves out only the pointers a correction ends with, which name what it replaces', async () => {
+  await saveView(memory.session, 'Launch', { pins: [A] });
+  await checkpoint();
+  const old = `[[Refund window#^${D30.id}]]`;
+  const api = `[[Legacy API#^${POLICY.id}]]`;
+  const shown: Array<[category: string, text: string, words: string]> = [
+    // A pointer with words after it is part of the sentence, also in a correction.
+    ['supersedes', `Block ${api} deployments ${old}`, 'Block Legacy API deployments'],
+    ['supersedes', `Block ${api} deployments`, 'Block Legacy API deployments'],
+    ['superseded', `Hold ${api} releases ${old}`, 'Hold Legacy API releases'],
+    // Every line a correction replaces, as a list at its end.
+    ['supersedes', `Refunds take 60 days ${old}, ${api} and ${old}.`, 'Refunds take 60 days'],
+    // The word that introduces them is the writer's, and stays (README, Limits).
+    ['supersedes', `Refunds take 90 days, replacing ${old}`, 'Refunds take 90 days, replacing'],
+    // A correction that is its pointer alone goes by the title of its note.
+    ['supersedes', old, 'Refund window'],
+    // Any other line replaces nothing, so its last pointer is among its words too.
+    ['endorsed', `Checked against ${api}`, 'Checked against Legacy API'],
+    ['decision', `Retire ${old}, then ${api}`, 'Retire Refund window, then Legacy API'],
+    // The label of a pointer is not the note it names, and no id is shown for it.
+    [
+      'decision',
+      `Keep [[Legacy API#^${POLICY.id}|the old one]] running`,
+      'Keep Legacy API running',
+    ],
+    // A link to a note, and one that names no note, stay as written.
+    [
+      'decision',
+      `See [[Legacy API]] and [[#^${D45.id}]]`,
+      `See [[Legacy API]] and [[#^${D45.id}]]`,
+    ],
+  ];
+  const id = (i: number) => `00000000dd${String(i).padStart(2, '0')}`;
+  memory
+    .note(A.vault, A.path)
+    .lines.push(
+      ...shown.map(([category, text], i) => ({ id: id(i), write_id: `s4.${i}`, category, text })),
+    );
+  await checked();
+  expect(names('New in this view')).toEqual(shown.map(([, , words]) => words));
+  // Each entry's link to its evidence is named by the same words, and opens that line.
+  expect(
+    within(panel())
+      .getAllByRole('link', { name: /^Evidence for / })
+      .map((link) => [link.getAttribute('aria-label'), link.getAttribute('href')]),
+  ).toEqual(
+    shown.map(([, , words], i) => [
+      `Evidence for ${words}`,
+      `/inspect?vault=eng&note=decisions%2Frefunds.md&line=${id(i)}`,
+    ]),
+  );
+});
+
 it('says how an entry changed: replaced, and its code', async () => {
   const anchor = { anchor: 'code://x', line: 1, basis: 'lines' as const };
   memory.note(A.vault, A.path).lines = [

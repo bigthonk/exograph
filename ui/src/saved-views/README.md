@@ -36,6 +36,11 @@ An entry is one observation line.
   among the lines. On the map the same filters choose notes. A view of a past day has the
   lines that hold on that day.
 
+An entry is shown by its words. Where they point at another line, as in
+`Block [[Legacy API#^…]] deployments`, the title of that line's note stands in its place,
+without the id: "Block Legacy API deployments". Only the pointers that a `[supersedes]` line
+ends with are left out, since they name the lines it replaces and are no part of what it says.
+
 | The panel says             | It means                                                                                                                                                                                           |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | New in this view           | The checkpoint does not have the line. It may be a correction with an old date, or an older line that the filters let through now                                                                  |
@@ -88,6 +93,8 @@ actor and chain, as before.
 - A replaced line that has an end of its own does not say from which day it is replaced. The
   panel says that a newer line is recorded and links to it. It reports neither that day nor
   the line's own end as a change.
+- A word that introduces the pointers at the end of a `[supersedes]` line stays in the words
+  shown: "Refunds take 45 days, replacing".
 - Checkpoints stay in this browser. They do not follow you to another device or port.
 
 ## The files

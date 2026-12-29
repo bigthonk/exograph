@@ -10,7 +10,7 @@ import { useReadySession, useSession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { ServerError } from '../components/RetryLater';
 import { driftText, rangeText } from '../provenance/plain';
-import { inspectLineHref, lineBody } from '../provenance';
+import { inspectLineHref, linkTarget, parseLine, textParts } from '../provenance';
 import { bookmarks, type Bookmark } from './bookmarks';
 import {
   checkpointOf,
@@ -51,11 +51,38 @@ function When({ at }: { at: number }) {
   );
 }
 
-/** A line's words without the ids of the lines it points at. */
-const textOf = ({ raw, title }: Entry) =>
-  lineBody(raw ?? '')
-    .replace(/\s*\[\[[^[\]]*#\^[0-9a-f]{12}\]\]/g, '')
-    .trim() || title;
+/** Between two pointers of a list, or after its last: no word but the list's "and". */
+const NO_WORDS = /^[^\p{L}\p{N}]*(?:and\s+)?$/iu;
+
+/**
+ * A line's words without the ids of the lines it points at. A pointer is shown as the
+ * title of the note it names, since the words around it may need it: "Block
+ * [[Legacy API#^…]] deployments" does not block every deployment. Only the pointers a
+ * `[supersedes]` line ends with are left out: they name the lines it replaces (contract
+ * 4.4) and are no part of what it says.
+ */
+function textOf({ raw, title }: Entry): string {
+  const { body, category } = parseLine(raw ?? '');
+  const parts = textParts(body).map((part) => {
+    const to = part.kind === 'link' ? linkTarget(part.target) : undefined;
+    return to?.title && to.lineId
+      ? { pointer: true, text: to.title }
+      : { pointer: false, text: part.text };
+  });
+  let end = parts.length;
+  if (category === 'supersedes' || category === 'superseded') {
+    const words = parts.findLastIndex(({ pointer, text }) => !pointer && !NO_WORDS.test(text));
+    const first = parts.findIndex(({ pointer }, i) => pointer && i > words);
+    if (first >= 0) end = first;
+  }
+  return (
+    parts
+      .slice(0, end)
+      .map(({ text }) => text)
+      .join('')
+      .trim() || title
+  );
+}
 
 /** How a line stands on the reading's day, in a sentence that needs no other panel. */
 function standingText({ line, raw }: Entry, day: string): string {
