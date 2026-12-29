@@ -110,6 +110,264 @@ class PureHelpers(unittest.TestCase):
         self.assertFalse(bc.is_text_prefix("a\nb", "a\nbc\n"))
         self.assertFalse(bc.is_text_prefix("a\nb\n", "a\nc\n"))
 
+    def _make_author(self, actor="person:bob", rec_id="11111111"):
+        return {
+            "id": rec_id,
+            "actor": actor,
+            "kind": "human",
+            "chain": [actor],
+            "owners": {},
+            "identity_trust": "local",
+            "origin": "record",
+        }
+
+    def _make_obs(self, role, note, line, body, write_id, *, category="fact",
+                  provenance="stated", author=None, anchors=None, pointers=None,
+                  note_checksum=None):
+        raw = f"- [{category}] {body}"
+        norm = raw.lstrip().removeprefix("- ").rstrip()
+        lid = bc.digest(norm)[:12]
+        return bc.Observation(
+            role=role,
+            vault="org",
+            note=note,
+            note_checksum=note_checksum or ("sha256:" + bc.digest(raw)),
+            line=line,
+            line_id=lid,
+            raw_line=raw,
+            body=norm,
+            category=category,
+            provenance=provenance,
+            write_id=write_id,
+            author=author or self._make_author(),
+            author_raw=author or self._make_author(),
+            anchors=list(anchors or []),
+            pointers=list(pointers or []),
+        )
+
+    def test_inconsistent_and_cross_vault_relations_withheld(self):
+        # 1. Incoming relation points to review.md whose read returned None -> incomplete_rebuild.
+        base_obs = self._make_obs("base", "timing.md", 1, "Timer 12m", "aaaaaaaaaaaa.1", category="decision")
+        left_obs = self._make_obs("left", "timing.md", 1, "Timer 12m", "aaaaaaaaaaaa.1", category="decision")
+        right_obs = self._make_obs("right", "timing.md", 1, "Timer 12m", "aaaaaaaaaaaa.1", category="decision")
+        missing_edge = bc.RelationEdge(
+            relation="endorses", from_vault="org", from_note="review.md", from_line=1,
+            from_line_id="1234567890ab", to_vault="org", to_note="timing.md",
+            to_line=1, to_line_id=left_obs.line_id,
+        )
+        base_copy = bc.StagedCopy("base", Path("/b"), ["org"],
+                                  bc.NoteSnapshot("base", "org", "timing.md", base_obs.note_checksum, base_obs.raw_line + "\n", [base_obs]),
+                                  [], {"review.md": None})
+        left_copy = bc.StagedCopy("left", Path("/l"), ["org"],
+                                  bc.NoteSnapshot("left", "org", "timing.md", left_obs.note_checksum, left_obs.raw_line + "\n", [left_obs]),
+                                  [missing_edge], {"review.md": None})
+        right_copy = bc.StagedCopy("right", Path("/r"), ["org"],
+                                   bc.NoteSnapshot("right", "org", "timing.md", right_obs.note_checksum, right_obs.raw_line + "\n", [right_obs]),
+                                   [], {"review.md": None})
+        with self.assertRaises(bc.WithheldError) as ctx:
+            bc.analyze(base_copy, left_copy, right_copy, "person:bob", "org", "timing.md")
+        self.assertEqual(ctx.exception.reasons, ["incomplete_rebuild"])
+
+        # 2. Cross-vault relation edge (person/alice/review.md) -> incomplete_rebuild.
+        rev_obs = self._make_obs("left", "review.md", 1, "Unrelated fact", "bbbbbbbbbbbb.1")
+        cross_edge = bc.RelationEdge(
+            relation="endorses", from_vault="person/alice", from_note="review.md", from_line=1,
+            from_line_id=rev_obs.line_id, to_vault="org", to_note="timing.md",
+            to_line=1, to_line_id=left_obs.line_id,
+        )
+        left_copy_cross = bc.StagedCopy(
+            "left", Path("/l"), ["org", "person/alice"], left_copy.target_note, [cross_edge],
+            {"review.md": bc.NoteSnapshot("left", "org", "review.md", rev_obs.note_checksum, rev_obs.raw_line + "\n", [rev_obs])},
+        )
+        with self.assertRaises(bc.WithheldError) as ctx2:
+            bc.analyze(base_copy, left_copy_cross, right_copy, "person:alice", "org", "timing.md")
+        self.assertEqual(ctx2.exception.reasons, ["incomplete_rebuild"])
+
+        # 3. Stale destination line_id mismatch on same-vault relation edge -> incomplete_rebuild.
+        stale_edge = bc.RelationEdge(
+            relation="endorses", from_vault="org", from_note="review.md", from_line=1,
+            from_line_id=rev_obs.line_id, to_vault="org", to_note="timing.md",
+            to_line=1, to_line_id="000000000000",
+        )
+        left_copy_stale = bc.StagedCopy(
+            "left", Path("/l"), ["org"], left_copy.target_note, [stale_edge],
+            {"review.md": bc.NoteSnapshot("left", "org", "review.md", rev_obs.note_checksum, rev_obs.raw_line + "\n", [rev_obs])},
+        )
+        with self.assertRaises(bc.WithheldError) as ctx3:
+            bc.analyze(base_copy, left_copy_stale, right_copy, "person:bob", "org", "timing.md")
+        self.assertEqual(ctx3.exception.reasons, ["incomplete_rebuild"])
+
+    def test_asymmetric_post_base_endorsement_resolution_and_unresolved_anchor_status(self):
+        unresolved_anchor = [{"anchor": "code://r/f.py#L1@deadbeef", "line": 1, "drift": "unresolved", "basis": "lines"}]
+        base_o = self._make_obs("base", "timing.md", 1, "Timer 12m", "aaaaaaaaaaaa.1",
+                                category="decision", anchors=unresolved_anchor)
+        left_o = self._make_obs("left", "timing.md", 1, "Timer 12m", "aaaaaaaaaaaa.1",
+                                category="decision", anchors=unresolved_anchor)
+        right_o = self._make_obs("right", "timing.md", 1, "Timer 12m", "aaaaaaaaaaaa.1",
+                                 category="decision", anchors=unresolved_anchor)
+        corr_l = self._make_obs("left", "timing.md", 2, f"Timer 15m [[Timing#^{base_o.line_id}]]",
+                                "cccccccccccc.1", category="supersedes")
+        rev_l = self._make_obs("left", "review.md", 1, f"Approved [[Timing#^{base_o.line_id}]]",
+                               "dddddddddddd.1", category="endorsed",
+                               pointers=[{"type": "endorses", "target": "Timing", "line_id": base_o.line_id, "resolved": True}])
+        rev_r = self._make_obs("right", "review.md", 1, f"Approved [[Timing#^{base_o.line_id}]]",
+                               "dddddddddddd.1", category="endorsed",
+                               pointers=[{"type": "endorses", "target": "Timing", "line_id": base_o.line_id, "resolved": False}])
+
+        base_txt = base_o.raw_line + "\n"
+        left_txt = base_o.raw_line + "\n" + corr_l.raw_line + "\n"
+        base_copy = bc.StagedCopy("base", Path("/b"), ["org"],
+                                  bc.NoteSnapshot("base", "org", "timing.md", "sha256:" + bc.digest(base_txt), base_txt, [base_o]),
+                                  [], {"review.md": None})
+        left_copy = bc.StagedCopy(
+            "left", Path("/l"), ["org"],
+            bc.NoteSnapshot("left", "org", "timing.md", "sha256:" + bc.digest(left_txt), left_txt, [left_o, corr_l]),
+            [
+                bc.RelationEdge("supersedes", "org", "timing.md", 2, corr_l.line_id, "org", "timing.md", 1, left_o.line_id),
+                bc.RelationEdge("endorses", "org", "review.md", 1, rev_l.line_id, "org", "timing.md", 1, left_o.line_id),
+            ],
+            {"review.md": bc.NoteSnapshot("left", "org", "review.md", rev_l.note_checksum, rev_l.raw_line + "\n", [rev_l])},
+        )
+        right_copy = bc.StagedCopy(
+            "right", Path("/r"), ["org"],
+            bc.NoteSnapshot("right", "org", "timing.md", "sha256:" + bc.digest(base_txt), base_txt, [right_o]),
+            [],
+            {"review.md": bc.NoteSnapshot("right", "org", "review.md", rev_r.note_checksum, rev_r.raw_line + "\n", [rev_r])},
+        )
+
+        # Run normal and reversed (fixing roles for the reversed call).
+        lr = bc.analyze(base_copy, left_copy, right_copy, "person:bob", "org", "timing.md")
+        # Shared base observation carries documented anchor_status: unresolved!
+        self.assertEqual(lr["shared_occurrences"][0]["anchor_status"], "unresolved")
+        # Asymmetric post-base endorsement is NOT treated as shared; surfaced as conflicting_attribution with pinned target.
+        self.assertEqual(len(lr["shared_occurrences"]), 1)
+        self.assertEqual(len(lr["conflicts"]), 1)
+        self.assertEqual(lr["conflicts"][0]["conflict_kind"], "conflicting_attribution")
+        self.assertEqual(len(lr["conflicts"][0]["proposed_review"]["endorsement_targets"]), 1)
+        self.assertEqual(
+            lr["conflicts"][0]["proposed_review"]["endorsement_targets"][0]["endorsed_revision_write_id"],
+            "aaaaaaaaaaaa.1",
+        )
+        self.assertEqual(lr["one_sided_changes"][0]["existing_predecessor_endorsements"], [])
+
+        # Reverse left and right roles and verify full symmetry.
+        left_as_right = deepcopy(left_copy)
+        right_as_left = deepcopy(right_copy)
+        for copy_obj, new_role in ((left_as_right, "right"), (right_as_left, "left")):
+            copy_obj.role = new_role
+            copy_obj.target_note.role = new_role
+            for o in copy_obj.target_note.observations:
+                o.role = new_role
+            for s in copy_obj.related_notes.values():
+                if s is not None:
+                    s.role = new_role
+                    for o in s.observations:
+                        o.role = new_role
+        rl = bc.analyze(base_copy, right_as_left, left_as_right, "person:bob", "org", "timing.md")
+        self.assertEqual(flip_branches(lr), rl)
+
+    def test_nested_bind_mount_and_staged_file_modes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            sub = root / "vaults/org/imported"
+            sub.mkdir(parents=True)
+            (sub / "secret.md").write_text("secret\n")
+            mountinfo = Path(tmp) / "mountinfo"
+            escaped = str(sub).replace(" ", "\\040")
+            mountinfo.write_text(f"42 28 259:1 / {escaped} rw - ext4 /dev/root rw\n")
+            mounts = bc.load_mount_points(mountinfo)
+            self.assertIn(sub, mounts)
+
+            dst = Path(tmp) / "staged"
+            with self.assertRaises(bc.WithheldError) as ctx:
+                bc.stage_tree(root / "vaults/org", dst, root.stat().st_dev, root, mounts)
+            self.assertEqual(ctx.exception.reasons, ["invalid_input"])
+
+            # Without nested mount, staged files are created read-only (mode 0400).
+            dst_ok = Path(tmp) / "staged_ok"
+            bc.stage_tree(root / "vaults/org", dst_ok, root.stat().st_dev, root, set())
+            staged_file = dst_ok / "imported/secret.md"
+            self.assertEqual(stat.S_IMODE(staged_file.stat().st_mode), 0o400)
+
+    def test_cross_note_base_write_id_reuse_and_endorsement_pinning(self):
+        # Verify defense in depth when a base write_id from timing.md is also reported
+        # on an endorsement in review.md on one branch: must produce conflicting_attribution
+        # with exact endorsement_targets pinning, never an ordinary one-sided change.
+        base_o = self._make_obs("base", "timing.md", 1, "Timer 12m", "aaaaaaaaaaaa.1", category="decision")
+        left_o = self._make_obs("left", "timing.md", 1, "Timer 12m", "aaaaaaaaaaaa.1", category="decision")
+        right_o = self._make_obs("right", "timing.md", 1, "Timer 12m", "aaaaaaaaaaaa.1", category="decision")
+        reused_end = self._make_obs(
+            "left", "review.md", 1, f"Approved [[Timing#^{base_o.line_id}]]",
+            "aaaaaaaaaaaa.1", category="endorsed",
+        )
+        base_txt = base_o.raw_line + "\n"
+        base_copy = bc.StagedCopy(
+            "base", Path("/b"), ["org"],
+            bc.NoteSnapshot("base", "org", "timing.md", "sha256:" + bc.digest(base_txt), base_txt, [base_o]),
+            [], {"review.md": None},
+        )
+        left_copy = bc.StagedCopy(
+            "left", Path("/l"), ["org"],
+            bc.NoteSnapshot("left", "org", "timing.md", "sha256:" + bc.digest(base_txt), base_txt, [left_o]),
+            [bc.RelationEdge("endorses", "org", "review.md", 1, reused_end.line_id,
+                             "org", "timing.md", 1, left_o.line_id)],
+            {"review.md": bc.NoteSnapshot("left", "org", "review.md", reused_end.note_checksum,
+                                          reused_end.raw_line + "\n", [reused_end])},
+        )
+        right_copy = bc.StagedCopy(
+            "right", Path("/r"), ["org"],
+            bc.NoteSnapshot("right", "org", "timing.md", "sha256:" + bc.digest(base_txt), base_txt, [right_o]),
+            [], {"review.md": None},
+        )
+
+        lr = bc.analyze(base_copy, left_copy, right_copy, "person:bob", "org", "timing.md")
+        self.assertEqual(lr["one_sided_changes"], [])
+        self.assertEqual(len(lr["conflicts"]), 1)
+        conflict = lr["conflicts"][0]
+        self.assertEqual(conflict["conflict_kind"], "conflicting_attribution")
+        targets = conflict["proposed_review"]["endorsement_targets"]
+        self.assertEqual(len(targets), 1)
+        self.assertEqual(targets[0]["endorsement_note"], "review.md")
+        self.assertEqual(targets[0]["endorsed_revision_line_id"], base_o.line_id)
+        self.assertEqual(targets[0]["endorsed_revision_write_id"], "aaaaaaaaaaaa.1")
+        self.assertTrue(targets[0]["applies_only_to_endorsed_revision"])
+
+        # Reversing left and right produces the exact flipped report.
+        left_as_right = deepcopy(left_copy)
+        right_as_left = deepcopy(right_copy)
+        for copy_obj, new_role in ((left_as_right, "right"), (right_as_left, "left")):
+            copy_obj.role = new_role
+            copy_obj.target_note.role = new_role
+            for o in copy_obj.target_note.observations:
+                o.role = new_role
+            for s in copy_obj.related_notes.values():
+                if s is not None:
+                    s.role = new_role
+                    for o in s.observations:
+                        o.role = new_role
+        rl = bc.analyze(base_copy, right_as_left, left_as_right, "person:bob", "org", "timing.md")
+        self.assertEqual(flip_branches(lr), rl)
+
+    def test_private_scratch_cleanup_isolated(self):
+        with tempfile.TemporaryDirectory() as parent:
+            base_dir = Path(parent)
+            # Normal exit cleans up.
+            with bc.private_scratch(base_dir) as work:
+                self.assertTrue(work.is_dir())
+            self.assertEqual(list(base_dir.iterdir()), [])
+            # WithheldError cleans up.
+            with self.assertRaises(bc.WithheldError):
+                with bc.private_scratch(base_dir) as work:
+                    self.assertTrue(work.is_dir())
+                    raise bc.WithheldError("unverified_ancestor")
+            self.assertEqual(list(base_dir.iterdir()), [])
+            # KeyboardInterrupt cleans up.
+            with self.assertRaises(KeyboardInterrupt):
+                with bc.private_scratch(base_dir) as work:
+                    self.assertTrue(work.is_dir())
+                    raise KeyboardInterrupt
+            self.assertEqual(list(base_dir.iterdir()), [])
+
 
 class BranchComparison(unittest.TestCase):
     @classmethod
@@ -188,7 +446,6 @@ class BranchComparison(unittest.TestCase):
                 if path is not None and path.exists() and path.is_dir():
                     snapshots[label] = snapshot_tree(path)
 
-        before_tmp = set(Path("/tmp").glob("exograph-branch-compare-*"))
         identity = person if ":" in person else f"person:{person}"
         cmd = [
             sys.executable, "-IB", str(HERE / "branch_compare.py"),
@@ -202,8 +459,6 @@ class BranchComparison(unittest.TestCase):
         if base is not None:
             cmd.extend(["--base", str(base)])
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-        after_tmp = set(Path("/tmp").glob("exograph-branch-compare-*"))
-        self.assertEqual(after_tmp - before_tmp, set(), "temporary scratch directory leaked")
 
         if check_unchanged:
             for label, before_state in snapshots.items():
@@ -444,6 +699,37 @@ class BranchComparison(unittest.TestCase):
         self.assertTrue(report_lr["conflicts"][0]["duplicate_body_across_writes"])
         self.assertEqual(flip_branches(report_lr), report_rl)
 
+        # Duplicate independent endorsements on both branches must pin exact target line_id AND write_id.
+        end_left = home / "end_left"
+        end_right = home / "end_right"
+        self.clone_branch(base, end_left, head)
+        self.clone_branch(base, end_right, head)
+        old_env = os.environ.copy()
+        try:
+            os.environ.update(HOME=str(home), XDG_CONFIG_HOME=str(home), GIT_CONFIG_NOSYSTEM="1")
+            e_l = fixture.endorse(self.binary, end_left, shared)
+            fixture.sync(self.binary, end_left)
+            e_r = fixture.endorse(self.binary, end_right, shared)
+            fixture.sync(self.binary, end_right)
+        finally:
+            os.environ.clear()
+            os.environ.update(old_env)
+        self.assertNotEqual(e_l["write_id"], e_r["write_id"])
+
+        end_lr = self.run_compare(base=base, left=end_left, right=end_right, person="bob", expected_status=1)
+        end_rl = self.run_compare(base=base, left=end_right, right=end_left, person="bob", expected_status=1)
+        self.assertEqual(len(end_lr["conflicts"]), 1)
+        conflict = end_lr["conflicts"][0]
+        self.assertEqual(conflict["conflict_kind"], "independent_duplicate_write")
+        self.assertEqual(conflict["predecessor"]["write_id"], shared["write_id"])
+        targets = conflict["proposed_review"]["endorsement_targets"]
+        self.assertEqual(len(targets), 2)
+        for target in targets:
+            self.assertEqual(target["endorsed_revision_line_id"], shared["written"][0]["line_id"])
+            self.assertEqual(target["endorsed_revision_write_id"], shared["write_id"])
+            self.assertTrue(target["applies_only_to_endorsed_revision"])
+        self.assertEqual(flip_branches(end_lr), end_rl)
+
     def test_no_divergence_and_post_base_shared_write(self):
         home = self.make_env_root()
         base, _, shared, _, _, head = self.seed_base(home)
@@ -624,13 +910,13 @@ class BranchComparison(unittest.TestCase):
         swapped = self.run_compare(base=left, left=base, right=right, person="alice", expected_status=2)
         self.assertEqual(swapped["withheld_reasons"], ["unverified_ancestor"])
 
-        # 4. Tampered base line edited in right -> unverified_ancestor.
+        # 4. Tampered base line edited in right -> unverified_ancestor (and incomplete_lineage since write_id drops).
         tampered = home / "tampered"
         self.clone_branch(base, tampered, head)
         note_path = tampered / "vaults/org/timing.md"
         note_path.write_text(note_path.read_text().replace("earlier timer", "edited timer"))
         edit_res = self.run_compare(base=base, left=left, right=tampered, person="alice", expected_status=2)
-        self.assertEqual(edit_res["withheld_reasons"], ["unverified_ancestor"])
+        self.assertIn("unverified_ancestor", edit_res["withheld_reasons"])
 
         # 5. Tampered private read log on base observation -> Alice catches ancestor evidence mismatch!
         bad_read_log = home / "bad_read_log"
@@ -755,6 +1041,120 @@ class BranchComparison(unittest.TestCase):
         rl = self.run_compare(base=base, left=right, right=left, person="bob", expected_status=1)
         self.assertEqual(len(lr["conflicts"]), 1)
         self.assertEqual(lr["conflicts"][0]["conflict_kind"], "conflicting_attribution")
+        self.assertEqual(flip_branches(lr), rl)
+
+        # Also test reused post-base write_id across two different endorsement payloads in review.md:
+        # endorsement_targets must still pin the exact target line_id AND write_id!
+        e_left = home / "end_conf_left"
+        e_right = home / "end_conf_right"
+        self.clone_branch(base, e_left, head)
+        self.clone_branch(base, e_right, head)
+        base_lid = shared["written"][0]["line_id"]
+        el_rec = self.append_obs(
+            e_left, fixture.REVIEW,
+            [{"category": "endorsed", "text": f"Approved alpha [[Timing#^{base_lid}]]",
+              "provenance": "stated", "unsourced": "Kitchen check A"}],
+            person="bob", title="Review",
+        )
+        er_rec = self.append_obs(
+            e_right, fixture.REVIEW,
+            [{"category": "endorsed", "text": f"Approved beta [[Timing#^{base_lid}]]",
+              "provenance": "stated", "unsourced": "Kitchen check B"}],
+            person="bob", title="Review",
+        )
+        er_log = fixture.log_file(e_right, "org", er_rec["write_id"])
+        er_entry = json.loads(er_log.read_bytes())
+        el_session = el_rec["write_id"].split(".")[0]
+        er_entry["id"] = el_rec["write_id"]
+        er_entry["session"] = el_session
+        new_er_log = er_log.parent / f"{el_session}.jsonl"
+        new_er_log.write_text(json.dumps(er_entry) + "\n")
+        if new_er_log != er_log:
+            er_log.unlink()
+
+        elr = self.run_compare(base=base, left=e_left, right=e_right, person="bob", expected_status=1)
+        erl = self.run_compare(base=base, left=e_right, right=e_left, person="bob", expected_status=1)
+        self.assertEqual(len(elr["conflicts"]), 1)
+        self.assertEqual(elr["conflicts"][0]["conflict_kind"], "conflicting_attribution")
+        etargets = elr["conflicts"][0]["proposed_review"]["endorsement_targets"]
+        self.assertEqual(len(etargets), 2)
+        for et in etargets:
+            self.assertEqual(et["endorsed_revision_line_id"], base_lid)
+            self.assertEqual(et["endorsed_revision_write_id"], shared["write_id"])
+            self.assertTrue(et["applies_only_to_endorsed_revision"])
+        self.assertEqual(flip_branches(elr), erl)
+
+    def test_whitespace_residual_differences_never_report_no_divergence(self):
+        home = self.make_env_root()
+        base, _, _, _, _, head = self.seed_base(home)
+        left = home / "left"
+        right = home / "right"
+        self.clone_branch(base, left, head)
+        self.clone_branch(base, right, head)
+
+        with (left / "vaults/org/timing.md").open("a", encoding="utf-8") as handle:
+            handle.write("\nFollow-up.\n")
+        with (right / "vaults/org/timing.md").open("a", encoding="utf-8") as handle:
+            handle.write("\n\nFollow-up.\n")
+
+        lr = self.run_compare(base=base, left=left, right=right, person="bob", expected_status=1)
+        rl = self.run_compare(base=base, left=right, right=left, person="bob", expected_status=1)
+        self.assertEqual(lr["status"], "review_required")
+        self.assertEqual(len(lr["non_observation_changes"]), 2)
+        self.assertEqual(flip_branches(lr), rl)
+
+    def test_shared_occurrence_different_mirror_heads_symmetric(self):
+        home = self.make_env_root()
+        base, _, _, _, _, head = self.seed_base(home)
+        left = home / "left"
+        right = home / "right"
+        self.clone_branch(base, left, head)
+        self.clone_branch(base, right, head)
+
+        # Advance upstream and fetch into right's mirror only so both branches have valid,
+        # distinct mirror HEADs and different anchor metadata on the same shared observation.
+        upstream = home / "upstream"
+        (upstream / "timer.py").write_text("minutes = 18\n")
+        old_env = os.environ.copy()
+        try:
+            for k in list(os.environ):
+                if k.startswith("GIT_"):
+                    del os.environ[k]
+            os.environ.update(HOME=str(home), XDG_CONFIG_HOME=str(home), GIT_CONFIG_NOSYSTEM="1")
+            new_head = fixture.commit(upstream)
+            self.assertNotEqual(new_head, head)
+            self.assertEqual(fixture.sync(self.binary, right, offline=False), new_head)
+        finally:
+            os.environ.clear()
+            os.environ.update(old_env)
+
+        lr = self.run_compare(base=base, left=left, right=right, person="bob", expected_status=0)
+        rl = self.run_compare(base=base, left=right, right=left, person="bob", expected_status=0)
+        shared_occ = lr["shared_occurrences"][0]
+        self.assertTrue(shared_occ["branch_metadata_differs"])
+        self.assertNotIn("anchors", shared_occ)
+        self.assertEqual(shared_occ["locations"]["left"]["anchors"][0]["head"], head)
+        self.assertEqual(shared_occ["locations"]["right"]["anchors"][0]["head"], new_head)
+        self.assertEqual(flip_branches(lr), rl)
+
+    def test_simultaneous_branch_failures_withheld_reasons_order_independent(self):
+        home = self.make_env_root()
+        base, _, shared, _, _, head = self.seed_base(home)
+        left = home / "left"
+        right = home / "right"
+        self.clone_branch(base, left, head)
+        self.clone_branch(base, right, head)
+
+        # Left loses the original observation's write log (incomplete_lineage);
+        # Right edits the original note prefix (unverified_ancestor).
+        fixture.log_file(left, "org", shared["write_id"]).unlink()
+        right_note = right / "vaults/org/timing.md"
+        right_note.write_text(right_note.read_text().replace("earlier timer", "altered timer"))
+
+        lr = self.run_compare(base=base, left=left, right=right, person="bob", expected_status=2)
+        rl = self.run_compare(base=base, left=right, right=left, person="bob", expected_status=2)
+        self.assertEqual(lr["withheld_reasons"], ["incomplete_lineage", "unverified_ancestor"])
+        self.assertEqual(rl["withheld_reasons"], ["incomplete_lineage", "unverified_ancestor"])
         self.assertEqual(flip_branches(lr), rl)
 
     def test_unsafe_inputs_rejected(self):

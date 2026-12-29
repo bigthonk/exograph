@@ -13,9 +13,10 @@ note, plus any same-vault notes with resolved incoming review relations
 (`endorses`, `supersedes`, `contradicts`) targeting that note (such as
 `org/review.md` endorsing `org/timing.md`). It consumes only Exograph's offline
 CLI (`sync --no-fetch` and one-shot `call` for `status`, `read`, and `links`)
-on read-only staged copies under `/tmp`. It never modifies `--base`, `--left`,
-or `--right`, never replays or merges writes, and never recommends applying an
-endorsement to a different revision.
+on disposable staged copies under `/tmp` (staging source files with mode `0400`
+while building a fresh `index/` inside the temporary copy). It never modifies
+`--base`, `--left`, or `--right`, never replays or merges writes, and never
+recommends applying an endorsement to a different revision.
 
 ## Use from the restore workflow
 
@@ -66,7 +67,11 @@ When `conclusions_withheld` is `false`, the report partitions findings into:
 - `shared_occurrences`: verified observations present on both copies, labeled
   `common_snapshot` (verified in `--base`, `--left`, and `--right`) or
   `post_base_shared_write` (identical post-base `write_id`, author, ordered
-  batch, and visible evidence on both copies).
+  batch, resolved review relations, and visible evidence on both copies).
+  Per-branch contextual metadata (`anchors`, `pointers`, `sources`,
+  `superseded_by`, and `anchor_status`) is stored under `locations.left` and
+  `locations.right` (and omitted at top level with `branch_metadata_differs: true`
+  when branches have different mirror heads or resolution state).
 - `one_sided_changes`: post-base changes appearing on only one branch
   (`addition`, `correction`, `endorsement`, `contradiction`) that do not
   conflict with the other branch. If a one-sided correction replaces a line
@@ -79,20 +84,24 @@ When `conclusions_withheld` is `false`, the report partitions findings into:
     `endorsement_vs_contradiction`, `competing_contradictions`.
   - `independent_duplicate_write`: identical observation text written
     independently on both branches under distinct `write_id`s.
-  - `conflicting_attribution`: incompatible authors, surviving batch lines, or
-    visible evidence under a shared `write_id`, or incompatible recorded
+  - `conflicting_attribution`: incompatible authors, surviving batch lines,
+    cross-note `write_id` reuse, asymmetric relation resolution, or visible
+    evidence differences under a shared `write_id`, or incompatible recorded
     authors on identical text.
-- `non_observation_changes`: post-base non-observation text or byte changes on
-  a base note so freeform edits are never reported as `no_divergence`.
+- `non_observation_changes`: post-base non-observation text, whitespace,
+  placement, or byte differences on a base note so differing files are never
+  reported as `no_divergence`.
 - `proposed_reviews`: unified review list carrying full recorded provenance
   (`author`, `provenance`, `write_id`, `category`, `pointers`, `anchors`,
   `sources`, `superseded_by`), reader-visible `evidence`, and
-  `never_retarget_endorsement: true`. Every endorsement is pinned strictly to
-  its exact cited `line_id` and `write_id` (`applies_only_to_endorsed_revision: true`).
+  `never_retarget_endorsement: true`. Every endorsement across every conflict
+  and one-sided review is pinned strictly to its exact cited `line_id` and
+  `write_id` (`endorsed_revision_line_id`, `endorsed_revision_write_id`,
+  `applies_only_to_endorsed_revision: true`).
 
 Reversing `--left` and `--right` preserves conflict membership, conflict kinds,
-ordering, and all source checksums, flipping only the `"left"` / `"right"`
-branch labels.
+ordering, withholding reason sets, and all source checksums, flipping only the
+`"left"` / `"right"` branch labels.
 
 ## Access boundaries
 
@@ -133,8 +142,13 @@ service.
 ## Limitations
 
 - Operates on stopped, self-contained local schema-2 copies on one filesystem
-  device using the same Exograph binary revision. Rejects symlinks, hard links,
-  special files, device changes, linked Git worktrees, and Git alternates.
+  device using the same Exograph binary revision. Keep all three input trees
+  stable throughout with no nested mounts, bind aliases, linked Git worktrees,
+  or external object stores. Staging rejects symlinks, hard links, special
+  files, device changes, linked Git worktrees, Git alternates, and nested
+  mounts visible in Linux `/proc/self/mountinfo` (including same-device bind
+  mounts); it cannot detect concurrent filesystem replacements during staging
+  or mounts hidden on non-Linux hosts without `/proc/self/mountinfo`.
 - Does not modify, merge, or replay writes, and does not perform hosted
   rollback or root-wide vault inventory checks.
 - Scope is the named `--vault`/`--note` plus same-vault notes with resolved
