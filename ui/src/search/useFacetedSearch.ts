@@ -19,6 +19,8 @@ const MAX_PAGES = 5;
 
 export interface FacetedSearch {
   hits: Hit[];
+  /** Which search the hits are of: the same after a refresh and after More. */
+  listing: string;
   scanned: number;
   result: SearchResult | undefined;
   error: ApiError | undefined;
@@ -321,6 +323,7 @@ export function useFacetedSearch(
     return {
       // One list for "no hits", so the page can tell when the hits changed.
       hits: EMPTY_ACC.hits,
+      listing: '',
       scanned: 0,
       result: undefined,
       error: undefined,
@@ -338,6 +341,7 @@ export function useFacetedSearch(
   const shown = settled?.visit === visit ? settled.acc : EMPTY_ACC;
   return {
     hits: shown.hits,
+    listing: settled?.visit === visit ? settled.key : '',
     scanned: shown.scanned,
     result: shown.result,
     error: current?.error,

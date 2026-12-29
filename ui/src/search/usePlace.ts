@@ -19,7 +19,7 @@ interface View {
   /** The results are there, with the selection of `arrival`. */
   landed: boolean;
   /** What of the view is to be kept; null while its results are not there. */
-  shown: Pick<Place, 'pages' | 'selected' | 'fromField'> | null;
+  shown: Pick<Place, 'pages' | 'selected' | 'fromField' | 'unfolded'> | null;
   /** The id of the selected result. */
   row: string;
   /** Whether the code reader is open, and its pane. */
@@ -68,6 +68,8 @@ export function usePlace(view: View): {
     memoryOf(api).keep(entry, {
       ...shown,
       focus,
+      under:
+        focus === 'result' && active !== result ? (active?.getAttribute('href') ?? null) : null,
       scroll: main.scrollTop,
       from: from ? startOf(from, main) : null,
     });
@@ -82,7 +84,10 @@ export function usePlace(view: View): {
     if (place) {
       // Measured from the same thing as when it was left: what is above it may have changed.
       const from = place.focus === 'reader' ? pane : result;
-      if (place.focus) from?.focus({ preventScroll: true });
+      const under = Array.from(result?.closest('li')?.querySelectorAll('a') ?? []).find(
+        (link) => link !== result && link.getAttribute('href') === place.under,
+      );
+      if (place.focus) (under ?? from)?.focus({ preventScroll: true });
       const moved = from && place.from !== null ? startOf(from, main) - place.from : 0;
       main.scrollTop = place.scroll + moved;
     } else {
@@ -93,9 +98,12 @@ export function usePlace(view: View): {
     if (pane?.getAttribute('aria-busy') !== 'true') pending.current = null;
   };
 
-  const latest = useRef({ keep, putBack });
+  const inResults = (element: Element) =>
+    document.getElementById(row)?.closest('ul')?.contains(element) ?? false;
+
+  const latest = useRef({ keep, putBack, inResults });
   useLayoutEffect(() => {
-    latest.current = { keep, putBack };
+    latest.current = { keep, putBack, inResults };
   });
   const settle = useCallback(() => {
     latest.current.putBack();
@@ -103,14 +111,30 @@ export function usePlace(view: View): {
   }, []);
 
   // The result that has the focus is the one selected. A refresh can put another in the
-  // focused row, or move the selection with its own.
+  // focused row, or move the selection with its own. What stands under a row in the grouped
+  // view keeps the focus.
   useLayoutEffect(() => {
     const result = document.getElementById(row);
     const active = document.activeElement;
-    if (result && result !== active && result.closest('ul')?.contains(active)) {
+    const rows = row.slice(0, row.lastIndexOf('-') + 1);
+    if (result && result !== active && active?.id.startsWith(rows)) {
       result.focus({ preventScroll: true });
     }
   }, [row, shown]);
+
+  // What has the focus among the results. A refresh can take it away from the page: a link
+  // under a row goes with its group to the better hit that now stands for it, and a row
+  // goes with its hit. The focus would be on the page, where no key reaches the results. It
+  // goes to the selected result, which is the hit it was.
+  const held = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    const gone = held.current;
+    if (!gone || gone.isConnected) return;
+    held.current = null;
+    if (document.activeElement === document.body) {
+      document.getElementById(row)?.focus({ preventScroll: true });
+    }
+  });
 
   useLayoutEffect(() => {
     pending.current = arrival;
@@ -127,11 +151,25 @@ export function usePlace(view: View): {
     const onChange = () => {
       latest.current.keep();
     };
+    const onFocus = ({ target }: FocusEvent) => {
+      held.current = target instanceof Element && latest.current.inResults(target) ? target : null;
+      onChange();
+    };
+    // Focus the person takes away is not brought back. Chromium tells of an element that is
+    // removed in the same way, while it is still there: which it was shows after the change.
+    const onBlur = ({ target }: FocusEvent) => {
+      queueMicrotask(() => {
+        const left = held.current === target && held.current?.isConnected;
+        if (left && document.activeElement !== target) held.current = null;
+      });
+    };
     main.addEventListener('scroll', onChange, { passive: true });
-    main.addEventListener('focusin', onChange);
+    main.addEventListener('focusin', onFocus);
+    main.addEventListener('focusout', onBlur);
     return () => {
       main.removeEventListener('scroll', onChange);
-      main.removeEventListener('focusin', onChange);
+      main.removeEventListener('focusin', onFocus);
+      main.removeEventListener('focusout', onBlur);
     };
   }, []);
 
