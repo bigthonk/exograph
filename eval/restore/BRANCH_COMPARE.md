@@ -96,10 +96,15 @@ When `conclusions_withheld` is `false`, the report partitions findings into:
 - `proposed_reviews`: unified review list carrying full recorded provenance
   (`author`, `provenance`, `write_id`, `category`, `pointers`, `anchors`,
   `sources`, `superseded_by`), reader-visible `evidence`, and
-  `never_retarget_endorsement: true`. Every endorsement across every conflict
-  and one-sided review is pinned strictly to its exact cited `line_id` and
-  `write_id` (`endorsed_revision_line_id`, `endorsed_revision_write_id`,
-  `applies_only_to_endorsed_revision: true`).
+  `never_retarget_endorsement: true`. Every resolved endorsement involving the
+  subject note (incoming or outgoing) across every conflict and one-sided
+  review is pinned strictly to its exact cited `line_id` and `write_id`
+  (`endorsed_revision_line_id`, `endorsed_revision_write_id`,
+  `applies_only_to_endorsed_revision: true`); when a base endorsement loses
+  resolution on both branches, its historical base pin is retained with
+  `origin: "common_snapshot"` and `historical_base_resolution: true`.
+  When both branches carry an identical conflict entry or endorsement pin in
+  every non-branch field, it is represented once with `"branch": "both"`.
 
 Reversing `--left` and `--right` preserves conflict membership, conflict kinds,
 ordering, withholding reason sets, and all source checksums, flipping only the
@@ -154,11 +159,14 @@ service.
   during staging.
 - Does not modify, merge, or replay writes, and does not perform hosted
   rollback or root-wide vault inventory checks.
-- Scope is the named `--vault`/`--note` plus same-vault notes with resolved
-  incoming review relations (`endorses`, `supersedes`, `contradicts`). Edits in
-  unrelated notes, or cross-note pointers that failed to resolve in Exograph,
-  are outside scope (unresolved pointers on the target note itself are reported
-  under `unresolved_pointers`).
+- Scope is the named `--vault`/`--note` plus all observations in same-vault
+  notes with resolved incoming review relations (`endorses`, `supersedes`,
+  `contradicts`), and ancestor/lineage verification of same-vault notes
+  referenced by outgoing review relations from the named note. Outgoing review
+  relations from discovered related notes to third-party notes are not
+  traversed. Edits in unrelated notes, or cross-note pointers that failed to
+  resolve in Exograph, are outside scope (unresolved pointers on the target
+  note and discovered related notes are reported under `unresolved_pointers`).
 - For a *base* observation, missing or altered reader-visible evidence logs are
   detected against `--base`. For a *post-base* observation, a lost private read
   log cannot be detected without a separate baseline from the branch that made

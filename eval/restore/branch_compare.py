@@ -39,6 +39,7 @@ AUTHOR_ID_RE = re.compile(r"[a-f0-9]{8}")
 PERSON_RE = re.compile(r"person:[a-z0-9][A-Za-z0-9-]*")
 VAULT_RE = re.compile(r"org|(team|person|agent)/[a-z0-9][A-Za-z0-9-]*")
 CHECKSUM_RE = re.compile(r"sha256:[a-f0-9]{64}")
+COMMIT_RE = re.compile(r"[a-f0-9]{40}|[a-f0-9]{64}")
 MOUNT_ESCAPE_RE = re.compile(r"\\([0-7]{3})")
 
 REASON_DETAILS = {
@@ -96,11 +97,55 @@ def unique_fields(pairs: list[tuple[str, object]]) -> dict:
     return result
 
 
-def validate_relative_path(name: str) -> None:
-    require(isinstance(name, str) and bool(name), "invalid_input", "empty relative path")
-    require("\\" not in name and "\0" not in name, "invalid_input", "invalid path characters")
+def validate_relative_path(name: str, reason: str = "invalid_input") -> None:
+    require(isinstance(name, str) and bool(name), reason, "empty relative path")
+    require("\\" not in name and "\0" not in name, reason, "invalid path characters")
     require(all(part not in ("", ".", "..") for part in name.split("/")),
-            "invalid_input", "non-canonical relative path")
+            reason, "non-canonical relative path")
+
+
+def validate_evidence_target(target: object, visible_vaults: list[str]) -> None:
+    """Validate structure and caller read-reach scope of a links evidence destination."""
+    require(isinstance(target, dict) and bool(target), "incomplete_rebuild", "malformed evidence destination")
+    if "note" in target:
+        require(set(target.keys()) == {"vault", "note", "checksum"},
+                "incomplete_rebuild", "malformed note evidence destination")
+        vault = target["vault"]
+        require(isinstance(vault, str) and bool(VAULT_RE.fullmatch(vault)),
+                "incomplete_rebuild", "invalid vault in evidence destination")
+        require(vault in visible_vaults, "access_denied")
+        validate_relative_path(target["note"], reason="incomplete_rebuild")
+        require(isinstance(target["checksum"], str) and bool(CHECKSUM_RE.fullmatch(target["checksum"])),
+                "incomplete_rebuild", "invalid checksum in evidence destination")
+    else:
+        require("repo" in target,
+                "incomplete_rebuild", "malformed code/commit evidence destination")
+        validate_relative_path(target["repo"], reason="incomplete_rebuild")
+        if set(target.keys()) == {"repo"}:
+            return
+        require("commit" in target,
+                "incomplete_rebuild", "malformed code/commit evidence destination")
+        require(isinstance(target["commit"], str) and bool(COMMIT_RE.fullmatch(target["commit"])),
+                "incomplete_rebuild", "invalid commit oid in evidence destination")
+        if "path" in target:
+            validate_relative_path(target["path"], reason="incomplete_rebuild")
+            require(set(target.keys()) <= {"repo", "path", "commit", "lines", "symbol"},
+                    "incomplete_rebuild", "unexpected keys in code evidence destination")
+            if "lines" in target:
+                span = target["lines"]
+                require(
+                    isinstance(span, list) and len(span) == 2
+                    and type(span[0]) is int and type(span[1]) is int
+                    and 1 <= span[0] <= span[1] and "symbol" not in target,
+                    "incomplete_rebuild",
+                    "invalid line span in code evidence destination",
+                )
+            if "symbol" in target:
+                require(isinstance(target["symbol"], str) and bool(target["symbol"]),
+                        "incomplete_rebuild", "invalid symbol in code evidence destination")
+        else:
+            require(set(target.keys()) == {"repo", "commit"},
+                    "incomplete_rebuild", "unexpected keys in commit evidence destination")
 
 
 def unescape_mount_path(raw: str) -> str:
@@ -253,6 +298,39 @@ def without_branch(item: dict) -> dict:
     return {k: v for k, v in item.items() if k != "branch"}
 
 
+def branch_sort_rank(item: dict) -> int:
+    b = item.get("branch")
+    if b == "both":
+        return 0
+    if b in ("left", "right"):
+        return 1
+    return 2
+
+
+def collapse_indistinguishable_branch_pairs(items: list[dict], key_fn) -> list[dict]:
+    """Sort branch-tagged items deterministically by non-branch content and collapse
+    matching left/right pairs whose non-branch content is 100% identical into
+    `branch: "both"` entries so reversal invariance always holds."""
+    grouped: dict[str, list[dict]] = defaultdict(list)
+    for item in items:
+        grouped[canonical_json(without_branch(item))].append(item)
+    merged: list[dict] = []
+    for group in grouped.values():
+        lefts = [g for g in group if g.get("branch") == "left"]
+        rights = [g for g in group if g.get("branch") == "right"]
+        others = [g for g in group if g.get("branch") not in ("left", "right")]
+        pairs = min(len(lefts), len(rights))
+        for idx in range(pairs):
+            combined = dict(lefts[idx])
+            combined["branch"] = "both"
+            merged.append(combined)
+        merged.extend(lefts[pairs:])
+        merged.extend(rights[pairs:])
+        merged.extend(others)
+    merged.sort(key=lambda item: (key_fn(item), branch_sort_rank(item)))
+    return merged
+
+
 @dataclass
 class Observation:
     role: str
@@ -281,6 +359,23 @@ class Observation:
 
     def has_complete_lineage(self) -> bool:
         return self.write_id is not None and self.author is not None
+
+    def identity_tuple(self) -> tuple:
+        return (
+            self.vault,
+            self.note,
+            self.write_id,
+            self.batch_index,
+            self.line_id,
+            self.body,
+            self.category,
+            self.provenance,
+            canonical_json(self.author),
+            self.written,
+            self.date,
+            self.unsourced,
+            canonical_json(self.evidence),
+        )
 
     def to_dict(self) -> dict:
         data: dict[str, object] = {
@@ -543,7 +638,14 @@ class ExographRunner:
             raise WithheldError("incomplete_rebuild",
                                 "rejected authors or skipped vault files detected")
 
-    def read_whole_note(self, staged_root: Path, role: str, vault: str, note: str) -> NoteSnapshot | None:
+    def read_whole_note(
+        self,
+        staged_root: Path,
+        role: str,
+        vault: str,
+        note: str,
+        visible_vaults: list[str],
+    ) -> NoteSnapshot | None:
         """Read a complete note with detailed observation metadata and verify checksum, line IDs, and evidence."""
         pages_text: list[str] = []
         raw_lines_objs: list[dict] = []
@@ -669,17 +771,18 @@ class ExographRunner:
                 batch_index=b_idx,
             ))
 
-        # Bind every returned evidence edge strictly to an indexed observation in this note.
+        # Bind every returned evidence edge strictly to an indexed observation AND validate
+        # every destination schema and caller read reach.
         obs_by_line_id = {(obs.line, obs.line_id): obs for obs in observations}
-        evidence_edges = self.read_links(staged_root, role, vault, note, ["evidence"], "out")
+        evidence_edges = self.read_links(staged_root, role, vault, note, ["evidence"], "out", visible_vaults)
         evidence_by_line: dict[tuple[int, str], list[dict]] = defaultdict(list)
         for edge in evidence_edges:
             require(edge.get("kind") == "evidence", "incomplete_rebuild",
                     "unexpected non-evidence edge in evidence query")
             src = edge.get("from")
             dst = edge.get("to")
-            require(isinstance(src, dict) and isinstance(dst, dict),
-                    "incomplete_rebuild", "malformed evidence edge")
+            require(isinstance(src, dict), "incomplete_rebuild", "malformed evidence edge source")
+            validate_evidence_target(dst, visible_vaults)
             require(
                 src.get("vault") == vault
                 and src.get("note") == note
@@ -699,6 +802,7 @@ class ExographRunner:
             edge_key = (lines_span[0], str(src.get("line_id", "")))
             require(edge_key in obs_by_line_id, "incomplete_rebuild",
                     "evidence edge does not bind to an indexed observation")
+            assert isinstance(dst, dict)
             evidence_by_line[edge_key].append(dst)
 
         for obs in observations:
@@ -722,9 +826,11 @@ class ExographRunner:
         note: str,
         kinds: list[str],
         direction: str,
+        visible_vaults: list[str],
     ) -> list[dict]:
         edges: list[dict] = []
         cursor: str | None = None
+        allowed = set(visible_vaults)
         for _ in range(MAX_LINK_PAGES):
             args: dict[str, object] = {
                 "vault": vault,
@@ -739,6 +845,15 @@ class ExographRunner:
                 raise WithheldError("incomplete_rebuild", "links call failed")
             if page.get("cut"):
                 raise WithheldError("truncated_or_cut", "links response was cut")
+            page_vaults = page.get("vaults")
+            require(
+                isinstance(page_vaults, list) and all(isinstance(v, str) for v in page_vaults),
+                "incomplete_rebuild",
+                "links response missing valid vaults scope",
+            )
+            require(set(page_vaults) <= allowed, "access_denied")
+            require(vault in page_vaults, "incomplete_rebuild",
+                    "links response vaults scope omitted requested vault")
             page_edges = page.get("edges")
             require(isinstance(page_edges, list), "incomplete_rebuild", "malformed edges")
             for edge in page_edges:
@@ -785,8 +900,8 @@ class ExographRunner:
                     "review relation crossed vault boundary")
             require(isinstance(src_note, str) and isinstance(dst_note, str),
                     "incomplete_rebuild", "invalid relation note path")
-            validate_relative_path(src_note)
-            validate_relative_path(dst_note)
+            validate_relative_path(src_note, reason="incomplete_rebuild")
+            validate_relative_path(dst_note, reason="incomplete_rebuild")
             require(
                 isinstance(src_checksum, str) and bool(CHECKSUM_RE.fullmatch(src_checksum))
                 and isinstance(dst_checksum, str) and bool(CHECKSUM_RE.fullmatch(dst_checksum)),
@@ -832,7 +947,7 @@ class ExographRunner:
         note: str,
         visible_vaults: list[str],
     ) -> list[RelationEdge]:
-        raw_edges = self.read_links(staged_root, role, vault, note, ["relation"], "in")
+        raw_edges = self.read_links(staged_root, role, vault, note, ["relation"], "in", visible_vaults)
         return self.parse_review_relations(raw_edges, vault, note, visible_vaults, direction="in")
 
     def read_outgoing_relations(
@@ -843,7 +958,7 @@ class ExographRunner:
         note: str,
         visible_vaults: list[str],
     ) -> list[RelationEdge]:
-        raw_edges = self.read_links(staged_root, role, vault, note, ["relation"], "out")
+        raw_edges = self.read_links(staged_root, role, vault, note, ["relation"], "out", visible_vaults)
         return self.parse_review_relations(raw_edges, vault, note, visible_vaults, direction="out")
 
 
@@ -856,21 +971,7 @@ def is_text_prefix(base_text: str, branch_text: str) -> bool:
 
 
 def same_observation_identity(a: Observation, b: Observation) -> bool:
-    return (
-        a.vault == b.vault
-        and a.note == b.note
-        and a.write_id == b.write_id
-        and a.batch_index == b.batch_index
-        and a.line_id == b.line_id
-        and a.body == b.body
-        and a.category == b.category
-        and a.provenance == b.provenance
-        and a.author == b.author
-        and a.written == b.written
-        and a.date == b.date
-        and a.unsourced == b.unsourced
-        and a.evidence == b.evidence
-    )
+    return a.identity_tuple() == b.identity_tuple()
 
 
 def batch_has_single_author(batch: list[Observation]) -> bool:
@@ -1104,6 +1205,41 @@ def extract_non_observation_residual(base_text: str, branch_note: NoteSnapshot) 
     return residual
 
 
+def extract_freeform_prose_from_new_note(branch_note: NoteSnapshot) -> list[dict]:
+    """For a one-sided newly created note, capture any non-observation freeform prose
+    outside standard Exograph YAML frontmatter and initial H1 title heading."""
+    lines = branch_note.text.splitlines(keepends=True)
+    obs_lines = {obs.line for obs in branch_note.observations}
+    start_idx = 0
+    if lines and lines[0].strip() == "---":
+        for i in range(1, len(lines)):
+            if lines[i].strip() == "---":
+                start_idx = i + 1
+                break
+    seen_title = False
+    obs_seen = 0
+    prose: list[dict] = []
+    for idx in range(start_idx + 1, len(lines) + 1):
+        if idx in obs_lines:
+            obs_seen += 1
+            continue
+        raw = lines[idx - 1]
+        stripped = raw.strip()
+        if obs_seen == 0:
+            if not stripped:
+                continue
+            if not seen_title and stripped.startswith("# "):
+                seen_title = True
+                continue
+        if stripped:
+            prose.append({
+                "line": idx,
+                "after_post_base_observations": obs_seen,
+                "raw": raw,
+            })
+    return prose
+
+
 def residual_signature(residual: list[dict]) -> list[tuple[int, str]]:
     return [(item["after_post_base_observations"], item["raw"]) for item in residual]
 
@@ -1116,15 +1252,27 @@ def check_non_observation_changes(
     shared_keys: set[tuple[str, str, str, int]],
     covered_notes: set[str],
 ) -> list[dict]:
-    """Detect non-observation prose, whitespace, placement, ordering, or any unexplained
-    checksum difference on compared notes."""
+    """Detect non-observation prose, whitespace, placement, shared-write ordering (even
+    with identical note bytes), one-sided freeform prose, or unexplained checksum changes."""
     if left_note is None and right_note is None:
         return []
     if left_note is None or right_note is None:
-        if note_name in covered_notes:
-            return []
         present_branch, snap = ("left", left_note) if left_note is not None else ("right", right_note)
         assert snap is not None
+        prose = extract_freeform_prose_from_new_note(snap)
+        if prose:
+            return [{
+                "branch": present_branch,
+                "vault": snap.vault,
+                "note": note_name,
+                "lines": [item["line"] for item in prose],
+                "texts": [item["raw"] for item in prose],
+                "placements": [item["after_post_base_observations"] for item in prose],
+                "note_checksum": snap.checksum,
+                "guidance": "One-sided related note contains additional freeform prose; review manually.",
+            }]
+        if note_name in covered_notes:
+            return []
         return [{
             "branch": present_branch,
             "vault": snap.vault,
@@ -1144,6 +1292,17 @@ def check_non_observation_changes(
     left_sig = residual_signature(left_res)
     right_sig = residual_signature(right_res)
 
+    left_shared_order = [
+        (o.write_id, o.batch_index, o.line_id, o.raw_line)
+        for o in left_note.observations
+        if (o.vault, o.note, o.write_id, o.batch_index) in shared_keys
+    ]
+    right_shared_order = [
+        (o.write_id, o.batch_index, o.line_id, o.raw_line)
+        for o in right_note.observations
+        if (o.vault, o.note, o.write_id, o.batch_index) in shared_keys
+    ]
+
     changes: list[dict] = []
     if left_sig != right_sig:
         for branch_name, snap, res in (("left", left_note, left_res), ("right", right_note, right_res)):
@@ -1158,22 +1317,28 @@ def check_non_observation_changes(
                     "note_checksum": snap.checksum,
                     "guidance": "Non-observation text or whitespace changed between branches; review manually.",
                 })
+    elif left_shared_order != right_shared_order:
+        # Check ordering independently of byte equality so reordered identical-body writes
+        # under distinct write_ids never report no_divergence.
+        for branch_name, snap, order in (
+            ("left", left_note, left_shared_order),
+            ("right", right_note, right_shared_order),
+        ):
+            changes.append({
+                "branch": branch_name,
+                "vault": snap.vault,
+                "note": note_name,
+                "lines": [],
+                "texts": [],
+                "placements": [],
+                "write_order": [f"{wid}:{bidx}" for wid, bidx, _, _ in order],
+                "note_checksum": snap.checksum,
+                "guidance": "Shared-write ordering or raw lines differ between branches; review manually.",
+            })
     elif left_note.checksum != right_note.checksum:
-        left_shared_order = [
-            (o.write_id, o.batch_index, o.line_id, o.raw_line)
-            for o in left_note.observations
-            if (o.vault, o.note, o.write_id, o.batch_index) in shared_keys
-        ]
-        right_shared_order = [
-            (o.write_id, o.batch_index, o.line_id, o.raw_line)
-            for o in right_note.observations
-            if (o.vault, o.note, o.write_id, o.batch_index) in shared_keys
-        ]
         all_shared_left = len(left_shared_order) == len(left_note.observations)
         all_shared_right = len(right_shared_order) == len(right_note.observations)
-        # Hard invariant: any differing checksum not already explained by conflicts or
-        # one-sided changes MUST produce a review item (never no_divergence).
-        if left_shared_order != right_shared_order or (all_shared_left and all_shared_right) or note_name not in covered_notes:
+        if (all_shared_left and all_shared_right) or note_name not in covered_notes:
             for branch_name, snap in (("left", left_note), ("right", right_note)):
                 if base_checksum is None or snap.checksum != base_checksum:
                     changes.append({
@@ -1184,7 +1349,7 @@ def check_non_observation_changes(
                         "texts": [],
                         "placements": [],
                         "note_checksum": snap.checksum,
-                        "guidance": "Note bytes, related-note observations, or shared-write ordering differ between branches; review manually.",
+                        "guidance": "Note bytes or related-note contents differ between branches; review manually.",
                     })
 
     changes.sort(key=lambda item: (
@@ -1193,6 +1358,7 @@ def check_non_observation_changes(
         item["note_checksum"],
         item["placements"],
         item["texts"],
+        item.get("write_order", []),
     ))
     return changes
 
@@ -1200,26 +1366,21 @@ def check_non_observation_changes(
 def collect_in_scope_observations(
     copy: StagedCopy,
     target_note_name: str,
-    retained_base_sources: set[tuple[str, int]] | None = None,
 ) -> tuple[list[Observation], dict[tuple[str, int], list[RelationEdge]]]:
-    """Return all observations in the target note plus related-note observations targeting it
-    (and any base-tracked related-note observations even if resolution was later lost)."""
+    """Return all observations in the target note AND all observations in every discovered
+    incoming related note so related-note additions, duplicate writes, missing write logs,
+    and unresolved pointers are never silently skipped."""
     assert copy.target_note is not None
     rels_by_source: dict[tuple[str, int], list[RelationEdge]] = defaultdict(list)
     for rel in all_copy_relations(copy):
         rels_by_source[(rel.from_note, rel.from_line)].append(rel)
 
     in_scope: list[Observation] = list(copy.target_note.observations)
-    tracked_sources = {(rel.from_note, rel.from_line) for rel in copy.incoming_relations}
-    if retained_base_sources:
-        tracked_sources |= retained_base_sources
     for rel_note_name in sorted(copy.related_notes):
         snap = copy.related_notes[rel_note_name]
         if snap is None:
             continue
-        for obs in snap.observations:
-            if (rel_note_name, obs.line) in tracked_sources:
-                in_scope.append(obs)
+        in_scope.extend(snap.observations)
     return in_scope, rels_by_source
 
 
@@ -1229,6 +1390,7 @@ def build_endorsement_target(
     target_obs: Observation,
     branch: str | None = None,
     origin: str | None = None,
+    historical_base_resolution: bool = False,
 ) -> dict:
     if target_obs.write_id is None:
         raise WithheldError(
@@ -1241,18 +1403,29 @@ def build_endorsement_target(
         "endorsement_note": obs.note,
         "endorsement_line_id": obs.line_id,
         "endorsement_write_id": obs.write_id,
+        "endorsement_provenance": obs.provenance,
         "endorsement_evidence": obs.evidence,
         "author": obs.author,
         "endorsed_revision_vault": target_obs.vault,
         "endorsed_revision_note": target_obs.note,
         "endorsed_revision_line_id": target_obs.line_id,
         "endorsed_revision_write_id": target_obs.write_id,
+        "endorsed_revision_author": target_obs.author,
+        "endorsed_revision_evidence": target_obs.evidence,
         "applies_only_to_endorsed_revision": True,
     }
+    if obs.written is not None:
+        record["endorsement_written"] = obs.written
+    if obs.date is not None:
+        record["endorsement_date"] = obs.date
+    if obs.unsourced is not None:
+        record["endorsement_unsourced"] = obs.unsourced
     if branch is not None:
         record["branch"] = branch
     if origin is not None:
         record["origin"] = origin
+    if historical_base_resolution:
+        record["historical_base_resolution"] = True
     return record
 
 
@@ -1358,20 +1531,45 @@ def relation_signature(
     obs: Observation,
     rels_by_src: dict[tuple[str, int], list[RelationEdge]],
     notes_by_line: dict[str, dict[int, Observation]],
+    copy_all_batches: dict[str, list[Observation]],
 ) -> tuple:
+    """Include full destination observation identity and destination batch contents
+    so tampering with an endorsed or referenced destination never passes as a shared relation."""
     sigs = []
     for rel in rels_by_src.get((obs.note, obs.line), []):
         dst = notes_by_line.get(rel.to_note, {}).get(rel.to_line)
+        dst_batch = (
+            tuple(x.identity_tuple() for x in copy_all_batches.get(dst.write_id, []))
+            if dst is not None and dst.write_id is not None
+            else None
+        )
         sigs.append((
             rel.relation,
             rel.to_vault,
             rel.to_note,
             rel.to_line_id,
-            dst.write_id if dst is not None else None,
-            dst.batch_index if dst is not None else None,
+            dst.identity_tuple() if dst is not None else None,
+            dst_batch,
         ))
     sigs.sort()
     return tuple(sigs)
+
+
+def relation_targets_clean_batches(
+    obs: Observation,
+    rels_by_src: dict[tuple[str, int], list[RelationEdge]],
+    notes_by_line: dict[str, dict[int, Observation]],
+    copy_all_batches: dict[str, list[Observation]],
+) -> bool:
+    """Require every outgoing relation target to belong to a clean single-author, single-note batch."""
+    for rel in rels_by_src.get((obs.note, obs.line), []):
+        dst = notes_by_line.get(rel.to_note, {}).get(rel.to_line)
+        if dst is None or dst.write_id is None:
+            return False
+        dst_batch = copy_all_batches.get(dst.write_id, [])
+        if not dst_batch or not batch_has_single_author(dst_batch) or not batch_is_single_note(dst_batch):
+            return False
+    return True
 
 
 def analyze(
@@ -1395,7 +1593,8 @@ def analyze(
     if rel_errors:
         raise WithheldError(rel_errors)
 
-    # 3. Verify common ancestor across both branches without branch-order bias.
+    # 3. Verify common ancestor across target note, base related notes, AND base outgoing target notes
+    #    without branch-order bias.
     ancestor_reasons: list[str] = []
     ancestor_incomplete: list[dict] = []
     collect_note_ancestor_errors(
@@ -1407,7 +1606,14 @@ def analyze(
         incomplete=ancestor_incomplete,
     )
     all_related_names = sorted(set(base.related_notes) | set(left.related_notes) | set(right.related_notes))
+    all_outgoing_names = sorted(
+        set(base.outgoing_target_notes) | set(left.outgoing_target_notes) | set(right.outgoing_target_notes)
+    )
+    checked_ancestor_notes: set[str] = {target_note_name}
     for rname in all_related_names:
+        if rname in checked_ancestor_notes:
+            continue
+        checked_ancestor_notes.add(rname)
         b_rel = base.related_notes.get(rname)
         if b_rel is not None:
             had_base_rel = any(rel.from_note == rname for rel in base.incoming_relations)
@@ -1419,18 +1625,29 @@ def analyze(
                 reasons=ancestor_reasons,
                 incomplete=ancestor_incomplete,
             )
+    for oname in all_outgoing_names:
+        if oname in checked_ancestor_notes:
+            continue
+        checked_ancestor_notes.add(oname)
+        b_out = base.outgoing_target_notes.get(oname)
+        if b_out is not None:
+            had_base_out = any(rel.to_note == oname for rel in base.outgoing_relations)
+            collect_note_ancestor_errors(
+                b_out,
+                left.outgoing_target_notes.get(oname),
+                right.outgoing_target_notes.get(oname),
+                require_observations=had_base_out,
+                reasons=ancestor_reasons,
+                incomplete=ancestor_incomplete,
+            )
 
-    # Also verify no write_id spans multiple notes in base.
+    # Full-note batches across ALL read notes (target + incoming related + outgoing targets, deduplicated)
+    # so cross-note write_id reuse is detected regardless of which note is selected as --note.
     def all_batches(copy: StagedCopy) -> dict[str, list[Observation]]:
         grouped: dict[str, list[Observation]] = defaultdict(list)
-        assert copy.target_note is not None
-        snaps = [copy.target_note]
-        for rname in sorted(copy.related_notes):
-            snap = copy.related_notes[rname]
-            if snap is not None:
-                snaps.append(snap)
-        for snap in snaps:
-            for obs in snap.observations:
+        notes_map = copy_note_map(copy)
+        for name in sorted(notes_map):
+            for obs in notes_map[name].observations:
                 if obs.write_id is not None:
                     grouped[obs.write_id].append(obs)
         return grouped
@@ -1446,12 +1663,11 @@ def analyze(
         ))
         raise WithheldError(ancestor_reasons, incomplete=ancestor_incomplete)
 
-    # 4. Collect in-scope observations (retaining base related-note observations even if
-    #    their pointer stopped resolving) and verify complete write lineage on all endpoints.
+    # 4. Collect all observations in target note and all discovered related notes, and verify
+    #    complete write lineage on all in-scope observations and all relation endpoints.
     base_obs, base_rels_by_src = collect_in_scope_observations(base, target_note_name)
-    base_related_sources = {(o.note, o.line) for o in base_obs if o.note != target_note_name}
-    left_obs, left_rels_by_src = collect_in_scope_observations(left, target_note_name, base_related_sources)
-    right_obs, right_rels_by_src = collect_in_scope_observations(right, target_note_name, base_related_sources)
+    left_obs, left_rels_by_src = collect_in_scope_observations(left, target_note_name)
+    right_obs, right_rels_by_src = collect_in_scope_observations(right, target_note_name)
 
     notes_by_branch_line = {
         role: {name: snap.by_line() for name, snap in copy_note_map(copy).items()}
@@ -1470,8 +1686,6 @@ def analyze(
     for obs in left_obs + right_obs:
         if not obs.has_complete_lineage():
             record_incomplete(obs)
-    # Every validated review relation (including shared/base outgoing endorsements) must
-    # bind to complete-lineage source and target observations.
     for role, copy in (("base", base), ("left", left), ("right", right)):
         for rel in all_copy_relations(copy):
             src_obs = notes_by_branch_line[role].get(rel.from_note, {}).get(rel.from_line)
@@ -1498,6 +1712,15 @@ def analyze(
         (o.vault, o.note, o.write_id, o.batch_index): o for o in right_obs if o.write_id is not None
     }
 
+    # Build author-per-body index across ALL in-scope observations (including shared history)
+    # so incompatible attribution between two shared writes or against base is always caught.
+    all_authors_by_body: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    for obs in left_obs + right_obs:
+        all_authors_by_body[(obs.vault, obs.note, obs.body)].add(canonical_json(obs.author))
+    base_authors_by_body: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    for obs in base_obs:
+        base_authors_by_body[(obs.vault, obs.note, obs.body)].add(canonical_json(obs.author))
+
     in_scope_write_ids = sorted({o.write_id for o in base_obs + left_obs + right_obs if o.write_id is not None})
     shared_keys: set[tuple[str, str, str, int]] = set()
     shared_occurrences: list[dict] = []
@@ -1505,20 +1728,43 @@ def analyze(
     conflicts: list[dict] = []
     conflicted_branch_obs: set[tuple[str, str, str, int]] = set()  # (branch, vault, note, line)
 
-    def emit_conflicting_attribution(wid: str, l_full: list[Observation], r_full: list[Observation]) -> None:
+    def emit_conflicting_attribution(
+        wid: str,
+        l_full: list[Observation],
+        r_full: list[Observation],
+        *,
+        duplicate_body: bool = False,
+    ) -> None:
         l_in = [o for o in left_obs if o.write_id == wid]
         r_in = [o for o in right_obs if o.write_id == wid]
+        b_in = [o for o in base_obs if o.write_id == wid]
         batch_sig = {
             "left": (len(l_full), tuple((x.note, x.body, canonical_json(x.author)) for x in l_full)),
             "right": (len(r_full), tuple((x.note, x.body, canonical_json(x.author)) for x in r_full)),
         }
-        entries = []
-        endorsement_targets: list[dict] = []
+        raw_entries: list[dict] = []
+        raw_endorsement_targets: list[dict] = []
+        base_endorsed_obs: list[Observation] = []
+
+        # Preserve verified historical base endorsement pins even if both branches lost resolution.
+        for b_o in b_in:
+            for rel in base_rels_by_src.get((b_o.note, b_o.line), []):
+                if rel.relation == "endorses":
+                    b_target = notes_by_branch_line["base"].get(rel.to_note, {}).get(rel.to_line)
+                    if b_target is not None:
+                        base_endorsed_obs.append(b_target)
+                        raw_endorsement_targets.append(build_endorsement_target(
+                            obs=b_o,
+                            target_obs=b_target,
+                            origin="common_snapshot",
+                            historical_base_resolution=True,
+                        ))
+
         for o in l_in + r_in:
             conflicted_branch_obs.add((o.role, o.vault, o.note, o.line))
             obs_rels = rels_by_branch[o.role].get((o.note, o.line), [])
             rel_name = obs_rels[0].relation if len(obs_rels) == 1 else None
-            entries.append({
+            raw_entries.append({
                 "branch": o.role,
                 "relation": rel_name,
                 "occurrence": o.to_dict(),
@@ -1527,31 +1773,56 @@ def analyze(
                 if rel.relation == "endorses":
                     target_obs = notes_by_branch_line[o.role].get(rel.to_note, {}).get(rel.to_line)
                     assert target_obs is not None
-                    endorsement_targets.append(build_endorsement_target(
+                    raw_endorsement_targets.append(build_endorsement_target(
                         obs=o,
                         target_obs=target_obs,
                         branch=o.role,
                     ))
-        entries.sort(key=lambda e: (
-            e["occurrence"]["vault"],
-            e["occurrence"]["note"],
-            e["occurrence"]["write_id"] or "",
-            e["occurrence"]["line_id"],
-            canonical_json(without_branch(e)),
-            batch_sig[e["branch"]],
-        ))
-        endorsement_targets.sort(key=endorsement_target_sort_key)
+
+        def entry_sort_key(e: dict) -> tuple:
+            b = e["branch"]
+            return (
+                e["occurrence"]["vault"],
+                e["occurrence"]["note"],
+                e["occurrence"]["write_id"] or "",
+                e["occurrence"]["line_id"],
+                canonical_json(without_branch(e)),
+                batch_sig[b] if b in batch_sig else (),
+            )
+
+        entries = collapse_indistinguishable_branch_pairs(raw_entries, entry_sort_key)
+        endorsement_targets = collapse_indistinguishable_branch_pairs(
+            raw_endorsement_targets, endorsement_target_sort_key
+        )
+
+        # If a verified single base predecessor was endorsed, surface it on the conflict too.
+        pred_obj = None
+        if len({o.identity_tuple() for o in base_endorsed_obs}) == 1 and base_endorsed_obs:
+            p = base_endorsed_obs[0]
+            pred_obj = {
+                "vault": p.vault,
+                "note": p.note,
+                "line_id": p.line_id,
+                "write_id": p.write_id,
+                "category": p.category,
+                "provenance": p.provenance,
+                "text": p.raw_line,
+                "author": p.author,
+                "evidence": p.evidence,
+                "in_common_snapshot": True,
+            }
+
         conflicts.append({
             "conflict_kind": "conflicting_attribution",
-            "predecessor": None,
-            "duplicate_body_across_writes": False,
+            "predecessor": pred_obj,
+            "duplicate_body_across_writes": duplicate_body,
             "existing_predecessor_endorsements": [],
             "entries": entries,
             "proposed_review": {
                 "decision_required": True,
                 "never_retarget_endorsement": True,
                 "endorsement_targets": endorsement_targets,
-                "summary": conflict_summary("conflicting_attribution", None),
+                "summary": conflict_summary("conflicting_attribution", pred_obj["line_id"] if pred_obj else None),
             },
         })
 
@@ -1560,7 +1831,8 @@ def analyze(
         l_full = left_all_batches.get(wid, [])
         r_full = right_all_batches.get(wid, [])
 
-        # Any write_id spanning multiple authors OR multiple notes is conflicting_attribution.
+        # Any write_id spanning multiple authors OR multiple notes (including outgoing targets)
+        # is conflicting_attribution.
         if (
             (l_full and (not batch_has_single_author(l_full) or not batch_is_single_note(l_full)))
             or (r_full and (not batch_has_single_author(r_full) or not batch_is_single_note(r_full)))
@@ -1570,18 +1842,36 @@ def analyze(
 
         if in_base:
             b_full = base_all_batches[wid]
-            b_rels = [relation_signature(x, base_rels_by_src, notes_by_branch_line["base"]) for x in b_full]
+            b_rels = [
+                relation_signature(x, base_rels_by_src, notes_by_branch_line["base"], base_all_batches)
+                for x in b_full
+            ]
+            base_body_ok = all(len(base_authors_by_body[(x.vault, x.note, x.body)]) <= 1 for x in b_full)
             l_match = (
                 len(l_full) == len(b_full)
                 and all(same_observation_identity(x, y) for x, y in zip(b_full, l_full))
-                and [relation_signature(x, left_rels_by_src, notes_by_branch_line["left"]) for x in l_full] == b_rels
+                and [
+                    relation_signature(x, left_rels_by_src, notes_by_branch_line["left"], left_all_batches)
+                    for x in l_full
+                ] == b_rels
+                and all(
+                    relation_targets_clean_batches(x, left_rels_by_src, notes_by_branch_line["left"], left_all_batches)
+                    for x in l_full
+                )
             )
             r_match = (
                 len(r_full) == len(b_full)
                 and all(same_observation_identity(x, y) for x, y in zip(b_full, r_full))
-                and [relation_signature(x, right_rels_by_src, notes_by_branch_line["right"]) for x in r_full] == b_rels
+                and [
+                    relation_signature(x, right_rels_by_src, notes_by_branch_line["right"], right_all_batches)
+                    for x in r_full
+                ] == b_rels
+                and all(
+                    relation_targets_clean_batches(x, right_rels_by_src, notes_by_branch_line["right"], right_all_batches)
+                    for x in r_full
+                )
             )
-            if l_match and r_match:
+            if base_body_ok and l_match and r_match:
                 for key, b_o in sorted(base_obs_by_key.items()):
                     if key[2] != wid:
                         continue
@@ -1594,20 +1884,29 @@ def analyze(
                     shared_occurrences.append(entry)
                     shared_by_key[key] = entry
                 continue
-            emit_conflicting_attribution(wid, l_full, r_full)
+            emit_conflicting_attribution(wid, l_full, r_full, duplicate_body=not base_body_ok)
             continue
 
         if l_full and r_full:
+            body_author_ok = all(len(all_authors_by_body[(o.vault, o.note, o.body)]) <= 1 for o in l_full)
             consistent = (
                 len(l_full) == len(r_full)
                 and all(same_observation_identity(x, y) for x, y in zip(l_full, r_full))
                 and all(
-                    relation_signature(x, left_rels_by_src, notes_by_branch_line["left"])
-                    == relation_signature(y, right_rels_by_src, notes_by_branch_line["right"])
+                    relation_signature(x, left_rels_by_src, notes_by_branch_line["left"], left_all_batches)
+                    == relation_signature(y, right_rels_by_src, notes_by_branch_line["right"], right_all_batches)
                     for x, y in zip(l_full, r_full)
                 )
+                and all(
+                    relation_targets_clean_batches(x, left_rels_by_src, notes_by_branch_line["left"], left_all_batches)
+                    for x in l_full
+                )
+                and all(
+                    relation_targets_clean_batches(y, right_rels_by_src, notes_by_branch_line["right"], right_all_batches)
+                    for y in r_full
+                )
             )
-            if consistent:
+            if consistent and body_author_ok:
                 for l_o, r_o in zip(l_full, r_full):
                     key = (l_o.vault, l_o.note, wid, l_o.batch_index)
                     if key in left_obs_by_key and key in right_obs_by_key:
@@ -1616,7 +1915,7 @@ def analyze(
                         shared_occurrences.append(entry)
                         shared_by_key[key] = entry
             else:
-                emit_conflicting_attribution(wid, l_full, r_full)
+                emit_conflicting_attribution(wid, l_full, r_full, duplicate_body=not body_author_ok)
 
     shared_occurrences.sort(key=lambda item: (
         item["vault"],
@@ -1640,9 +1939,6 @@ def analyze(
             predecessor_by_key[key] = entry
             predecessor_obs_by_key[key] = notes_by_branch_line["left"][target_note_name][entry["locations"]["left"]["line"]]
 
-    all_outgoing_names = sorted(
-        set(base.outgoing_target_notes) | set(left.outgoing_target_notes) | set(right.outgoing_target_notes)
-    )
     for oname in all_outgoing_names:
         if oname == target_note_name:
             continue
@@ -1664,7 +1960,18 @@ def analyze(
         r_by_key = {(o.vault, o.note, o.write_id, o.batch_index): o for o in r_out.observations if o.has_complete_lineage()}
         for key in sorted(set(l_by_key) & set(r_by_key)):
             l_o, r_o = l_by_key[key], r_by_key[key]
-            if not same_observation_identity(l_o, r_o):
+            assert l_o.write_id is not None
+            l_batch = left_all_batches.get(l_o.write_id, [])
+            r_batch = right_all_batches.get(l_o.write_id, [])
+            if (
+                not same_observation_identity(l_o, r_o)
+                or not batch_has_single_author(l_batch)
+                or not batch_is_single_note(l_batch)
+                or not batch_has_single_author(r_batch)
+                or not batch_is_single_note(r_batch)
+                or len(l_batch) != len(r_batch)
+                or any(not same_observation_identity(x, y) for x, y in zip(l_batch, r_batch))
+            ):
                 continue
             b_o = b_by_key.get(key)
             in_common = b_o is not None and same_observation_identity(b_o, l_o)
@@ -1715,67 +2022,6 @@ def analyze(
             continue
         branch_local.append(obs)
 
-    # Check incompatible recorded authors across ALL in-scope observations (including shared history)
-    # that share the exact same normalized body in the same note.
-    all_authors_by_body: dict[tuple[str, str, str], set[str]] = defaultdict(set)
-    for obs in left_obs + right_obs:
-        all_authors_by_body[(obs.vault, obs.note, obs.body)].add(canonical_json(obs.author))
-
-    incompat_groups: dict[tuple[str, str, str], list[Observation]] = defaultdict(list)
-    for obs in branch_local:
-        bkey = (obs.vault, obs.note, obs.body)
-        if len(all_authors_by_body[bkey]) > 1:
-            incompat_groups[bkey].append(obs)
-
-    for bkey in sorted(incompat_groups):
-        group = incompat_groups[bkey]
-        entries = []
-        endorsement_targets = []
-        for obs in group:
-            conflicted_branch_obs.add((obs.role, obs.vault, obs.note, obs.line))
-            obs_rels = rels_by_branch[obs.role].get((obs.note, obs.line), [])
-            rel_name = obs_rels[0].relation if len(obs_rels) == 1 else None
-            entries.append({
-                "branch": obs.role,
-                "relation": rel_name,
-                "occurrence": obs.to_dict(),
-            })
-            for rel in obs_rels:
-                if rel.relation == "endorses":
-                    target_obs = notes_by_branch_line[obs.role].get(rel.to_note, {}).get(rel.to_line)
-                    assert target_obs is not None
-                    endorsement_targets.append(build_endorsement_target(
-                        obs=obs,
-                        target_obs=target_obs,
-                        branch=obs.role,
-                    ))
-        entries.sort(key=lambda e: (
-            e["occurrence"]["vault"],
-            e["occurrence"]["note"],
-            e["occurrence"]["write_id"] or "",
-            e["occurrence"]["line_id"],
-            canonical_json(without_branch(e)),
-        ))
-        endorsement_targets.sort(key=endorsement_target_sort_key)
-        conflicts.append({
-            "conflict_kind": "conflicting_attribution",
-            "predecessor": None,
-            "duplicate_body_across_writes": True,
-            "existing_predecessor_endorsements": [],
-            "entries": entries,
-            "proposed_review": {
-                "decision_required": True,
-                "never_retarget_endorsement": True,
-                "endorsement_targets": endorsement_targets,
-                "summary": conflict_summary("conflicting_attribution", None),
-            },
-        })
-
-    branch_local = [
-        obs for obs in branch_local
-        if (obs.role, obs.vault, obs.note, obs.line) not in conflicted_branch_obs
-    ]
-
     # 5. Collect new branch-local relations targeting shared predecessors (target or outgoing).
     pred_actions: dict[tuple[str, str, str, int], list[tuple[str, str, Observation]]] = defaultdict(list)
     for obs in branch_local:
@@ -1817,30 +2063,35 @@ def analyze(
         right_bodies = {a[2].body for a in right_acts}
         dup_body = bool(left_bodies & right_bodies)
 
-        entries = []
-        endorsement_targets = list(shared_endorsements_by_pred.get(pred_key, []))
+        raw_entries = []
+        raw_endorsement_targets = list(shared_endorsements_by_pred.get(pred_key, []))
         for branch_name, rel_name, obs in actions:
             conflicted_branch_obs.add((obs.role, obs.vault, obs.note, obs.line))
-            entries.append({
+            raw_entries.append({
                 "branch": branch_name,
                 "relation": rel_name,
                 "occurrence": obs.to_dict(),
             })
             if rel_name == "endorses":
-                endorsement_targets.append(build_endorsement_target(
+                raw_endorsement_targets.append(build_endorsement_target(
                     obs=obs,
                     target_obs=pred_obs,
                     branch=branch_name,
                 ))
 
-        entries.sort(key=lambda e: (
-            e["occurrence"]["vault"],
-            e["occurrence"]["note"],
-            e["occurrence"]["write_id"] or "",
-            e["occurrence"]["line_id"],
-            canonical_json(without_branch(e)),
-        ))
-        endorsement_targets.sort(key=endorsement_target_sort_key)
+        entries = collapse_indistinguishable_branch_pairs(
+            raw_entries,
+            lambda e: (
+                e["occurrence"]["vault"],
+                e["occurrence"]["note"],
+                e["occurrence"]["write_id"] or "",
+                e["occurrence"]["line_id"],
+                canonical_json(without_branch(e)),
+            ),
+        )
+        endorsement_targets = collapse_indistinguishable_branch_pairs(
+            raw_endorsement_targets, endorsement_target_sort_key
+        )
 
         conflicts.append({
             "conflict_kind": ckind,
@@ -1868,18 +2119,18 @@ def analyze(
     for body_key in sorted(by_body):
         group = by_body[body_key]
         sides = {o.role for o in group}
-        if sides != {"left", "right"}:
+        incompat_author = len(all_authors_by_body[body_key]) > 1
+        if sides != {"left", "right"} and not incompat_author:
             continue
-        authors = {canonical_json(o.author) for o in group}
-        ckind = "independent_duplicate_write" if len(authors) == 1 else "conflicting_attribution"
-        entries = []
-        endorsement_targets = []
+        ckind = "conflicting_attribution" if incompat_author else "independent_duplicate_write"
+        raw_entries = []
+        raw_endorsement_targets = []
         shared_preds_hit: set[tuple[str, str, str, int]] = set()
         for obs in group:
             conflicted_branch_obs.add((obs.role, obs.vault, obs.note, obs.line))
             obs_rels = rels_by_branch[obs.role].get((obs.note, obs.line), [])
             rel_name = obs_rels[0].relation if len(obs_rels) == 1 else None
-            entries.append({
+            raw_entries.append({
                 "branch": obs.role,
                 "relation": rel_name,
                 "occurrence": obs.to_dict(),
@@ -1891,7 +2142,7 @@ def analyze(
                 if rel.relation == "endorses":
                     target_obs = notes_by_branch_line[obs.role].get(rel.to_note, {}).get(rel.to_line)
                     assert target_obs is not None
-                    endorsement_targets.append(build_endorsement_target(
+                    raw_endorsement_targets.append(build_endorsement_target(
                         obs=obs,
                         target_obs=target_obs,
                         branch=obs.role,
@@ -1902,16 +2153,21 @@ def analyze(
             only_pred = next(iter(shared_preds_hit))
             pred_obj = predecessor_summary(only_pred)
             existing_ends = list(shared_endorsements_by_pred.get(only_pred, []))
-            endorsement_targets.extend(existing_ends)
+            raw_endorsement_targets.extend(existing_ends)
 
-        entries.sort(key=lambda e: (
-            e["occurrence"]["vault"],
-            e["occurrence"]["note"],
-            e["occurrence"]["write_id"] or "",
-            e["occurrence"]["line_id"],
-            canonical_json(without_branch(e)),
-        ))
-        endorsement_targets.sort(key=endorsement_target_sort_key)
+        entries = collapse_indistinguishable_branch_pairs(
+            raw_entries,
+            lambda e: (
+                e["occurrence"]["vault"],
+                e["occurrence"]["note"],
+                e["occurrence"]["write_id"] or "",
+                e["occurrence"]["line_id"],
+                canonical_json(without_branch(e)),
+            ),
+        )
+        endorsement_targets = collapse_indistinguishable_branch_pairs(
+            raw_endorsement_targets, endorsement_target_sort_key
+        )
         conflicts.append({
             "conflict_kind": ckind,
             "predecessor": pred_obj,
@@ -1941,6 +2197,7 @@ def analyze(
             )
             for e in c["entries"]
         ),
+        canonical_json(without_branch(c["proposed_review"])),
     ))
 
     # 7. Remaining branch-local observations are one-sided changes.
@@ -2034,8 +2291,8 @@ def analyze(
         canonical_json(without_branch(item)),
     ))
 
-    # 8. Check for non-observation text, whitespace, ordering, related-note changes, or any
-    #    unexplained checksum difference across the target note and all discovered related notes.
+    # 8. Check for non-observation text, whitespace, ordering (including identical-body reorders),
+    #    one-sided freeform prose, or unexplained checksum differences across target and related notes.
     covered_notes: set[str] = set()
     for c in conflicts:
         for e in c["entries"]:
@@ -2061,6 +2318,7 @@ def analyze(
         item["note_checksum"],
         item["placements"],
         item["texts"],
+        item.get("write_order", []),
     ))
 
     # 9. Build unified proposed_reviews with provenance and evidence.
@@ -2266,7 +2524,9 @@ def compare_branches(
         outgoing_target_names: set[str] = set()
         for role in ("base", "left", "right"):
             try:
-                target_snap = runner.read_whole_note(staged_roots[role], role, vault, note)
+                target_snap = runner.read_whole_note(
+                    staged_roots[role], role, vault, note, visible_by_role[role]
+                )
                 target_by_role[role] = target_snap
                 if target_snap is not None:
                     in_rels = runner.read_incoming_relations(
@@ -2298,7 +2558,9 @@ def compare_branches(
             out_snaps: dict[str, NoteSnapshot | None] = {}
             for rname in sorted(related_note_names):
                 try:
-                    rel_snaps[rname] = runner.read_whole_note(staged_roots[role], role, vault, rname)
+                    rel_snaps[rname] = runner.read_whole_note(
+                        staged_roots[role], role, vault, rname, visible_by_role[role]
+                    )
                 except WithheldError as exc:
                     phase_reasons.extend(exc.reasons)
             for oname in sorted(outgoing_target_names):
@@ -2306,7 +2568,9 @@ def compare_branches(
                     out_snaps[oname] = rel_snaps[oname]
                     continue
                 try:
-                    out_snaps[oname] = runner.read_whole_note(staged_roots[role], role, vault, oname)
+                    out_snaps[oname] = runner.read_whole_note(
+                        staged_roots[role], role, vault, oname, visible_by_role[role]
+                    )
                 except WithheldError as exc:
                     phase_reasons.extend(exc.reasons)
             copies[role] = StagedCopy(
