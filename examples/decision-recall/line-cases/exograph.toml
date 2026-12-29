@@ -1,0 +1,10 @@
+schema = 2
+organisation = "pottery"
+
+[people.noa]
+[agents.wren]
+kind = "ai"
+owner = "person:noa"
+
+[legacy]
+noa = "human"

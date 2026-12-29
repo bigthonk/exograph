@@ -1173,6 +1173,55 @@ class First(unittest.TestCase):
         self.assertEqual((missing.returncode, missing.stdout), (2, ""))
 
 
+class LineCases(unittest.TestCase):
+    WHERE = recall.HERE / "line-cases"
+    # The category passed over and the stated lines supporting each move.
+    MOVES = {
+        "mixing table": ("proposal", [(49, "decision")]),
+        "clay sifting": ("question", [(51, "rule")]),
+        "Cedar workshop": ("proposal", [(52, "rule"), (53, "supersedes"), (54, "supersedes")]),
+    }
+
+    def test_which_lines_can_change_first_place(self):
+        moved = set()
+        with (compare.corpus(BINARY, where=self.WHERE) as (root, reader, cases),
+              recall.session(BINARY, root, reader) as server):
+            for kind, query, project, pin in cases:
+                with self.subTest(query=query):
+                    scan = recall.Search(server, project)
+                    plain = recall.find(scan, query)["candidates"]
+                    search = recall.Search(server, project)
+                    answer = compare.public(recall.decide(search, query))
+                    self.assertEqual((scan.calls, search.calls), (1, 3 if pin else 1))
+                    self.assertEqual(answer["outcome"], "found" if pin else "nothing_found")
+                    if not pin:
+                        self.assertEqual(answer["candidates"], [])
+                        continue
+                    choice = answer["first_choice"]
+                    self.assertEqual(spot(answer["first"]), f"{pin[1]}:{pin[2]}")
+                    self.assertEqual(answer["candidates"], [answer["first"], *answer["competing"]])
+                    if query not in self.MOVES:
+                        self.assertEqual(answer["candidates"], plain)
+                        self.assertEqual(choice["passed_over"], [])
+                        if kind in ("distractor", "future"):
+                            self.assertTrue(choice["doubtful"])
+                        continue
+                    moved.add(query)
+                    self.assertEqual(answer["candidates"], [plain[1], plain[0], *plain[2:]])
+                    self.assertEqual(answer["ruled_out"], [])
+                    self.assertEqual((choice["reason"], choice["doubts"]), ("moved_up", []))
+                    passed, = choice["passed_over"]
+                    weak, evidence = self.MOVES[query]
+                    self.assertEqual((passed["loc"], passed["category"], passed["by"]),
+                                     (plain[0]["loc"], weak, "settled"))
+                    self.assertEqual([(e["loc"]["lines"][0], e["category"])
+                                      for e in passed["evidence"]], evidence)
+                    self.assertEqual(passed["evidence"][-1]["loc"], answer["first"]["loc"])
+                    self.assertIn(f"[{weak}]", choice["explanation"])
+                    self.assertIn(f"[{evidence[0][1]}]", choice["explanation"])
+        self.assertEqual(moved, set(self.MOVES))
+
+
 class FirstSet(unittest.TestCase):
     def test_a_set_laid_out_as_the_first_one_is_read_from_its_fixture(self):
         with compare.corpus(BINARY, where=compare.HERE, reader=compare.READER) as (root, flags, cases):
