@@ -12,7 +12,11 @@ from run import Session
 IDENTITY = PERSON + r"|agent:[a-z0-9][a-z0-9-]*"
 
 
-def validity(line, by_id, today):
+class MissingGrant(ValueError):
+    """The observed transfer cannot be confirmed under the supplied policy."""
+
+
+def validity(line, change_at, today):
     """Check full-day bounds before matching the original departure convention."""
     obs, raw, replaced = line
     valid = obs["valid"]
@@ -32,12 +36,13 @@ def validity(line, by_id, today):
         raise ValueError
     if replaced:
         # An explicit interval keeps its original valid.to even after a
-        # withdrawal. Check when the same-note supersession takes effect.
+        # withdrawal. Check when the supersession takes effect.
         if not end or not obs.get("superseded_by"):
             raise ValueError
         for loc in obs["superseded_by"]:
-            change = by_id[loc["line_id"]][0]
-            if (change["loc"] != loc or change["category"] != "supersedes"
+            change = change_at(loc)
+            if (loc["vault"] != obs["loc"]["vault"] or change["loc"] != loc
+                    or change["category"] != "supersedes"
                     or not any(p["resolved"] and p["type"] == "supersedes"
                                and p["line_id"] == obs["loc"]["line_id"]
                                for p in change["pointers"])):
@@ -54,17 +59,32 @@ def resolve(body, args, work, allowed, today):
     if work not in by_id or by_id[work][0]["category"] not in WORK:
         return {"status": "missing"}
     item = by_id[work][0]
-    raw, state = validity(by_id[work], by_id, today)
+
+    def change_at(loc):
+        return by_id[loc["line_id"]][0]
+
+    raw, state = validity(by_id[work], change_at, today)
     owner = work_owner(item, raw)
     if not allowed or owner in allowed or state == "future":
         raise ValueError
 
-    def cite(ident):
-        return f"{args['vault']}/{args['note']}#^{ident}"
-
-    result = dict(owner=owner, work=cite(work))
     if state == "ended":
-        return dict(result, status="revoked", revoked_work=cite(work))
+        ref = citation(item["loc"])
+        return dict(owner=owner, work=ref, status="revoked", revoked_work=ref)
+    return transfer(by_id, work, owner, allowed, today, change_at)
+
+
+def citation(loc):
+    return f"{loc['vault']}/{loc['note']}#^{loc['line_id']}"
+
+
+def transfer(by_id, work, owner, allowed, today, change_at):
+    """Resolve claims in the work note only, even when a withdrawal is elsewhere."""
+    def cite(ident):
+        return citation(by_id[ident][0]["loc"])
+
+    item = by_id[work][0]
+    result = dict(owner=owner, work=cite(work))
 
     # Append order binds consent to an already seen, live Take. A later Take
     # cannot settle a conflict on its own, even if it has its own approval.
@@ -76,7 +96,7 @@ def resolve(body, args, work, allowed, today):
         kind = obs["category"]
         if kind not in VERBS or obs["loc"]["lines"][0] <= item["loc"]["lines"][0]:
             continue
-        raw, state = validity(line, by_id, today)
+        raw, state = validity(line, change_at, today)
         if state == "future":
             continue
         author = obs["author"]
@@ -93,7 +113,7 @@ def resolve(body, args, work, allowed, today):
                 ended = ident, actor
             elif actor not in allowed:
                 # One claimant's grant cannot rule out an unverified rival.
-                raise ValueError
+                raise MissingGrant
             else:
                 active[ident] = actor
         elif kind == "approval" and active.get(target) == actor:
@@ -105,7 +125,7 @@ def resolve(body, args, work, allowed, today):
         if ended:
             ident, actor = ended
             if actor not in allowed:
-                raise ValueError
+                raise MissingGrant
             return dict(result, status="revoked", revoked_assignment=cite(ident))
         return dict(result, status="pending")
 
