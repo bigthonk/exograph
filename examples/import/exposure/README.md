@@ -12,7 +12,8 @@ acquires no locks, never copies notes, never runs `sync`, and never broadens
 access. Pass `-B` (`python3 -B`) when running from a writable checkout if you
 also want Python to skip writing `__pycache__/` bytecode next to the scripts.
 
-Requires Python 3.11 or later (standard library only).
+Requires Python 3.11 or later on a POSIX system (Linux or macOS; standard
+library only, using descriptor-relative filesystem operations).
 
 ## Workflow
 
@@ -26,8 +27,8 @@ cargo build --locked --example import --example import-apply
 examples/import/plan ~/private-notes ~/exograph/vaults/team/maps research \
   | python3 -B examples/import/exposure/exposure.py - ~/private-notes ~/exograph/vaults/team/maps
 
-# Or save a private plan file with owner-only permissions (0600) to reuse for preview and apply:
-(umask 077 && examples/import/plan ~/private-notes ~/exograph/vaults/team/maps research > plan.json)
+# Or save a fresh private plan file with owner-only permissions (0600) to reuse for preview and apply:
+rm -f plan.json && (umask 077 && set -C && examples/import/plan ~/private-notes ~/exograph/vaults/team/maps research > plan.json)
 python3 -B examples/import/exposure/exposure.py plan.json ~/private-notes ~/exograph/vaults/team/maps
 
 # 3. Count-only shareable report (no names, paths, titles, vault IDs, or hashes)
@@ -127,10 +128,13 @@ inventory, source verification, and plan freshness):
   and are not scanned for secrets.
 - **Re-check before copying**: files can change between planning, exposure
   preview, and `import-apply`. A source file whose size or SHA-256 no longer
-  matches the plan is flagged as `stale_plan`, and any destination drift
-  (deleted/changed files, new obstructions, spelling collisions, or live title
-  ambiguity mismatches) is flagged as `stale_destination_plan`; re-run
-  `examples/import/plan` before copying.
+  matches the plan is flagged as `stale_plan`, and observable destination drift
+  relative to the version-1 plan (changed file statuses, new obstructions or
+  spelling collisions, and live title-ambiguity mismatches) is flagged as
+  `stale_destination_plan`. Because version-1 plans do not record destination
+  checksums for `changed` entries or unrelated notes, re-editing an already-
+  `changed` file while preserving its title is not observable from the plan
+  alone; always re-run `examples/import/plan` before copying.
 - **No symlink traversal or parent traversal**: `..` segments are rejected,
   collection/root directories are opened step-by-step with
   `O_DIRECTORY | O_NOFOLLOW`, authorized vaults are opened relative to the same

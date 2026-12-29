@@ -1,7 +1,7 @@
 """Read-only destination vault identification and reader-policy resolution.
 
-Python 3.11 or later, standard library only. Mirrors Exograph's schema-2 config rules
-(`exo_config`) and reach rules (`exo_access`, Contract 7.1-7.4). Unknown, missing,
+Python 3.11 or later on POSIX, standard library only. Mirrors Exograph's schema-2 config
+rules (`exo_config`) and reach rules (`exo_access`, Contract 7.1-7.4). Unknown, missing,
 malformed, or unrecognized reader policies are always reported as unresolved, never as
 private.
 
@@ -19,10 +19,13 @@ from pathlib import Path
 import re
 import stat
 import tomllib
+import unicodedata
 
-from titles import open_plain_directory, reject_parent_traversal
+from titles import open_plain_directory, reject_parent_traversal, rust_strip
 
 MAX_CONFIG_BYTES = 1024 * 1024
+MAX_CHAIN_LEN = 8
+MAX_U64 = (1 << 64) - 1
 
 _O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -62,17 +65,23 @@ def format_identity(identity: tuple[str, str]) -> str:
 
 
 def parse_chain(as_flag: str, for_flags: list[str]) -> list[tuple[str, str]]:
-    """Parse `--as` and repeatable `--for` flags into an identity chain (Contract 7.4)."""
+    """Parse `--as` and repeatable `--for` flags into an identity chain (Contract 7.4).
+
+    Uses Rust whitespace trimming (`rust_strip`) and enforces `Chain::MAX_LEN = 8`.
+    """
     parts: list[str] = []
     for item in for_flags:
-        segments = [seg.strip() for seg in item.split(">")]
+        segments = [rust_strip(seg) for seg in item.split(">")]
         if not segments or any(not seg for seg in segments):
             raise ValueError("empty identity in --for chain")
         parts.extend(segments)
-    actor_text = as_flag.strip()
+    actor_text = rust_strip(as_flag)
     if not actor_text:
         raise ValueError("--as identity cannot be empty")
     parts.append(actor_text)
+
+    if len(parts) > MAX_CHAIN_LEN:
+        raise ValueError(f"caller chain has {len(parts)} identities; maximum is {MAX_CHAIN_LEN}")
 
     chain: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
@@ -146,7 +155,9 @@ class OrgConfig:
 
     def reach(self, chain: list[tuple[str, str]]) -> tuple[frozenset[str], frozenset[str]] | None:
         """Return `(read_vaults, write_vaults)` for `chain`, or None if refused (Contract 7.3)."""
-        if not chain:
+        if not chain or len(chain) > MAX_CHAIN_LEN:
+            return None
+        if len(set(chain)) != len(chain):
             return None
         for kind, name in chain:
             if kind == "person":
@@ -201,12 +212,87 @@ def _vault_kind_of(vault_id: str) -> str:
     return vault_id.split("/", 1)[0]
 
 
-def _is_strict_int(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
+def _is_u64(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= MAX_U64
 
 
-def _is_nonempty_single_line(value: object) -> bool:
-    return isinstance(value, str) and bool(value.strip()) and "\n" not in value
+def _is_nonempty_trimmed_single_line(value: object) -> bool:
+    """Match `exo_config::config::single_line` (for `organisation`)."""
+    return isinstance(value, str) and bool(rust_strip(value)) and "\n" not in value
+
+
+def _is_nonempty_raw_single_line(value: object) -> bool:
+    """Match `exo_config::config::bad_line` (for `model` and `harness`: non-empty, no LF)."""
+    return isinstance(value, str) and bool(value) and "\n" not in value
+
+
+def _is_local_path(url: str) -> bool:
+    """Match `exo_config::config::is_local_path`."""
+    if "://" in url:
+        return False
+    colon = url.find(":")
+    slash = url.find("/")
+    if colon >= 0 and slash >= 0:
+        return colon > slash
+    if colon >= 0:
+        return False
+    return True
+
+
+def _unusable_repo_id(repo_id: str) -> str | None:
+    """Match `exo_config::config::unusable_id`."""
+    if not repo_id:
+        return "it is empty"
+    for ch in repo_id:
+        if unicodedata.category(ch) == "Cc" or ch == "\\":
+            return "it holds a control character or a backslash"
+    for seg in repo_id.split("/"):
+        if seg in ("", ".", ".."):
+            return "it has an empty, '.' or '..' segment"
+        if seg.startswith("-"):
+            return "a segment starts with '-'"
+    return None
+
+
+def _repo_id_from_url(url: str) -> str | None:
+    """Match `exo_config::config::repo_id_from_url`."""
+    trimmed = rust_strip(url)
+    if not trimmed:
+        return None
+    if trimmed.startswith("file://"):
+        rest = trimmed[len("file://") :]
+        path = rest[len("localhost") :] if rest.startswith("localhost") else rest
+        host = "localhost"
+    elif "://" in trimmed:
+        _, rest = trimmed.split("://", 1)
+        if "/" in rest:
+            authority, path = rest.split("/", 1)
+        else:
+            authority, path = rest, ""
+        host_port = authority.rsplit("@", 1)[-1]
+        if host_port.startswith("["):
+            host = host_port[1:].split("]", 1)[0]
+        else:
+            host = host_port.split(":", 1)[0]
+        host = host.lower()
+    elif _is_local_path(trimmed):
+        host = "localhost"
+        path = trimmed
+    else:
+        if ":" in trimmed:
+            authority, path = trimmed.split(":", 1)
+        else:
+            authority, path = trimmed, ""
+        host = authority.rsplit("@", 1)[-1].lower()
+    if not host:
+        return None
+    segments = [seg for seg in path.split("/") if seg not in ("", ".", "..")]
+    joined = "/".join(segments)
+    if joined.endswith(".git"):
+        joined = joined[: -len(".git")]
+    if not joined:
+        return None
+    return f"{host}/{joined}"
 
 
 def _check_team_list(value: object, table: str) -> tuple[tuple[str, ...] | None, str | None, str | None]:
@@ -253,7 +339,7 @@ def _read_config_from_root_fd(root_fd: int) -> tuple[str | None, str | None, str
 
 
 def parse_org_config(text: str) -> tuple[OrgConfig | None, str | None, str | None]:
-    """Parse and validate schema-2 `exograph.toml`."""
+    """Parse and validate schema-2 `exograph.toml`, matching `exo_config::Config::parse`."""
     try:
         data = tomllib.loads(text)
     except (tomllib.TOMLDecodeError, ValueError, TypeError, RecursionError):
@@ -263,7 +349,7 @@ def parse_org_config(text: str) -> tuple[OrgConfig | None, str | None, str | Non
         return None, "invalid_config", "exograph.toml root must be a table"
 
     schema = data.get("schema")
-    if not _is_strict_int(schema):
+    if not isinstance(schema, int) or isinstance(schema, bool) or not (0 <= schema <= (1 << 32) - 1):
         return None, "invalid_config", "exograph.toml is missing integer schema = 2"
     if schema != 2:
         return None, "unsupported_schema", f"exograph.toml declares schema = {schema}; only schema = 2 is supported"
@@ -280,7 +366,7 @@ def parse_org_config(text: str) -> tuple[OrgConfig | None, str | None, str | Non
         )
 
     org_name = data.get("organisation")
-    if not _is_nonempty_single_line(org_name):
+    if not _is_nonempty_trimmed_single_line(org_name):
         return None, "invalid_config", "organisation must be a non-empty single line"
 
     if "index" in data:
@@ -290,8 +376,8 @@ def parse_org_config(text: str) -> tuple[OrgConfig | None, str | None, str | Non
         extra = sorted(set(idx.keys()) - _INDEX_KEYS)
         if extra:
             return None, "unknown_policy_key", f"[index] contains unrecognized keys: {', '.join(extra)}"
-        if "max_text_bytes" in idx and (not _is_strict_int(idx["max_text_bytes"]) or idx["max_text_bytes"] < 0):
-            return None, "invalid_config", "[index].max_text_bytes must be a non-negative integer"
+        if "max_text_bytes" in idx and not _is_u64(idx["max_text_bytes"]):
+            return None, "invalid_config", "[index].max_text_bytes must be a u64 integer"
 
     if "fetch" in data:
         fetch = data["fetch"]
@@ -300,8 +386,8 @@ def parse_org_config(text: str) -> tuple[OrgConfig | None, str | None, str | Non
         extra = sorted(set(fetch.keys()) - _FETCH_KEYS)
         if extra:
             return None, "unknown_policy_key", f"[fetch] contains unrecognized keys: {', '.join(extra)}"
-        if "poll_seconds" in fetch and (not _is_strict_int(fetch["poll_seconds"]) or fetch["poll_seconds"] < 0):
-            return None, "invalid_config", "[fetch].poll_seconds must be a non-negative integer"
+        if "poll_seconds" in fetch and not _is_u64(fetch["poll_seconds"]):
+            return None, "invalid_config", "[fetch].poll_seconds must be a u64 integer"
 
     hosted_configured = False
     if "hosted" in data:
@@ -311,28 +397,45 @@ def parse_org_config(text: str) -> tuple[OrgConfig | None, str | None, str | Non
         extra = sorted(set(hosted.keys()) - _HOSTED_KEYS)
         if extra:
             return None, "unknown_policy_key", f"[hosted] contains unrecognized keys: {', '.join(extra)}"
-        if "commit_seconds" in hosted and (not _is_strict_int(hosted["commit_seconds"]) or hosted["commit_seconds"] < 1):
-            return None, "invalid_config", "[hosted].commit_seconds must be an integer >= 1"
+        if "commit_seconds" in hosted and (not _is_u64(hosted["commit_seconds"]) or hosted["commit_seconds"] < 1):
+            return None, "invalid_config", "[hosted].commit_seconds must be a u64 integer >= 1"
         hosted_configured = True
 
     if "repo" in data:
         repos = data["repo"]
         if not isinstance(repos, list):
             return None, "invalid_config", "[[repo]] must be an array of tables"
+        seen_repo_ids: set[str] = set()
         for repo in repos:
             if not isinstance(repo, dict):
                 return None, "invalid_config", "[[repo]] entries must be tables"
             extra = sorted(set(repo.keys()) - _REPO_KEYS)
             if extra:
                 return None, "unknown_policy_key", f"[[repo]] contains unrecognized keys: {', '.join(extra)}"
-            if not isinstance(repo.get("url"), str) or not repo["url"].strip():
-                return None, "invalid_config", "[[repo]].url must be a non-empty string"
-            if "id" in repo and not isinstance(repo["id"], str):
-                return None, "invalid_config", "[[repo]].id must be a string"
+            url = repo.get("url")
+            if not isinstance(url, str):
+                return None, "invalid_config", "[[repo]].url must be a string"
+            if "id" in repo:
+                repo_id = repo["id"]
+                if not isinstance(repo_id, str) or _unusable_repo_id(repo_id) is not None:
+                    return None, "invalid_config", "[[repo]].id is not a valid repository id"
+            else:
+                repo_id = _repo_id_from_url(url)
+                if repo_id is None or _unusable_repo_id(repo_id) is not None:
+                    return None, "invalid_config", "[[repo]].url does not yield a valid repository id"
+            if repo_id in seen_repo_ids:
+                return None, "invalid_config", "[[repo]] configures duplicate repository id"
+            seen_repo_ids.add(repo_id)
             if "refs" in repo:
                 refs = repo["refs"]
-                if not isinstance(refs, list) or not refs or not all(isinstance(r, str) and r.strip() for r in refs):
-                    return None, "invalid_config", "[[repo]].refs must be a non-empty list of strings"
+                if (
+                    not isinstance(refs, list)
+                    or not refs
+                    or not all(isinstance(r, str) and bool(rust_strip(r)) for r in refs)
+                ):
+                    return None, "invalid_config", "[[repo]].refs must be a non-empty list of non-blank strings"
+                if len(set(refs)) != len(refs):
+                    return None, "invalid_config", "[[repo]].refs lists a ref twice"
 
     if "legacy" in data:
         legacy = data["legacy"]
@@ -381,9 +484,9 @@ def parse_org_config(text: str) -> tuple[OrgConfig | None, str | None, str | Non
             kind = aval.get("kind", "ai")
             if not isinstance(kind, str) or kind not in ("human", "ai"):
                 return None, "invalid_config", f"{table}: kind must be human or ai"
-            if "model" in aval and not _is_nonempty_single_line(aval["model"]):
+            if "model" in aval and not _is_nonempty_raw_single_line(aval["model"]):
                 return None, "invalid_config", f"{table}: model must be a non-empty single line"
-            if "harness" in aval and not _is_nonempty_single_line(aval["harness"]):
+            if "harness" in aval and not _is_nonempty_raw_single_line(aval["harness"]):
                 return None, "invalid_config", f"{table}: harness must be a non-empty single line"
             raw_owner = aval.get("owner")
             owner = parse_identity(raw_owner) if isinstance(raw_owner, str) else None
@@ -457,7 +560,6 @@ def parse_org_config(text: str) -> tuple[OrgConfig | None, str | None, str | Non
 
 
 def _abs_no_parent_traversal(path: Path) -> Path:
-    """Reject `..` segments and return an absolute lexical path without following symlinks."""
     reject_parent_traversal(path)
     if path.is_absolute():
         return path
@@ -502,9 +604,6 @@ def _locate_vault_lexical(
 def _open_vault_relative_to_root(root_fd: int, vault_id: str) -> tuple[int | None, str | None, str | None]:
     """Open `vaults/<vault_id>` step-by-step from `root_fd` with `O_DIRECTORY | O_NOFOLLOW`
     and descriptor-based exact spelling checks (Contract 7.2).
-
-    Returns `(vault_fd, None, None)` on success; `(None, error_code, detail)` when the
-    directory is absent, not a plain directory, or mismatched in case.
     """
     segments = ["vaults", *vault_id.split("/")]
     cur_fd = root_fd
@@ -516,7 +615,6 @@ def _open_vault_relative_to_root(root_fd: int, vault_id: str) -> tuple[int | Non
             except OSError:
                 return None, "invalid_directory", "cannot list root vault directory"
             if seg not in names:
-                # Distinguish missing directory from a case-folded alias on case-insensitive FS.
                 if any(existing.lower() == seg.lower() for existing in names):
                     return None, "vault_case_mismatch", "destination vault path does not match exact on-disk spelling"
                 return None, "missing_vault_dir", "destination vault directory does not exist"
@@ -760,7 +858,6 @@ def resolve_audience(
 
         assert org is not None
 
-        # Enforce caller access boundary BEFORE inspecting `vaults/` inside `root_fd`.
         if caller_chain is not None:
             caller_reach = org.reach(caller_chain)
             if caller_reach is None:
@@ -786,14 +883,14 @@ def resolve_audience(
                     out_vault_kind="unknown",
                 )
 
-        # Open the destination vault directly relative to the authorized `root_fd`!
         bound_vault_fd, open_code, open_detail = _open_vault_relative_to_root(root_fd, vault_id)
         if open_code == "vault_case_mismatch":
+            # Contract 7.2: a case-folded alias belongs to another name; never open or scan it.
             return unresolved(
                 code="vault_case_mismatch",
                 detail=open_detail or "destination vault spelling does not match disk",
-                policy_source="invalid",
-                access_allowed=True,
+                policy_source="denied" if caller_chain is not None else "invalid",
+                access_allowed=False,
                 hosted=org.hosted_configured,
                 creds=credentials_present,
                 out_vault_id=None,

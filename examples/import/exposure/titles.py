@@ -47,8 +47,12 @@ _SIMPLE_ESCAPES = {
 }
 
 
-def _r_strip(text: str) -> str:
+def rust_strip(text: str) -> str:
     return text.strip(_RUST_WS_CHARS)
+
+
+def _r_strip(text: str) -> str:
+    return rust_strip(text)
 
 
 def _r_lstrip(text: str) -> str:
@@ -432,6 +436,8 @@ def parse_title(path: str, raw_bytes: bytes) -> tuple[str, str]:
 
 
 def _open_dir_step(name: str, dir_fd: int | None = None) -> int:
+    if os.open not in os.supports_dir_fd:
+        raise ValueError("POSIX descriptor-relative filesystem support is required")
     flags = os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW
     if dir_fd is None:
         fd = os.open(name, flags)
