@@ -447,6 +447,8 @@ class ApprovalCheckTests(unittest.TestCase):
             ("# Nora: Approved.\n", None, "empty_source"),
             ("m1\n# Nora: Approved.\n", "m1", "empty_cited_location"),
             ("p.1\n# Nora: Approved.\n", "p.1", "empty_cited_location"),
+            ("## Approved by Nora\n", None, "empty_source"),
+            ("p.1\n## Approved by Nora\n", "p.1", "empty_cited_location"),
         ):
             with self.subTest(text=text):
                 classification, reasons, _, complete = ac.analyze_source({"text": text}, at)
