@@ -13,7 +13,7 @@ before starting. Each draft has room for one contributor and can land alone.
   `events[].id` in the JSON output. Show the event that takes its place when
   the correction is left out. Make clear that Scout guessed and Alice gave no reason.
 - **Check** — After [setup](README.md#run-the-launch-demo-from-source), run
-  `cargo run --locked --offline -- demo --json` with and without
+  `cargo run --locked --offline --manifest-path rattle/rust/Cargo.toml -p exograph -- demo --json` with and without
   `--without-correction`. Expect `launch-3` and `launch-1` respectively.
 
 ## UX · Help a reader retry an empty search

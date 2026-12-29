@@ -88,6 +88,60 @@ date a source import, verify a passage or code, or establish what an assistant
 actually received. Use a small, quiet vault. Each cutoff starts a fresh
 offline server. To vary the effective day instead, use the comparison below.
 
+## Which handoffs need another look?
+
+Add `--handoffs` to the trace and pipe in a JSON array. Pick receipts for
+the **same decision and effective day**. Copy each cited decision's full
+`id` from the handoff. This example uses the corrected Harbor copy above.
+
+```sh
+printf '%s\n' '[
+  {"at":"2026-03-09", "cite":"team/harbor:decisions/harbor-refunds.md#^0ca6a6b41913"},
+  {"at":"2026-03-10T17:00:00", "cite":"team/harbor:decisions/harbor-refunds.md#^0ca6a6b41913"},
+  {"at":"2026-03-11", "cite":"team/harbor:decisions/harbor-refunds.md#^c850201323f6"}
+]' | python3 examples/recorded-history/history.py --binary "$EXOGRAPH" \
+  --root target/harbor/root --as person:alice --vault team/harbor \
+  --note decisions/harbor-refunds.md --effective 2026-02-20 \
+  --recorded-from 2026-02-20 --recorded-through 2026-03-15 \
+  --trace-line c850201323f6 --handoffs "refund limit"
+```
+
+Read `handoffs` by `receipt` number, starting at 1 in input order.
+
+- `unaffected` includes receipt 1. Its citation and the sole recorded
+  answer both match the opening answer.
+- `indeterminate` includes receipt 2. A write on that day could come
+  before or after the handoff, even at 17:00. The join sets aside every
+  related write day, even if its day-end answer stayed the same.
+- `affected` includes receipt 3. Review a handoff when the sole answer
+  changed from the opening check (`changed_answer`) or when the receipt
+  cites a different decision from the one supported then (`citation_mismatch`).
+  The comparison uses exact line IDs. It cannot tell whether different
+  wording means the same thing.
+
+For a temporary change run
+`python3 examples/recorded-history/test_history.py -v -k handoffs`.
+In the delayed replay both checks give €50. The 11 and 18 March handoffs
+cite €50 and are unaffected. The 13 March handoff citing €80 and the
+14 March handoff still citing €50 both need review. Follow `transition.day`
+to the 12 March point's endorsement and `next_transition.day` to the
+15 March withdrawal. Both change days are indeterminate. A transition
+gives the adjacent day-end answers, with null for a missing or disputed
+choice. A null transition means no such change in that direction within
+the window. On a write day look up the receipt's own `day` in `points`.
+
+Use exactly `at` and `cite`. Convert times to the stamps' local calendar
+first (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`, no offset). The window
+starts **after** the opening day and includes the closing day. Times
+outside it, malformed rows, unavailable traces, missing or disputed
+answers at either the opening or the handoff, and citations absent from
+the corresponding day-end decision groups leave the receipt indeterminate.
+Check `reason` before drawing conclusions. The join never fetches receipt
+references or prints unmatched citations. Supply a UTF-8 JSON array
+up to 1 MiB with unique keys. An empty array asks about no handoffs.
+Only supplied receipts are checked. They prove neither delivery nor
+execution, and cannot establish what anyone saw.
+
 ## Did an approval run out?
 
 Add `--compare-effective` to the same command. For example, the workshop
