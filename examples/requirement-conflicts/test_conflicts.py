@@ -51,7 +51,7 @@ class TwoSlots(unittest.TestCase):
             self.assertEqual(report["status"], "impossible" if smallest else "unresolved", pattern)
 
 
-class Crossings(Reader):
+class CrossingFixture(Reader):
     def setUp(self):
         super().setUp()
         self.a = self.line("alder", "Alder", "decision", "Sail Alder on the first tide.")
@@ -76,10 +76,14 @@ class Crossings(Reader):
             input=data, text=True, capture_output=True, timeout=30, env=self.env)
         self.assertEqual(proc.stderr, "")
         report = json.loads(proc.stdout)
-        self.assertEqual(proc.returncode,
-                         {"compatible": 0, "impossible": 1, "unresolved": 2}[report["status"]])
+        codes = {"compatible": 0, "impossible": 1, "unresolved": 2}
+        if "--repair" in extra:
+            codes = {"repairable": 0, "unchanged": 0, "no_repair": 1, "unresolved": 2}
+        self.assertEqual(proc.returncode, codes[report["status"]])
         return report
 
+
+class Crossings(CrossingFixture):
     def test_smallest_conflict_and_each_omission(self):
         # Existing baseline: every decision individually qualifies.
         for route in self.routes:

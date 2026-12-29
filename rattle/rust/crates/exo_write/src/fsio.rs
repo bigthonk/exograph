@@ -648,6 +648,8 @@ pub struct NoteFile {
 pub struct Walk {
     /// The notes, in path order.
     pub files: Vec<NoteFile>,
+    /// The entry budget stopped a bounded walk before it finished.
+    pub truncated: bool,
     /// Links, plus non-UTF-8 names of regular .md files and non-dot directories.
     pub skipped: u64,
     /// The walk already counted a link at the vault's own .exograph entry.
@@ -655,6 +657,8 @@ pub struct Walk {
     /// Directories that could not be listed, entries whose kind could not be told, and
     /// notes and directories whose name no note path holds ([`exo_vault::path`]).
     pub unreadable: u64,
+    /// The subset of `unreadable` excluded by the vault path grammar.
+    pub invalid_names: u64,
 }
 
 /// Every `*.md` file under `vault`, in path order, outside directories whose name
@@ -662,7 +666,12 @@ pub struct Walk {
 /// note the walk finds can be asked for by its path. Symbolic links are not followed, so
 /// nothing outside the vault is ever read. A missing directory is an empty vault.
 pub fn walk_notes(vault: &Path) -> Walk {
-    walk_from(vault.to_path_buf(), String::new())
+    walk_notes_within(vault, usize::MAX)
+}
+
+/// As [`walk_notes`], setting `truncated` if the entry limit cuts the walk short.
+pub fn walk_notes_within(vault: &Path, entries: usize) -> Walk {
+    walk_from(vault.to_path_buf(), String::new(), entries)
 }
 
 /// The notes under `sources/` only, with the same rules and the same paths as
@@ -691,16 +700,16 @@ pub fn walk_sources(vault: &Path) -> Result<Vec<NoteFile>> {
             Err(_) => false,
         };
         if is_dir {
-            return Ok(walk_from(entry.path(), "sources/".to_string()).files);
+            return Ok(walk_from(entry.path(), "sources/".to_string(), usize::MAX).files);
         }
     }
     Ok(Vec::new())
 }
 
-fn walk_from(start: PathBuf, prefix: String) -> Walk {
+fn walk_from(start: PathBuf, prefix: String, mut left: usize) -> Walk {
     let mut walk = Walk::default();
     let mut pending: Vec<(PathBuf, String)> = vec![(start, prefix)];
-    while let Some((dir, prefix)) = pending.pop() {
+    'walk: while let Some((dir, prefix)) = pending.pop() {
         let entries = match read_dir_entered(&dir) {
             Ok(entries) => entries,
             Err(e) => {
@@ -711,6 +720,11 @@ fn walk_from(start: PathBuf, prefix: String) -> Walk {
             }
         };
         for entry in entries {
+            if left == 0 {
+                walk.truncated = true;
+                break 'walk;
+            }
+            left -= 1;
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(_) => {
@@ -756,6 +770,7 @@ fn walk_from(start: PathBuf, prefix: String) -> Walk {
                 if is_folder_name(&name) {
                     pending.push((entry.path(), format!("{prefix}{name}/")));
                 } else {
+                    walk.invalid_names += 1;
                     walk.unreadable += 1;
                 }
             } else if kind.is_file() && name.ends_with(".md") {
@@ -765,6 +780,7 @@ fn walk_from(start: PathBuf, prefix: String) -> Walk {
                         abs: entry.path(),
                     });
                 } else {
+                    walk.invalid_names += 1;
                     walk.unreadable += 1;
                 }
             }
