@@ -12,7 +12,6 @@ program.
 - [Self-hosted quickstart](#self-hosted-quickstart)
 - [Teams and access, by hand](#teams-and-access-by-hand)
 - [Writing as a person](#writing-as-a-person)
-- [Capture correction cases (portable source build)](guides/revision-cases.md)
 - [Bringing existing notes in](#bringing-existing-notes-in)
 - [The eight tools](#the-eight-tools)
 - [Browse your memory](#browse-your-memory)
@@ -419,6 +418,9 @@ as that person's with kind `unknown`. `sync` counts a line with no provenance ta
 evidence as a defect. Paragraphs and plain bullets outside `sources/` are stored and
 `read` returns them, but `search` finds only a note's title and its `- [category]`
 lines.
+
+On the portable source build an administrator can
+[capture correction cases](guides/revision-cases.md) for a vault. This is off by default.
 
 ## Bringing existing notes in
 

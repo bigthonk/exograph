@@ -44,6 +44,7 @@ def batches(root):
     store = root / STORE
     assert store.is_dir(), "missing durable pre-change boundary"
     assert store.stat().st_mode & 0o077 == 0
+    assert all(p.stat().st_mode & 0o077 == 0 for p in store.iterdir())
     head = json.loads((store / "head.json").read_bytes())
     result = []
     for pin in head["pins"]:
@@ -73,6 +74,7 @@ def check_hall(pair, revisions):
             assert line["to"] is None
     new = first["events"][0]["revision"]
     assert (new["observed"], new["from"]) == ("2026-06-03", "2026-06-02")
+    assert all(b["before"]["complete"] for b in pair)
     before = first["before"]
     notes = before["notes"]
     lines = {notes[o["note"]]["path"]: o for o in before["lines"]}
@@ -131,6 +133,7 @@ def race(binary, root, revisions):
         request = correction({"hall-2": ("000000000000", result["checksum"])})
         unresolved = probe.call(stdio, "note_append", **request)
         assert unresolved["unresolved"] and len(batches(root)) == 4
+        assert "unresolved" in (root / STORE / "gap").read_text()
         return unresolved["checksum"]
 
 
@@ -151,6 +154,7 @@ def replay(binary, root, enabled):
     if not enabled:
         assert not (root / STORE).exists()
         return revisions
+    assert not (root / STORE / "gap").exists()
     pair = batches(root)
     check_hall(pair, revisions)
     shutil.rmtree(root / "index")
@@ -196,16 +200,23 @@ def recovery(binary, root, revisions):
         receipt = probe.call(writer, "note_append", **request)
     after, landed = head.read_bytes(), batches(root)
     assert len(landed) == 3 and landed[-1]["write"] == receipt["write_id"]
-    for _ in range(2):
+    pin = store / json.loads(after)["pins"][-1]["id"]
+    raw = pin.read_bytes()
+
+    def stage():
         pending.write_bytes(after)
+        pending.chmod(0o600)
+
+    for _ in range(2):
+        stage()
         head.write_bytes(before)
         probe.sync(binary, root)
         assert batches(root) == landed and not pending.exists()
-    pending.write_bytes(after)
+    stage()
     head.write_bytes(before)
     note.write_bytes(old)
     maintenance(binary, root, b"interrupted")
-    assert batches(root) == landed[:2] and len(list(store.iterdir())) == 4
+    assert batches(root) == landed[:2] and not pin.exists() and not pending.exists()
     with probe.client(binary, root, "alex") as writer:
         retry = probe.call(writer, "note_append", **request)
     assert retry["checksum"] == receipt["checksum"] and retry["write_id"] != receipt["write_id"]
@@ -213,6 +224,13 @@ def recovery(binary, root, revisions):
     assert last["write"] == retry["write_id"] and last["before"]["through"] == 7
     assert last["commit"] == 9
     assert last["events"][0]["event"] != landed[-1]["events"][0]["event"]
+    # Stale journal for write 8, same final bytes as write 9. Only the
+    # logged identity distinguishes them. Restore even the old pin.
+    pin.write_bytes(raw)
+    pin.chmod(0o600)
+    stage()
+    maintenance(binary, root, b"interrupted")
+    assert batches(root) == landed[:2] + [last] and not pin.exists()
     # A lost pin stays missing. Neither a rebuild nor the newer note fills it in.
     (store / json.loads(head.read_bytes())["pins"][0]["id"]).unlink()
     maintenance(binary, root, b"missing")
@@ -220,7 +238,7 @@ def recovery(binary, root, revisions):
     (root / POLICY).write_text(json.dumps(dict(project="fair", scope="org", retention_seconds=1)))
     time.sleep(1.05)
     probe.sync(binary, root)
-    assert not batches(root) and set(store.iterdir()) == {head, store / "format"}
+    assert not batches(root) and set(store.iterdir()) == {head, store / "format", store / "gap"}
     # A storage fault must not fail a committed write or follow the link.
     away = root / "private"
     store.rename(away)
@@ -228,8 +246,58 @@ def recovery(binary, root, revisions):
     with hosted(binary, root, "alex") as writer:
         latest = {"hall-2": (retry["written"][0]["line_id"], retry["checksum"])}
         assert probe.call(writer, "note_append", **correction(latest))["written"]
-    assert set(away.iterdir()) == {away / "head.json", away / "format"}
-    assert "revision case gap: private storage" in (root.parent / "http-server.log").read_text()
+    assert set(away.iterdir()) == {away / "head.json", away / "format", away / "gap"}
+    log = (root.parent / "http-server.log").read_text()
+    assert "write capture failed: revision case gap: private storage" in log
+
+
+def gaps(binary, root, revisions):
+    store = root / STORE
+    policy = root / POLICY
+    config = policy.read_bytes()
+    vault = root / "vaults/org"
+    pair = batches(root)
+    policy.write_text("")
+    maintenance(binary, root, b"invalid")
+    policy.write_bytes(config)
+    (vault / "ignored.md").symlink_to("capacity.md")
+    (vault / "sources/import.md").write_text("# Import\n")
+    maintenance(binary, root, b"external")
+    assert batches(root) == pair
+    # Crossing a scan limit can withhold a new case, never the write or
+    # unrelated stored cases. Expiry still runs even while over quota.
+    oversized = vault / "sources/large.md"
+    with oversized.open("wb") as f:
+        f.truncate((8 << 20) + 1)
+    with probe.client(binary, root, "alex") as writer:
+        result = probe.call(writer, "note_append", **correction(revisions))
+    maintenance(binary, root, b"capture limit")
+    assert "limit" in (store / "gap").read_text() and batches(root) == pair
+    oversized.unlink()
+    maintenance(binary, root, b"external")
+    assert batches(root) == pair
+    # One torn fragment cannot disable all later capture.
+    writes = vault / ".exograph/writes"
+    (next(writes.glob("*/*.jsonl")).parent / "torn.jsonl").write_bytes(b'{"torn"')
+    revisions["hall-2"] = result["written"][0]["line_id"], result["checksum"]
+    with probe.client(binary, root, "alex") as writer:
+        result = probe.call(writer, "note_append", **correction(revisions))
+    captured = batches(root)
+    assert len(captured) == 3 and captured[:2] == pair
+    assert not captured[-1]["before"]["complete"] and captured[-1]["write"] == result["write_id"]
+    assert "missing" in (store / "gap").read_text()
+    revisions["hall-2"] = result["written"][0]["line_id"], result["checksum"]
+    with (writes / "large").open("wb") as f:
+        f.truncate((16 << 20) + 1)
+    with probe.client(binary, root, "alex") as writer:
+        assert probe.call(writer, "note_append", **correction(revisions))["written"]
+    assert "limit" in (store / "gap").read_text() and batches(root) == captured
+    policy.write_text(json.dumps(dict(project="fair", scope="org", retention_seconds=1)))
+    with oversized.open("wb") as f:
+        f.truncate((8 << 20) + 1)
+    time.sleep(1.05)
+    maintenance(binary, root, b"capture limit")
+    assert not batches(root) and not any(len(p.name) == 64 for p in store.iterdir())
 
 
 def measure(binary, root, revisions, enabled, count):
@@ -245,8 +313,30 @@ def measure(binary, root, revisions, enabled, count):
         assert len(batches(root)) == count + 2
     else:
         assert size == 0
+    if count == 126:
+        with probe.client(binary, root, "alex") as writer:
+            result = probe.call(writer, "note_append", **correction(revisions))
+            revisions["hall-2"] = result["written"][0]["line_id"], result["checksum"]
+        if enabled:
+            assert len(batches(root)) == 128 and "limit" in (root / STORE / "gap").read_text()
+    ordinary = []
+    with probe.client(binary, root, "alex") as writer:
+        for _ in range(count):
+            request = correction(revisions)
+            request["observations"][0].update(category="fact", text="The fair starts at noon.")
+            ok, result, seconds = writer.call("note_append", request)
+            assert ok
+            revisions["hall-2"] = result["written"][0]["line_id"], result["checksum"]
+            ordinary.append(seconds * 1000)
+    syncs = []
+    for _ in range(5):
+        start = time.monotonic()
+        probe.sync(binary, root)
+        syncs.append((time.monotonic() - start) * 1000)
     print(f"capture={enabled} n={count} median={median(times):.2f} ms max={max(times):.2f} ms "
-          f"retained={size} bytes after {count + 2} corrections")
+          f"retained={size} bytes after {count + 2} corrections "
+          f"ordinary median={median(ordinary):.2f} ms max={max(ordinary):.2f} ms "
+          f"sync median={median(syncs):.2f} ms")
 
 
 def main():
@@ -254,6 +344,8 @@ def main():
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--measure", type=int)
     args = parser.parse_args()
+    if args.measure is not None and not 1 <= args.measure <= 126:
+        parser.error("--measure must be between 1 and 126")
     binary = args.binary.resolve()
     with tempfile.TemporaryDirectory() as work:
         path = os.environ["PATH"]
@@ -278,6 +370,8 @@ def main():
                 assert list((root / STORE).iterdir()) == [root / STORE / "format"]
                 other = Path(work) / "restart"
                 recovery(binary, other, replay(binary, other, True))
+                limited = Path(work) / "limits"
+                gaps(binary, limited, replay(binary, limited, True))
     print("PASS hall-before-v1 capture")
 
 

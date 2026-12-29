@@ -25,6 +25,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 const POLICY: &str = "revision-cases.json";
 const STORE: &str = ".revision-cases";
 const FORMAT: &str = "EXOCASE1";
+const GAP: &str = "gap";
 const HEAD: &str = "head.json";
 const NEXT: &str = "next.json";
 const IO: &str = "revision case gap: private storage unavailable";
@@ -78,7 +79,15 @@ fn private_dir(root: &Root<'_>, create: bool) -> Result<Option<PathBuf>> {
         Ok(m) if m.is_dir() && m.permissions().mode() & 0o077 == 0 => {
             // A coincidentally named private directory belongs to its owner.
             // Never sweep it, even on opt-out, without our format marker.
-            if read(&dir.join("format"), 16)?.as_deref() != Some(FORMAT.as_bytes()) {
+            if read(&dir.join("format"), 16)?.as_deref() == Some(FORMAT.as_bytes()) {
+                return Ok(Some(dir));
+            }
+            // A crash during initialization can leave only a marker temp.
+            if !create
+                || !fs::read_dir(&dir).map_err(|_| IO)?.all(|entry| {
+                    entry.is_ok_and(|e| is_temp_name_of(&e.file_name().to_string_lossy(), "format"))
+                })
+            {
                 return Err(IO);
             }
         }
@@ -87,19 +96,38 @@ fn private_dir(root: &Root<'_>, create: bool) -> Result<Option<PathBuf>> {
                 return Ok(None);
             }
             create_private_dir(&dir).map_err(|_| IO)?;
-            save(&dir.join("format"), FORMAT.as_bytes())?;
-            sync_dir(root.dir()).map_err(|_| IO)?;
         }
         _ => return Err(IO),
     }
+    save(&dir.join("format"), FORMAT.as_bytes())?;
+    sync_dir(root.dir()).map_err(|_| IO)?;
     Ok(Some(dir))
+}
+
+// Sticky until purge. Even the loss of a whole boundary must not look
+// like a complete, empty result. Keep only a fixed diagnostic, no user data.
+fn mark(root: &Root<'_>, reason: &'static str) -> Result<()> {
+    if let Some(dir) = private_dir(root, false)? {
+        let path = dir.join(GAP);
+        if read(&path, 256)?.as_deref() != Some(reason.as_bytes()) {
+            save(&path, reason.as_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+fn gap(root: &Root<'_>, reason: &'static str) {
+    log_stderr(reason);
+    if mark(root, reason).is_err() {
+        log_stderr(IO);
+    }
 }
 
 type Notes = BTreeMap<String, Vec<u8>>;
 
 fn notes(root: &Root<'_>) -> Result<Notes> {
     let walk = walk_notes_within(&root.vault_dir(), 4096);
-    if walk.unreadable != 0 || walk.skipped != 0 {
+    if walk.unreadable != 0 || walk.internal_link {
         return Err(MISSING);
     }
     let mut notes = Notes::new();
@@ -146,8 +174,13 @@ fn sweep(dir: &Path, keep: &BTreeSet<String>) -> Result<()> {
             .map(|p| p.0);
         let temp = stem.is_some_and(|s| pin_name(s) && is_temp_name_of(&name, s))
             || is_temp_name_of(&name, HEAD)
-            || is_temp_name_of(&name, NEXT);
-        if temp || name == NEXT || (pin_name(&name) && !keep.contains(&name)) {
+            || is_temp_name_of(&name, NEXT)
+            || is_temp_name_of(&name, "format")
+            || is_temp_name_of(&name, GAP);
+        if temp
+            || (name == NEXT && !keep.contains(NEXT))
+            || (pin_name(&name) && !keep.contains(&name))
+        {
             fs::remove_file(entry.path()).map_err(|_| IO)?;
             changed = true;
         }
@@ -159,11 +192,14 @@ fn sweep(dir: &Path, keep: &BTreeSet<String>) -> Result<()> {
 }
 
 fn purge(dir: &Path) -> Result<()> {
-    if fs::symlink_metadata(dir.join(HEAD)).is_ok() {
-        fs::remove_file(dir.join(HEAD)).map_err(|_| IO)?;
+    for file in [HEAD, GAP] {
+        match fs::remove_file(dir.join(file)) {
+            Ok(()) => sync_dir(dir).map_err(|_| IO)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(IO),
+        }
     }
-    sweep(dir, &BTreeSet::new())?;
-    sync_dir(dir).map_err(|_| IO)
+    sweep(dir, &BTreeSet::new())
 }
 
 fn manifest(root: &Root<'_>, hash: &str, order: u64, pins: Vec<Value>) -> Value {
@@ -193,19 +229,71 @@ fn load(root: &Root<'_>, path: &Path) -> Result<Option<Value>> {
     Ok(Some(v))
 }
 
+// Scans or policy parsing can fail independently of the private store.
+// Still enforce stored expiry, including on an unpublished batch. Leave
+// identity and the pending write intact for a later successful recovery.
+fn expire(dir: &Path, now: i64, seconds: Option<i64>) -> Result<()> {
+    let mut keep = BTreeSet::new();
+    for file in [HEAD, NEXT] {
+        let path = dir.join(file);
+        let Some(bytes) = read(&path, 65536)? else {
+            continue;
+        };
+        let mut v = parse_bytes(&bytes).ok();
+        let Some(pins) = v
+            .as_mut()
+            .and_then(|v| v.get_mut("pins"))
+            .and_then(Value::as_array_mut)
+        else {
+            // Without references or expiry, nothing unique to this broken
+            // manifest can safely be kept. Preserve the other manifest.
+            fs::remove_file(path).map_err(|_| IO)?;
+            sync_dir(dir).map_err(|_| IO)?;
+            continue;
+        };
+        let mut retained = Vec::new();
+        for pin in pins.iter() {
+            let (Some(id), Ok((at, expires, size))) = (pin["id"].as_str(), lifetime(pin, seconds))
+            else {
+                continue;
+            };
+            if pin_name(id) && now < expires {
+                keep.insert(id.to_string());
+                retained.push(pin_ref(id, at, expires, size));
+            }
+        }
+        if *pins != retained {
+            *pins = retained;
+            save(&path, &to_vec(v.as_ref().ok_or(MISSING)?))?;
+        }
+        keep.insert(file.to_string());
+    }
+    sweep(dir, &keep)
+}
+
+fn lifetime(pin: &Value, seconds: Option<i64>) -> Result<(i64, i64, u64)> {
+    let at = pin["at"].as_i64().ok_or(MISSING)?;
+    let mut expires = pin["expires"].as_i64().ok_or(MISSING)?;
+    if let Some(seconds) = seconds {
+        expires = expires.min(at.saturating_add(seconds));
+    }
+    Ok((at, expires, pin["bytes"].as_u64().ok_or(MISSING)?))
+}
+
 // Reconcile before every subsequent scoped append, even an ordinary one.
 // A spent log order alone does not establish that the note landed.
 fn recover(
     root: &Root<'_>,
     dir: &Path,
-    current: &str,
+    files: &Notes,
     seconds: i64,
     now: i64,
     verify: bool,
 ) -> Result<Vec<Value>> {
+    let current = fingerprint(files);
     let head = dir.join(HEAD);
     if let Some(next) = load(root, &dir.join(NEXT))? {
-        if next["head"].as_str() == Some(current)
+        if next["head"].as_str() == Some(&current)
             && graph::logged(
                 root,
                 next["order"].as_u64().ok_or(MISSING)?,
@@ -214,7 +302,7 @@ fn recover(
         {
             publish(dir)?;
         } else {
-            log_stderr("revision case gap: interrupted or abandoned write");
+            gap(root, "revision case gap: interrupted or abandoned write");
         }
     }
     let mut pins = Vec::new();
@@ -223,49 +311,54 @@ fn recover(
     let mut order = 0;
     let old = load(root, &head)?;
     if let Some(v) = &old {
-        if v["head"].as_str() == Some(current) {
+        let versions = if v["head"].as_str() == Some(&current) {
             order = v["order"].as_u64().ok_or(MISSING)?;
-            for pin in v["pins"].as_array().ok_or(MISSING)? {
-                let id = pin["id"].as_str().ok_or(MISSING)?;
-                if !pin_name(id) {
-                    return Err(MISSING);
-                }
-                let at = pin["at"].as_i64().ok_or(MISSING)?;
-                let expires = pin["expires"]
-                    .as_i64()
-                    .ok_or(MISSING)?
-                    .min(at.saturating_add(seconds));
-                if now >= expires {
-                    continue;
-                }
-                let path = dir.join(id);
-                let size = pin["bytes"].as_u64().ok_or(MISSING)?;
-                remaining = remaining.checked_sub(size).ok_or(LIMIT)?;
-                let intact = if verify {
-                    read(&path, MAX_BYTES)?
-                        .is_some_and(|bytes| bytes.len() as u64 == size && sha256_hex(&bytes) == id)
-                } else {
-                    fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == size)
-                };
-                if !intact {
-                    log_stderr(MISSING);
-                    continue;
-                }
-                keep.insert(id.to_string());
-                pins.push(pin_ref(id, at, expires, size));
-            }
+            None
         } else {
-            // A manual replacement can remove underlying material. Invalidate
-            // all dependent snapshots conservatively, then start a new baseline.
-            log_stderr(EXTERNAL);
+            let versions = graph::versions(root, files)?;
+            gap(root, EXTERNAL);
+            Some(versions)
+        };
+        for pin in v["pins"].as_array().ok_or(MISSING)? {
+            let id = pin["id"].as_str().filter(|s| pin_name(s)).ok_or(MISSING)?;
+            let (at, expires, size) = lifetime(pin, Some(seconds))?;
+            if now >= expires {
+                continue;
+            }
+            let path = dir.join(id);
+            remaining = remaining.checked_sub(size).ok_or(LIMIT)?;
+            if verify || versions.is_some() {
+                let Some(bytes) = read(&path, MAX_BYTES)?
+                    .filter(|b| b.len() as u64 == size && sha256_hex(b) == id)
+                else {
+                    gap(root, MISSING);
+                    continue;
+                };
+                if let Some(versions) = &versions {
+                    if !graph::present(&parse_bytes(&bytes).map_err(|_| MISSING)?, versions)? {
+                        continue;
+                    }
+                }
+            } else {
+                match fs::symlink_metadata(path) {
+                    Ok(m) if m.is_file() && m.len() == size => {}
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(IO),
+                    _ => {
+                        gap(root, MISSING);
+                        continue;
+                    }
+                }
+            }
+            keep.insert(id.to_string());
+            pins.push(pin_ref(id, at, expires, size));
         }
     } else if fs::read_dir(dir)
         .map_err(|_| IO)?
         .any(|e| e.is_ok_and(|entry| entry.file_name() != "format"))
     {
-        log_stderr(MISSING);
+        gap(root, MISSING);
     }
-    let clean = manifest(root, current, order, pins.clone());
+    let clean = manifest(root, &current, order, pins.clone());
     if !old.as_ref().is_some_and(|v| {
         v["head"] == clean["head"]
             && v["pins"] == clean["pins"]
@@ -308,11 +401,17 @@ fn prepare(
         return Err(EXTERNAL);
     }
     let now = UtcClock.now_unix();
-    let mut pins = recover(root, &dir, &fingerprint(&files), policy.seconds, now, false)?;
+    let mut pins = recover(root, &dir, &files, policy.seconds, now, false)?;
     let correction = request
         .observations
         .iter()
         .any(|o| exo_vault::parse::canonical_category(&o.category) == "supersedes");
+    if request.relations.iter().any(|r| r.type_ == "supersedes") {
+        gap(
+            root,
+            "revision case gap: supersession without a line target",
+        );
+    }
     if correction {
         let mut left = MAX_RETAINED;
         for pin in &pins {
@@ -331,9 +430,9 @@ fn prepare(
                     bytes.len() as u64,
                 ));
             }
-            Ok(Some(_)) => log_stderr(LIMIT),
+            Ok(Some(_)) => gap(root, LIMIT),
             Ok(None) => {}
-            Err(reason) => log_stderr(reason),
+            Err(reason) => gap(root, reason),
         }
     }
     files.insert(request.note.clone(), plan.content.clone());
@@ -360,7 +459,14 @@ impl Observer for Capture {
         self.staged = match prepare(root, request, plan, write, order) {
             Ok(staged) => staged,
             Err(reason) => {
-                log_stderr(reason);
+                log_stderr(&format!("write capture failed: {reason}"));
+                if let Ok(Some(dir)) = private_dir(root, false) {
+                    let seconds = policy(root).ok().flatten().map(|p| p.seconds);
+                    let marked = mark(root, reason);
+                    if expire(&dir, UtcClock.now_unix(), seconds).is_err() || marked.is_err() {
+                        log_stderr(IO);
+                    }
+                }
                 false
             }
         };
@@ -368,47 +474,59 @@ impl Observer for Capture {
 
     fn committed(&mut self, root: &Root<'_>) {
         if self.staged && publish(&root.dir().join(STORE)).is_err() {
-            log_stderr("revision case gap: publication pending recovery");
+            gap(root, "revision case gap: publication pending recovery");
         }
     }
 }
 
 // Maintenance cannot race a writer or block the indexer waiting on one.
 // It never creates an event from today's files.
-pub(super) fn maintain(dir: &Path, config: &exo_config::Config) {
-    if !dir.join(POLICY).exists() && !dir.join(STORE).exists() {
-        return;
+pub(super) fn maintain(dir: &Path, config: &exo_config::Config) -> Result<()> {
+    if fs::symlink_metadata(dir.join(POLICY))
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        let store = dir.join(STORE);
+        match fs::symlink_metadata(&store) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Ok(m)
+                if m.is_dir()
+                    && fs::read_dir(store).is_ok_and(|mut entries| {
+                        entries.all(|e| e.is_ok_and(|e| e.file_name() == "format"))
+                    }) =>
+            {
+                return Ok(());
+            }
+            _ => {}
+        }
     }
     let state = RootState::new();
     let config = config.write_config();
-    let Ok(root) = Root::open(dir, &config, &state) else {
-        log_stderr(IO);
-        return;
-    };
+    let root = Root::open(dir, &config, &state).map_err(|_| IO)?;
     let Ok(_lock) = WriteLock::acquire_within(&root, Duration::ZERO) else {
-        return;
+        return Ok(());
     };
-    if let Err(reason) = maintain_locked(&root, UtcClock.now_unix()) {
-        log_stderr(reason);
-    }
-}
-
-fn maintain_locked(root: &Root<'_>, now: i64) -> Result<()> {
-    let policy = policy(root);
-    let Some(dir) = private_dir(root, matches!(policy, Ok(Some(_))))? else {
+    let policy = policy(&root);
+    let Some(dir) = private_dir(&root, matches!(policy, Ok(Some(_))))? else {
         return policy.map(|_| ());
     };
+    let now = UtcClock.now_unix();
+    let seconds = policy
+        .as_ref()
+        .ok()
+        .and_then(|p| p.as_ref())
+        .map(|p| p.seconds);
     let result = (|| {
         let Some(policy) = policy? else {
             return purge(&dir);
         };
         let scoped = root.for_vault(&policy.scope).ok_or(EXTERNAL)?;
-        let current = fingerprint(&notes(&scoped)?);
-        recover(&scoped, &dir, &current, policy.seconds, now, true)?;
+        recover(&scoped, &dir, &notes(&scoped)?, policy.seconds, now, true)?;
         Ok(())
     })();
-    if matches!(result, Err(EXTERNAL | MISSING | INVALID | LIMIT)) {
-        purge(&dir)?;
+    if let Err(reason) = result {
+        let marked = mark(&root, reason);
+        expire(&dir, now, seconds)?;
+        marked?;
     }
     result
 }

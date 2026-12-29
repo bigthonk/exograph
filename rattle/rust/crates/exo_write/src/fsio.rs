@@ -705,7 +705,7 @@ pub fn walk_sources(vault: &Path) -> Result<Vec<NoteFile>> {
 fn walk_from(start: PathBuf, prefix: String, mut left: usize) -> Walk {
     let mut walk = Walk::default();
     let mut pending: Vec<(PathBuf, String)> = vec![(start, prefix)];
-    while let Some((dir, prefix)) = pending.pop() {
+    'walk: while let Some((dir, prefix)) = pending.pop() {
         let entries = match read_dir_entered(&dir) {
             Ok(entries) => entries,
             Err(e) => {
@@ -718,7 +718,7 @@ fn walk_from(start: PathBuf, prefix: String, mut left: usize) -> Walk {
         for entry in entries {
             if left == 0 {
                 walk.unreadable += 1;
-                return walk;
+                break 'walk;
             }
             left -= 1;
             let entry = match entry {

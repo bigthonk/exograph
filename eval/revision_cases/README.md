@@ -51,10 +51,13 @@ python3 eval/revision_cases/capture.py --binary rattle/rust/target/release/exogr
 [The check](capture.py) reads the private capture files as a test operator.
 It checks the actual scoped graph, revisions, dates and evidence across two
 commits and an index rebuild. It also exercises competing writers, duplicate
-occurrences, retries and the on-disk states on either side of the note rename.
-The measurement times individual stdio calls on a growing hall fixture,
-excluding process startup, and sums retained file lengths. Reader pagination
-and verdicts remain outside this check.
+occurrences, retries, scan limits, gaps and the on-disk states on either
+side of the note rename. The measurement accepts 1 through 126 calls.
+It times corrections and ordinary stdio appends on a growing hall fixture,
+excluding process startup, and sums retained file lengths immediately after
+the corrections. At 126 calls it probes one more correction at capacity. Five subsequent
+syncs include startup and index maintenance.
+Reader pagination and verdicts remain outside this check.
 
 ## Live baseline on main
 

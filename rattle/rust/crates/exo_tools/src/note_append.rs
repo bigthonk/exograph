@@ -1,5 +1,5 @@
 //! The `note_append` tool: the one write. The reference's
-//! `src/mcp/tools/note_append.rs` around `exo_write::append`, which does the write
+//! `src/mcp/tools/note_append.rs` around `exo_write::append::append_observed`, which does the write
 //! itself (who may write where, the checks of every line, the note, the write log).
 //!
 //! What this module adds, as the reference does: the request read from the validated

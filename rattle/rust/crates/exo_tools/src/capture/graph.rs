@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
 use exo_access::format_rfc3339;
-use exo_hash::{checksum_to_string, sha256_hex};
+use exo_hash::{checksum_to_string, note_checksum, sha256_hex};
 use exo_json::{ObjectBuilder, Value, to_vec};
 use exo_notes::build::{VaultLog, World};
 use exo_notes::rows::{TObs, Tables};
@@ -12,9 +12,9 @@ use exo_write::Root;
 use exo_write::authors::read_records;
 use exo_write::core::Plan;
 use exo_write::fsio::internal_dir;
-use exo_write::writelog::{Log, ReadBudget, read_log_within};
+use exo_write::writelog::{Log, MAX_LOG_READ_CHARGE, ReadBudget, read_log};
 
-use super::{LIMIT, MISSING, Notes, Result, log_stderr};
+use super::{LIMIT, MISSING, Notes, Result, gap};
 
 const UNRESOLVED: &str = "revision case gap: unresolved supersession";
 
@@ -41,8 +41,6 @@ fn check_size(root: &Root<'_>) -> Result<()> {
                 dirs.push(entry.path());
             } else if m.is_file() {
                 left = left.checked_sub(m.len()).ok_or(LIMIT)?;
-            } else {
-                return Err(MISSING);
             }
         }
     }
@@ -51,12 +49,47 @@ fn check_size(root: &Root<'_>) -> Result<()> {
 
 fn scoped_log(root: &Root<'_>) -> Result<Log> {
     check_size(root)?;
-    let mut budget = ReadBudget { left: 32 << 20 };
-    let log = read_log_within(root, 64 << 20, &mut budget).map_err(|_| MISSING)?;
-    if log.damaged != 0 || log.unreadable != 0 {
+    let mut budget = ReadBudget {
+        left: MAX_LOG_READ_CHARGE,
+    };
+    let log = read_log(root, &mut budget).map_err(|_| MISSING)?;
+    if log.unreadable != 0 {
         return Err(MISSING);
     }
     Ok(log)
+}
+
+// On an unobserved change keep a pin only if all its versions are still
+// present, possibly as predecessors of service appends. Never fill in a
+// missing graph from this chain.
+pub(super) type Versions = BTreeSet<(String, String)>;
+
+pub(super) fn versions(root: &Root<'_>, files: &Notes) -> Result<Versions> {
+    let mut versions = Versions::new();
+    for (path, bytes) in files {
+        versions.insert((path.clone(), note_checksum(bytes)));
+    }
+    for entry in scoped_log(root)?.entries.into_iter().rev() {
+        if let (Some(before), Some(after)) = (entry.before, entry.after) {
+            if versions.contains(&(entry.note.clone(), after)) {
+                versions.insert((entry.note, before));
+            }
+        }
+    }
+    Ok(versions)
+}
+
+pub(super) fn present(batch: &Value, versions: &Versions) -> Result<bool> {
+    let notes = batch["before"]["notes"].as_array().ok_or(MISSING)?;
+    let events = batch["events"].as_array().ok_or(MISSING)?;
+    for v in notes.iter().chain(events.iter().map(|e| &e["revision"])) {
+        let path = v["path"].as_str().ok_or(MISSING)?;
+        let checksum = v["checksum"].as_str().ok_or(MISSING)?;
+        if !versions.contains(&(path.to_string(), checksum.to_string())) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 // A retry can produce identical bytes. Require the exact journaled write,
@@ -84,7 +117,12 @@ fn line(obs: &TObs) -> ObjectBuilder {
         .field("to", obs.valid_to.as_deref())
 }
 
-fn before(t: &Tables, scope: &str, orders: &BTreeMap<String, Option<u64>>) -> Value {
+fn before(
+    t: &Tables,
+    scope: &str,
+    orders: &BTreeMap<String, Option<u64>>,
+    complete: bool,
+) -> Value {
     let mut notes = Vec::new();
     for n in &t.notes {
         notes.push(
@@ -138,11 +176,12 @@ fn before(t: &Tables, scope: &str, orders: &BTreeMap<String, Option<u64>>) -> Va
             ObjectBuilder::new()
                 .field("write", &w.id)
                 .field("order", order)
-                .field("recorded_at", format_rfc3339(w.time))
+                .field("log_time", format_rfc3339(w.time))
                 .build(),
         );
     }
     ObjectBuilder::new()
+        .field("complete", complete)
         .field("through", through)
         .field("notes", notes)
         .field("lines", lines)
@@ -246,10 +285,10 @@ fn events(
         }
     }
     if missing {
-        log_stderr(MISSING);
+        gap(root, MISSING);
     }
     if unresolved || pointed.len() != corrections.len() {
-        log_stderr(UNRESOLVED);
+        gap(root, UNRESOLVED);
     }
     Ok(out)
 }
@@ -265,8 +304,14 @@ pub(super) fn batch(
 ) -> Result<Option<Vec<u8>>> {
     let log = scoped_log(root)?;
     let records = read_records(root).map_err(|_| MISSING)?;
-    if !records.rejected.is_empty() {
-        return Err(MISSING);
+    let complete = log.damaged == 0
+        && records.rejected.is_empty()
+        && log
+            .entries
+            .iter()
+            .all(|e| records.valid.contains_key(&e.author));
+    if !complete {
+        gap(root, MISSING);
     }
     let mut orders = BTreeMap::new();
     for entry in &log.entries {
@@ -307,7 +352,7 @@ pub(super) fn batch(
         .field("write", write)
         .field("commit", order)
         .field("recorded_at", format_rfc3339(now))
-        .field("before", before(&old, &scope, &orders))
+        .field("before", before(&old, &scope, &orders, complete))
         .field("events", events)
         .build();
     Ok(Some(to_vec(&batch)))

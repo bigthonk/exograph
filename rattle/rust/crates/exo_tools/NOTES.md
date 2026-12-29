@@ -824,7 +824,7 @@ the remote is at the indexed commit.
 Everything used was found in Rattle's library (`find -L library ... | xargs grep`):
 `std::fs` (`read`, `write`, `rename`, `copy`, `read_dir`, `create_dir_all`,
 `remove_file`, `remove_dir_all`, `metadata`, `symlink_metadata`, `File::try_lock` with
-`TryLockError`), `SystemTime::duration_since`, `std::process::id`, `BTreeMap`,
+`TryLockError`), `std::os::unix::fs::PermissionsExt::mode`, `SystemTime::duration_since`, `std::process::id`, `BTreeMap`,
 `BTreeSet`, `String::from_utf8`/`from_utf8_lossy`, `str::{split_once, rsplit_once,
 splitn, strip_prefix, trim_matches, is_char_boundary}`, `slice::{sort_by, dedup,
 binary_search_by, partition_point, chunks}`, `div_ceil`, the `checked_*` and
