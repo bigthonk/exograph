@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "request_id": "inv-retry-fixture-1",
+  "attempt_id": "inv-retry-fixture-1:1",
+  "outcome": "failed",
+  "result_refs": ["rcpt-retry-fixture-1"],
+  "limitations": [
+    "synthetic_fixture: Disposable local note only.",
+    "timeout: Attempt 1 timed out before retry completed.",
+    "no_observation: Treat as missing data, not a negative result."
+  ]
+}

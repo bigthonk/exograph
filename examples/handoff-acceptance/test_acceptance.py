@@ -137,6 +137,139 @@ with patch.object(check, "datetime") as clock:
             expected = response if code == 1 else {"error": "invalid_manifest_or_response"}
             self.assertEqual(json.loads(proc.stdout), expected)
 
+    def refuse(self, **kwargs):
+        self.original = self.root.parent / "original.json"
+        self.original.write_text(json.dumps(self.manifest, indent=2, sort_keys=True))
+        self.refusal = self.root.parent / "refused.json"
+        self.revision = ("--revision", self.refusal, "--predecessor", self.original)
+        return self.run_cli(json.dumps(self.manifest), RECEIVER, 1,
+                            "--preview", "--save-refusal", self.refusal, **kwargs)
+
+    def test_revision_round_trip(self):
+        failed = self.write("Backup", "test", f"Fail backup for booking {self.rule}",
+                            sources=[{"title": "Rehearsal log", "at": "m2"}])
+        self.manifest["evidence"].append(dict(failed, name="backup"))
+        self.manifest["questions"] = ["Ready?", "Private?", "Ready?"]
+        reply = self.refuse()
+        self.review(reply)
+        self.assertEqual(reply["issues"]["evidence[1]"]["reason"], "failed")
+        saved = self.refusal.read_bytes()
+        self.assertEqual(self.refusal.stat().st_mode & 0o077, 0)
+        for private in (b"Private", b"omar", b"nora", b"failed", b"booking"):
+            self.assertNotIn(private, saved)
+
+        fixed = self.write("Retest", "test", f"Pass backup for booking {self.rule}",
+                           sources=[{"title": "Rehearsal log", "at": "m1"}])
+        self.manifest["evidence"] = [dict(fixed, name="backup"), self.manifest["evidence"][0]]
+        self.manifest["questions"] = ["Ready?", "Ready?", "Other?"]
+        self.manifest["approvals"] = [self.approval("Other", person="person:omar", verb="Reject")]
+        shutil.rmtree(self.root / "index")
+        report = self.run_cli(json.dumps(self.manifest), RECEIVER, 1, *self.revision)
+        self.assertFalse(report["accepted"])
+        self.assertEqual(report["checks"]["approvals[0]"], "rejected")
+        self.assertEqual(report["revision"], {
+            "resolved": {"evidence[0]": "evidence[1]"},
+            "unchanged": {"expires": "expires", "requirement": "requirement",
+                          "evidence[1]": "evidence[0]", "questions[0]": "questions[0]",
+                          "questions[1]": "questions[2]"},
+            "regressed": {}, "removed": ["approvals[0]", "questions[1]"],
+            "introduced": ["approvals[0]", "questions[2]"],
+            "repinned": ["evidence[0]"],
+        })
+        issue = {"reason": "unresolved", "repair": "Resolve the question."}
+        self.review(self.preview({f"questions[{i}]": issue for i in range(3)}, *self.revision))
+        self.assertEqual(self.refusal.read_bytes(), saved)
+
+    def test_repair_does_not_extend_permission(self):
+        cases = json.loads((EVAL / "resolution_cases/cases.json").read_text())
+        end = date.fromisoformat(cases["lines"]["yard-parking"]["to"])
+        before = end - timedelta(days=1)
+        self.manifest["approvals"].append(
+            self.approval("Ending", person="person:omar", end=end.isoformat()))
+        evidence = self.manifest["evidence"][0]
+        self.manifest["evidence"] = [dict(evidence, note="absent.md")]
+        self.review(self.refuse(today=before))
+        self.manifest["evidence"] = [evidence]
+        self.manifest["approvals"].reverse()
+        revised = json.dumps(self.manifest)
+        result = self.run_cli(revised, RECEIVER, 0, *self.revision, today=before)
+        self.assertTrue(result["accepted"])
+        self.assertEqual(result["revision"]["resolved"], {"evidence[0]": "evidence[0]"})
+        result = self.run_cli(revised, RECEIVER, 1, *self.revision, today=end)
+        self.assertEqual(result["checks"]["approvals[0]"], "expired")
+        self.assertEqual(result["revision"]["regressed"], {"approvals[0]": "approvals[1]"})
+        (self.vault / self.manifest["approvals"][1]["note"]).unlink()
+        result = self.run_cli(revised, RECEIVER, 1, *self.revision, today=end)
+        self.assertEqual(result["checks"]["approvals[1]"], "unavailable")
+
+    def test_dropping_or_replacing_an_obligation_cannot_pass(self):
+        self.manifest["evidence"].append(dict(self.manifest["evidence"][0],
+                                              name="backup", note="absent.md"))
+        self.review(self.refuse())
+        self.manifest["evidence"].pop()
+        for replaced in ([], ["approvals[0]"]):
+            if replaced:
+                self.manifest["approvals"] = [self.approval("Other", person="person:omar")]
+            result = self.run_cli(json.dumps(self.manifest), RECEIVER, 1, *self.revision)
+            self.assertFalse(result["accepted"])
+            self.assertEqual(set(result["checks"].values()), {"ok"})
+            delta = result["revision"]
+            self.assertEqual(delta["resolved"], {})
+            self.assertEqual(delta["removed"], ["evidence[1]"] + replaced)
+            self.assertEqual(delta["introduced"], replaced)
+            self.review(self.preview({}, *self.revision))
+
+    def test_replacement_rule_cannot_resolve_old_checks(self):
+        self.manifest["evidence"][0]["note"] = "absent.md"
+        self.review(self.refuse())
+        rule = self.write("Replacement", "requirement", "Rehearse twice")
+        self.manifest["requirement"] = rule
+        self.rule = rule["line_id"]
+        proof = self.write("Again", "test", f"Pass rehearsal for booking {self.rule}",
+                           sources=[{"title": "Rehearsal log", "at": "m1"}])
+        self.manifest["evidence"] = [dict(proof, name="rehearsal")]
+        result = self.run_cli(json.dumps(self.manifest), RECEIVER, 1, *self.revision)
+        self.assertEqual(result["checks"]["approvals[0]"], "not_approved")
+        self.manifest["approvals"] = [self.approval("Renewal")]
+        result = self.run_cli(json.dumps(self.manifest), RECEIVER, 1, *self.revision)
+        self.assertEqual(set(result["checks"].values()), {"ok"})
+        replaced = ["requirement", "evidence[0]", "approvals[0]"]
+        self.assertEqual(result["revision"]["removed"], replaced)
+        self.assertEqual(result["revision"]["introduced"], replaced)
+        self.assertEqual(result["revision"]["resolved"], {})
+
+    def test_revision_requires_same_predecessor_and_receiver(self):
+        self.manifest["questions"] = ["Private?"]
+        original = json.dumps(self.manifest)
+        reply = self.refuse()
+        saved = self.refusal.read_bytes()
+        record = json.loads(saved)
+        self.assertEqual(record["withheld_for"], reply["withheld_for"])
+        self.run_cli(original, RECEIVER, 2, "--save-refusal", self.refusal)
+        self.assertEqual(self.refusal.read_bytes(), saved)
+        self.run_cli(original, RECEIVER, 2, "--save-refusal", self.root / "private.json")
+        self.run_cli(original, RECEIVER, 2, "--compare", self.refusal)
+        self.run_cli(original, ["--as", "person:omar"], 2, *self.revision)
+        moved = self.root.parent / "moved"
+        shutil.copytree(self.root, moved)
+        with patch.object(self, "root", moved):
+            self.run_cli(original, RECEIVER, 2, *self.revision)
+        self.run_cli(json.dumps(dict(self.manifest, action="ship")), RECEIVER, 2, *self.revision)
+        self.original.write_text(json.dumps(dict(self.manifest, questions=["Other?"])))
+        self.run_cli(original, RECEIVER, 2, *self.revision)
+        self.original.write_text(original)
+        for bad in (reply, dict(record, version=True), dict(record, blocked=[]),
+                    dict(record, blocked=["secret"]), dict(record, blocked=[{}])):
+            self.refusal.write_text(json.dumps(bad))
+            error = self.run_cli(original, RECEIVER, 2, "--preview", *self.revision)
+            self.assertEqual(error, {"accepted": False,
+                                     "error": "invalid_manifest_session_or_receipt"})
+        self.refusal.unlink()
+        self.run_cli(original, RECEIVER, 2, *self.revision)
+        self.manifest["questions"].clear()
+        self.run_cli(json.dumps(self.manifest), RECEIVER, 0, "--save-refusal", self.refusal)
+        self.assertFalse(self.refusal.exists())
+
     def test_preview_two_receivers(self):
         # eval/resolution_cases/vault-out-of-reach: Omar cannot read team/quay.
         # In the other home Omar can read that vault, but the notes are absent.

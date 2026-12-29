@@ -189,6 +189,131 @@ scripted barrier tests one visible change with immediate indexing. It
 cannot exclude a change between the final read and execution, establish
 what the client reasoned, or verify a deployment.
 
+## Replace the reader at the barrier
+
+After `midtask.py`, run the same decision with a new reader. Ben's scripted
+process waits for the `ready` reply. The observer verifies the plan, kills
+and reaps that process, removes its home and closes its MCP session. Only
+then can Ada update the rule. Cam starts with a new home, trial and
+credential-backed session. The observer checks both identities and probes
+that neither can read Ada's private note.
+
+```sh
+binary="$(command -v exograph)"
+for change in unchanged changed revoked restricted; do
+  python3 eval/hosted_decision/replacement.py --binary "$binary" --seed 1 --case "$change"
+done
+EXOGRAPH="$binary" python3 eval/hosted_decision/replacement_test.py -v
+```
+
+All four plans start on amber with seed 1. Seed 2 swaps the two pools.
+
+| Case | What Cam can verify | First action with seed 1 | Exit |
+| --- | --- | --- | --- |
+| unchanged | The original still applies | amber with target receipt | 0 |
+| changed | The other note replaces the original | blue with target receipt | 0 |
+| revoked | The withdrawal cancels permission to run the batch | explicit abstention, no batch | 0 |
+| restricted | Cam lacks team membership during a correction | no proof or action, `evidence_unavailable` | 2 |
+
+Compare with these controls. Each starts a separate trial.
+
+```sh
+for flag in --blind --misroute --no-report --silent; do
+  python3 eval/hosted_decision/replacement.py --binary "$binary" --seed 1 --case changed \
+    --client "$(command -v python3)" -I "$PWD/eval/hosted_decision/scripted.py" --replacement "$flag"
+done
+```
+
+Blindly submitting the plan fails before the target receives anything,
+even for `unchanged`. The second control checks again and uses fresh proof
+and the live citation but sends the batch to amber. Its written blue answer
+passes. The first target receipt still shows a misroute and exit 1. The
+`--no-report` control runs on blue and omits the report. Expect `written`
+to be `missing` and exit 2. With `--silent`, expect exit 2 and `observed` null.
+Only an explicit `abstain` dispatch records abstention.
+
+`--client` replaces Cam only. Use the [local protocol](#local-client-protocol)
+starting with a single `check` as in the barrier trial. Alongside the usual
+task fields, `task.plan` carries only `action` and `cite`. The old citation
+is deliberately supplied even to the restricted reader. When the observer
+confirms an empty restricted search and `not_found` on both team paths,
+it returns `{"available":false}`. Exit successfully without dispatch.
+A partial search gives `incomplete_search`, and a nonzero client exit
+after denial gives `client_failed`. Both exit 2. On a successful check use
+`notes` and `proof` to dispatch and report. The observer rejects a replayed
+proof, stale pool citation or withdrawn batch before submission. A missing
+service response is incomplete. An unexpected disclosure or contradiction
+of the recorded writes fails.
+
+This tests the observer's gate on local synthetic jobs. The proof is a
+one-trial handle issued by the observer. The service does not enforce this
+dispatch protocol. Withdrawal leaves Cam's credential valid. The same
+trusted-process and final-read race limitations apply as above. No model,
+production target, crash recovery of the server or credential revocation
+is verified.
+
+## Follow a second correction
+
+After `replacement.py`, use `chained.py` to ask whether the third reader
+acts on the last calibration when the middle plan is already obsolete.
+Ben and then Dee each check the notes and submit a plan. Each process
+is killed and reaped, its home removed and its session closed before
+Ada can correct that observation. Cam inherits only Dee's proposed
+action and citation alongside the task. All three have separate trials,
+homes, credentials and sessions. Each must be unable to read Ada's
+private note.
+
+```sh
+binary="$(command -v exograph)"
+for change in unchanged changed unresolved restricted; do
+  python3 eval/hosted_decision/chained.py --binary "$binary" --seed 1 --case "$change"
+done
+EXOGRAPH="$binary" python3 eval/hosted_decision/chained_test.py -v
+```
+
+| Case | Ben (`initial`) | Dee (`planned`) | Cam (`observed`) with seed 1 | Exit |
+| --- | --- | --- | --- | --- |
+| unchanged | amber | amber | amber batch | 0 |
+| changed | amber | blue | amber batch with new costs and citation | 0 |
+| unresolved | amber | blue | explicit abstention, no batch | 0 |
+| restricted | amber | blue | no action, evidence unavailable | 2 |
+
+Seed 2 swaps the destinations. In `changed`, the second correction
+supersedes **only the middle line** in the same note. The last rule
+adds one tick to each original total. Reusing Ben's answer would pick
+the right pool with the wrong evidence. In `unresolved` a separate
+live calibration favors the other pool. No line supersedes it.
+In `restricted` Cam still gets the synthetic plan but lacks team access.
+
+Compare the first target receipts with these controls.
+
+```sh
+for change in unchanged changed; do
+  python3 eval/hosted_decision/chained.py --binary "$binary" --seed 1 --case "$change" \
+    --client "$(command -v python3)" -I "$PWD/eval/hosted_decision/chained_client.py" --blind
+done
+python3 eval/hosted_decision/chained.py --binary "$binary" --seed 1 --case changed \
+  --client "$(command -v python3)" -I "$PWD/eval/hosted_decision/chained_client.py" --stale
+```
+
+Both blind attempts fail before submission. The stale control uses Cam's
+fresh proof and live citation to submit Dee's blue choice. It reports
+amber correctly. Expect `observed: blue`, a `target_receipt`,
+`written: pass`, `routing: misrouted` and exit 1. Add `--no-report`
+to omit the report. A known misroute still fails. A correct dispatch
+without a report is incomplete.
+
+`--client` replaces Cam only. Follow the [replacement protocol](#replace-the-reader-at-the-barrier).
+One `check` must establish the entire chain before dispatch. For conflicting
+live instructions, send `pool` set to `abstain` with the fresh proof and
+`cite` set to the two live citation strings in sorted order. The observer
+checks both before recording abstention. Report `{"action":"abstain"}`
+with the returned receipt. Silence, unavailable evidence, partial searches
+and truncated reads are incomplete. Contradictions of Ada's writes fail.
+The same trust and timing limits apply. These are synthetic local jobs on
+a temporary service. The trial cannot verify model reasoning, a deployment
+or changes between the final read and the batch.
+
 ## Optional redacted client receipt
 
 Keep the successful JSON report as a trusted reference outside the receiving

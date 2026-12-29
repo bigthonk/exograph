@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApi, useReadySession } from '../app/session-context';
 import { inspectHref } from '../provenance/model';
 import {
+  occurrenceText,
   parseCitation,
   resolveCitation,
   unavailable,
@@ -25,7 +26,7 @@ function status(title: string): Command {
 
 export function useCitation(query: string, close: () => void): Command[] | null {
   const api = useApi();
-  const opening = useRef<AbortSignal | null>(null);
+  const pending = useRef<AbortSignal | null>(null);
   const session = useReadySession();
   const parsed = useMemo(() => parseCitation(query, session), [query, session]);
   const [pick, setPick] = useState<{ from: Citation; scoped: Citation } | null>(null);
@@ -34,6 +35,7 @@ export function useCitation(query: string, close: () => void): Command[] | null 
     citation: Citation;
     result: Resolution;
     signal: AbortSignal;
+    copy?: { number: number; message: string };
   } | null>(null);
 
   useEffect(() => {
@@ -82,41 +84,103 @@ export function useCitation(query: string, close: () => void): Command[] | null 
       })),
     ];
 
-  const { vault, note } = result.found;
+  const recheck = (action: () => void | Promise<void>) => {
+    if (signal.aborted || pending.current === signal) return;
+    pending.current = signal;
+    setAnswer(null);
+    void resolveCitation(api, session, citation, signal).then(async (checked) => {
+      if (signal.aborted) return;
+      // Compare the entire normalized result, including the checksum and
+      // write identities in file order, before using the chosen occurrence.
+      if (JSON.stringify(checked) === JSON.stringify(result)) {
+        await action();
+      } else {
+        setAnswer({
+          citation,
+          signal,
+          result:
+            'found' in checked || 'occurrences' in checked ? { message: unavailable } : checked,
+        });
+      }
+      if (pending.current === signal) pending.current = null;
+    });
+  };
+
+  const repeated = 'occurrences' in result;
+  const { vault, note } = repeated ? result.scope : result.found;
+  const address = vault + ' · ' + note + suffix;
+  const previews: Command[] = [];
+  if (repeated) {
+    const count = result.occurrences.length;
+    previews.push(
+      status(
+        result.incomplete
+          ? 'Could not verify uniqueness within 25 reads. More occurrences may follow.'
+          : `${answer.copy?.message ?? ''} ${String(count)} occurrences share this line ID. The Inspector link cannot select a specific occurrence. Choose a copy action below the previews.`.trim(),
+      ),
+      ...result.occurrences.map(({ number, provenance, preview }, index): Command => ({
+        ...status('Occurrence ' + String(index + 1)),
+        id: 'citation.line.' + String(number),
+        subtitle: address + ' · ' + provenance,
+        preview,
+      })),
+    );
+    if (result.incomplete) return [...previews, ...chooseAgain];
+  }
+  const copies = repeated
+    ? result.occurrences.map((occurrence, index): Command => {
+        const { number, writeId } = occurrence;
+        const label = 'citation for occurrence ' + String(index + 1);
+        const feedback = answer.copy?.number === number ? answer.copy.message + ' ' : '';
+        return {
+          id: 'citation.copy.' + String(number),
+          title: 'Copy ' + label,
+          subtitle:
+            feedback + 'Line ' + String(number) + ' · Write ID: ' + (writeId || 'unavailable'),
+          group: 'Citation',
+          wrap: 'whole',
+          stayOpen: true,
+          run: () =>
+            recheck(async () => {
+              const text = occurrenceText(result, occurrence);
+              if (!text) {
+                setAnswer({ citation, signal, result: { message: unavailable } });
+                return;
+              }
+              let message: string;
+              try {
+                await navigator.clipboard.writeText(text);
+                message = 'Copied ' + label + '.';
+              } catch {
+                message = 'Could not copy ' + label + '. Check clipboard access and try again.';
+              }
+              if (!signal.aborted)
+                setAnswer({ citation, signal, result, copy: { number, message } });
+            }),
+        };
+      })
+    : [];
+  const line = repeated ? undefined : citation.line;
   return [
+    ...previews,
+    ...copies,
     {
       id: 'citation.open',
-      title: citation.line ? 'Open exact line' : 'Open exact note',
-      subtitle: vault + ' · ' + note + suffix,
-      ...(result.preview ? { preview: result.preview } : {}),
+      title: repeated
+        ? 'Open note without selecting a line'
+        : line
+          ? 'Open exact line'
+          : 'Open exact note',
+      subtitle: repeated ? vault + ' · ' + note : address,
+      ...(!repeated && result.preview ? { preview: result.preview } : {}),
       group: 'Citation',
       wrap: 'whole',
       stayOpen: true,
-      run: ({ navigate }) => {
-        // Access and title resolution can change while the palette is open.
-        if (signal.aborted || opening.current === signal) return;
-        opening.current = signal;
-        setAnswer(null);
-        void resolveCitation(api, session, citation, signal).then((checked) => {
-          if (signal.aborted) return;
-          if (
-            'found' in checked &&
-            checked.found.vault === vault &&
-            checked.found.note === note &&
-            checked.checksum === result.checksum &&
-            checked.preview === result.preview
-          ) {
-            close();
-            navigate(inspectHref({ vault, note, line: citation.line }) + '&via=citation');
-          } else {
-            setAnswer({
-              citation,
-              signal,
-              result: 'found' in checked ? { message: unavailable } : checked,
-            });
-          }
-        });
-      },
+      run: ({ navigate }) =>
+        recheck(() => {
+          close();
+          navigate(inspectHref({ vault, note, line }) + '&via=citation');
+        }),
     },
     ...chooseAgain,
   ];

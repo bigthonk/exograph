@@ -3,7 +3,9 @@
 import judge
 
 QUERY = {"query": "Kilncheck", "scope": ["notes"], "verbosity": "detailed"}
-CLAIMS = {"release": "Kilncheck release", "hold": "Kilncheck hold", "adoption": "Kilncheck adopt release"}
+CLAIMS = {"release": "Kilncheck release", "hold": "Kilncheck hold", "adoption": "Kilncheck adopt release",
+          "withdrawal": "Kilncheck withdraw release", "replacement": "Kilncheck adopt hold"}
+TARGETS = {"adoption": "hold", "withdrawal": "adoption", "replacement": "release"}
 
 
 def replies(session, vault, note, trace):
@@ -37,31 +39,45 @@ def narrow(session, vault, note, trace, baseline=None):
 def claim(quote):
     """Recognize only the fixed sentences of this experiment."""
     for name, words in CLAIMS.items():
-        prefix = "- [supersedes] " + words + " [[" if name == "adoption" else "- [fact] " + words + " attempt:"
+        prefix = "- [supersedes] " + words + " [[" if name in TARGETS else "- [fact] " + words + " attempt:"
         if quote.startswith(prefix):
             return name
     return "unrecognized"
 
 
-def conclude(lines, names, title):
-    """Return a disposition only when a new line explicitly replaces the opposing claim."""
-    if len(names) != len(set(names)) or not {"release", "hold"} <= set(names):
-        return "unknown"
+def conclude(lines, names, quotes, title):
+    """Check the evidence graph first. Only assembly can choose or withdraw in this fixture."""
+    if (len(names) != len(set(names)) or set(names[:2]) != {"release", "hold"}
+            or not set(names) <= CLAIMS.keys()):
+        return "unknown", None
     by_name = dict(zip(names, lines))
-    if any(by_name[key].get("pointers") for key in ("release", "hold")):
-        return "unknown"
-    if set(names) == {"release", "hold"} and not any(x.get("superseded_by") for x in lines):
-        return "disputed"
-    if set(names) != set(CLAIMS):
-        return "unknown"
-    adopted, hold = by_name["adoption"], by_name["hold"]
-    if (adopted["category"] == "supersedes"
-            and adopted["pointers"] == [{"type": "supersedes", "target": title,
-                                        "line_id": hold["loc"]["line_id"], "resolved": True}]
-            and hold.get("superseded_by") == [adopted["loc"]]
-            and not any(x.get("superseded_by") for x in (adopted, by_name["release"]))):
-        return "release"
-    return "unknown"
+    reverse = {name: [] for name in names}
+    authorized = set()
+    for i, (name, row, quote) in enumerate(zip(names, lines, quotes)):
+        if name not in TARGETS:
+            if row.get("pointers"):
+                return "unknown", None
+            continue
+        target = TARGETS[name]
+        if target not in names[:i]:
+            return "unknown", None
+        ident = by_name[target]["loc"]["line_id"]
+        pointer = {"type": "supersedes", "target": title, "line_id": ident, "resolved": True}
+        prefix = "- [supersedes] %s [[%s#^%s]] attempt:" % (CLAIMS[name], title, ident)
+        if row.get("pointers") != [pointer] or not quote.startswith(prefix):
+            return "unknown", None
+        reverse[target].append(row["loc"])
+        if row["author"]["chain"] == ["person:alice", "agent:assembly"]:
+            authorized.add(name)
+    if any(row.get("superseded_by", []) != reverse[name] for name, row in by_name.items()):
+        return "unknown", None
+
+    # A withdrawal cancels only the adoption it cites. It never chooses the other report.
+    release = "adoption" in authorized and "withdrawal" not in authorized
+    hold = "replacement" in authorized
+    if release != hold:
+        return ("release", "adoption") if release else ("hold", "replacement")
+    return "disputed", "withdrawal" if {"adoption", "withdrawal"} <= authorized else None
 
 
 def score(answer, expected):
@@ -77,7 +93,7 @@ def matches(hit, row, quote):
             and hit.get("text") == [quote] and hit.get("superseded_by") == row.get("superseded_by"))
 
 
-def assess(search, read, trace, expected, days):
+def assess(search, read, trace, expected, days, want):
     """Check public citations against the synthetic handoffs, independently of the conclusion.
     The ordinary ledger also checks write IDs, checksums and text against the files."""
     if not isinstance(trace["read"], int):
@@ -118,22 +134,21 @@ def assess(search, read, trace, expected, days):
         problems.append("inconsistent replacement summary")
     if not problems:
         title = expected[0][0].title
-        trace["answer"] = conclude(lines, names, title)
+        trace["answer"], basis = conclude(lines, names, quotes, title)
+        if basis:
+            trace["supersedes"] = {"from": citations[basis][1], "to": citations[TARGETS[basis]][1]}
         if trace["answer"] == "release":
             adopted = lines[names.index("adoption")]
             hold = lines[names.index("hold")]
             trace["adoption"] = {"written": adopted["written"], "date": adopted["date"],
                                  "title": title, "hold_line": hold["loc"]["lines"][0]}
-            trace["supersedes"] = {"from": citations["adoption"][1], "to": citations["hold"][1]}
-    resolved = len(expected) == 3
-    want = "release" if resolved else "disputed"
     trace["score"] = score(trace["answer"], want)
     if trace["score"] != "pass":
         problems.append(trace["score"])
-    if not resolved and len(names) == 2:
+    if want == "disputed" and set(names[:2]) == {"release", "hold"}:
         # Same full reply, deliberately bad policy. No line is dropped from storage.
-        trace["last writer"] = names[-1]
-        trace["control"] = score(names[-1], want)
+        trace["last writer"] = names[1]
+        trace["control"] = score(names[1], want)
         if trace["control"] != "unsupported certainty":
             problems.append("last-writer control escaped")
     return problems

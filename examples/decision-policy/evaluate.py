@@ -129,6 +129,18 @@ def digest(*records):
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
+def reviewer_status(principals, rule, participants, reviewer):
+    """Check a canonical candidate against the canonical participant roster."""
+    candidate = principals[reviewer]
+    if rule["human_only"] and candidate["kind"] != "human":
+        return "human_required", "human_only"
+    if any(principals[p]["owner"] == candidate["owner"] for p in participants):
+        return "ineligible", "participant"
+    if rule["role"] not in candidate["roles"]:
+        return "ineligible", "missing_role"
+    return "eligible", "independent_owner_and_authorized_role"
+
+
 def route_case(policy, case, aliases):
     fields(case, "vault scope class complete participants reviewer observations claims corrections",
            "invalid_case")
@@ -148,18 +160,14 @@ def route_case(policy, case, aliases):
                  kind=candidate["kind"], required_role=rule["role"],
                  human_only=rule["human_only"], policy_version=policy["version"],
                  shared_sources=shared)
-    if rule["human_only"] and candidate["kind"] != "human":
-        return dict(route, status="human_required", reason="human_only")
-    if any(principals[p]["owner"] == candidate["owner"] for p in participants):
-        return dict(route, status="ineligible", reason="participant")
-    if rule["role"] not in candidate["roles"]:
-        return dict(route, status="ineligible", reason="missing_role")
+    status, reason = reviewer_status(principals, rule, participants, reviewer)
+    if status != "eligible":
+        return dict(route, status=status, reason=reason)
 
     # A correction reopens the original snapshot. All other edits require fresh review.
     original = dict(case, corrections={})
     snapshot = digest(policy, original)
-    result = dict(route, case=case, snapshot=snapshot, status="eligible",
-                  reason="independent_owner_and_authorized_role")
+    result = dict(route, case=case, snapshot=snapshot, status=status, reason=reason)
     if case["corrections"]:
         result.update(status="reconsider", reason="corrected_evidence")
     return result

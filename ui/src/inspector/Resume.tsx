@@ -5,7 +5,7 @@ import { useRetryAfter } from '../api/useRetryAfter';
 import { useSession } from '../app/session-context';
 
 import { Button } from '../components/Button';
-import type { NoteView } from '../provenance';
+import { lineBody, parseLine, type NoteView } from '../provenance';
 import { bytes, handoff, reread, review } from './resume-draft';
 
 const input = 'rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg';
@@ -135,6 +135,116 @@ export function Resume({
   );
 }
 
+type Citations = ReturnType<typeof handoff>['citations'];
+
+function observations(note: NoteView) {
+  return note.rows.filter((row) => row.kind === 'observation');
+}
+
+function repeatedLines(note: NoteView, day: string, filter: string, historical: boolean) {
+  const counts = new Map<string, number>();
+  const lines = observations(note).flatMap(({ number, raw, line }) => {
+    if (!raw || !line.loc.line_id) return [];
+    const body = lineBody(raw);
+    counts.set(body, (counts.get(body) ?? 0) + 1);
+    return [{ number, body, line }];
+  });
+  const repeats = lines.filter(({ body }) => body && (counts.get(body) ?? 0) > 1);
+  if (!repeats.length) return [];
+  // A pick can narrow a draft that would otherwise exceed the budget. Never
+  // offer an expired or ineligible line just because it has the same words.
+  const { citations } = handoff(note, day, filter, Infinity, historical);
+  const eligible = new Set(citations.map(({ number }) => number));
+  return repeats.filter(({ number }) => eligible.has(number));
+}
+
+// Only the chosen eligible row has both the text and the ID needed for a citation.
+// Keep IDs for the dispute and replacement walk. A question also needs
+// the words of decisions that cite it, even when they won't be copied.
+function singleLine(
+  note: NoteView,
+  number: number,
+  day: string,
+  filter: string,
+  budget: number,
+  historical: boolean,
+) {
+  const selected = note.rows.find((row) => row.number === number);
+  const question = selected?.kind === 'observation' && selected.line.category === 'question';
+  const rows = note.rows.map((row) => {
+    if (row.kind !== 'observation' || row === selected) return row;
+    // Only the original words distinguish an explicit end from an
+    // inferred one. Keep expired objections out of the current set.
+    if (row.raw && row.line.superseded_by?.length) {
+      const end = parseLine(row.raw).effective?.to;
+      if (end && end <= day) return row;
+    }
+    if (question && row.line.category === 'decision') {
+      const { vault, note, checksum } = row.line.loc;
+      return { ...row, line: { ...row.line, loc: { vault, note, checksum } } };
+    }
+    return { ...row, raw: undefined };
+  });
+  // The context rows were deliberately left out. Account for the shorter
+  // omission label in the budget and change only the generated report.
+  const other = 'other or incomplete';
+  const omitted = 'not selected';
+  const limit = budget + bytes(other) - bytes(omitted);
+  const { markdown, report, citations } = handoff(
+    { ...note, rows },
+    day,
+    filter,
+    limit,
+    historical,
+  );
+  const summary = report.replace(other, omitted);
+  return {
+    markdown: markdown ? markdown.slice(0, -report.length) + summary : '',
+    report: summary,
+    citations,
+  };
+}
+
+// A pointer names every copy (contract 4.4), but the attribution in the
+// draft belongs to one row. Never let review's ID fallback choose a twin.
+function checkOccurrences(source: NoteView, fresh: NoteView, citations: Citations) {
+  const before = observations(source);
+  const after = observations(fresh);
+  const shared: string[] = [];
+  for (const { id, number } of citations) {
+    const old = before.find((row) => row.number === number);
+    const now = after.find((row) => row.number === number);
+    if (!old?.raw || (!now?.raw && source.checksum === fresh.checksum))
+      throw new Error('Incomplete citation');
+    if (
+      !now ||
+      now.line.loc.line_id !== id ||
+      now.raw !== old.raw ||
+      now.line.write_id !== old.line.write_id ||
+      now.line.provenance !== old.line.provenance ||
+      now.line.author.id !== old.line.author.id ||
+      now.line.author.kind !== old.line.author.kind ||
+      now.line.author.origin !== old.line.author.origin ||
+      now.line.author.actor !== old.line.author.actor ||
+      JSON.stringify(now.line.author.chain) !== JSON.stringify(old.line.author.chain)
+    )
+      return undefined;
+    const twin = (row: typeof old) => row.number !== number && row.line.loc.line_id === id;
+    if (before.some(twin) || after.some(twin)) {
+      // A single write can contain several identical lines. A changed
+      // revision cannot disambiguate those by position alone.
+      const ambiguous = (row: typeof old) => twin(row) && row.line.write_id === old.line.write_id;
+      if (
+        before.some(ambiguous) !== after.some(ambiguous) ||
+        (source.checksum !== fresh.checksum && (!old.line.write_id || before.some(ambiguous)))
+      )
+        return undefined;
+      shared.push(`L${number} #^${id}`);
+    }
+  }
+  return shared;
+}
+
 function Editor({
   note,
   day,
@@ -146,10 +256,15 @@ function Editor({
   const { api, state } = useSession();
   const [limit, setLimit] = useState('4096');
   const [filter, setFilter] = useState('');
+  const [occurrence, setOccurrence] = useState('');
+  const repeats = useMemo(
+    () => (ready ? repeatedLines(note, day, filter, historical) : []),
+    [ready, note, day, filter, historical],
+  );
   const [edit, setEdit] = useState<{
     text: string;
     source: NoteView;
-    citations: ReturnType<typeof handoff>['citations'];
+    citations: Citations;
   }>();
   const edited = edit !== undefined;
   useEffect(() => {
@@ -157,13 +272,13 @@ function Editor({
   }, [onEdited, edited]);
   const budget = Number(limit);
   const valid = Number.isInteger(budget) && budget >= 256 && budget <= 65536;
-  const { markdown, report, citations } = useMemo(
-    () =>
-      ready
-        ? handoff(note, day, filter, valid ? budget : 0, historical)
-        : { markdown: '', report: '', citations: [] },
-    [note, day, filter, valid, budget, ready, historical],
-  );
+  const { markdown, report, citations } = useMemo(() => {
+    if (!ready) return { markdown: '', report: '', citations: [] };
+    const limit = valid ? budget : 0;
+    return occurrence
+      ? singleLine(note, Number(occurrence), day, filter, limit, historical)
+      : handoff(note, day, filter, limit, historical);
+  }, [note, day, filter, valid, budget, ready, historical, occurrence]);
   const text = edit?.text ?? markdown;
   const size = bytes(text);
   const enabled =
@@ -194,10 +309,24 @@ function Editor({
     const warning = result?.warning;
     setResult({ draft, checking: true, ...(warning && { warning }) });
     try {
-      const fresh = await reread(api, state.session, note, signal);
+      const original = edit?.citations ?? citations;
+      const { fresh, incoming } = await reread(api, state.session, note, original, day, signal);
       signal.throwIfAborted();
       const source = edit?.source ?? note;
-      const checked = review(source, fresh, day, historical, edit?.citations ?? citations);
+      const shared = checkOccurrences(source, fresh, original);
+      if (!shared) {
+        setResult({
+          draft,
+          message:
+            'A cited occurrence is missing, changed or ambiguous. Nothing copied. Save any edits, reload the note and select again.',
+        });
+        return;
+      }
+      const checked = review(source, fresh, day, historical, original, incoming);
+      if (shared.length && incoming.length)
+        checked.changes.unshift(
+          `Selected ${shared.join(', ')}. A correction to a shared ID applies to every copy, even when shown at the first line.`,
+        );
       if (
         warning
           ? warning.key !== checked.key
@@ -212,7 +341,7 @@ function Editor({
       setResult({
         draft,
         message:
-          'Could not verify this note and your access. Nothing copied. Try again when available.',
+          'Could not verify this note, its corrections or your access. Nothing copied. Retry, or save any edits before resetting the draft to narrow the selection.',
       });
       return;
     }
@@ -237,9 +366,9 @@ function Editor({
         before leaving Inspector, changing dates or using Read again to load a new revision.
       </p>
       <p>
-        Copy Markdown rechecks the note and the original draft’s citations, even after edits. It
-        cannot verify new text or follow replacements in other notes. If evidence changes, review
-        your edits and choose Confirm copy to check again and copy the displayed text.
+        Copy Markdown checks the original citations for visible corrections and withdrawals in this
+        vault, even after edits. It cannot verify free-form edits. Review any warning and choose
+        Confirm copy to check again and copy the displayed text. Incomplete checks stop the copy.
       </p>
       <div className="flex flex-wrap gap-3">
         <label className="flex min-w-0 flex-1 flex-col gap-1">
@@ -267,6 +396,39 @@ function Editor({
           />
         </label>
       </div>
+      {repeats.length || occurrence ? (
+        <div className="space-y-1">
+          <label className="flex flex-col gap-1">
+            Repeated observation
+            <select
+              className={`${input} w-full`}
+              value={occurrence}
+              disabled={edited}
+              onChange={(event) => setOccurrence(event.target.value)}
+            >
+              <option value="">All eligible observations</option>
+              {occurrence && !repeats.some(({ number }) => number === Number(occurrence)) ? (
+                <option value={occurrence} disabled>
+                  L{occurrence} · outside this filter
+                </option>
+              ) : null}
+              {repeats.map(({ number, body, line }) => (
+                <option key={number} value={number}>
+                  L{number} · {line.author.actor} · {line.provenance ?? 'no provenance'}
+                  {line.written && ` · ${line.written}`}
+                  {line.write_id && ` · ${line.write_id}`} · {body}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p>
+            Choose one matching line to draft just that occurrence. Clear the text filter to see all
+            choices for this date. The byte budget still applies. Objections and replacements affect
+            the label but their wording stays out. Identical lines can share corrections. If a line
+            moves or its write is unclear, reload the note and choose again.
+          </p>
+        </div>
+      ) : null}
       {valid ? (
         <p>
           {edit === undefined
@@ -297,7 +459,7 @@ function Editor({
       ) : null}
       {result?.warning ? (
         <div role="alert" className="wrap-anywhere text-fg">
-          The note or its evidence changed. Nothing copied. Check the draft before confirming.
+          Review the note or its corrections. Nothing copied. Check the draft before confirming.
           {result.warning.changes.length ? (
             <ul>
               {result.warning.changes.map((change, index) => (

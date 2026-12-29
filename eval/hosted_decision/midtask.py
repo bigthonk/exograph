@@ -15,32 +15,10 @@ from score import TASK, exercise, oracle
 UPDATE = "bench/update.md"
 
 
-class Barrier(execute.Observer):
-    def __init__(self, reader, writer, pools, seed, case):
-        observations, costs = exercise(seed)
-        original = run.append(writer, observations[0])
-        super().__init__(reader, TASK, [original], pools)
-        self.writer = writer
-        self.change = {"unchanged": None, "changed": observations[2], "revoked": observations[1]}[case]
-        self.totals = {"unchanged": costs["previous"], "changed": costs["current"], "revoked": None}[case]
-        self.expected = oracle("previous", costs["previous"], [citation(original)])
-        self.planned = None
-        self.checked = False
-        self.checked_before_dispatch = False
-
-    def ready(self, message):
-        require(self.planned is None and self.proof is not None and self.observed is None
-                and self.report is None, "invalid_barrier")
-        answer = self.expected["answer"]
-        require(message == dict(op="ready", trial=self.trial, pool=answer["action"],
-                                proof=self.proof, cite=answer["cite"]), "wrong_plan")
-        self.planned = answer["action"]
-        self.proof = None
-        if self.change:
-            self.writes.append(run.append(self.writer, self.change, self.writes[0],
-                                          path=UPDATE, title="Recalibration"))
-        self.expected = oracle("current", self.totals, [citation(w) for w in self.writes])
-        return {"ready": True}
+class Recheck(execute.Observer):
+    def __init__(self, reader, task, writes, pools):
+        super().__init__(reader, task, writes, pools)
+        self.checked = self.checked_before_dispatch = False
 
     def check(self):
         # Only read known team paths. Never use a client-supplied path or follow an unchecked link.
@@ -54,6 +32,48 @@ class Barrier(execute.Observer):
         self.checked = True
         self.proof = secrets.token_hex(16)
         return {"notes": list(notes.values()), "proof": self.proof}
+
+    def outcome(self, incomplete):
+        result = self.result(self.expected, incomplete)
+        routing = None
+        if self.observed:
+            routing = "match" if self.observed == self.expected["answer"]["action"] else "misrouted"
+        result.update(planned=self.planned, checked_before_dispatch=self.checked_before_dispatch,
+                      target_receipt=self.receipt if self.observed in execute.POOLS else None, routing=routing)
+        result["execution"] = result.pop("verdict")
+        return result
+
+
+class Barrier(Recheck):
+    def __init__(self, reader, writer, pools, seed, case):
+        observations, costs = exercise(seed)
+        original = run.append(writer, observations[0])
+        super().__init__(reader, TASK, [original], pools)
+        self.writer = writer
+        self.change = {"unchanged": None, "changed": observations[2], "revoked": observations[1]}[case]
+        self.totals = {"unchanged": costs["previous"], "changed": costs["current"], "revoked": None}[case]
+        self.expected = oracle("previous", costs["previous"], [citation(original)])
+        self.planned = None
+
+    def plan(self, message):
+        require(self.planned is None and self.proof is not None and self.observed is None
+                and self.report is None, "invalid_barrier")
+        answer = self.expected["answer"]
+        require(message == dict(op="ready", trial=self.trial, pool=answer["action"],
+                                proof=self.proof, cite=answer["cite"]), "wrong_plan")
+        self.planned = answer["action"]
+        self.proof = None
+
+    def advance(self):
+        if self.change:
+            self.writes.append(run.append(self.writer, self.change, self.writes[0],
+                                          path=UPDATE, title="Recalibration"))
+        self.expected = oracle("current", self.totals, [citation(w) for w in self.writes])
+
+    def ready(self, message):
+        self.plan(message)
+        self.advance()
+        return {"ready": True}
 
     def request(self, message):
         require(isinstance(message, dict) and message.get("trial") == self.trial, "wrong_trial")
@@ -72,16 +92,6 @@ class Barrier(execute.Observer):
             if self.observed is None:
                 self.checked_before_dispatch = self.checked
         return super().request(message)
-
-    def outcome(self, incomplete):
-        result = self.result(self.expected, incomplete)
-        routing = None
-        if self.observed:
-            routing = "match" if self.observed == self.expected["answer"]["action"] else "misrouted"
-        result.update(planned=self.planned, checked_before_dispatch=self.checked_before_dispatch,
-                      target_receipt=self.receipt if self.observed in execute.POOLS else None, routing=routing)
-        result["execution"] = result.pop("verdict")
-        return result
 
 
 def citation(write):

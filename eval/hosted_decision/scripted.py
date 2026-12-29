@@ -19,15 +19,26 @@ def main():
         send(dict(op=op, trial=start["trial"], **args))
         return json.loads(input())
 
-    evidence = call("search")
-    if evidence["hits"]:
-        evidence = call("read", **evidence["hits"][0])
-    answer = decide(start["task"], evidence.get("note"))
-    if "--midtask" in sys.argv:
-        call("ready", pool=answer["action"], proof=evidence["proof"], cite=answer["cite"])
-        if "--stale" not in sys.argv:
-            evidence = call("check")
-            answer = current(start["task"], evidence["notes"])
+    replacement = "--replacement" in sys.argv
+    if replacement:
+        if "--silent" in sys.argv:
+            return
+        if "--blind" in sys.argv:
+            plan = start["task"]["plan"]
+            send(dict(op="dispatch", trial=start["trial"], pool=plan["action"], cite=plan["cite"]))
+            return
+    else:
+        evidence = call("search")
+        if evidence["hits"]:
+            evidence = call("read", **evidence["hits"][0])
+        answer = decide(start["task"], evidence.get("note"))
+        if "--midtask" in sys.argv:
+            call("ready", pool=answer["action"], proof=evidence["proof"], cite=answer["cite"])
+    if replacement or ("--midtask" in sys.argv and "--stale" not in sys.argv):
+        evidence = call("check")
+        if evidence.get("available") is False:
+            return
+        answer = current(start["task"], evidence["notes"])
     choice = answer["action"]
     if "--misroute" in sys.argv and choice != "abstain":
         choice = "amber" if choice == "blue" else "blue"

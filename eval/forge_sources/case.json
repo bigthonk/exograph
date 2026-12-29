@@ -25,6 +25,12 @@
    "shorthand": "https://example.test/juniper/dispatch/issues/12#issuecomment-2102",
    "transfer": "https://example.test/juniper/dispatch/issues/16",
    "copy": "https://example.test/juniper/dispatch/pull/14#discussion_r3101",
+   "quoted": {"quote": "https://example.test/juniper/dispatch/pull/14#discussion_r3101",
+              "as_of": "2026-03-03T10:00:00Z", "require_edit": false},
+   "corrected": {"quote": "https://example.test/juniper/dispatch/pull/14#discussion_r3101",
+                 "as_of": "2026-03-03T10:12:00Z", "require_edit": true},
+   "overridden": {"quote": "https://example.test/juniper/dispatch/pull/14#discussion_r3101",
+                  "as_of": "2026-03-04T12:00:00Z", "require_edit": true},
    "unqualified": "#14",
    "missing": "https://example.test/juniper/dispatch/issues/99"
   }

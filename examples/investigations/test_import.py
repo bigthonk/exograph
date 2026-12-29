@@ -1,6 +1,8 @@
 """The published exploration request through the local investigation CLI."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -39,7 +41,7 @@ class Import(unittest.TestCase):
             [sys.executable, "-IB", EXPLORATION / "explore.py"], cwd=self.home,
             env={"HOME": str(self.home)}, input=json.dumps(self.snapshot).encode(), timeout=10))
 
-    def cli(self, *command, data=None, rejected=False):
+    def cli(self, *command, data=None, rejected=False, diagnostic=None):
         done = subprocess.run(
             [sys.executable, "-B", HERE / "investigate.py", "--state", self.home / "state",
              "--binary", self.binary, "--import-request", self.source, *command],
@@ -49,6 +51,9 @@ class Import(unittest.TestCase):
             self.assertEqual(done.returncode, 1, done.stderr)
             self.assertEqual(done.stdout, "")
             self.assertNotIn("Traceback", done.stderr)
+            self.assertNotIn("No experiment started", done.stderr)
+            if diagnostic:
+                self.assertIn(diagnostic, done.stderr)
             return
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
@@ -100,6 +105,202 @@ class Import(unittest.TestCase):
         self.assertEqual(receipt["outcome"], "supported")
         self.assertEqual(self.close(receipt), [1, 2, 2])
         self.assertEqual(self.cli("run", data=request), receipt)
+
+    def current_fixture(self, fail=False):
+        self.config = self.home / "exograph.toml"
+        self.people = ('schema = 2\norganisation = "city"\n[people.alex]\nteams = ["dock"]\n'
+                       '[people.bob]\nteams = ["dock"]\n'
+                       '[agents.scout]\nowner = "person:alex"\n'
+                       '[agents.reader]\nowner = "person:alex"\n')
+        self.config.write_text(self.people)
+        self.notes = self.home / "vaults/team/dock/exploration"
+        self.notes.mkdir(parents=True)
+        for row in self.snapshot["records"][:3]:
+            project = row["project"]
+            finding = "[finding] {seq} {trigger} {symptom} #stated (2026-03-20)".format(**row)
+            (self.notes / f"{project}.md").write_text(
+                f"# {project}\n\n- [project] {project} #stated (2026-03-20)\n- {finding}\n")
+        self.permission = self.notes / "permission.md"
+        self.allow = (f"# permission\n\n- [allow] run {self.request['test_id']} {self.request['id']} "
+                      "2099-01-01T00:00:00Z #stated (2026-03-20)\n")
+        self.permission.write_text(self.allow)
+        self.flags = ["--current-root", self.home, "--vault", "team/dock", "--as", "person:alex"]
+        # Local reads use the real tools. Count the first executor command in each
+        # disposable home, even when a replay would otherwise look identical.
+        (self.home / "portable").symlink_to(Path(BINARY).resolve())
+        stop = 'if [ "$1" != call ]; then exit 1; fi\n' if fail else ""
+        self.binary.write_text('#!/bin/sh\nif [ "$1" != call ] && mkdir "$HOME/started" 2>/dev/null; '
+                               'then echo start >> "$0.calls"; fi\n'
+                               + stop + 'exec "${0%/*}/portable" "$@"\n')
+        self.starts = self.home / "exograph.calls"
+
+    @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN for scoped reads")
+    def test_correction_in_another_note_requires_renewal_before_one_start(self):
+        self.current_fixture()
+        token = self.cli(*self.flags, "read")["proposal"]
+        issued = self.cli(*self.flags, "approve", token)
+        self.assertEqual(issued, self.request)
+        original = self.notes / "Quill.md"
+        before = original.read_bytes()
+        line = before.splitlines()[-1][2:]
+        ref = hashlib.sha256(line).hexdigest()[:12]
+        (self.notes / "review.md").write_text(
+            f"# review\n\n- [supersedes] Withdrawn [[Quill#^{ref}]] #stated (2026-03-21)\n")
+        self.cli(*self.flags, "run", data=issued, rejected=True, diagnostic="stale approval")
+        self.assertEqual(original.read_bytes(), before)
+        self.assertEqual(self.cli(*self.flags, "read"), {"status": "stale approval"})
+        self.cli("run", data=issued, rejected=True)
+        self.cli(*self.flags, "approve", token, rejected=True)
+        # A separately confirmed observation has the same meaning but a new line ID.
+        original.write_bytes(before.replace(b"03-20", b"03-22"))
+        fresh = self.cli(*self.flags, "read")
+        self.assertEqual(fresh["status"], "stale approval")
+        self.assertNotEqual(fresh["proposal"], token)
+        self.cli(*self.flags, "run", data=issued, rejected=True)
+        self.cli(*self.flags, "approve", token, rejected=True)
+        self.assertFalse(self.starts.exists())
+        self.assertEqual(self.cli(*self.flags, "approve", fresh["proposal"]), issued)
+        with ThreadPoolExecutor(2) as pool:
+            first, again = pool.map(lambda req: self.cli(*self.flags, "run", data=req), [issued] * 2)
+        self.assertEqual(first, again)
+        self.assertEqual(first["outcome"], "supported")
+        self.config.write_text(self.people.replace('teams = ["dock"]', '', 1))
+        self.cli(*self.flags, "run", data=issued, rejected=True)
+        self.cli(*self.flags, "accept", data=first, rejected=True)
+        self.config.write_text(self.people)
+        self.permission.unlink()
+        self.assertEqual(self.cli(*self.flags, "run", data=issued), first)
+        self.assertEqual(self.cli(*self.flags, "accept", data=first)["status"], "complete")
+        self.cli(*self.flags, "retry", token, rejected=True)
+        self.assertEqual(self.starts.read_text().splitlines(), ["start"])
+
+    @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN for scoped reads")
+    def test_permission_expiry_scope_and_missing_data(self):
+        self.current_fixture()
+        token = self.cli(*self.flags, "read")["proposal"]
+        issued = self.cli(*self.flags, "approve", token)
+        self.cli(*self.flags[:-1], "person:bob", "run", data=issued, rejected=True)
+        self.config.write_text(self.people.replace('teams = ["dock"]', '', 1))
+        unavailable = {"status": "current evidence unavailable"}
+        self.assertEqual(self.cli(*self.flags, "read"), unavailable)
+        self.cli(*self.flags, "run", data=issued, rejected=True)
+        self.config.write_text(self.people)
+        self.permission.unlink()
+        self.assertEqual(self.cli(*self.flags, "read"), unavailable)
+        for edit in (self.allow.replace("2099", "2025"), self.allow.replace("run ", "read "),
+                     self.allow.replace(self.request["id"], "another")):
+            self.permission.write_text(edit)
+            self.assertEqual(self.cli(*self.flags, "read"), {"status": "stale approval"})
+            self.cli(*self.flags, "run", data=issued, rejected=True)
+        self.permission.write_text(self.allow)
+        self.cli(*self.flags, "run", data=issued, rejected=True)
+        self.cli(*self.flags, "approve", token, rejected=True)
+        self.assertFalse(self.starts.exists())
+
+    @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN for scoped reads")
+    def test_temporary_unavailability_preserves_the_unused_grant(self):
+        self.current_fixture()
+        token = self.cli(*self.flags, "read")["proposal"]
+        issued = self.cli(*self.flags, "approve", token)
+        self.assertEqual(self.cli("read"), {"status": "current evidence unavailable"})
+        self.config.write_text(self.people.replace('teams = ["dock"]', '', 1))
+        self.cli(*self.flags, "run", data=issued, rejected=True, diagnostic="current evidence unavailable")
+        self.config.write_text(self.people)
+        skipped = self.notes / "skipped.md"
+        skipped.symlink_to("missing.md")
+        self.cli(*self.flags, "run", data=issued, rejected=True, diagnostic="current evidence unavailable")
+        skipped.unlink()
+        self.assertFalse(self.starts.exists())
+        self.assertEqual(self.cli(*self.flags, "run", data=issued)["outcome"], "supported")
+        self.assertEqual(self.starts.read_text().splitlines(), ["start"])
+
+    @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN for scoped reads")
+    def test_only_the_approved_chain_can_use_the_grant(self):
+        self.current_fixture()
+        chain = [*self.flags[:-2], "--for", "person:alex", "--for", "agent:scout",
+                 "--as", "agent:reader"]
+        preview = self.cli(*chain, "read")
+        self.assertEqual(preview["chain"], ["person:alex", "agent:scout", "agent:reader"])
+        issued = self.cli(*chain, "approve", preview["proposal"])
+        for flags in ([], self.flags, [*self.flags[:-1], "person:bob"],
+                      [*self.flags[:-2], "--for", "person:alex", "--as", "agent:reader"]):
+            self.cli(*flags, "run", data=issued, rejected=True)
+        self.assertFalse(self.starts.exists())
+        self.assertEqual(self.cli(*chain, "run", data=issued)["outcome"], "supported")
+        self.assertEqual(self.starts.read_text().splitlines(), ["start"])
+
+    @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN for scoped reads")
+    def test_ineligible_revision_cannot_revive_by_restoring_old_bytes(self):
+        self.current_fixture()
+        atlas = self.notes / "Atlas.md"
+        for note, edit in [(atlas, atlas.read_text() + "- [context] aside #stated (2026-03-20)\n"),
+                           (self.permission, self.allow.replace("2099-01", "2099-13"))]:
+            original = note.read_bytes()
+            token = self.cli(*self.flags, "read")["proposal"]
+            issued = self.cli(*self.flags, "approve", token)
+            note.write_text(edit)
+            self.cli(*self.flags, "run", data=issued, rejected=True, diagnostic="stale approval")
+            note.write_bytes(original)
+            self.cli(*self.flags, "run", data=issued, rejected=True, diagnostic="stale approval")
+            self.cli(*self.flags, "approve", token, rejected=True)
+            self.assertFalse(self.starts.exists())
+
+    @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN for scoped reads")
+    def test_revision_without_a_new_line_id_and_failed_executor(self):
+        self.current_fixture(fail=True)
+        before = self.cli(*self.flags, "read")
+        issued = self.cli(*self.flags, "approve", before["proposal"])
+        atlas = self.notes / "Atlas.md"
+        atlas.write_bytes(atlas.read_bytes() + b"\n")
+        self.cli(*self.flags, "run", data=issued, rejected=True, diagnostic="stale approval")
+        fresh = self.cli(*self.flags, "read")
+        old, new = (item["current"]["premises"]["b1"] for item in (before, fresh))
+        self.assertEqual(old["line_id"], new["line_id"])
+        self.assertNotEqual(old["checksum"], new["checksum"])
+        self.assertFalse(self.starts.exists())
+        self.cli(*self.flags, "approve", fresh["proposal"])
+        again = self.cli(*self.flags, "approve", fresh["proposal"])
+        self.assertEqual(again, {"status": "already issued"})
+        receipt = self.cli(*self.flags, "run", data=issued)
+        self.assertEqual(receipt["outcome"], "failed")
+        self.assertEqual(self.cli(*self.flags, "accept", data=receipt)["status"], "exhausted")
+        atlas.write_bytes(atlas.read_bytes() + b"\n")
+        self.assertEqual(self.cli(*self.flags, "run", data=issued), receipt)
+        self.assertEqual(self.starts.read_text().splitlines(), ["start"])
+
+    @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN for scoped reads")
+    def test_permission_withdrawn_elsewhere_and_skipped_notes(self):
+        self.current_fixture()
+        token = self.cli(*self.flags, "read")["proposal"]
+        issued = self.cli(*self.flags, "approve", token)
+        skipped = self.notes / "skipped.md"
+        skipped.symlink_to("missing.md")
+        self.cli(*self.flags, "run", data=issued, rejected=True, diagnostic="current evidence unavailable")
+        skipped.unlink()
+        ref = hashlib.sha256(self.allow.splitlines()[-1][2:].encode()).hexdigest()[:12]
+        (self.notes / "review.md").write_text(
+            f"# review\n\n- [supersedes] Stop [[permission#^{ref}]] #stated (2026-03-21)\n")
+        self.cli(*self.flags, "run", data=issued, rejected=True, diagnostic="stale approval")
+        self.assertFalse(self.starts.exists())
+
+    @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN for scoped reads")
+    def test_unchanged_permission_expires_at_the_deadline(self):
+        import current
+
+        self.current_fixture()
+        args = SimpleNamespace(command="read", import_request=self.source, binary=self.binary,
+                               state=self.home, current_root=self.home, vault="team/dock",
+                               principals=[], actor="person:alex")
+        with patch.object(current, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2098, 12, 31, 23, 59, 59, tzinfo=UTC)
+            args.token = investigate.cycle(args, None)["proposal"]
+            args.command = "approve"
+            issued = investigate.cycle(args, None)
+            args.command = "run"
+            clock.now.return_value = datetime(2099, 1, 1, tzinfo=UTC)
+            with self.assertRaisesRegex(ValueError, "stale approval"):
+                investigate.cycle(args, issued, self.execute)
+        self.execute.assert_not_called()
 
     def call(self, command="read", token=None, data=None):
         args = SimpleNamespace(command=command, token=token, import_request=self.source,

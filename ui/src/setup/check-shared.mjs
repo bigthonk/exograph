@@ -14,12 +14,15 @@ const home = mkdtempSync(join(tmpdir(), 'exograph-shared-'));
 const project = join(home, 'project');
 const other = join(home, 'other');
 process.env.HOME = home;
+let writes = 0;
 
 async function withAgent(root, actor, task) {
   const agent = await StdioAgent.start(root, actor, 'person:alice');
   try {
     return await task(async (tool, args) => {
+      if (root === project && tool === 'note_append') writes++;
       const { result } = await agent.call(tool, args);
+      assert.ok(!result.isError);
       assert.ok(result.structuredContent);
       return result.structuredContent;
     });
@@ -35,6 +38,9 @@ try {
   const ui = await startUi(project, 'person:alice');
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/note_append') writes++;
+    });
     const button = (name) => page.getByRole('button', { name, exact: true });
     async function args(name) {
       const task = await page.getByLabel(name).inputValue();
@@ -85,9 +91,61 @@ try {
       ).toBeVisible();
       await expect(button('Check citation')).toBeFocused();
     }
+    await expect(page.getByLabel('Correction prompt')).toHaveCount(0);
+    assert.equal(writes, 1);
+    await button('Confirm correction').click();
+    const correction = await args('Correction prompt');
+    assert.equal(correction.note, write.note);
+    assert.equal(correction.vault, write.vault);
+    await withAgent(project, 'agent:codex', async (call) => {
+      const { server } = await call('status', {});
+      assert.deepEqual(server.chain, ['person:alice', 'agent:codex']);
+      assert.ok(server.write_vaults.includes(correction.vault));
+      const saved = await call('note_append', correction);
+      assert.equal(saved.written.length, 1);
+      assert.ok(!saved.unresolved);
+    });
+    await expect(async () => {
+      await button('Check saved correction').click();
+      await expect(page.getByLabel('Read-only prompt')).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 30000 });
+    const again = await args('Read-only prompt');
+    assert.deepEqual(again, read);
+    const { chain, marker, original, replacement } = await withAgent(
+      project,
+      'agent:cursor',
+      async (call) => {
+        const { server } = await call('status', {});
+        assert.ok(server.vaults.includes(again.vault));
+        const { text, lines } = await call('read', again);
+        assert.equal(lines.length, 2);
+        const original = lines[0].loc;
+        const replacement = lines[0].superseded_by[0];
+        assert.deepEqual(replacement, lines[1].loc);
+        const raw = text.split('\n')[replacement.lines[0] - 1];
+        const marker = /^- \[supersedes\] Use (\S+) /.exec(raw)[1];
+        return { chain: server.chain, marker, original, replacement };
+      },
+    );
+    assert.ok(!(await page.getByLabel('Read-only prompt').inputValue()).includes(marker));
+    for (const loc of [original, replacement]) {
+      await page
+        .getByLabel('Second assistant’s reply')
+        .fill(JSON.stringify({ chain, marker, loc }));
+      await button('Check citation').click();
+      await expect(
+        page.getByText(
+          loc === original ? /Citation does not match/ : /Replacement and citation match/,
+        ),
+      ).toBeVisible();
+      await expect(page.getByText(/Shared citation matches/)).toBeVisible();
+    }
     await button('Cancel check').click();
     await expect(page.getByLabel('Read-only prompt')).toHaveCount(0);
-    console.log('Different root rejected, matching root accepted, check cancelled.');
+    assert.equal(writes, 2);
+    console.log(
+      'Different root and stale citation rejected. Original and correction verified in two project writes. Check cancelled.',
+    );
   } finally {
     await ui.stop();
   }

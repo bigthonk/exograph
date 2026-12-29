@@ -196,15 +196,17 @@ python3 -B examples/context-export/exchange.py --approved "$APPROVED" --out invi
 As the recipient, run the `--recipient` report above. Pick an ID that needs
 confirmation. The following command repeats the scoped check before showing
 the return. Repeat `--refresh` to include several IDs in this one request.
-Omit `--out` for a dry run. Type `export` to write, then give the sender
-**only request.txt**. The request contains the selected IDs in copy order
+Use `--retain` to keep a private receipt for the [repair check](#check-a-repair-as-the-original-recipient)
+below. Omit both `--retain` and `--out` for a dry run. Type `export` to write,
+keep the original request and give the sender **only a copy of request.txt**.
+The request contains the selected IDs in copy order
 and one opaque authentication tag. The sender can infer which items you
 asked about. They get no results, reasons, paths, identities or new text.
 
 ```sh
 python3 -B examples/context-export/compare.py --recipient --root "$ROOT" --as person:jonas \
   Tern --copy context.md --manifest context.md.revisions.json --approved "$APPROVED" \
-  --exchange invite --refresh "$ITEM" --out request.txt
+  --exchange invite --refresh "$ITEM" --retain --out request.txt
 ```
 
 Back in the issuing home, choose your own current root and caller. Use
@@ -258,8 +260,91 @@ way. The sender keeps one empty pending file per invitation under
 read fails. A replay, different exchange, changed pair or forged entry fails
 before lookup. Keep this directory private and local. On POSIX the tools
 require it to belong to you with no group or other access. Restoring or cloning
-pending state can enable reuse. Discard retired invitations and clear the
-directory once all invitations have been retired.
+pending state can enable reuse. Discard retired invitations. Clear the directory
+only when all invitations have been retired and no receipts are needed.
+
+## Check a repair as the original recipient
+
+The sender needs to use the original exporting identity and caller chain.
+For each separately approved pair they may share, have them include the
+`Reply tag` from that same preview. Obtain the new digest separately through
+the trusted channel. Review the new copy independently. Set `NEW` to its
+trusted digest and `TAG` to the complete tag, including the ID and dot.
+
+From the requesting home, use the same root and caller chain. Repeat the
+exact note argument and vault selection, even if a title and path would
+open the same note. Give `--copy`, `--manifest` and `--approved` the **original**
+pair and digest. Put each revised pair, its digest and its tag after `--reply`.
+Use your own retained request. Supply at least one `--reply`. Repeat it for
+more requested items. Any other requested IDs stay unknown.
+The live command checks today by default. For the offline Tern example
+replace `--root "$ROOT" --as person:jonas` with `--replay --on 2026-12-01`.
+
+```sh
+python3 -B examples/context-export/compare.py --recipient --root "$ROOT" --as person:jonas \
+  Tern --copy context.md --manifest context.md.revisions.json --approved "$APPROVED" \
+  --recheck request.txt --reply revised.md revised.md.revisions.json "$NEW" "$TAG"
+```
+
+This writes and sends nothing. The command checks the pairs twice, each time
+reading your chosen note in full under your original scope. Each pass checks
+the note revision across pages and verifies its checksum against the text.
+If the revision changes between pages on the first pass, the command discards
+that read and starts it over once. A failed restart or incomplete final pass
+leaves every checked ID unknown.
+
+Each pass keeps an in-memory result and up to two evidence digests per
+relevant position, for the original and reply. It compares the exact approved
+claims, source and pointer metadata, code anchors and compared heads when
+available, and visible replacements. Both passes must confirm the same support.
+An unrelated edit between complete passes can change the note checksum
+without invalidating a claim.
+
+For a multi-page final pass the command also keeps each page's read arguments,
+location and text digest in memory, up to the existing 2,000-page limit.
+After reaching the end it reopens each page supporting a positive result once
+under the same scope. A changed observation leaves the affected positions
+unknown. An inaccessible page or a changed note revision at this stage
+leaves all checked positions unknown, even for an unrelated edit.
+The output uses the original IDs in copy order. It includes every requested ID
+and any previously verified item that no longer verifies.
+
+| Result | Meaning |
+|---|---|
+| `addressed` | The same claim or its unique direct stated correction verifies now. A correction must retain the original source targets and positions and code anchors. The original line's own pointers must still resolve. |
+| `still_unknown` | Confirmation is missing. Examples include a missing reply, a local note without the correction, a dropped or substituted citation, ambiguous lineage, a change of supporting revision between checks, a failed read or loss of note access. |
+| `newly_changed` | A reply line is present but already outdated, or a previously verified item has changed or lost confirmation, including a source that no longer resolves. This describes the check, without diagnosing access or asserting the claim is false. |
+
+Exit 0 means all reported items are addressed. Exit 1 signals changes with
+no unknowns. A rejected input or any unknown gives 2, even alongside changes.
+A different exchange or sender, a damaged pair,
+a duplicate reply or a reply for an unrelated claim in the same note gives
+`Packet unverifiable`. No result grants acceptance.
+Check different supporting material manually. The check cannot establish
+what a source says, whether a rewrite means the same thing or which revision
+is newer. In the offline example, the rehearsal verifies by itself but leaves
+the load test's source out, so the repair stays `still_unknown`.
+
+For example, a second stated correction replacing the reply during the first
+pass can leave that ID `newly_changed` while a separate repair stays
+`addressed`. Run the same command again once changes settle. It needs no
+invitation and makes no new request. A new exchange requires a fresh invitation.
+The reads are separate calls. A change after the final read of a reference
+can still escape detection. The check never follows links. A source whose
+contents change while its name still resolves has no visible content revision
+in this note's metadata.
+
+`--retain` creates a private `received-*` file under `~/.context-export/`.
+It records which positions were requested or verified and a key derived
+from the invitation and exact request for checking replies. The filename
+binds the request, original digest and local scope. The reply tag binds the
+requested ID and new digest to this exchange. Neither side needs the invitation
+again. Keep receipts private and delete them when finished. Anyone with the
+receipt, or with the invitation and the exact request, can generate reply
+tags. The sender label comes from the approved Markdown and the local
+binary trusts the supplied identity. Use an
+authenticated channel even with matching tags. For old requests without a
+receipt, use the standalone recipient check or start a new exchange.
 
 ## What is copied
 
@@ -414,7 +499,13 @@ and a cited source, and compares the same IDs after access is revoked and the
 note is deleted. It checks the entire report against the allowed output format.
 The repair test takes access away between checks, removes a source, exchanges
 one request, changes the decision and approves a new pair separately.
-It checks the new pair before and after restoring access. Offline tests also try
+It checks the new pair before and after restoring access. The recipient also
+rechecks a repair after restoring a source, adding a competing correction and
+losing a separate reference, and rejects another sender. On a two-page note
+the test removes a source during either walk, appends another correction or
+unrelated prose, and revokes access during the final checks. Offline checks
+replay source loss and a revision change between pages and change the code
+head between passes while both report no drift. Offline tests also try
 forgeries, a second invitation, a different packet and repeated returns.
 
 The tests find what a copy must hold in the fixture's files, by counting lines and

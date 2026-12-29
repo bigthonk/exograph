@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Compare today's evidence with surviving observations stamped through a given day."""
+"""Compare recorded decisions or trace the first day that supports a line."""
 import argparse
-from datetime import date
+from datetime import date, timedelta
 from functools import partial
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -14,6 +15,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "current-answer"), str(HERE.parents[1] / "eval")]
 import current_answer as resolver  # noqa: E402
+import handoffs  # noqa: E402
 from comparison import Choices, Steps, explain, uncertain  # noqa: E402
 from snapshot import (Incomplete, ServerUnavailable, Unavailable, config, offline,  # noqa: E402
                       serving, snapshot)
@@ -65,9 +67,8 @@ def broken(obs):
             and (not obs["pointers"] or not all(p["resolved"] for p in obs["pointers"])))
 
 
-def project(client, args, files):
+def project(reader, args, files):
     """Blank excluded rows, keeping physical line numbers. Take no derived dates or links."""
-    reader = resolver.Reader(client)
     projected = dict(files)
     unstamped = set()
     undated_targets = set()
@@ -116,6 +117,15 @@ def resolve(client, args, *, historical=False, policy=resolver.Answer):
     while True:
         calls = len(reader.asked)
         result = answer.result()
+        if historical and getattr(args, "trace_line", None):
+            # Choices omits approvals and pure withdrawals from the answers.
+            # Cite them from this projection before the server goes away.
+            shown = {row["id"] for group in GROUPS for row in result[group]}
+            reviews = decision_lines(answer, reader.lines.values())
+            result["reviews"] = [answer.receipt(line) for line in sorted(reviews, key=lambda x: x.key)
+                                 if line.key not in shown]
+            if reader.full:
+                raise Incomplete
         if len(reader.asked) == calls:
             break
     result.pop("leads")  # can include whole-note locations and unrelated partial matches
@@ -133,8 +143,8 @@ def resolve(client, args, *, historical=False, policy=resolver.Answer):
            or any(not s["resolved"] for s in obs["sources"]) for obs in lines):
         warnings.append("incomplete_evidence")
     result["warnings"] = warnings
-    for group in GROUPS:
-        for line in result[group]:
+    for group in (*GROUPS, "reviews"):
+        for line in result.get(group, []):
             trim(line, historical)
     return result, answer
 
@@ -153,10 +163,11 @@ def trim(line, historical=True):
     return line
 
 
-def recorded_at(args, scratch, settings, files, full, policy, before=None):
-    current, answer = resolve(full, args, policy=policy)
+def recorded_at(args, scratch, settings, files, reader, today, before=None):
+    current, answer = today
     missing = any(stamp(line.obs) is None for line in decision_lines(answer, answer.seeds))
-    projected, unstamped, targets, gap, steps = project(full, args, files)
+    projected, unstamped, targets, gap, steps = project(reader, args, files)
+    policy = resolver.Answer
     if isinstance(answer, Choices):
         policy = partial(Choices, step_keys=answer.step_keys)
     with serving(args, scratch, settings, projected) as client:
@@ -179,7 +190,70 @@ def recorded_at(args, scratch, settings, files, full, policy, before=None):
         # Only now read follow-ups. Gaps in a step's history affect its review
         # status independently of the reconstructed decision.
         change = explain(before, recorded, past, steps, trim) if before else None
-    return current, recorded, change
+    return recorded, change
+
+
+def trace(args, at):
+    """At a fixed effective date only an additional write can change the answer."""
+    target = resolver.key_of({"vault": args.vault, "note": args.note, "line_id": args.trace_line})
+    start, end = args.recorded_from, args.recorded_through
+    # Discover event days from the closing projection. A link written
+    # tomorrow could otherwise pull an unrelated write into this window.
+    closing = at(end)
+    if "reviews" not in closing:
+        return trace_unknown(closing["reason"])
+    days = {start, end}
+    target_day = None
+    for group in (*GROUPS, "reviews"):
+        for row in closing[group]:
+            if row["id"] == target and group != "reviews":
+                target_day = row["written"]
+            if row["written"] > start:
+                days.add(row["written"])
+    if not target_day:
+        return trace_unknown("no_evidence")
+
+    points = []
+    for cutoff in sorted(days):
+        view = closing if cutoff == end else at(cutoff)
+        reason = view["reason"]
+        if "reviews" not in view:
+            return trace_unknown(reason)
+        if "incomplete_evidence" in view["warnings"]:
+            return trace_unknown("incomplete_evidence")
+        if view["undated"] or any(not row["from"] for row in view["reviews"]):
+            return trace_unknown("undated")
+        # A query may find nothing before the target was written. Once
+        # stamped it must be accounted for, even if no longer supported.
+        if cutoff < target_day:
+            supported = False
+        elif not any(row["id"] == target for group in GROUPS for row in view[group]):
+            return trace_unknown("no_evidence")
+        elif view["state"] == "current":
+            supported = view["current"][0]["id"] == target
+        elif view["state"] == "previous" or reason in ("unconfirmed", "not_yet"):
+            supported = False
+        else:
+            supported = None
+        points.append({"recorded_through": cutoff, "supported": supported, **view})
+
+    # A later withdrawal cannot erase an earlier supported cutoff. Nor
+    # can a later resolution establish a first day across a dispute.
+    for point in points:
+        if point["supported"] is None:
+            return {**trace_unknown(point["reason"]), "points": points}
+        if point["supported"]:
+            cutoff = point["recorded_through"]
+            previous = None
+            if cutoff > start:
+                previous = (date.fromisoformat(cutoff) - timedelta(days=1)).isoformat()
+            return {"state": "first_supported" if previous else "by_start", "reason": None,
+                    "first": {"after": previous, "through": cutoff}, "points": points}
+    return {"state": "not_supported", "reason": None, "first": None, "points": points}
+
+
+def trace_unknown(reason):
+    return {"state": "unknown", "reason": reason, "first": None, "points": []}
 
 
 def compare(args, scratch, later):
@@ -192,12 +266,25 @@ def compare(args, scratch, later):
     if args.note not in files or args.note.startswith(("sources/", ".exograph/")):
         raise Unavailable
     with serving(args, scratch / "all", settings, files) as full:
-        policy = Choices if later else resolver.Answer
-        current, recorded, _ = recorded_at(args, scratch / "then", settings, files, full, policy)
-        if later:
-            _, after, change = recorded_at(later, scratch / "later", settings, files, full, policy, recorded)
+        tracing = getattr(args, "trace_line", None)
+        reader = resolver.Reader(full)
+        today = resolve(full, args, policy=Choices if later or tracing else resolver.Answer)
+        if tracing:
+            def at(cutoff):
+                point = argparse.Namespace(**vars(args))
+                point.recorded_through = cutoff
+                with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+                    return recorded_at(point, Path(tmp) / "then", settings, files, reader, today)[0]
+
+            recorded = trace(args, at)
+            after = change = None
         else:
-            after, change = current, None
+            recorded, change = recorded_at(args, scratch / "then", settings, files, reader, today)
+            after = today[0]
+            if later:
+                updated = resolve(full, later, policy=Choices)
+                after, change = recorded_at(later, scratch / "later", settings, files, reader,
+                                            updated, recorded)
     if snapshot(args.root, args.vault) != files or config(args.root) != original:
         raise Incomplete
     return recorded, after, change
@@ -206,6 +293,7 @@ def compare(args, scratch, later):
 def report(args):
     later = None
     change = uncertain()
+    failure = trace_unknown if getattr(args, "trace_line", None) else unknown
     if getattr(args, "compare_effective", None):
         later = argparse.Namespace(**vars(args))
         later.effective = args.compare_effective
@@ -218,14 +306,16 @@ def report(args):
         with tempfile.TemporaryDirectory(dir=scratch) as tmp:
             recorded, other, change = compare(args, Path(tmp), later)
     except Unavailable:
-        other = recorded = unknown("not_found")
+        other = recorded = failure("not_found")
     except ServerUnavailable:
-        other = recorded = unknown("server_unavailable")
+        other = recorded = failure("server_unavailable")
     except (Incomplete, OSError, ValueError, KeyError, TypeError, RuntimeError,
             resolver.DamagedText, resolver.Moved, resolver.ToolError):
-        other = recorded = unknown("incomplete")
+        other = recorded = failure("incomplete")
     first = {"effective": args.effective, "recorded_through": args.recorded_through, **recorded}
-    if later:
+    if getattr(args, "trace_line", None):
+        views = {**first, "recorded_from": args.recorded_from, "trace_line": args.trace_line}
+    elif later:
         second = {"effective": later.effective, "recorded_through": later.recorded_through, **other}
         views = {"before": first, "after": second, "change": change}
     else:
@@ -251,11 +341,22 @@ def main():
     parser.add_argument("--note", required=True, help="exact derived note path in this vault")
     parser.add_argument("--effective", required=True, type=day)
     parser.add_argument("--recorded-through", required=True, type=day)
+    parser.add_argument("--recorded-from", type=day, help="opening write cutoff for --trace-line")
+    parser.add_argument("--trace-line", help="trace support for this 12-hex-digit line id in --note")
+    parser.add_argument("--handoffs", action="store_true",
+                        help="join a JSON array of handoff receipts on stdin to --trace-line")
     parser.add_argument("--compare-effective", type=day, help="compare with this later effective day")
     parser.add_argument("--compare-recorded-through", type=day,
                         help="second write cutoff (default: the first cutoff)")
     parser.add_argument("query", help="words from a decision in the note")
     args = parser.parse_args()
+    if args.trace_line is not None or args.recorded_from:
+        if not args.recorded_from or not re.fullmatch("[0-9a-f]{12}", args.trace_line or ""):
+            parser.error("give --recorded-from and --trace-line with 12 lowercase hex digits")
+        if args.compare_effective or args.compare_recorded_through:
+            parser.error("--trace-line keeps --effective fixed")
+        if args.recorded_from > args.recorded_through:
+            parser.error("--recorded-from must be on or before --recorded-through")
     if args.compare_recorded_through and not args.compare_effective:
         parser.error("--compare-recorded-through requires --compare-effective")
     if args.compare_effective and args.compare_effective <= args.effective:
@@ -268,7 +369,20 @@ def main():
         parser.error("give a UTF-8 query")
     if not resolver.words_of(args.query) or size > resolver.MAX_QUERY:
         parser.error("give decision words up to 4096 bytes")
-    print(json.dumps(report(args), indent=2))
+    if args.handoffs:
+        if not args.trace_line:
+            parser.error("--handoffs requires --trace-line")
+        try:
+            rows = handoffs.receipts(sys.stdin.buffer)
+        except (OSError, ValueError, RecursionError):
+            parser.error("give a UTF-8 JSON array up to 1 MiB with unique keys on stdin")
+    result = report(args)
+    if args.handoffs:
+        if not result["points"]:
+            result.pop("trace_line")
+        result["handoffs"] = handoffs.join(result, rows, GROUPS)
+        result["limits"].append("A handoff is a receipt for review. It cannot prove execution.")
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":

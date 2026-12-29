@@ -37,3 +37,30 @@ under **both** explanations. At 2, expect only the isolated day swap.
 The day explanation predicts two passes and the clock explanation two
 failures. Both require the original controls to pass. At 1, expect no
 proposal. Bob lacks complete evidence at either budget.
+
+## Does this retest leave the old day in place?
+
+At cost 2 each, compare [changing the worker](worker.json) with
+[changing the day](swap.json). Which failures would distinguish a bad
+day from a clock fault? What if the premise citation is missing?
+
+The planner requires two shared causes and substitutions on them. It
+cannot review a worker change alone. Expect the first proposal to leave
+`day-v1` untouched and distinguish neither failure. The second has
+a separate passing use of `day-v2` in `pay-ok`. With the clocks fixed
+in place, only the day explanation predicts passes for both failures.
+The two controls should stay unchanged. Without the citation, or with
+only the old calendar build as support, expect uncertainty.
+
+## Who may publish the corrected calendar?
+
+Given the [rival claims](positions.md) and an additional [publication
+rule](publication.md), which parts could the replay settle? Which
+questions still need a reviewer? Cite each position. Repeat with identical
+predictions for both causes, then with the rule unavailable.
+
+At 2 the day swap still costs 2. At 1 there is still no proposal. Neither
+result settles whether the builder or an independent reviewer may publish.
+Even if both causes predict passes for every check, keep both positions
+and the rule. If the rule is missing, report incomplete evidence and
+retain the visible dissent and the original replay budget.

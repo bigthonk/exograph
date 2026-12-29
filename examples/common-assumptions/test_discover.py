@@ -1,6 +1,7 @@
 """Cross-claim discovery on invented receipts and a disposable local server."""
 
 from copy import deepcopy
+import hashlib
 from itertools import product
 import json
 import os
@@ -9,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 import demo
 import discover
@@ -311,6 +313,120 @@ class Protocol(unittest.TestCase):
         self.spec["causes"]["clock"] = self.spec["causes"]["day"]
         with self.assertRaises(ValueError):
             self.propose()
+
+
+class Propositions(unittest.TestCase):
+    def test_accept_only_whole_cited_notes(self):
+        server = Mock()
+        note = "sources/claims.md"
+        first = '# Propositions\n{"claim":"The day is short.","prediction":"day"}\n'
+
+        def read(text, **changes):
+            loc = dict(vault="org", note=note,
+                       checksum="sha256:" + hashlib.sha256(text.encode()).hexdigest())
+            body = dict(text=text, loc=loc, truncated=False)
+            body.update(changes)
+            server.call.return_value = True, body, None
+            return discover.disagreement(server, [("org", note)], {"day", "clock"})
+
+        self.assertEqual(read(first)["status"], "predictions only")
+        server.call.assert_called_once_with("read", dict(vault="org", note=note, max_lines=2000))
+        incomplete = read("# Propositions\n")
+        self.assertEqual(incomplete["status"], "incomplete")
+        self.assertEqual(incomplete["propositions"], [])
+        self.assertEqual(read(first, truncated=True, next=[2, 3]), incomplete)
+        self.assertEqual(read(first, loc=dict(vault="org", note=note, checksum="old")), incomplete)
+        for malformed in ('{"claim":"alone"}', '{"claim":"x","prediction":"other"}',
+                          '{"claim":"x","question":" "}', '{"question":"Who?"}',
+                          '{"claim":"x","question":"Who?","question":"When?"}',
+                          '{"claim":"x","question":"Who?","cost":0}'):
+            self.assertEqual(read(first + malformed), incomplete, malformed)
+
+
+@unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to test the portable binary")
+class Publication(unittest.TestCase):
+    sources = ["--propositions", "org", "sources/positions.md",
+               "--propositions", "person/alex", "sources/publication.md"]
+
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.binary = Path(os.environ["EXOGRAPH"]).resolve()
+        self.root = Path(home.name)
+        self.env = {"HOME": home.name, "PATH": os.environ["PATH"]}
+        demo.seed(self.binary, self.root, self.env)
+        self.spec = json.loads((HERE / "eval/replays.json").read_text())
+
+    def read(self, actor="person:alex", budget=2, sources=sources, expected=0):
+        cmd = demo.command(self.binary, self.root, actor) + ["--budget", str(budget)] + sources
+        process = subprocess.run(cmd, input=json.dumps(self.spec), env=self.env,
+                                 capture_output=True, text=True)
+        self.assertEqual(process.returncode, expected, process.stderr)
+        return json.loads(process.stdout)
+
+    def rebuild(self):
+        shutil.rmtree(self.root / "index")
+        subprocess.run([self.binary, "sync", "--root", self.root, "--no-fetch"],
+                       check=True, env=self.env, stdout=subprocess.DEVNULL)
+
+    def test_who_may_publish_the_calendar(self):
+        answer = self.read()
+        self.assertEqual(answer["protocol"]["name"], "day only")
+        self.assertEqual(answer["protocol"]["cost"], 2)
+        dissent = answer["disagreement"]
+        self.assertEqual(dissent["status"], "open")
+        self.assertIn("cannot authorize", dissent["interpretation"])
+        positions = dissent["propositions"]
+        self.assertEqual([p["kind"] for p in positions],
+                         ["observable prediction", "unresolved mixture", "policy condition"])
+        self.assertEqual([p["prediction"] for p in positions[:2]], ["day", "clock"])
+        for entry, (note, line) in zip(positions, [("positions.md", 3), ("positions.md", 4),
+                                                   ("publication.md", 3)]):
+            raw = (HERE / "eval" / note).read_bytes()
+            self.assertEqual(entry["loc"], dict(
+                vault="person/alex" if note == "publication.md" else "org",
+                note="sources/" + note, lines=[line, line],
+                checksum="sha256:" + hashlib.sha256(raw).hexdigest()))
+            for key, value in json.loads(raw.splitlines()[line - 1]).items():
+                self.assertEqual(entry[key], value)
+        self.rebuild()
+        self.assertEqual(self.read(), answer)
+        self.assertEqual(self.read(sources=self.sources * 2), answer)
+        for budget in (0, 1, 2):
+            expected = int(budget < 2)
+            proposal = self.read(budget=budget, expected=expected)
+            self.assertEqual(proposal.pop("disagreement"), dissent)
+            self.assertEqual(proposal, self.read(budget=budget, sources=[], expected=expected))
+
+    def test_identical_predictions_keep_every_position(self):
+        dissent = self.read()["disagreement"]
+        predict = self.spec["allowed"]["day only"]["predict"]
+        predict["clock"] = predict["day"].copy()
+        same = self.read(expected=1)
+        self.assertEqual(same["status"], "unresolved")
+        self.assertEqual(set(same["excluded"].values()), {"identical predictions"})
+        self.assertNotIn("protocol", same)
+        self.assertEqual(same["disagreement"], dissent)
+        del predict["day"]["pay"]
+        incomplete = self.read(expected=1)
+        self.assertEqual(incomplete["status"], "incomplete")
+        self.assertEqual(incomplete["disagreement"], dissent)
+
+    def test_missing_and_hidden_rule(self):
+        answer = self.read()
+        positions = answer["disagreement"]["propositions"]
+        hidden = self.read("person:bob", expected=1)
+        self.assertEqual(hidden["disagreement"]["status"], "incomplete")
+        self.assertEqual(hidden["disagreement"]["propositions"], positions[:2])
+        for secret in ("person/alex", "publication.md", "independent",
+                       positions[-1]["loc"]["checksum"]):
+            self.assertNotIn(secret, json.dumps(hidden))
+        (self.root / "vaults/person/alex/sources/publication.md").unlink()
+        self.rebuild()
+        self.assertEqual(hidden, self.read("person:bob", expected=1))
+        missing = self.read(expected=1)
+        self.assertEqual(missing.pop("disagreement"), hidden["disagreement"])
+        self.assertEqual(missing, self.read(sources=[]))
 
 
 @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to test the portable binary")

@@ -126,6 +126,86 @@ the same request elsewhere. No decision is attached or changed. The HTTP
 follow-up below requires `$work/state` from [Try it](#try-it). Keep that
 ledger separate from `$trial/state`.
 
+### Recheck local evidence before launch
+
+For a worker that might wait, opt in **before approving**. In the import
+walkthrough above, stop after the first `imported read`. Keep that request,
+binary and unused state directory. This variant consults one trusted local
+vault. It still runs the experiment in a separate disposable home.
+
+This shell example prepares four synthetic notes in a new root. Each
+[project note](../exploration/README.md#collect-from-one-vault) contains
+only its project marker and the original finding. The permission names the
+operation, test, exact request and exclusive UTC deadline. It cannot start
+anything on its own.
+
+```sh
+root="$trial/current"
+python3 - "$root" "$trial/request.json" "$sample" <<'PY'
+from datetime import UTC, datetime, timedelta
+import json, pathlib, sys
+
+root, request, sample = map(pathlib.Path, sys.argv[1:])
+notes = root / "vaults/team/dock/exploration"
+notes.mkdir(parents=True)
+(root / "exograph.toml").write_text(
+    'schema = 2\norganisation = "city"\n[people.alex]\nteams = ["dock"]\n')
+for row in json.loads(sample.read_text())["records"][:3]:
+    project = row["project"]
+    finding = "{seq} {trigger} {symptom}".format(**row)
+    (notes / f"{project}.md").write_text(
+        f"# {project}\n\n- [project] {project} #stated (2026-03-20)\n"
+        f"- [finding] {finding} #stated (2026-03-20)\n")
+expires = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+operation = "run {test_id} {id}".format(**json.loads(request.read_text()))
+(notes / "permission.md").write_text(
+    f"# permission\n\n- [allow] {operation} {expires} #stated (2026-03-20)\n")
+PY
+checked_import() {
+    imported --current-root "$root" --as person:alex --vault team/dock "$@"
+}
+checked_import read | tee "$trial/preview.json"
+```
+
+Inspect the chain, operation, deadline and `current` locations for
+`a1`, `b1`, `c1` and the permission alongside the original proposal.
+After human review, use `checked_import` in place of `imported` for
+`approve`, `run`, `accept` and `read` above. Repeat `--for` in chain order
+when acting for someone. Keep the same root, caller, vault and state.
+Omitting the flags cannot bypass an issued check. The two modes cannot
+exchange approvals. Local identity is asserted. Only use a trusted binary,
+root, clock and operator with access to all three projects.
+
+- Under the ledger lock, the worker checks `status`, searches and reads
+  each exact note twice, checks access again and compares the pinned
+  revisions and deadline before reserving the attempt. A direct
+  `supersedes` pointer in another note stops launch even if the original
+  file is unchanged. Any change to a pinned checksum, including whitespace,
+  needs review.
+- On `stale approval`, stop. A detected change to the pins, withdrawal or
+  expiry invalidates the unused grant even if seen during `read`. Without
+  a `proposal`, resolve the correction or permission with the owner first.
+  Only the same three findings can qualify again. When `checked_import read`
+  shows `stale approval` **with** a new `proposal`, the new revisions are
+  eligible for review. Inspect and explicitly approve that token before
+  launching. No replacement is followed automatically.
+- Missing or denied reads, skipped files in readable vaults, partial
+  replies and malformed notes can give `current evidence unavailable`.
+  Restore access and check again. Temporary unavailability leaves the
+  unused grant intact if the approved evidence still matches.
+  Neither refusal starts a test, spends an attempt or refutes a hypothesis.
+  A refused `run` exits 1 without a receipt. Once reserved, even a failed
+  or interrupted attempt spends the grant. Replay and acceptance check
+  access and the original request and build, without requiring an unexpired
+  launch permission.
+
+The two passes have a shared ten-second tool budget. They check only
+these notes and visible supersessions. They cannot detect unlinked prose,
+authenticate handwritten permission or notice changes restored between
+checks. Reads and launch are separate operations. A correction, loss of
+access or expiry can still race the last read, reservation and start.
+Call `run` only when capacity is available.
+
 ## Lose a real HTTP reply
 
 After accepting the local `[1, 2, 2]` result above, keep the same binary,
@@ -234,4 +314,7 @@ test and return the three counts or raise `RuntimeError` on failure.
 The local adapter holds
 the evidence behind `result_refs`. An outside executor needs its own trusted
 resolver and verification of the underlying observations before accepting its
-results. No external queue or live vault is connected.
+results. The retry experiment reads and writes a disposable vault.
+The hosted follow-up uses separate disposable roots. Only the opt-in
+import check reads the operator's evidence root. It makes no writes to
+that vault. No external queue is connected.

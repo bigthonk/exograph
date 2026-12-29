@@ -109,6 +109,69 @@ inspect current targets or a saved copy. Each position allows 20 incoming
 line mentions, 20 citations across the position and stated reasons, and
 20 served versions per citation. The read and diff limits below apply.
 
+### Which assumption do two different choices share?
+
+Follow the [memory workflow](../memory-workflow/WORKFLOW.md) to check the
+reader, acting chain and replacements. Copy the two exact observation
+locations from detailed reads on a stable, synced root. Keep the same
+caller and add `--trace-calls N` to the comparison.
+
+```sh
+python3 examples/why/why.py --binary "$EXOGRAPH" --root "$ROOT" \
+  --as person:bob --vault org --note "$NOTE_A" --line-id "$ID_A" \
+  --compare org "$NOTE_B" "$ID_B" --trace-calls 64 --markdown
+```
+
+For an offline example, run this [lift question](../../eval/continuity/README.md)
+with the portable binary set above.
+
+```sh
+python3 -B -m unittest discover -s examples/why -p test_trace.py -v
+```
+
+The stop moves and a porter is sent. The direct citations differ. In
+[the fixture](test_trace.py), the Digest and the Paper both relay the
+lift closure. Scout repeats the Digest. **Evidence paths** finds one
+shared current source in 15 calls and keeps these two shortest routes.
+
+```text
+Bus diversion -> Digest -> sources/notice.md
+Staffing      -> Paper  -> sources/notice.md
+```
+
+The report quotes each intermediate line, marking excerpts over 240
+characters. Open the reported vault paths and line IDs and compare the checksums.
+Check the premise itself before acting. A common citation cannot show
+whether the writers agreed, relied on the evidence or checked it independently.
+
+- The walk starts at each selected line and its direct stated reasons.
+  It follows explicit `src:` citations through whole derived notes with
+  one `#stated` observation. As in [source lineage](../source-lineage/),
+  these intermediate links require hand-written Markdown. `note_append`
+  accepts only primary sources under `sources/`. Mentions, guesses,
+  replacements and uncited items served to a session add no paths.
+- **Shared current source** requires the same vault, path, cited place
+  and checksum today. **Possible copy** flags identical document bytes
+  at different locations. A shared title alone means nothing.
+  **Shared served revision** compares only checksums served to the writes
+  that cite that source. A later revision visible on just one path stays
+  separate. A missing history stays unknown. No citation pins an old note,
+  and no historical chain is reconstructed. **Shared code pin** requires
+  the same code target and full commit. Check changes with `--then-and-now`.
+- One budget of 1–512 `read` and `links` calls covers the entire comparison,
+  including failed calls and continuation pages. The handshake is separate.
+  Direct inspections come first, then A's walk and B's. Each walk expands
+  a report once, shortest routes first, breaking ties by the sequence of
+  displayed steps. Each intermediate allows 20 citations and the same
+  limits on versions and reads as above. Cited notes must fit in one
+  complete detailed read of up to 2,000 lines.
+- **Unresolved** leaves other matches open, even on exit 0. A cycle,
+  missing origin, ambiguous report, cut, changed or unavailable target, or exhausted
+  budget can leave only part of the graph visible. Paths are shortest
+  among those inspected. A complete negative covers only this reader's
+  visible records under these rules. Calls share no snapshot. Recheck
+  after syncing and keep the report within the reader's audience.
+
 ## Compare the evidence before changing a decision
 
 Add `--then-and-now` to the same command. The original report stays first.

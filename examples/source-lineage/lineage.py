@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import sys
 
+import receipts
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "why"))
 import why  # noqa: E402
@@ -215,8 +217,10 @@ def assess(server, groups, as_of):
             group["status"] = "supported"
 
 
-def trace(server, vault, note, line_id, as_of=None):
+def walk(server, vault, note, line_id, as_of=None, *, markers=None):
+    """Return the walk and the starting location confirmed by read, if available."""
     start = dict(vault=vault, note=note, line_id=line_id)
+    confirmed = None
     groups, served, gaps = {}, {}, []
     cache, failures = {}, {}
     visits = 0
@@ -236,7 +240,7 @@ def trace(server, vault, note, line_id, as_of=None):
         group["paths"].append(path)
 
     def visit(target, via, path):
-        nonlocal visits
+        nonlocal visits, confirmed
         visits += 1
         hop = dict(via=via, loc=target)
         path = path + [hop]
@@ -255,6 +259,8 @@ def trace(server, vault, note, line_id, as_of=None):
                     raise why.CannotInspect("expected an observation")
                 if as_of and obs and not current(obs, as_of):
                     raise why.CannotInspect("observation outside as-of date")
+                if via == "claim":
+                    confirmed = obs["loc"]
                 cache[identity] = expand(server, obs, served) if obs else None
             except why.CannotInspect as error:
                 failures[identity] = str(error)
@@ -263,6 +269,8 @@ def trace(server, vault, note, line_id, as_of=None):
             return origin(target, path)
         obs, children, problems = cache[identity]
         hop.update(loc=obs["loc"], actor=obs["author"]["actor"])
+        if markers is not None:
+            markers[key(obs["loc"])] = receipts.markers_for(obs["sources"], children)
         if as_of:
             hop.update(provenance=obs["provenance"], written=obs["written"])
             if obs["provenance"] != "stated":
@@ -290,6 +298,19 @@ def trace(server, vault, note, line_id, as_of=None):
         count = sum(g["status"] == "supported" for g in origins)
         report.update(as_of=as_of, complete=complete,
                       supported_origin_count=count if complete else None)
+    return report, confirmed
+
+
+def trace(server, vault, note, line_id, as_of=None, *, reports=(), runs=()):
+    markers = {} if reports else None
+    report, _ = walk(server, vault, note, line_id, as_of, markers=markers)
+    if reports:
+        view = receipts.inspect(server, report["origins"], markers, reports, runs)
+        report["receipts"] = view
+        report["limits"] += (" Execution counts trust runner IDs and explicit report links."
+                             " They cannot authenticate jobs, detect unrecorded copies"
+                             " or decide which result to adopt.")
+        report["complete"] &= view["inputs_complete"] and not view["unknown"]
     return report
 
 
@@ -306,13 +327,35 @@ def describe(path):
     def step(hop):
         actor = " by " + key(hop["actor"]) if "actor" in hop else ""
         tag = " #" + (hop["provenance"] or "untagged") if "provenance" in hop else ""
-        return hop["via"] + " " + place(hop["loc"]) + actor + tag
+        location = place(hop["loc"])
+        if "report" in hop or hop["via"] == "run":
+            location += ":" + str(hop["loc"]["lines"][0])
+        if "report" in hop:
+            location += " " + key(hop["report"])
+        return hop["via"] + " " + location + actor + tag
     return " -> ".join(map(step, path))
 
 
 def render(report):
     state = "complete" if report["complete"] else "incomplete"
     rows = [f'Visible cited origins ({state})  {report["origin_count"]}']
+    if "receipts" in report:
+        view = report["receipts"]
+        rows.append(f'All cited source documents {view["document_count"]}  '
+                    f'Visible executions (minimum) {view["execution_count"]}')
+        if not view["inputs_complete"]:
+            rows.append("Incomplete receipt inputs or no matching report citations.")
+        for item in view["executions"]:
+            rows.append(f'  {key(item["claim"])} {key(item["run"])} {key(item["result"])}'
+                        f'  reports {key(item["reports"])}')
+            if item["disagreements"]:
+                rows.append("    Reports disagree with receipt  " + key(item["disagreements"]))
+            rows.append("    " + describe(item["path"]))
+        for item in view["comparisons"]:
+            outcomes = {result: sorted(runs) for result, runs in item["outcomes"].items()}
+            rows.append(f'  {key(item["claim"])} {key(item["test"])} {item["status"]}  {key(outcomes)}')
+        for item in view["unknown"]:
+            rows.append(f'  Unknown ({item["reason"]})  ' + describe(item["path"]))
     if "as_of" in report:
         supported = report["supported_origin_count"]
         total = "unknown" if supported is None else str(supported)
@@ -326,7 +369,10 @@ def render(report):
                 rows.append(f'  Withdrawal {place(event["loc"])} written {event["written"]}')
             rows.extend("  Incomplete (" + issue + ")" for issue in group["problems"])
         rows.extend("  " + version for version in group["versions"])
-        rows.extend("  " + describe(path) for path in group["paths"])
+        if "shortest_path" in group:
+            rows.append("  Shortest  " + describe(group["shortest_path"]))
+        else:
+            rows.extend("  " + describe(path) for path in group["paths"])
     for gap in report["gaps"]:
         rows.append("Incomplete (" + gap["reason"] + ")  " + describe(gap["path"]))
     rows.append("Served to writers (visible records only)")
@@ -351,24 +397,31 @@ def main():
     parser.add_argument("--vault", required=True)
     parser.add_argument("--note", required=True)
     parser.add_argument("--line-id", required=True)
-    parser.add_argument("--as-of", type=day, metavar="YYYY-MM-DD",
-                        help="check dated citations for visible withdrawals")
+    view = parser.add_mutually_exclusive_group()
+    view.add_argument("--as-of", type=day, metavar="YYYY-MM-DD",
+                      help="check dated citations for visible withdrawals")
+    view.add_argument("--reports", nargs=2, metavar=("VAULT", "NOTE"), action="append",
+                      help="trace cited reports to executions (repeatable, requires --runs)")
+    parser.add_argument("--runs", nargs=2, metavar=("VAULT", "NOTE"), action="append",
+                        help="trusted execution receipts (repeatable, requires --reports)")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     if not re.fullmatch("[0-9a-f]{12}", args.line_id):
         parser.error("--line-id requires 12 lowercase hexadecimal digits")
+    if bool(args.reports) != bool(args.runs):
+        parser.error("supply both --reports and --runs")
     target = (args.vault, args.note, args.line_id, args.as_of)
     try:
         if args.replay or args.garden:
             if args.actor or args.parents:
                 parser.error("replay has a fixed public view")
-            report = trace(Replay(args.garden), *target)
+            report = trace(Replay(args.garden), *target, reports=args.reports, runs=args.runs)
         else:
             if not args.actor:
                 parser.error("--root requires --as")
             caller = ["--as", args.actor] + [x for p in args.parents for x in ("--for", p)]
             with why.connect(args.binary, args.root, caller) as server:
-                report = trace(server, *target)
+                report = trace(server, *target, reports=args.reports, runs=args.runs)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError):
         print("Unavailable. Check the server and inputs.", file=sys.stderr)
         return 1
