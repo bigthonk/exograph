@@ -59,7 +59,7 @@ def snapshot(call, vault, view):
     request = view["request"]
     operation = f"run {request['test_id']} {request['id']}"
     action, _, expires = text.rpartition(" ")
-    if category != "allow" or action != operation or pointers:
+    if category != "allow" or action != operation or pointers != []:
         raise Stale
     return dict(premises=pins, permission=entry[0], operation=operation, expires=expires)
 
