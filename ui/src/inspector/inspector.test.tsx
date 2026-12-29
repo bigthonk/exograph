@@ -261,12 +261,12 @@ describe('the inspector', () => {
     const panel = screen.getByRole('complementary', { name: 'Why this line' });
     // The status of the line comes first in the panel and is not held back (issue 1518): in
     // the frame of the key it only says that it checks, and nothing is asked for it.
-    const status = () => panel.querySelector('[aria-label="Decision status"]');
+    const status = () => panel.querySelector('[aria-label="Line status"]');
     // What is drawn under it, whether or not it is held back (compose.test.tsx has what
     // that means).
     const drawn = () => {
       const copy = panel.cloneNode(true) as HTMLElement;
-      copy.querySelector('[aria-label="Decision status"]')?.remove();
+      copy.querySelector('[aria-label="Line status"]')?.remove();
       return copy.innerHTML.replace(' inert=""', '');
     };
     const empty = drawn();

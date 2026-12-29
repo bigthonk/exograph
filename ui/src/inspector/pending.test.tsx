@@ -207,7 +207,7 @@ describe('after an append', () => {
     const { router } = setup(1);
     const list = await screen.findByRole('listbox', { name: 'Lines of Refund window' });
     // The line the address opened has its status above the note.
-    const bookmarked = await screen.findByRole('region', { name: 'Decision status' });
+    const bookmarked = await screen.findByRole('region', { name: 'Line status' });
     expect(
       bookmarked.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
@@ -219,11 +219,11 @@ describe('after an append', () => {
     expect(within(list).getAllByRole('option', { selected: true })).toHaveLength(1);
     // The new line was named by this page (issue 1518): its status is in its drawer.
     await tick(1);
-    expect(screen.queryByRole('region', { name: 'Decision status' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Line status' })).toBeNull();
     list.focus();
     await user.keyboard('{Enter}');
     const drawer = await screen.findByRole('dialog', { name: 'Why this line' });
-    expect(within(drawer).getByRole('region', { name: 'Decision status' })).toBeInTheDocument();
+    expect(within(drawer).getByRole('region', { name: 'Line status' })).toBeInTheDocument();
   });
 
   it('follows the selected line at a past day, not the provisional row it hides', async () => {

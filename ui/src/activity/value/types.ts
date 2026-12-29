@@ -104,6 +104,11 @@ export interface Counterfactual {
   perReuse: { low: number; high: number };
 }
 
+/** One write of a line that a snapshot of the write log selected as a destination. */
+export interface DestinationWriteRef extends Required<PlaceRef> {
+  write_id: string;
+}
+
 export interface ValueInput {
   /** After `since`, up to and including `until`: RFC 3339 times. */
   window: { since: string; until: string };
@@ -119,6 +124,11 @@ export interface ValueInput {
   lines: Snapshot<ObsLine> | Unread;
   /** Relation, anchor and evidence edges out of those lines: `links`. */
   links: Snapshot<Link> | Unread;
+  /**
+   * Optional: the writes a snapshot of the write log selected. With it, a line whose first
+   * writing is none of them is no destination. Without it, every line read can be one.
+   */
+  destinationWrites?: readonly DestinationWriteRef[];
   /** What each cited note cites in turn. */
   origins: Snapshot<SourceTrace> | Unread;
   /** Relations between notes now: GET /api/graph. */
@@ -164,6 +174,8 @@ export type Reason =
   | { kind: 'relations-late' }
   /** Something in the window could not be decided; `undecided` lists it. */
   | { kind: 'undecided' }
+  /** Some citation destinations could not be classified as decisions or non-decisions. */
+  | { kind: 'unclassified' }
   | { kind: 'no-basis' }
   | { kind: 'not-validated' }
   | { kind: 'bad-study' };
@@ -178,7 +190,9 @@ export type Miss =
   | 'no-write'
   | 'only-read'
   | 'time-unknown'
+  | 'session-unknown'
   | 'line-missing'
+  | 'evidence-unplaced'
   | 'not-served'
   | 'not-in-baseline';
 
@@ -213,6 +227,81 @@ export interface Item {
   cited: readonly Cited[];
 }
 
+/** Why a confirmed cross-session citation's destination could not be classified. */
+export type UnclassifiedReason = 'missing-category' | 'cut-destination';
+
+/** Why a candidate citation could not be confirmed as a cross-session citation in this window. */
+export type UnresolvedReason =
+  | 'missing-identity'
+  | 'missing-line'
+  | 'missing-write'
+  | 'cut-destination'
+  | 'line-missing'
+  | 'time-unknown'
+  | 'session-unknown'
+  /** `links` and `read` do not say which writing of the line an edge leaves. */
+  | 'evidence-unplaced';
+
+/** One underlying cross-session citation link from a downstream observation. */
+export interface DownstreamCitation {
+  /** The relation name on the outgoing edge (e.g. `mentions`, `depends_on`, `endorses`). */
+  relation: string;
+  /** The cited earlier source note or observation line. */
+  target: PlaceRef;
+  /** True when the cited source line has a visible replacement. */
+  replaced?: boolean;
+  /** Write id of the cited source line, when the target is a read line. */
+  write_id?: string;
+  /** Exact RFC 3339 write time or stamp day of the cited source line, when known. */
+  t?: string;
+  /** Set on citations inside `unresolved` groups to explain why this citation is not settled. */
+  unresolvedReason?: UnresolvedReason;
+}
+
+/** One distinct downstream observation (or unclassified/unresolved destination) with its citations. */
+export interface DownstreamGroup {
+  /** Keyed by visible observation identity (`vault\0note\0line_id`), or destination fallback when absent. */
+  key: string;
+  /** The downstream observation line, or its note when observation identity is absent. */
+  place: PlaceRef;
+  /** The observation category when classified (e.g. `decision`, `fact`, `endorsed`, `supersedes`). */
+  category?: string;
+  /** Set only for unclassified destinations with confirmed cross-session citations. */
+  unclassifiedReason?: UnclassifiedReason;
+  /** Set only for unresolved destinations: distinct reasons across its unresolved citations. */
+  unresolvedReasons?: readonly UnresolvedReason[];
+  /** True when the downstream observation has a visible replacement. */
+  replaced?: boolean;
+  write_id?: string;
+  t?: string;
+  /** Every distinct citation link out of this destination in this bucket. */
+  citations: readonly DownstreamCitation[];
+}
+
+/**
+ * Downstream decision breakdown alongside cross-session citation counts.
+ * Separates repeated citations in one observation from distinct downstream decisions,
+ * non-decision lines, unclassified destinations, and unresolved citation candidates.
+ */
+export interface DownstreamBreakdown {
+  /** Total confirmed distinct cross-session citation links across classified and unclassified groups. */
+  citations: number;
+  /** Distinct downstream observations with exact category `decision`. */
+  decisions: readonly DownstreamGroup[];
+  /** Confirmed citations originating from `decisions`. */
+  decisionCitations: number;
+  /** Distinct downstream observations with a known non-decision category. */
+  nonDecisions: readonly DownstreamGroup[];
+  /** Confirmed citations originating from `nonDecisions`. */
+  nonDecisionCitations: number;
+  /** Confirmed cross-session citations whose destination observation could not be classified. */
+  unclassified: readonly DownstreamGroup[];
+  /** Confirmed citations originating from `unclassified`. */
+  unclassifiedCitations: number;
+  /** Candidate records whose cross-session citation eligibility could not be settled; never in `citations`. */
+  unresolved: readonly DownstreamGroup[];
+}
+
 export type Value =
   | { id: ValueId; state: 'unavailable'; reasons: readonly Reason[] }
   | {
@@ -226,6 +315,8 @@ export type Value =
       /** In neither number: the records do not say. */
       undecided: readonly Item[];
       reasons: readonly Reason[];
+      /** Present on `reused`: separates raw citation counts from distinct downstream decisions. */
+      breakdown?: DownstreamBreakdown;
     }
   | {
       id: 'avoided';

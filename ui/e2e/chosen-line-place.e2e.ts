@@ -44,7 +44,7 @@ const href = (note: string, line?: string) =>
 
 const lines = (page: Page) => page.getByRole('listbox').first();
 const line = (page: Page, text: string) => lines(page).getByRole('option', { name: text });
-const statuses = (page: Page) => page.getByRole('region', { name: 'Decision status' });
+const statuses = (page: Page) => page.getByRole('region', { name: 'Line status' });
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Why this line' });
 const drawer = (page: Page) => page.getByRole('dialog', { name: 'Why this line' });
 
@@ -122,7 +122,7 @@ async function statusIs(page: Page, state: string, what: string) {
 /** The one status on the page is in `holder`, in `state`, with its badge in sight. */
 async function expectStatus(page: Page, holder: Locator, state: string, what: string) {
   await statusIs(page, state, what);
-  const status = holder.getByRole('region', { name: 'Decision status' });
+  const status = holder.getByRole('region', { name: 'Line status' });
   await expect(status, `${what}: where the status is`).toHaveAttribute(
     'data-current-state',
     state,
@@ -233,7 +233,7 @@ test.describe('choosing a line leaves it where it is', () => {
         await expectStatus(page, panel(page), 'replaced', what);
         await expect(panel(page).getByRole('heading', { name: 'Evidence' })).toBeVisible(SHOWN);
         // Both branches are named, and none is picked.
-        const status = panel(page).getByRole('region', { name: 'Decision status' });
+        const status = panel(page).getByRole('region', { name: 'Line status' });
         await expect(status.getByRole('link', { name: 'Follow branch 1' })).toBeVisible();
         await expect(status.getByRole('link', { name: 'Follow branch 2' })).toBeVisible();
         const row = line(page, TUESDAY);
@@ -343,7 +343,7 @@ test.describe('choosing a line leaves it where it is', () => {
         const stop = await watchTop(row);
         await row.click();
         await expectStatus(page, drawer(page), 'replaced', what);
-        const status = drawer(page).getByRole('region', { name: 'Decision status' });
+        const status = drawer(page).getByRole('region', { name: 'Line status' });
         await expect(status.getByRole('link', { name: 'Follow branch 2' })).toBeVisible();
         await expect(drawer(page).getByRole('heading', { name: 'Evidence' })).toBeVisible(SHOWN);
         if (viewport.width === 390) await expectAccessible(page, 'the status in the drawer');

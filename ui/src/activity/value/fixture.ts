@@ -35,8 +35,11 @@ function author(name: string, kind: Author['kind'] = 'ai'): Author {
   };
 }
 
+/** Where a line stands in its note: `read` and `links` both say, and it tells two writings apart. */
 export function loc(place: PlaceRef): NoteLoc {
-  return { ...place, checksum: CHECKSUM };
+  if (place.line_id === undefined) return { ...place, checksum: CHECKSUM };
+  const row = 10 + (Number.parseInt(place.line_id, 16) % 90);
+  return { ...place, checksum: CHECKSUM, lines: [row, row] };
 }
 
 /** A line and the write that made it. */

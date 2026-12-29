@@ -14,6 +14,9 @@ import { dayOf } from './ticks';
 /** The five verified verdicts for a selected line on an effective date. */
 export type CurrentState = 'current' | 'replaced' | 'withdrawn' | 'disputed' | 'unverifiable';
 
+/** Direction of active contradictions when a line or successor is `disputed`. */
+export type ConflictDirection = 'none' | 'incoming' | 'outgoing' | 'both';
+
 /** Maximum number of successor/contradiction nodes inspected before marking truncated. */
 export const MAX_CHAIN_NODES = 40;
 
@@ -78,6 +81,8 @@ export interface IncomingLinkSummary {
   accessDenied?: boolean | undefined;
   /** Count of incoming supersedes/contradicts edges missing a note location or line id. */
   malformedEdges?: number | undefined;
+  /** At least one malformed edge records a replacement, even without a usable origin. */
+  hasMalformedSupersedes?: boolean | undefined;
   error?: ApiError | undefined;
   /** Incoming `supersedes` edge origins (deduplicated with `superseded_by`). */
   supersedes: readonly NoteLoc[];
@@ -104,6 +109,8 @@ export interface ApplicableSuccessor extends ReadableLineRef {
   state: 'current' | 'withdrawn' | 'disputed' | 'unverifiable';
   /** Active conflicts against this terminal successor on `day`. */
   conflicts: readonly ReadableLineRef[];
+  /** Direction of active contradictions on this terminal successor when `state === 'disputed'`. */
+  conflictDirection: ConflictDirection;
   /** Future changes scheduled on this terminal successor after `day`. */
   upcoming: readonly UpcomingChange[];
   /** Reason when `state === 'unverifiable'`. */
@@ -174,6 +181,8 @@ export interface CurrentStateEvaluation {
   ambiguous: boolean;
   /** Active readable lines contradicting the selected line (or contradicted by it) on `day`. */
   conflicts: readonly ReadableLineRef[];
+  /** Direction of active contradictions when `state === 'disputed'`. */
+  conflictDirection: ConflictDirection;
   /** Scheduled replacements or contradictions that take effect after `day`. */
   upcoming: readonly UpcomingChange[];
   /** Count of withheld/inaccessible successors (details are never exposed). */
@@ -187,6 +196,12 @@ export interface CurrentStateEvaluation {
    * failures), so UI sections like Replacement do not claim "Nothing replaced this line".
    */
   replacementChecksIncomplete: boolean;
+  /**
+   * True when at least one recorded replacement reference (active, future, or chained)
+   * could not be verified (cut, errored, malformed, ambiguous, undated, cyclic, or
+   * truncated) rather than merely withheld for access.
+   */
+  hasUnverifiedReplacement: boolean;
   /** Whether a cycle was encountered while walking replacements. */
   cycleDetected: boolean;
   /** Plain reasons explaining why the line is unverifiable or why verification is incomplete. */
@@ -720,6 +735,18 @@ function mergeConflictAnalyses(
   };
 }
 
+function conflictDirectionOf(
+  incoming: ConflictAnalysis | undefined,
+  outgoing: ConflictAnalysis | undefined,
+): ConflictDirection {
+  const hasIn = (incoming?.active.length ?? 0) > 0;
+  const hasOut = (outgoing?.active.length ?? 0) > 0;
+  if (hasIn && hasOut) return 'both';
+  if (hasIn) return 'incoming';
+  if (hasOut) return 'outgoing';
+  return 'none';
+}
+
 function dedupeStrings(values: readonly string[]): string[] {
   return [...new Set(values)];
 }
@@ -786,11 +813,13 @@ function evaluateStanding(
       successors: [],
       ambiguous: false,
       conflicts: [],
+      conflictDirection: 'none',
       upcoming: [],
       withheldSuccessors: 0,
       withheldContradictions: 0,
       unverifiedBranches: 0,
       replacementChecksIncomplete: true,
+      hasUnverifiedReplacement: false,
       cycleDetected: false,
       reasons: ['Your current access does not include this line, so status cannot be verified.'],
       retryable: false,
@@ -924,6 +953,8 @@ function evaluateStanding(
 
   withheldSuccessors += rootDirectHidden;
   unverifiedBranches += rootDirectUnverified - rootMalformed;
+  const hasUnverifiedDirectReplacement =
+    rootDirectUnverified > 0 || Boolean(incoming.hasMalformedSupersedes);
 
   // A hidden replacement can still be confirmed as active on `day` when `valid.to` on
   // the selected line is server-derived (not the line's own `@effective` end) and <= `day`.
@@ -966,6 +997,7 @@ function evaluateStanding(
 
     let anyWithheldTerminal = hiddenConfirmedReplaced && rootActiveDirect.length === 0;
     let anyUnverifiedNode = false;
+    let anyUnverifiedReplacementNode = false;
 
     for (let qi = 0; qi < bfsQueue.length; qi += 1) {
       const item = bfsQueue[qi];
@@ -984,6 +1016,7 @@ function evaluateStanding(
       const nodeIncomingIncomplete = isIncomingIncomplete(currentNode.incoming);
       if (nodeCut) {
         anyUnverifiedNode = true;
+        anyUnverifiedReplacementNode = true;
         unverifiedBranches += 1;
         reasons.push(
           'A replacement record in the chain was cut by the server, so other branches may be missing.',
@@ -991,6 +1024,7 @@ function evaluateStanding(
       }
       if (nodeIncomingIncomplete) {
         anyUnverifiedNode = true;
+        anyUnverifiedReplacementNode = true;
         unverifiedBranches += 1;
         if (currentNode.incoming?.error) {
           retryable = true;
@@ -1008,6 +1042,7 @@ function evaluateStanding(
       }
       if (nextMalformed > 0) {
         anyUnverifiedNode = true;
+        anyUnverifiedReplacementNode = true;
         unverifiedBranches += nextMalformed;
         reasons.push('A later replacement reference has no line id and could not be verified.');
       }
@@ -1094,6 +1129,7 @@ function evaluateStanding(
 
       withheldSuccessors += localHidden;
       unverifiedBranches += localUnverified - nextMalformed;
+      if (localUnverified > 0) anyUnverifiedReplacementNode = true;
 
       const confirmedReplacedByHidden =
         localHidden > 0 && nextServerStartDay !== undefined && nextServerStartDay <= day;
@@ -1200,6 +1236,7 @@ function evaluateStanding(
       if (onCycle.has(key)) {
         termState = 'unverifiable';
         anyUnverifiedNode = true;
+        anyUnverifiedReplacementNode = true;
         unverifiableReason =
           'This replacement is part of a cycle, so no single current successor can be chosen.';
       } else if (termWithdrawn) {
@@ -1207,6 +1244,7 @@ function evaluateStanding(
       } else if (!termHasStart || termExpiredUnexplained) {
         termState = 'unverifiable';
         anyUnverifiedNode = true;
+        anyUnverifiedReplacementNode = true;
         unverifiableReason = !termHasStart
           ? 'No effective date is recorded on this successor.'
           : `Recorded validity ended on ${termValidEnd}, without an active replacement explaining it on ${day}.`;
@@ -1239,6 +1277,10 @@ function evaluateStanding(
         hops,
         state: termState,
         conflicts: termConflicts.active,
+        conflictDirection:
+          termState === 'disputed'
+            ? conflictDirectionOf(termIncomingConflicts, termOutgoingConflicts)
+            : 'none',
         upcoming: combinedUpcoming,
         ...(unverifiableReason ? { unverifiableReason } : {}),
       });
@@ -1251,12 +1293,28 @@ function evaluateStanding(
         (a.loc.line_id ?? '').localeCompare(b.loc.line_id ?? ''),
     );
 
-    // Earliest known replacement day, including a server-derived start from a hidden branch.
-    const endedCandidates = rootActiveDirect
-      .map(({ node }) => startDayOf(node.line))
-      .filter((d): d is string => d !== undefined);
+    // Earliest known replacement day: use the root's own server-derived replacement start
+    // when active on `day`, and only use direct successors' start dates when every direct
+    // replacement of the root was positively verified (otherwise an unverified/hidden
+    // direct branch could have taken effect earlier than a later verified branch).
+    const verifiedDirect = rootActiveDirect.filter(({ node }) =>
+      verifiedReadableKeys.has(lineLocKey(node.loc)),
+    );
+    const hasUnverifiedRootDirect =
+      verifiedDirect.length < rootActiveDirect.length ||
+      rootDirectHidden > 0 ||
+      rootDirectUnverified > 0 ||
+      incomingIncomplete ||
+      isRecordCut(line);
+    const endedCandidates: string[] = [];
     if (rootServerStartDay !== undefined && rootServerStartDay <= day) {
       endedCandidates.push(rootServerStartDay);
+    }
+    if (!hasUnverifiedRootDirect) {
+      for (const { node } of verifiedDirect) {
+        const start = startDayOf(node.line);
+        if (start !== undefined) endedCandidates.push(start);
+      }
     }
     endedCandidates.sort();
     const endedOn = endedCandidates[0];
@@ -1283,6 +1341,13 @@ function evaluateStanding(
       cycleDetected ||
       evalTruncated;
 
+    const hasUnverifiedReplacement =
+      hasUnverifiedDirectReplacement ||
+      anyUnverifiedReplacementNode ||
+      successors.some((s) => !verifiedReadableKeys.has(lineLocKey(s.loc))) ||
+      cycleDetected ||
+      evalTruncated;
+
     if (withheldSuccessors > 0) {
       reasons.push(
         withheldSuccessors === 1
@@ -1304,11 +1369,13 @@ function evaluateStanding(
       successors,
       ambiguous,
       conflicts: [],
+      conflictDirection: 'none',
       upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
       withheldSuccessors,
       withheldContradictions,
       unverifiedBranches,
       replacementChecksIncomplete,
+      hasUnverifiedReplacement,
       cycleDetected,
       reasons: dedupeStrings(reasons),
       retryable,
@@ -1326,6 +1393,8 @@ function evaluateStanding(
     withheldSuccessors > 0 ||
     cycleDetected ||
     Boolean(walkTruncated);
+  const rootHasUnverifiedReplacement =
+    hasUnverifiedDirectReplacement || cycleDetected || Boolean(walkTruncated);
 
   // ---- 3a. Apply effective-start guards (undated or future) BEFORE withdrawal or disputes ----
   const rootStart = startDayOf(line);
@@ -1343,11 +1412,13 @@ function evaluateStanding(
       successors: [],
       ambiguous: false,
       conflicts: [],
+      conflictDirection: 'none',
       upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
       withheldSuccessors,
       withheldContradictions,
       unverifiedBranches,
       replacementChecksIncomplete: rootReplacementChecksIncomplete,
+      hasUnverifiedReplacement: rootHasUnverifiedReplacement,
       cycleDetected,
       reasons: dedupeStrings(reasons),
       retryable,
@@ -1368,11 +1439,13 @@ function evaluateStanding(
       successors: [],
       ambiguous: false,
       conflicts: [],
+      conflictDirection: 'none',
       upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
       withheldSuccessors,
       withheldContradictions,
       unverifiedBranches,
       replacementChecksIncomplete: rootReplacementChecksIncomplete,
+      hasUnverifiedReplacement: rootHasUnverifiedReplacement,
       cycleDetected,
       reasons: dedupeStrings(reasons),
       retryable,
@@ -1400,11 +1473,13 @@ function evaluateStanding(
       successors: [],
       ambiguous: rootReplacementChecksIncomplete,
       conflicts: [],
+      conflictDirection: 'none',
       upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
       withheldSuccessors,
       withheldContradictions,
       unverifiedBranches,
       replacementChecksIncomplete: rootReplacementChecksIncomplete,
+      hasUnverifiedReplacement: rootHasUnverifiedReplacement,
       cycleDetected,
       reasons: dedupeStrings(reasons),
       retryable,
@@ -1430,11 +1505,13 @@ function evaluateStanding(
       successors: [],
       ambiguous: false,
       conflicts: [],
+      conflictDirection: 'none',
       upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
       withheldSuccessors,
       withheldContradictions,
       unverifiedBranches,
       replacementChecksIncomplete: rootReplacementChecksIncomplete,
+      hasUnverifiedReplacement: rootHasUnverifiedReplacement,
       cycleDetected,
       reasons: dedupeStrings(reasons),
       retryable,
@@ -1477,11 +1554,13 @@ function evaluateStanding(
       successors: [],
       ambiguous: true,
       conflicts: rootConflicts.active,
+      conflictDirection: conflictDirectionOf(incomingConflicts, outgoingConflicts),
       upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
       withheldSuccessors,
       withheldContradictions,
       unverifiedBranches,
       replacementChecksIncomplete: rootReplacementChecksIncomplete,
+      hasUnverifiedReplacement: rootHasUnverifiedReplacement,
       cycleDetected,
       reasons: dedupeStrings(reasons),
       retryable,
@@ -1513,11 +1592,13 @@ function evaluateStanding(
       successors: [],
       ambiguous: false,
       conflicts: [],
+      conflictDirection: 'none',
       upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
       withheldSuccessors,
       withheldContradictions,
       unverifiedBranches,
       replacementChecksIncomplete: rootReplacementChecksIncomplete,
+      hasUnverifiedReplacement: rootHasUnverifiedReplacement,
       cycleDetected,
       reasons: dedupeStrings(reasons),
       retryable,
@@ -1537,11 +1618,13 @@ function evaluateStanding(
     successors: [],
     ambiguous: false,
     conflicts: [],
+    conflictDirection: 'none',
     upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
     withheldSuccessors: 0,
     withheldContradictions: 0,
     unverifiedBranches: 0,
     replacementChecksIncomplete: false,
+    hasUnverifiedReplacement: false,
     cycleDetected: false,
     reasons: [],
     retryable: false,

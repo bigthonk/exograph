@@ -7,7 +7,13 @@ without the fields of UNUSED, which no rule reads.
 
     python3 ui/src/activity/value/capture.py <exograph binary> > ui/src/activity/value/captured.json
 
-Python 3.9 or later, no network. The ids and times differ from one run to the next.
+With `repeated` after the binary it records instead, for repeated.test.ts, what the write
+log's snapshot is answered when a decision is written twice to one note in one second and
+the note changes between `links` and `read` (REPEATED below says who was served what),
+also without the fields of UNREAD.
+
+Python 3.9 or later, no network. Every root is a new temporary folder, and the ids,
+checksums and times differ from one run to the next.
 """
 
 import datetime
@@ -38,14 +44,20 @@ SOURCES = {
     "sources/pilot-log.md": "# Pilot log\n\nm1 Measured six metres at the north quay.\n",
 }
 
-UNUSED = {"args_summary", "checksum", "client", "harness", "harness_trust", "identity_trust",
-          "owners", "text", "tools"}
+UNUSED = {"args_summary", "client", "harness", "harness_trust", "identity_trust", "owners",
+          "text", "tools"}
 
 
-def used(value):
+# What the reuse breakdown does not read either: `repeated` leaves these out of all but
+# the session.
+UNREAD = {"actor", "by", "chain", "date", "depth", "id", "origin", "provenance", "unsourced",
+          "valid"}
+
+
+def used(value, unused=UNUSED):
     if isinstance(value, dict):
-        return {key: used(item) for key, item in value.items() if key not in UNUSED}
-    return [used(item) for item in value] if isinstance(value, list) else value
+        return {key: used(item, unused) for key, item in value.items() if key not in unused}
+    return [used(item, unused) for item in value] if isinstance(value, list) else value
 
 
 def now():
@@ -181,8 +193,110 @@ def capture(binary, root):
         page.close()
 
 
+DECISION = "The crane stands clear of the tanker berth."
+
+
+def once(binary, root, relay):
+    """One session writes the decision twice in a second, and to the rule note between."""
+    if relay["served first"]:
+        relay["agent"].call("read", vault=VAULT, note="berths.md")
+    wait_for_a_second()
+    relay["agent"].append("crane.md", "Crane", "decision", DECISION + " [[Berths]]")
+    relay["agent"].append("berths.md", "Berths", "rule", "Barges berth at the south quay.")
+    relay["agent"].append("crane.md", "Crane", "decision", DECISION + " [[Berths]]")
+
+
+def tied(binary, root, relay):
+    """Two sessions write the decision in one second. Neither names the rule note."""
+    other = Agent(binary, root, "relay")
+    if relay["served first"]:
+        relay["agent"].call("read", vault=VAULT, note="berths.md")
+    other.call("read", vault=VAULT, note="berths.md")
+    wait_for_a_second()
+    relay["agent"].append("crane.md", "Crane", "decision", DECISION)
+    other.append("crane.md", "Crane", "decision", DECISION)
+    other.server.close()
+
+
+# The session that writes the decision first: was it served the rule note before?
+# In `once` the second writing always was, and by then the session had written to the note.
+REPEATED = {
+    "once": (once, False),
+    "once, first writing served": (once, True),
+    "tied, second writer served": (tied, False),
+    "tied, both served": (tied, True),
+}
+
+
+def wait_for_a_second():
+    """Return just after a second begins, so that the writes that follow share it."""
+    while time.time() % 1 > 0.05:
+        time.sleep(0.005)
+
+
+def repeated_case(binary, root, act, served_first):
+    (root / "exograph.toml").write_text(CONFIG, encoding="utf-8")
+    (root / "vaults" / VAULT).mkdir(parents=True)
+    subprocess.run([binary, "sync", "--root", root, "--no-fetch"], check=True,
+                   stdout=subprocess.DEVNULL)
+    scout = Agent(binary, root, "scout")
+    scout.append("berths.md", "Berths", "rule", "Tankers berth at the north quay.")
+    since = now()
+    relay = Agent(binary, root, "relay")
+    act(binary, root, {"agent": relay, "served first": served_first})
+    relay.server.close()
+    until = now()
+    page = Page(binary, root)
+    try:
+        log = page.ask("activity", {"agent": "relay", "since": since[:10], "until": until[:10]})
+        places = {(write["note"], line["line_id"]) for write in log["writes"]
+                  for line in write["lines"]}
+
+        def links():
+            return {f"{note}#{line_id}": page.ask("links", body={
+                "vault": VAULT, "note": note, "line_id": line_id, "direction": "out",
+                "kind": ["relation", "evidence"], "limit": 100}) for note, line_id in places}
+
+        before = links()
+        # The note changes between the two calls: an unrelated line below the decisions.
+        scout.append("crane.md", "Crane", "fact", "The crane was inspected in May.")
+        scout.server.close()
+        return {
+            "window": {"since": since, "until": until},
+            "session": page.ask("session"),
+            "log": log,
+            "links": before,
+            "reads": {note: page.ask("read", body={"vault": VAULT, "note": note,
+                                                   "verbosity": "detailed"})
+                      for note in ("berths.md", "crane.md")},
+            "links again": links(),
+            "activity": page.ask("activity", {"vault": VAULT, "until": until, "limit": 200}),
+        }
+    finally:
+        page.close()
+
+
+def repeated(binary):
+    cases = {}
+    for name, (act, served_first) in REPEATED.items():
+        for _ in range(8):
+            with tempfile.TemporaryDirectory() as directory:
+                answers = repeated_case(binary, Path(directory), act, served_first)
+            if len({write["t"] for write in answers["log"]["writes"]}) == 1:
+                cases[name] = {**used(answers, UNREAD), "session": answers["session"]}
+                break
+        else:
+            raise RuntimeError(f"{name}: the writes never fell into one second")
+    return cases
+
+
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as directory:
-        answers = capture(sys.argv[1], Path(directory))
-    json.dump(used(answers), sys.stdout, indent=1, sort_keys=True)
+    if sys.argv[2:] == ["repeated"]:
+        answers = repeated(sys.argv[1])
+    else:
+        with tempfile.TemporaryDirectory() as directory:
+            answers = capture(sys.argv[1], Path(directory))
+    # On one line, which Prettier then breaks where it must.
+    indent = None if sys.argv[2:] == ["repeated"] else 1
+    json.dump(used(answers), sys.stdout, indent=indent, sort_keys=True)
     print()
