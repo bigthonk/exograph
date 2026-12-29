@@ -618,9 +618,10 @@ the hidden set once. The counts apply to both `find` and that round’s frozen
 | [holdout2](#second-holdout) · `4b05aa5c8` | 66 | 39/54 | 51/54 | 12 | 6 | 9 |
 | [holdout3](holdout3/cases.tsv) · [`0c177f84f`](https://github.com/bigthonk/exograph/commit/0c177f84f2b5c59a4bee0080f00e375f31547fb3) | 66 | 28/54 | 48/54 | 20 | 6 | 12 |
 
-Warnings earn no credit. On holdout3 seven wrong first answers carried
-no warning and ten right ones did. Both methods abstained on six unavailable
-questions and missed six synonyms. The [labels](holdout3/labels.md) and
+Warnings earn no credit. On holdout3 the frozen `decide` gave no warning
+on 7 of 20 wrong first answers and warned on 10 of 28 right first answers.
+Both methods abstained on six unavailable questions and missed six
+synonyms. The [labels](holdout3/labels.md) and
 [fixture](holdout3/fixture/) come from the archive with SHA-256
 `daa57d07a258af5d4e80694fe67884745e61fced4995d636384be2e88bf9f4cc`.
 
