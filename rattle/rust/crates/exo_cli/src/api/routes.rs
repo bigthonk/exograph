@@ -72,6 +72,7 @@ pub(super) fn takes_body(head: &Head) -> bool {
     head.method == "POST"
         && is_json(head)
         && (name == "session/new"
+            || name == "cases/review"
             || ((is_triage(name) || TOOL_NAMES.contains(&name))
                 && (head.headers.get("exograph-session").is_none()
                     || head.header("exograph-session").is_some())))
@@ -92,6 +93,7 @@ fn parameters(name: &str) -> Option<&'static [&'static str]> {
         "graph" => Some(&["as_of", "vault", "folder", "cursor"]),
         "review" => Some(&["kind", "cursor", "limit"]),
         "cases" => Some(&["event", "cursor", "limit"]),
+        "cases/reviews" => Some(&["event"]),
         "activity" => Some(&[
             "agent",
             "vault",
@@ -219,7 +221,7 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
             if head.method != "GET" {
                 return not_allowed("GET");
             }
-            if name == "cases" {
+            if matches!(name, "cases" | "cases/reviews") {
                 return answer(host.api.read(name, || {
                     let args = match query_args(head.query(), keys) {
                         Ok(args) => args,
@@ -265,6 +267,19 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
                 };
             }
             return answer(events::trace(&host.root_dir, caller, token, &args));
+        }
+        // A verdict has no browsing read set and never consumes a note composer.
+        if name == "cases/review" {
+            if head.method != "POST" {
+                return not_allowed("POST");
+            }
+            if !is_json(head) {
+                return error(415, ToolError::invalid("body", "send application/json"));
+            }
+            // A non-object has no event. Report that only after checking the grants.
+            let empty = Map::new();
+            let args = value.as_object().unwrap_or(&empty);
+            return answer(run(&mut create(), name, Ok(args), caller));
         }
         let triage = is_triage(name);
         if !triage && !TOOL_NAMES.contains(&name) {

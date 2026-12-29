@@ -82,7 +82,14 @@ v2 MCP tool list (`tools/list`) stays unchanged,
 and tests unauthorized denials, cross-identity cursor replay, mid-page policy,
 team-vault and credential revocation, cycles, duplicated origins, distinct edge
 kinds, incomplete captures, missing pins, damaged manifests and expiry.
-Service-persisted verdicts remain outside this check (issue #1078).
+The [review check](../../docs/guides/revision-cases.md#review-a-decision) in
+the same script reads an empty history after inspecting Tickets. It submits
+the two explicit judgments, checks their server-issued identities and times,
+and uses actual records in the oracle on both sides of restart and index
+deletion. It also tests disagreement, concurrent amendment retries, proof,
+revocation, lost evidence, a stale candidate, damaged history and cleanup.
+Run it against the reader-only service at the merge of #1077 to see it fail
+at the first history lookup (expected 200, got 404).
 
 For the expiry step the check holds the indexer lease of the portable build
 (`index/rattle-v1/sync.lock`) and requires `status` to report the server as a

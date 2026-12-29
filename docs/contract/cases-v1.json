@@ -1,10 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "Additive HTTP API extension for authorized revision case reading (GET /api/cases, version 1). Versioned separately from docs/contract/api-v1.json so the frozen reference API and UI codegen remain untouched. Uses the same authentication, Host, Origin, and 256 KiB response-cap rules as api-v1.json. Frozen v2 MCP tools (docs/contract/tools-v2.json) are unchanged.",
+  "$comment": "Additive HTTP API extension for authorized revision cases and explicit judgments (version 1). Versioned separately from docs/contract/api-v1.json so the frozen reference API and UI codegen remain untouched. Uses the same authentication, Host, Origin, and 256 KiB response-cap rules as api-v1.json. Frozen v2 MCP tools (docs/contract/tools-v2.json) are unchanged.",
   "version": 1,
   "extends": "api-v1.json",
   "auth": {
     "header": "Authorization: Bearer <token>, identical to api-v1.json",
+    "review": "POST /api/cases/review additionally requires the same exact caller chain in reviewers.",
     "grant": "Requires BOTH an explicit canonical caller chain entry in revision-cases.json `readers` AND current read access to the configured `scope` vault. Callers failing either check (or when capture is not enabled) receive 404 not_found with message 'no revision case found' BEFORE reporting query-parameter errors or inspecting the store, revealing no store state, counts, identifiers, or query errors."
   },
   "pagination": {
@@ -23,6 +24,20 @@
           {"$ref": "#/$defs/CaseDetailPage"}
         ]
       }
+    },
+    "cases/reviews": {
+      "method": "GET",
+      "path": "/api/cases/reviews",
+      "description": "Complete ordered history of one event. Missing judgments remain unknown.",
+      "query": {"$ref": "#/$defs/ReviewsQuery"},
+      "response": {"$ref": "#/$defs/ReviewHistory"}
+    },
+    "cases/review": {
+      "method": "POST",
+      "path": "/api/cases/review",
+      "description": "Submit a judgment or amend your current judgment. Exact retries return the original record.",
+      "body": {"$ref": "#/$defs/ReviewRequest"},
+      "response": {"$ref": "#/$defs/CaseReview"}
     }
   },
   "errors": {
@@ -31,6 +46,7 @@
       "invalid_argument": 400,
       "refused": 403,
       "not_found": 404,
+      "review_conflict": 409,
       "cursor_expired": 410,
       "case_expired": 410,
       "internal": 500,
@@ -45,6 +61,73 @@
     }
   },
   "$defs": {
+    "Handle": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "Verdict": {"enum": ["revise", "retain", "uncertain"]},
+    "ReviewsQuery": {
+      "type": "object",
+      "required": ["event"],
+      "properties": {"event": {"$ref": "#/$defs/Handle"}},
+      "additionalProperties": false
+    },
+    "ReviewRequest": {
+      "type": "object",
+      "required": ["event", "candidate", "verdict", "evidence", "request_id"],
+      "properties": {
+        "event": {"$ref": "#/$defs/Handle"},
+        "candidate": {"$ref": "#/$defs/Handle"},
+        "verdict": {"$ref": "#/$defs/Verdict"},
+        "evidence": {
+          "oneOf": [
+            {"$ref": "#/$defs/Handle"},
+            {
+              "type": "object",
+              "required": ["project", "vault", "note", "checksum"],
+              "properties": {
+                "project": {"type": "string"},
+                "vault": {"type": "string"},
+                "note": {"type": "string"},
+                "checksum": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "request_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+        "amends": {"$ref": "#/$defs/Handle"},
+        "verifies": {"$ref": "#/$defs/Handle"}
+      },
+      "additionalProperties": false
+    },
+    "CaseReview": {
+      "type": "object",
+      "required": ["id", "event", "candidate", "verdict", "evidence", "reviewer", "identity_trust", "provenance", "recorded_at"],
+      "properties": {
+        "id": {"$ref": "#/$defs/Handle"},
+        "event": {"$ref": "#/$defs/Handle"},
+        "candidate": {"$ref": "#/$defs/Handle"},
+        "verdict": {"$ref": "#/$defs/Verdict"},
+        "evidence": {"$ref": "#/$defs/Revision"},
+        "reviewer": {"type": "string"},
+        "identity_trust": {"enum": ["local", "credential"]},
+        "provenance": {"enum": ["human", "agent_reported", "independently_verified"]},
+        "recorded_at": {"type": "string"},
+        "amends": {"$ref": "#/$defs/Handle"},
+        "verifies": {"$ref": "#/$defs/Handle"}
+      },
+      "if": {"properties": {"provenance": {"const": "independently_verified"}}},
+      "then": {"required": ["verifies"], "properties": {"identity_trust": {"const": "credential"}}},
+      "else": {"not": {"required": ["verifies"]}},
+      "additionalProperties": false
+    },
+    "ReviewHistory": {
+      "type": "object",
+      "required": ["event", "reviews"],
+      "properties": {
+        "event": {"$ref": "#/$defs/Handle"},
+        "reviews": {"type": "array", "items": {"$ref": "#/$defs/CaseReview"}}
+      },
+      "additionalProperties": false
+    },
     "CasesQuery": {
       "type": "object",
       "properties": {
@@ -328,6 +411,7 @@
       "enum": [
         "invalid_argument",
         "not_found",
+        "review_conflict",
         "cursor_expired",
         "case_expired",
         "case_unavailable",
