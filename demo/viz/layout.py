@@ -85,11 +85,6 @@ def roster_vaults(roster):
     return vs
 
 
-def _ang_dist(a, b):
-    d = (a - b) % (2 * math.pi)
-    return min(d, 2 * math.pi - d)
-
-
 def _circ_mean(angles):
     if not angles:
         return None

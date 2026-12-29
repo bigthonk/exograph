@@ -17,16 +17,16 @@ interface Words {
 export const WORDS: Record<ValueId, Words> = {
   recalled: {
     title: 'Memories recalled',
-    counts: 'Notes an agent opened with read. Each note counts once, however often it was opened.',
+    counts: 'Distinct notes opened with read, excluding a session’s own earlier writes on record.',
     of: 'notes that a search showed an agent, or that an agent opened',
     limit: 'Opening a note does not show that it helped.',
   },
   reused: {
     title: 'Reused across sessions',
     counts:
-      'Notes that a new line names, when another session wrote the note’s line before and the record shows that the writer was served the note first.',
+      'Distinct notes another session wrote earlier, cited by a new line and listed in its writer’s read-set. Search results count as served.',
     of: 'notes from other sessions that a writer was served before writing',
-    limit: 'A memory used without being named in a line is not seen.',
+    limit: 'A citation can dispute or correct the source.',
   },
   reinforced: {
     title: 'Claims independently reinforced',
@@ -84,6 +84,7 @@ const GAPS: Record<Gap, string> = {
 };
 
 const UNREAD: Record<Unread['why'], (feed: string) => string> = {
+  provenance: () => 'Calls have no provenance tag. Clear the provenance filter to see recall.',
   'not-asked': (feed) => `No ${feed} were read.`,
   unsupported: (feed) => `This server does not give the ${feed}.`,
   failed: (feed) => `The ${feed} could not be read.`,
@@ -131,8 +132,8 @@ export function reasonText(reason: Reason): string {
 }
 
 export const MISSES: Record<Miss, string> = {
-  'only-shown': 'Shown in a search, not opened.',
-  'not-named': 'Served to the writer. No line of theirs names it.',
+  'only-shown': 'Shown in a search. No matching read appears in these calls.',
+  'not-named': 'Served to the writer. The checked lines show no matching citation.',
   'same-origin': 'The endorsement cites no origin that was not cited before.',
   'origin-unknown': 'Not every origin of the claim and its endorsements can be traced.',
   open: 'Still disputed when the window ended.',

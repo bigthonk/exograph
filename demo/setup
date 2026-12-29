@@ -4,7 +4,7 @@ in demo/.twin, and one Claude Code folder per identity.
 
     demo/setup [--binary <exograph>] [--clones <dir>] [--fresh] [--full]
 
-  --binary   the exograph binary. Otherwise $EXOGRAPH_BINARY, then target/release/exograph
+  --binary   the exograph binary. Otherwise $EXOGRAPH_BINARY, then rattle/rust/target/release/exograph
              in this checkout, then `exograph` on PATH.
   --clones   a directory holding local clones (cobra/, pflag/, and for --full all eight
              repositories of eval set 2). Without it, repositories come over https.
@@ -61,8 +61,8 @@ def find_binary(given):
     tried = []
     # A --binary that does not work is an error, not a reason to try the next candidate.
     given = os.path.abspath(os.path.expanduser(given)) if given else None
-    for cand in [given, os.environ.get("EXOGRAPH_BINARY"), os.path.join(REPO, "target", "release", "exograph"),
-                 shutil.which("exograph")]:
+    portable = os.path.join(REPO, "rattle", "rust", "target", "release", "exograph")
+    for cand in [given, os.environ.get("EXOGRAPH_BINARY"), portable, shutil.which("exograph")]:
         if not cand:
             continue
         cand = os.path.abspath(os.path.expanduser(cand))
@@ -73,17 +73,16 @@ def find_binary(given):
                 return cand, r.stdout.strip()
         if cand == given:
             break
-    die("no exograph binary found (tried: %s). Build one with `cargo build --release`, or pass "
+    die("no exograph binary found (tried: %s). Build one with `cargo build --release --locked "
+        "--manifest-path rattle/rust/Cargo.toml -p exograph`, or pass "
         "--binary or set EXOGRAPH_BINARY." % (", ".join(tried) or "nothing"))
 
 
 def in_use(root):
     """Why the root must not be deleted now, or None.
 
-    Every `exograph serve` on a root (demo/viz/run's children, a Claude Code session in
-    demo/as-*) takes or waits for the indexer lease, an exclusive lock on
-    index/lease.lock. Deleting the root under a live server leaves it serving a stale
-    index, and it can recreate index/lease.lock inside the new root and block the seed.
+    The portable and original servers hold different indexer leases. Neither
+    can safely keep serving while --fresh replaces the demo root.
     """
     reasons = []
     port_file = os.path.join(root, "viz", "port")
@@ -94,8 +93,10 @@ def in_use(root):
             reasons.append("demo/viz/run is serving it on http://127.0.0.1:%d/" % port)
     except (OSError, ValueError):
         pass
-    lock = os.path.join(root, "index", "lease.lock")
-    if os.path.isfile(lock):
+    for lease in ("index/rattle-v1/sync.lock", "index/lease.lock"):
+        lock = os.path.join(root, lease)
+        if not os.path.isfile(lock):
+            continue
         try:
             with open(lock, "a") as f:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -103,7 +104,7 @@ def in_use(root):
         except OSError as e:
             if e.errno not in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES):
                 raise
-            reasons.append("an exograph server holds its index/lease.lock (demo/viz/run, or Claude Code "
+            reasons.append(f"an exograph server holds its {lease} (demo/viz/run, or Claude Code "
                            "open in demo/as-amara or demo/as-elif)")
     return "; ".join(reasons) or None
 
