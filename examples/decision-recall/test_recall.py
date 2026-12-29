@@ -1182,6 +1182,34 @@ class LineCases(unittest.TestCase):
         "Cedar workshop": ("proposal", [(52, "rule"), (53, "supersedes"), (54, "supersedes")]),
     }
 
+    def test_a_possible_dispute_blocks_promotion_without_another_call(self):
+        path = "p/rules.md"
+        first = observation(path, 4, "aaaaaaaaaaaa", "Night watch", "proposal")
+        other = observation(path, 5, "bbbbbbbbbbbb", "Night watch is mandatory")
+        objection = observation(
+            "p/other.md", 4, "cccccccccccc", "Still undecided", "contradiction",
+            pointers=[{"type": "contradicts", "target": "T", "line_id": "bbbbbbbbbbbb",
+                       "resolved": True}])
+        edge = {"kind": "relation", "name": "contradicts", "depth": 1,
+                "by": {"actor": "person:noa", "kind": "human"},
+                "from": objection["loc"], "to": other["loc"]}
+        for hits, links in ((scan(objection, first, other), edges()),
+                            (scan(first, other), edges(edge))):
+            search = served(hits, plain_page(path, 5), links, project="p")
+            answer = recall.decide(search, "night watch")
+            self.assertEqual((search.calls, answer["first"]["loc"]), (3, first["loc"]))
+            self.assertTrue(answer["first_choice"]["doubtful"])
+
+    def test_a_phrase_beats_scattered_words_with_doubt(self):
+        path = "p/rules.md"
+        first = observation(path, 4, "aaaaaaaaaaaa", "Night watch starts at eight")
+        other = observation(path, 5, "bbbbbbbbbbbb", "Watch for deliveries at night")
+        search = served(scan(first, other), plain_page(path, 5), edges())
+        answer = recall.decide(search, "night watch")
+        self.assertEqual(answer["first"]["loc"], first["loc"])
+        doubt, = answer["first_choice"]["doubts"]
+        self.assertEqual((doubt["kind"], doubt["with"]), ("same_note", [other["loc"]]))
+
     def test_which_lines_can_change_first_place(self):
         moved = set()
         with (compare.corpus(BINARY, where=self.WHERE) as (root, reader, cases),
