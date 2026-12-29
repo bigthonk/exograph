@@ -99,6 +99,10 @@ note is left alone.
   search gave five, `more_possible` is true.
 - An incomplete scan gives an error and no candidates, as in decision-recall. Narrow it
   with `--project`.
+- The lookup takes decision-recall's candidates in the order of its scan (`recall.find`).
+  It does not ask for [the first answer](../decision-recall/README.md#the-first-answer):
+  it reads no note's status or replacement and lists no doubt, so a candidate here can
+  come from an archived note.
 - The lookup skips decision-recall's optional same-note context for both the question and
   its rewrites. For example, a search for "wide slot" can match "Wide slot opens".
   "Wide pane opens" in the same note shares only "wide", so it gets no credit for "slot".
