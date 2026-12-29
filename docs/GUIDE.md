@@ -417,6 +417,9 @@ evidence as a defect. Paragraphs and plain bullets outside `sources/` are stored
 `read` returns them, but `search` finds only a note's title and its `- [category]`
 lines.
 
+On the portable source build an administrator can
+[capture correction cases](guides/revision-cases.md) for a vault. This is off by default.
+
 ## Bringing existing notes in
 
 As above, for a memory that `exograph init` made, use the folder and the name it printed for

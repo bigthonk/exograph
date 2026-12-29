@@ -34,7 +34,8 @@ reference's `src/mcp/tools/*.rs`, `src/mcp/{support,cursor,readset,views}.rs` an
 | `links` | `links.rs` | exo_notes (`links`, `links_walk`, `link_groups`, `link_groups_by_drift`, `line_texts`, `names`); exo_code `derive_xedges` for `package`, `schema`, `route` edges, their `text` read from the mirror |
 | drift of anchors | `drift.rs` (`DriftEngine`, `DriftCache`) | exo_git (`entry_at`, `commit`, `has_commit`, `resolve_rev`), blobs, exo_code `detect_lang`, exo_syntax `extract`, exo_notes `drift` |
 | `search` | `search.rs`, `search/{code,notes,commits}.rs` | exo_search (code; an in-memory index for `as_of` at a commit that is no head), exo_notes `search` (notes), exo_history + git messages with bm25 computed here (commits, diffs) |
-| `note_append` | `note_append.rs` | exo_write `append` with `GitSkeleton` (a new vault gets a `.git` via `exo_write::GitSkeleton`), `localtime::LocalClock`, `OsRandom` |
+| [correction cases](../../../../docs/guides/revision-cases.md) | `capture.rs`, `capture/graph.rs` | exo_write `Observer`, exo_notes `World` and `Tables` for one opted-in vault |
+| `note_append` | `note_append.rs` | exo_write `append_observed` with `GitSkeleton` (a new vault gets a `.git` via `exo_write::GitSkeleton`), `localtime::LocalClock`, `OsRandom` |
 | the local date of a stamp | `localtime.rs` (`LocalClock`, `Zone`, `Posix`) | std only: `TZ`, `TZDIR`, the TZif files |
 | an observation line as `read` and `search` serve it | `noteline.rs` | exo_notes `out::ObsLine`, `drift.rs` |
 
@@ -617,6 +618,10 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
    with a `supersedes`, `endorsed` or `contradiction` line it reads the notes again, as
    the session's next call would, and lists under `unresolved` the pointers that `read`
    gives as `resolved: false` and the lines without one. The reference says nothing.
+20. **An operator can opt in to correction cases** (issue #1076). The write
+    observer stages the scoped graph under the root lock and publishes after
+    note replacement. The indexer and sync check retention and recover interrupted
+    publication. The reference has no capture store. The tool response is unchanged.
 
 ## The differential harness
 
@@ -823,7 +828,7 @@ the remote is at the indexed commit.
 Everything used was found in Rattle's library (`find -L library ... | xargs grep`):
 `std::fs` (`read`, `write`, `rename`, `copy`, `read_dir`, `create_dir_all`,
 `remove_file`, `remove_dir_all`, `metadata`, `symlink_metadata`, `File::try_lock` with
-`TryLockError`), `SystemTime::duration_since`, `std::process::id`, `BTreeMap`,
+`TryLockError`), `std::os::unix::fs::PermissionsExt::mode`, `SystemTime::duration_since`, `std::process::id`, `BTreeMap`,
 `BTreeSet`, `String::from_utf8`/`from_utf8_lossy`, `str::{split_once, rsplit_once,
 splitn, strip_prefix, trim_matches, is_char_boundary}`, `slice::{sort_by, dedup,
 binary_search_by, partition_point, chunks}`, `div_ceil`, the `checked_*` and
