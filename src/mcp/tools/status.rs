@@ -1074,10 +1074,14 @@ mod tests {
         for round in 0..25 {
             let t = TestRoot::new(tmp.path().join(format!("root-{round}")), &[]);
             t.write_note("projects/p.md", "# P\n\nText.\n");
+            let mut ctx =
+                crate::store::testkit::open(t.root.clone(), Some(AGENT.to_string()), false)
+                    .unwrap();
             let root_for_writer = t.root.clone();
             let lease = t.lease();
             let reader_running = Arc::new(AtomicBool::new(false));
             let done = Arc::new(AtomicBool::new(false));
+            let _release_writer = SetOnDrop(reader_running.clone());
             let writer_wait = reader_running.clone();
             let writer_done = done.clone();
             let writer = std::thread::spawn(move || {
@@ -1087,9 +1091,6 @@ mod tests {
                 }
                 crate::store::sync_vault(&root_for_writer, &lease).unwrap();
             });
-            let mut ctx =
-                crate::store::testkit::open(t.root.clone(), Some(AGENT.to_string()), false)
-                    .unwrap();
             let mut calls = 0u64;
             loop {
                 if calls == 0 {

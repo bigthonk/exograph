@@ -160,9 +160,10 @@ impl Catalog {
         Ok(Catalog { conn, path })
     }
 
-    /// Opens the catalog read-only, or returns `Ok(None)` when the file does not exist
-    /// yet. A file that exists and is damaged or built by another version is
-    /// `not_indexed`, and one that cannot be read is an error.
+    /// Opens the catalog read-only, or returns `Ok(None)` when `catalog_path().exists()`
+    /// is false (not created yet, or not discoverable). A discoverable file that is
+    /// damaged or built by another version is `not_indexed`, and one that fails to open
+    /// or query is an error.
     pub fn open_ro_if_present(root: &Root) -> Result<Option<Catalog>> {
         let path = root.catalog_path();
         let Some(conn) = open_read_only_if_present(&path)? else {
