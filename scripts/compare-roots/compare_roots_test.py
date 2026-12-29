@@ -348,7 +348,156 @@ class Rules(unittest.TestCase):
         lines = line(8, "x", one), line(9, "x")
         rows = run(snap("a", note("p.md", *lines)), snap("b", note("p.md", *lines)),
                    mapping(("p.md", "p.md")))["vaults"][0]["lines"]
-        self.assertEqual([r["class"] for r in rows], ["shared", "unresolved"])
+        # The map makes nothing one here. The line without a write id meets both lines of the
+        # other note, and the line that has its record meets the one that has none.
+        self.assertEqual(sorted((r["class"], r["why"], r["left"][0]["lines"][0],
+                                 r["right"][0]["lines"][0]) for r in rows), [
+            ("shared", ["one_write"], 8, 8),
+            ("unresolved", ["no_write_left"], 9, 8),
+            ("unresolved", ["no_write_left", "no_write_right"], 9, 9),
+            ("unresolved", ["no_write_right"], 8, 9)])
+        self.assertEqual([len(r["left"] + r["right"]) for r in rows], [2] * 4)
+
+    def met(self, left, right):
+        """Every row as (class, why, notes on the left, notes on the right)."""
+        return sorted((r["class"], r["why"], [p["note"] for p in r["left"]],
+                       [p["note"] for p in r["right"]])
+                      for r in run(snap("a", *left), snap("b", *right))["vaults"][0]["lines"])
+
+    def test_a_further_line_takes_no_row_away(self):
+        """A is one write in both roots. One root also has B, a write of its own, and the other
+        gets C, a copy without a write id. B is still a lookalike of A then."""
+        one, two = "a" * 12 + ".1", "b" * 12 + ".1"
+        # The stamps of B and C: the bytes of A, or other bytes with the same words.
+        for b, c in (("", ""), ("b", ""), ("b", "b"), ("b", "c")):
+            with self.subTest(b=b, c=c):
+                held = note("p.md", line(8, "x", one))
+                ours = [held, note("q.md", line(8, "x", two, b))]
+                copy_of = note("r.md", line(8, "x", None, c))
+                shared = ("shared", ["one_write"], ["p.md"], ["p.md"])
+                self.assertEqual(self.met(ours, [held]), [
+                    ("lookalike", ["separate_writes"], ["q.md"], ["p.md"]), shared])
+                self.assertEqual(self.met(ours, [held, copy_of]), [
+                    ("lookalike", ["separate_writes"], ["q.md"], ["p.md"]), shared,
+                    ("unresolved", ["no_write_right"], ["p.md"], ["r.md"]),
+                    ("unresolved", ["no_write_right"], ["q.md"], ["r.md"])])
+                # The other way round.
+                self.assertEqual(self.met([held], ours), [
+                    ("lookalike", ["separate_writes"], ["p.md"], ["q.md"]), shared])
+                self.assertEqual(self.met([held, copy_of], ours), [
+                    ("lookalike", ["separate_writes"], ["p.md"], ["q.md"]), shared,
+                    ("unresolved", ["no_write_left"], ["r.md"], ["p.md"]),
+                    ("unresolved", ["no_write_left"], ["r.md"], ["q.md"])])
+
+    def test_a_copy_without_a_write_id_takes_no_row_away_either(self):
+        """The same with a second copy without a write id instead of B."""
+        one = "a" * 12 + ".1"
+        for b, c in (("", ""), ("b", ""), ("b", "b"), ("b", "c")):
+            with self.subTest(b=b, c=c):
+                held = note("p.md", line(8, "x", one))
+                ours = [held, note("q.md", line(8, "x", None, b))]
+                theirs = [held, note("r.md", line(8, "x", None, c))]
+                self.assertEqual(self.met(ours, theirs), [
+                    ("shared", ["one_write"], ["p.md"], ["p.md"]),
+                    ("unresolved", ["no_write_left"], ["q.md"], ["p.md"]),
+                    ("unresolved", ["no_write_left", "no_write_right"], ["q.md"], ["r.md"]),
+                    ("unresolved", ["no_write_right"], ["p.md"], ["r.md"])])
+
+    def test_lines_of_two_writes_that_both_roots_changed(self):
+        """Each root has two writes of the same words, and all four lines have other stamps.
+        The lines of one write are unresolved, and those of two writes are lookalikes."""
+        one, two = "a" * 12 + ".1", "b" * 12 + ".1"
+        self.assertEqual(self.met(
+            [note("p.md", line(8, "x", one, "1")), note("q.md", line(8, "x", two, "2"))],
+            [note("p.md", line(8, "x", one, "3")), note("q.md", line(8, "x", two, "4"))]), [
+            ("lookalike", ["separate_writes"], ["p.md"], ["q.md"]),
+            ("lookalike", ["separate_writes"], ["q.md"], ["p.md"]),
+            ("unresolved", ["one_write_two_lines"], ["p.md"], ["p.md"]),
+            ("unresolved", ["one_write_two_lines"], ["q.md"], ["q.md"])])
+        # A write that only one root has is a lookalike of each line of the other.
+        self.assertEqual(self.met(
+            [note("p.md", line(8, "x", one, "1")), note("q.md", line(8, "x", two, "2"))],
+            [note("p.md", line(8, "x", one, "3")), note("r.md", line(8, "x", "c" * 12 + ".1"))]), [
+            ("lookalike", ["separate_writes"], ["p.md"], ["r.md"]),
+            ("lookalike", ["separate_writes"], ["q.md"], ["p.md"]),
+            ("lookalike", ["separate_writes"], ["q.md"], ["r.md"]),
+            ("unresolved", ["one_write_two_lines"], ["p.md"], ["p.md"])])
+
+    def test_lines_that_stand_alike_to_the_other_side_are_one_row(self):
+        """Rows do not multiply with the lines that say one thing: 30 lines with a date each,
+        copied and renamed, are 900 pairs in one row. The line ids show which are equal."""
+        ours = [line(8 + i, "x", "a" * 12 + ".1", "2026-11-%02d" % i) for i in range(30)]
+        theirs = [{**x, "write": None} for x in ours]
+        row = self.one(snap("a", note("p.md", *ours)), snap("b", note("q.md", *theirs)))
+        self.assertEqual((row["class"], row["why"]), ("unresolved", ["no_write_right"]))
+        self.assertEqual([[p["line_id"] for p in row[side]] for side in compare.SIDES],
+                         [[x["digest"][7:19] for x in ours]] * 2)
+        # Equal bytes and other bytes of one text, each a write of its own.
+        one, two, three = ("%s.1" % (c * 12) for c in "abc")
+        self.assertEqual(self.met(
+            [note("p.md", line(8, "x", one))],
+            [note("q.md", line(8, "x", two)), note("r.md", line(8, "x", three, "later"))]), [
+            ("lookalike", ["separate_writes"], ["p.md"], ["q.md", "r.md"])])
+
+    def test_a_doubt_about_one_correction_is_not_about_the_others(self):
+        """Both roots replaced a line by X, and neither has a write id for that. Each replaced it
+        once more, by Y here and by Z there."""
+        first, one, two = ("%s.1" % (c * 12) for c in "abc")
+
+        def side(name, *later):
+            return snap(name, note("p.md", line(8, "x", first, replaced_by=[
+                {"note": "r%d.md" % i, "line": 8} for i in range(len(later))])),
+                *(note("r%d.md" % i, line(8, *x)) for i, x in enumerate(later)))
+
+        def held(report):
+            row, = [r for r in report["vaults"][0]["lines"] if r["left"][0]["note"] == "p.md"]
+            return ((row["class"], row["why"]),
+                    [(d["alike"], [p["note"] for p in d["left"]], [p["note"] for p in d["right"]])
+                     for d in row["differs"]],
+                    [x.strip() for x in compare.render(report).split("\n") if "replaced by" in x])
+
+        def says(how, side, *notes):
+            return "%s the %s snapshot shows it replaced by %s" % (how, side, ", ".join(
+                "%s:8 ^%s" % (n, sha(words + "|")[7:19]) for n, words in notes))
+
+        report = run(side("a", ("X",), ("Y", one)), side("b", ("X",), ("Z", two)))
+        self.assertEqual(held(report), (
+            ("divergent", ["one_write", "alike_later"]), [(False, ["r1.md"], ["r1.md"])],
+            [says("only", "left", ("r1.md", "Y")), says("only", "right", ("r1.md", "Z"))]))
+        # Counted where the doubt is: two of X here and one there. Y and Z are no part of that.
+        report = run(side("a", ("X",), ("Y", one), ("X", two)), side("b", ("X",), ("Z", two)))
+        self.assertEqual(held(report), (
+            ("divergent", ["one_write", "alike_later"]),
+            [(False, ["r1.md"], ["r1.md"]), (True, ["r0.md", "r2.md"], [])],
+            [says("only", "left", ("r1.md", "Y")), says("only", "right", ("r1.md", "Z")),
+             says("more than the other,", "left", ("r0.md", "X"), ("r2.md", "X"))]))
+        # Without Y and Z nothing is said to differ, whichever side has no write id for X.
+        for ours, theirs in ((("X",), ("X",)), (("X",), ("X", one)), (("X", one), ("X",))):
+            report = run(side("a", ours), side("b", theirs))
+            self.assertEqual(held(report), (("unresolved", ["one_write", "alike_later"]), [], []))
+
+    def test_both_sides_can_have_a_correction_that_the_other_cannot_match(self):
+        """Equal corrections, three on each side: two writes of its own and one without a write
+        id. Each side can match two of the other's, and neither has more."""
+        first = "f" * 12 + ".1"
+        writes = iter("%s.1" % (c * 12) for c in "abcd")
+
+        def side(name):
+            later = [next(writes), next(writes), None]
+            return snap(name, note("p.md", line(8, "x", first, replaced_by=[
+                {"note": "r%d.md" % i, "line": 8} for i in range(3)])),
+                *(note("r%d.md" % i, line(8, "new", w)) for i, w in enumerate(later)))
+        report = run(side("a"), side("b"))
+        row, = [r for r in report["vaults"][0]["lines"] if r["left"][0]["note"] == "p.md"]
+        self.assertEqual((row["class"], row["why"]), ("divergent", ["one_write", "alike_later"]))
+        self.assertEqual([(d["alike"], len(d["left"]), len(d["right"])) for d in row["differs"]],
+                         [(True, 3, 3)])
+        text = compare.render(report)
+        for claim in ("more than the other,", "only the left", "only the right"):
+            self.assertNotIn(claim, text)
+        for name in compare.SIDES:
+            self.assertIn("more than the other can match, the %s snapshot shows it replaced by "
+                          "r0.md:8" % name, text)
 
     def test_a_write_id_goes_before_a_map(self):
         one = "a" * 12 + ".1"
@@ -619,6 +768,9 @@ class Histories(unittest.TestCase):
 
     def check(self, seeds, mapped):
         seen = {c: 0 for c in compare.CLASSES}
+        # Pairs that are no record of both, by class, equal bytes, and a record on one side.
+        met = {key: 0 for key in itertools.product(("lookalike", "unresolved"), (True, False),
+                                                   (True, False))}
         for seed in seeds:
             rng = random.Random(seed)
             base = {"n%d.md" % i: [
@@ -658,19 +810,29 @@ class Histories(unittest.TestCase):
                     listed[i] |= places[i]
                 for pair in itertools.product(*places):
                     rows.setdefault(pair, []).append(row["class"])
+            # Which pairs must have a row is worked out here, before any row is looked at: every
+            # pair of lines with the same words, unless both lines are part of a record that
+            # both roots hold and the two are not that record together.
+            in_a_record = [{pair[side] for pair in expect} for side in (0, 1)]
+            needed = {}
             for pair in itertools.product(*by_place):
                 one, two = by_place[0][pair[0]], by_place[1][pair[1]]
                 if one["words"] != two["words"]:
-                    self.assertNotIn(pair, rows, seed)
-                elif pair in expect:
-                    self.assertEqual(rows[pair], [expect[pair]], (seed, pair))
-                elif pair in rows:
+                    continue
+                if pair in expect:
+                    needed[pair] = expect[pair]
+                elif pair[0] not in in_a_record[0] or pair[1] not in in_a_record[1]:
                     # Not one record that both hold: apart when both writes are known.
                     apart = one["write"] and two["write"] and one["write"] != two["write"]
-                    self.assertEqual(rows[pair], ["lookalike" if apart else "unresolved"],
-                                     (seed, pair))
+                    needed[pair] = "lookalike" if apart else "unresolved"
+                    with_record = pair[0] in in_a_record[0] or pair[1] in in_a_record[1]
+                    met[needed[pair], one["digest"] == two["digest"], with_record] += 1
                     if apart:
                         self.assertNotEqual(truth[0][pair[0]], truth[1][pair[1]], (seed, pair))
+            self.assertEqual(needed.keys() - rows.keys(), set(), seed)
+            self.assertEqual(rows.keys() - needed.keys(), set(), seed)
+            for pair, verdict in needed.items():
+                self.assertEqual(rows[pair], [verdict], (seed, pair))
             # Every line is in a row, or alone in its words.
             words = [{x["words"] for x in p.values()} for p in by_place]
             for i in (0, 1):
@@ -679,6 +841,10 @@ class Histories(unittest.TestCase):
                 self.assertEqual(len(alone), report["vaults"][0]["only_in"][
                     compare.SIDES[i]]["lines"], seed)
         self.assertGreater(min(seen.values()), 100, seen)
+        # Equal bytes without a write id beside a record need a copy in another note, which
+        # these histories hardly make. Rules has that case.
+        self.assertGreater(min(n for key, n in met.items() if key != ("unresolved", True, True)),
+                           100, met)
 
     def test_every_verdict_agrees_with_what_happened(self):
         self.check(range(2000), mapped=False)
@@ -1077,6 +1243,30 @@ class Live(unittest.TestCase):
         self.assertEqual(fingerprint(office), before)
         with open(there) as file:
             self.assertEqual(file.read(), "mine")
+
+    def test_a_checkout_inside_the_root_stays_as_it_was(self):
+        """Python keeps the bytecode of what a script imports beside it, unless it is told not
+        to. Here that would be in the root."""
+        office, _ = example_roots.make(self.folder)
+        checkout = os.path.join(office, "checkout")
+        for part in ("scripts/compare-roots/snapshot.py", "eval/mcp.py"):
+            os.makedirs(os.path.dirname(os.path.join(checkout, part)), exist_ok=True)
+            shutil.copy(os.path.join(HERE, "..", "..", part), os.path.join(checkout, part))
+        before = fingerprint(office)
+        out = os.path.join(self.folder, "out.json")
+        # Python as it is when nobody has set anything, whatever this test was started with.
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX")}
+        done = subprocess.run(
+            [sys.executable, os.path.join(checkout, "scripts", "compare-roots", "snapshot.py"),
+             "--binary", os.path.abspath(BINARY), "--root", office, "--as", "person:mira",
+             "--name", "office", "--vault", VAULT, "--out", out],
+            env=env, cwd=self.folder, capture_output=True)
+        self.assertEqual((done.returncode, done.stderr), (0, b""))
+        self.assertEqual(fingerprint(office), before)
+        self.assertEqual([path for path in before if "__pycache__" in path], [])
+        with open(out, encoding="utf-8") as file:
+            self.assertEqual(json.load(file)["vaults"], example("office")["vaults"][:1])
 
     def test_a_caller_the_root_does_not_know_gets_nothing(self):
         office, _ = example_roots.make(self.folder)

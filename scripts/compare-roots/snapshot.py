@@ -18,6 +18,9 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# The checkout may lie inside the root that is read, and Python would keep the bytecode of
+# what is imported from it there.
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(HERE, "..", "..", "eval"))
 import mcp  # noqa: E402  the contract's answer checker, eval/mcp.py
 

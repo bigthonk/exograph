@@ -238,12 +238,13 @@ class Pair:
             later = [list({(by["note"], by["line"]): self.at[side][by["note"], by["line"]]
                            for line in lines for by in line[name]}.values())
                      for side, lines in enumerate((left, right))]
-            only, alike = self.unmatched(*later)
+            groups, alike = self.unmatched(*later)
             if alike:
                 doubts.append("alike_later")
-            if any(only):
-                differs.append({"what": name, "alike": alike, "left": [loc(x) for x in only[0]],
-                                "right": [loc(x) for x in only[1]]})
+            for counted, *sides in groups:
+                differs.append({"what": name, "alike": counted, "left": [loc(x) for x in sides[0]],
+                                "right": [loc(x) for x in sides[1]]})
+            only = [[x for group in groups for x in group[1 + side]] for side in (0, 1)]
             for side, lines in enumerate((left, right)):
                 hidden = any(line["hidden"][name] for line in lines)
                 lacks = bool(only[1 - side])
@@ -265,9 +266,13 @@ class Pair:
 
     @staticmethod
     def unmatched(left, right):
-        """Of the later lines of each side: those the other side has no counterpart for, and
-        whether some lines may be counterparts and are not known to be."""
-        only, alike = [[], []], False
+        """Of the later lines of each side, those the other side has no counterpart for, and
+        whether some lines may be counterparts and are not known to be. They come in groups of
+        (counted, left lines, right lines). The first group, if any, has the lines that surely
+        have no counterpart. A doubt is about equal lines only, so each digest whose lines can
+        be paired in part is a group of its own, with `counted` set: not every line of a side in
+        it has a counterpart, and which one has none is not known."""
+        only, groups, alike = [[], []], [], False
         records = [{x["record"] for x in lines} for lines in (left, right)]
         for side, lines in enumerate((left, right)):
             only[side] = [x for x in lines
@@ -282,11 +287,15 @@ class Pair:
             having = [len(lines) - n for lines, n in zip(sides, without)]
             first, second = min(having[0], without[1]), min(having[1], without[0])
             pairs = first + second + min(without[0] - second, without[1] - first)
-            alike = alike or pairs > 0
-            for side in (0, 1):
-                if len(sides[side]) > pairs:
-                    only[side] += sides[side]
-        return only, alike
+            over = [lines if len(lines) > pairs else [] for lines in sides]
+            if pairs == 0:
+                for side in (0, 1):
+                    only[side] += over[side]
+            else:
+                alike = True
+                if any(over):
+                    groups.append((True, *over))
+        return ([(False, *only)] if any(only) else []) + groups, alike
 
     def evidence(self, left, right):
         """Whether both cite the same documents and code. Code is compared as cited."""
@@ -313,32 +322,48 @@ class Pair:
                 "left_only": len(sets[0] - both), "right_only": len(sets[1] - both),
                 "unopened_left": unopened[0], "unopened_right": unopened[1]}
 
+    @staticmethod
+    def stands(ours, theirs):
+        """How a line of the left stands to a line of the right with the same words, when the
+        two are not one record. A line is given as (whether it is in no record, its write id).
+        The class and why, or None for two lines that each have their row as part of a record
+        that both roots hold."""
+        if not (ours[0] or theirs[0]):
+            return None
+        if ours[1] is None or theirs[1] is None:
+            return ("unresolved", *(why for why, line in (
+                ("no_write_left", ours), ("no_write_right", theirs)) if line[1] is None))
+        if ours[1] == theirs[1]:
+            return "unresolved", "one_write_two_lines"  # with equal bytes they are a record
+        return "lookalike", "separate_writes"
+
     def other_rows(self, left, right):
-        """Rows for alike lines that are no record of both sides. No row mixes lines that are
-        known to be apart with lines of which that cannot be told."""
+        """Rows for the lines with one text that are not one record of both sides. Every pair of
+        a left and a right line is in one row, unless both lines are part of a record: a line
+        that is in no record meets every line of the other side, whatever else is there. Lines
+        are in one row when they stand alike to every line of the other side. So no row mixes
+        lines that are known to be apart with lines of which that cannot be told."""
+        def kind(line):
+            return line["record"] is None, line["write"]
+
+        kinds = [list(dict.fromkeys(kind(x) for x in lines)) for lines in (left, right)]
+        alike = ({k: tuple(self.stands(k, other) for other in kinds[1]) for k in kinds[0]},
+                 {k: tuple(self.stands(other, k) for other in kinds[0]) for k in kinds[1]})
+        groups = ({}, {})
+        for side, lines in enumerate((left, right)):
+            for line in lines:
+                groups[side].setdefault(alike[side][kind(line)], []).append(line)
         rows = []
-
-        def add(verdict, why, ours, theirs):
-            if ours and theirs:
-                both, differs = ours + theirs, []
-                if len({x["provenance"] for x in both}) > 1:
-                    differs.append({"what": "provenance"})
-                if len({(*x["effective"], x["said"]) for x in both}) > 1:
-                    differs.append({"what": "dates"})
-                rows.append(self.row(verdict, why, ours, theirs, differs))
-
-        writes = one_write(left, right)
-        for write in sorted(writes):
-            add("unresolved", ["one_write_two_lines"], [x for x in left if x["write"] == write],
-                [x for x in right if x["write"] == write])
-        known = [[x for x in lines if x["write"]] for lines in (left, right)]
-        new = [[x for x in lines if x["write"] not in writes] for lines in known]
-        if any(new):
-            add("lookalike", ["separate_writes"], new[0] or known[0], new[1] or known[1])
-        unknown = [[x for x in lines if not x["write"]] for lines in (left, right)]
-        for ours, theirs in ((unknown[0], unknown[1]), (unknown[0], known[1]),
-                             (known[0], unknown[1])):
-            add("unresolved", no_write(ours, theirs), ours, theirs)
+        for ours in groups[0].values():
+            for theirs in groups[1].values():
+                how = self.stands(kind(ours[0]), kind(theirs[0]))
+                if how:
+                    both, differs = ours + theirs, []
+                    if len({x["provenance"] for x in both}) > 1:
+                        differs.append({"what": "provenance"})
+                    if len({(*x["effective"], x["said"]) for x in both}) > 1:
+                        differs.append({"what": "dates"})
+                    rows.append(self.row(how[0], list(how[1:]), ours, theirs, differs))
         return rows
 
     def row(self, verdict, why, left, right, differs):
@@ -348,24 +373,13 @@ class Pair:
 
     def compare_lines(self):
         rows = [self.record_row(*record) for record in self.records]
-        alone, digests = [], self.digests
         words = [index(lines, "words") for lines in self.lines]
-        for digest in digests[0].keys() & digests[1].keys():
-            sides = [digests[0][digest], digests[1][digest]]
-            rest = [[x for x in lines if x["record"] is None] for lines in sides]
-            if any(rest):
-                rows += self.other_rows(rest[0] or sides[0], rest[1] or sides[1])
         for key in words[0].keys() & words[1].keys():
-            sides = [words[0][key], words[1][key]]
-            new = [[x for x in sides[side] if x["digest"] not in digests[1 - side]]
-                   for side in (0, 1)]
-            if not any(new):
-                continue
-            rows += self.other_rows(new[0] or sides[0], new[1] or sides[1])
-        for side in (0, 1):
-            alone.append([x for x in self.lines[side]
-                          if x["digest"] not in digests[1 - side]
-                          and x["words"] not in words[1 - side]])
+            rows += self.other_rows(words[0][key], words[1][key])
+        # A line in no record has a row with every line of the other side that has its words.
+        alone = [[x for x in self.lines[side]
+                  if x["record"] is None and x["words"] not in words[1 - side]]
+                 for side in (0, 1)]
         return rows, alone
 
     def compare_notes(self):
@@ -525,6 +539,7 @@ GAPS = {
 }
 LINEAGE_TEXT = {"replaced_by": "replaced by", "disputed_by": "disputed by",
                 "endorsed_by": "endorsed by"}
+MORE = ("more than the other,", "more than the other can match,")
 OTHER_TEXT = {"provenance": "provenance tags", "dates": "dates",
               "documents": "documents its citation opens"}
 EVIDENCE = {
@@ -573,12 +588,15 @@ def render(report):
                 out.append("               " + "; ".join(WHY[w] for w in row["why"]))
                 for differs in row.get("differs", []):
                     if differs["what"] in LINEAGE_TEXT:
-                        for side in SIDES:
+                        for side, other in zip(SIDES, reversed(SIDES)):
                             if differs[side]:
-                                # Of lines that are alike it is not known which are more.
+                                # Of lines that are alike it is not known which have no
+                                # counterpart. With both sides listed, each has more than the
+                                # other can match, and that does not say which has more.
+                                how = "only" if not differs["alike"] else MORE[bool(differs[other])]
                                 out.append("               %s the %s snapshot shows it %s %s" % (
-                                    "more than the other," if differs["alike"] else "only",
-                                    side, LINEAGE_TEXT[differs["what"]], cites(differs[side])))
+                                    how, side, LINEAGE_TEXT[differs["what"]],
+                                    cites(differs[side])))
                     else:
                         out.append("               the %s differ" % OTHER_TEXT[differs["what"]])
                 if part == "lines":

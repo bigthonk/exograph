@@ -132,9 +132,12 @@ Two lines are **one record** when their bytes are equal and either
   both notes, same author and day included, counts as one once a rename has cost it its id.
   A line that was matched by its write id stays with that match.
 
-Equal lines that are not part of such a record are in rows of their own. Paths, line numbers,
-author ids and the 12-digit line ids are never enough. Lines are compared by their whole
-SHA-256.
+A line that is part of no such record has a row with every line of the other root that says
+the same, also with one that is part of a record: `lookalike` when both have a write id and
+the ids differ, `unresolved` otherwise. A further line in either root takes none of these
+rows away. Two lines that each belong to a record have no row together, unless they are that
+record. Paths, line numbers, author ids and the 12-digit line ids are never enough. Lines are
+compared by their whole SHA-256.
 
 The rest follows from that:
 
@@ -146,12 +149,15 @@ The rest follows from that:
 - **The same correction made twice is two corrections.** If each root replaced a line in a
   write of its own, the line is divergent, even when both wrote the same words. When a write
   id is missing, equal corrections are counted: two here and one there is a difference, though
-  not which of the two is the extra one.
+  not which of the two is the extra one. That doubt is about those equal corrections only. A
+  correction that only one root has is still named as only there.
 - **A row speaks of one line and the lines that point at it.** When both roots replaced a line
   with the same correction and only one root has corrected that since, the first line is
   `shared` and the correction is `divergent`. Follow the replacements to the last one.
 - **The same words** means equal text and category, with stamp, tag, dates and sources set
-  aside. A different tag or date is named. A paraphrase is not found.
+  aside. A different tag or date is named. A paraphrase is not found. One row can hold lines
+  that are equal to the byte beside lines that differ in such marks. Equal line ids show
+  which are equal.
 - **Code is compared as cited**: repository, path and commit. It is not opened.
 
 ## What it cannot see
@@ -219,7 +225,9 @@ cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 EXOGRAPH=rattle/rust/target/debug/exograph python3 scripts/compare-roots/compare_roots_test.py
 ```
 
-The first runs offline on the example and on 4000 random histories of a copied root, and
-holds the class of every pair of equal lines to one worked out apart from the script. The last
+The first runs offline on the example and on 4000 random histories of a copied root. For each
+history it works out, apart from the script, which pairs of lines with the same words must
+have a row and of which class, and holds the report to exactly those rows: none missing and
+none more. Two lines that each belong to a record of both roots need no row together. The last
 also asks real roots in temporary folders, made by [example_roots.py](example_roots.py) or
 written by the binary. CI runs neither. The evaluation question is [eval/compare-roots.md](../../eval/compare-roots.md).
