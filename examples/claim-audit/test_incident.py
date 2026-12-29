@@ -516,6 +516,17 @@ class Incident(unittest.TestCase):
         self.rewrite(dict(on="2026-03-03", decision=[*DECISIONS, "twin"], run="job-8"))
         last = self.review()["affected"][0]["last_reliance"]
         self.assertEqual([r["decision"][2] for r in last], ["derate", "twin"])
+        # After the probe, a decision on a report that never cited it still relies.
+        self.decide("stale", "cautious")
+        self.rewrite(dict(on="2026-03-05", decision=[*DECISIONS, "stale"], run="job-8"))
+        affected, = self.review()["affected"]
+        self.assertEqual(affected["restoration"]["on"], "2026-03-04")
+        self.assertEqual(affected["last_reliance"],
+                         [dict(on="2026-03-05", decision=[*DECISIONS, "stale"])])
+        self.reader.reads.clear()
+        with self.assertRaises(ValueError):
+            self.compare(incident=("2026-03-05", "2026-03-04"))
+        self.assertEqual(self.reader.reads, [])
 
     def test_a_report_copying_a_run_later_carries_it_to_later_decisions(self):
         self.decide("mute", "alarm")

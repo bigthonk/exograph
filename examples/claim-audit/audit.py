@@ -476,12 +476,11 @@ def incident_review(interval, support, events, walk, logs, ledger):
 
 def compare(server, tip, other, claims, decisions, runs, as_of=None, history=None,
             incident=None):
+    if incident is not None and (as_of is None or not day(incident[0]) <= day(incident[1])):
+        raise ValueError("expected a day and an interval")
     notes = {}
     claims, decisions = set(map(tuple, claims)), set(map(tuple, decisions))
     receipts, complete = check.collect(server, runs, True)
-
-    if incident is not None and (as_of is None or not day(incident[0]) <= day(incident[1])):
-        raise ValueError("expected a day and an interval")
 
     def walk(start):
         path, gap = chain(server, tuple(start), claims, decisions, notes)

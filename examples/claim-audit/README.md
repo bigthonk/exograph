@@ -266,7 +266,9 @@ python3 -B examples/claim-audit/audit.py --binary "$EXOGRAPH" --root "$ROOT" \
    withdrawn by `--as-of`. Null means the log holds none by then. It
    says nothing about runs cited earlier, so read `support` too. No
    event reinstates a withdrawn run. `last_reliance` names the explicit
-   reliance with the latest day, or all of them on that day.
+   reliance with the latest day, or all of them on that day. It can be
+   dated after `restoration` when the decision's own ancestry never
+   picked up the new run.
 4. Read `incident.decisions` from oldest to newest. Each entry cites the
    dated rows in `citations`, the decision in `record` and, in `via`,
    the nearest assertion or observation that cites the target.
