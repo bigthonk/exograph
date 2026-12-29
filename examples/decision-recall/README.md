@@ -1,7 +1,29 @@
 # Decision recall
 
+**The [independent holdout](#second-holdout) did not meet #959’s requirement for fewer wrong
+first results.** No class lost a right first answer. All 39 stayed first and
+all 51 pins that main found in the first five stayed there (51 of 54).
+Wrong first answers stayed at 12 and false positives on tied evidence stayed
+at 6.
+
+`decide` flagged 8 of the 12 wrong first answers and all 6 ties with doubt.
+Four wrong answers carried no warning. Of the 39 right first answers, 8 also
+carried doubt, 6 because a replacement was scheduled. Mean calls per question
+rose from 1.0 to 3.0.
+
+On the [development set](#second-set), wrong first answers plus false positives fell from
+13 to 5 (10 + 3 to 5 + 0). On the holdout they stayed at 18 (12 + 6).
+One likely explanation is that in all 12 misses with a wrong first answer,
+the wrong line and the pinned line share a note. The three reasons to change
+the order concern note status, replacement of a whole note and project
+directory. A line’s wording or category can affect matching or raise doubt
+without giving `decide` a reason to move it.
+
 Use this opt-in example to find lines worth reading in a small project. Each
 candidate gives the text, the reason it matched and the source location.
+By default, `recall.py` returns the candidates of a single scan (`find`).
+Add `--decide` to check the notes and explain [which candidate to read first](#the-first-answer)
+or why none was chosen.
 `current_answer` is always null. Check the cited line, its provenance, dates and
 conflicts before relying on it. The finder leaves normal search and the
 [current-answer example](../current-answer/) unchanged.
@@ -26,7 +48,9 @@ python3 "$example/compare.py" --binary "$EXOGRAPH"
 The copy is disposable. For an already indexed local root, run only
 `recall.py` with your own root, identity and optional vault-relative directory.
 Use trusted local identity flags as you would for `exograph serve`. The finder
-only calls MCP `search` over stdio. No model or network service is needed.
+calls only `search` over stdio. With `--decide`, the command can also call
+`read` and `links` after the scan. All three MCP tools are read-only.
+No model or network service is needed.
 
 - On October 10 Cobalt required photo proof. On October 16 a different session
   recorded `Alias: "image receipt" = "photo proof"` in `cobalt/language.md`.
@@ -116,12 +140,190 @@ also stops as incomplete. Even a single shared word can start such a path.
 The finder marks
 independently supported results with `incomplete: true` at the top level.
 If none remain it raises `Incomplete` and the CLI exits with an error.
-The comparison refuses to score incomplete coverage. Paging assumes a
-stable root. Narrow large searches with `--project`. If that excludes a
+The comparison scores no list for such a question and counts it in the column
+`incomplete`. Paging assumes a stable root. Narrow large searches with `--project`. If that excludes a
 successor, even a future one, the finder cannot verify its date and treats
 the path as incomplete.
 
+## The first answer
+
+`recall.py --decide` makes the same scan as the default finder. It then checks
+the standing of the candidates' notes and adds `outcome`, `first`, `first_choice`,
+`competing` and `ruled_out` to the answer.
+
+```sh
+root=$(mktemp -d)
+cp -R "$example/development/." "$root/"
+"$EXOGRAPH" sync --root "$root" --no-fetch
+python3 "$example/recall.py" --binary "$EXOGRAPH" --root "$root" \
+  --as agent:wren --for person:noa --project damson "freezer aisle gloves"
+python3 "$example/recall.py" --decide --binary "$EXOGRAPH" --root "$root" \
+  --as agent:wren --for person:noa --project damson "freezer aisle gloves"
+python3 "$example/recall.py" --decide --binary "$EXOGRAPH" --root "$root" \
+  --as agent:wren --for person:noa --project damson "freezer aisle gloves optional"
+python3 "$example/recall.py" --decide --binary "$EXOGRAPH" --root "$root" \
+  --as agent:wren --for person:noa --project medlar "conveyor belt speed"
+python3 "$example/compare.py" --binary "$EXOGRAPH" --second
+```
+
+**The first candidate of the scan stays first unless something the reader can
+see rules it out.** Three things do:
+
+- **The status of its note.** The frontmatter says `status:` `abandoned`,
+  `archived`, `deprecated`, `draft`, `obsolete`, `rejected`, `retired`,
+  `superseded` or `withdrawn`, or `type:` `archive` or `draft`. In Damson the
+  archived handbook says gloves are optional and the rules say they are
+  mandatory. The scan lists the handbook first, by path. `decide` lists it
+  under `ruled_out` with `"says": "status: archived"` and puts the rule first.
+  Adding `optional` matches only the handbook, so `--decide` returns
+  `nothing_found` with `first` set to null.
+- **A replacement in force.** A relation between two notes says that another
+  note took this one's place (`supersedes`, `replaces` or `deprecates` in the
+  new note, `superseded_by`, `replaced_by` or `deprecated_by` in the old one),
+  and the frontmatter of that other note does not put it out of force. A line
+  that another line replaced is followed by the scan already, as before.
+- **A project that the question names.** Exactly one directory among the
+  candidates has a name that the question holds, a line of that directory
+  stands, and the candidate lies in another directory. `Sorrel badge colour`
+  finds a line in `medlar/` that mentions Sorrel and a line in `sorrel/`. The
+  second goes first. The first stays a candidate behind it, because it is
+  still a line in force. Sources and notes outside any directory belong to no
+  project and are not moved behind. If every line of the named directory is
+  ruled out, the name moves nothing.
+
+A line found only through an alias that a note out of force declares is ruled
+out with that alias. If a note in force declares the same alias, or the line
+matches in another way, it is found through that.
+
+Sometimes the scan cannot tell whether a replacement of an alias has started.
+`decide` checks whether keeping such declarations could change the first five
+standing matches or how they matched. It tries them together and checks each
+possible named project separately, since two names together can cancel the
+preference for either one. An extra match behind the five alone changes
+nothing. The limit of 32 declarations per project includes these uncertain
+ones.
+
+**Anything weaker is doubt. It is shown, and it moves nothing.**
+`first_choice.doubtful` is true and `first_choice.doubts` gives each reason
+with a `kind` and a sentence in `why`:
+
+| `kind` | What the reader can see |
+|---|---|
+| `tied` | Other candidates match in the same way, and only vault, path and line put this one first. `with` lists them. |
+| `disputed` | A `[contradiction]` line in force points at it. `disputed_by` gives the places and `dispute_evidence` the text. Pointing at the first answer makes no line a candidate. A contradiction is one only by the rule of `find`: it matches the question, or it stands in the same note and holds half of the question's words. |
+| `tentative` | The line is marked `#hunch` or has a category such as `[proposal]`, `[idea]` or `[question]`. |
+| `path` | A word of the path reads as not current (`archive`, `drafts`, `legacy`, `old`), and the frontmatter does not say so. |
+| `replacement_unclear` | A note is named as replacing this one and is itself a draft or out of force. |
+| `replacement_scheduled` | A line that replaces this one starts on a later day. `from` gives the day. |
+
+A dispute is dropped only when its line has ended, when a line of the scan
+that has started replaced it, when its note is out of force by the two rules
+above, or when `links` shows its pointer at an identical line of another note.
+If the scan does not show that a replacing line has started, or the note of
+the dispute cannot be judged (its frontmatter is not plain keys, or the note
+that replaces it lies outside the scan), the dispute is kept and its entry
+says why under `unchecked`. A reading that fails there, by a limit or a note
+that changed, is an unfinished reading as anywhere else.
+
+**No first answer is given in two cases, and `outcome` says which.**
+
+- `"nothing_found"`: a complete scan found no line, or every line it found is
+  ruled out. `ruled_out` lists up to five of them, each with the reason. This is a
+  negative result.
+- `"incomplete"`: the reading did not finish, and `first_choice.missing` says
+  where. The frontmatter of a candidate's note is not plain `key: value` lines,
+  a read ended before a line that the scan returned, the note that replaces a
+  candidate or its alias lies outside a scan narrowed with `--project`, a
+  replacement chain broke, a line of the scan gives two different lists of
+  what replaces it, an uncertain alias could change the returned matches,
+  or an answer changed, was cut or went over a limit.
+  `candidates` then holds up to five unchecked matches. These can include
+  matches through an uncertain alias. A known exclusion of a note or its
+  vocabulary holds even if the reading later stops. `ruled_out` lists up to
+  five known exclusions, and `incomplete` is true. This indicates missing
+  data.
+
+### Reading the answer
+
+1. A non-zero exit means that the scan itself did not finish, or that the query
+   or path is invalid. Nothing is printed. This is missing data too.
+2. Read `outcome`. With `"found"`, `first` is the line to read first.
+   `first_choice.reason` is `"kept"` when it is also the first candidate of
+   the scan, and `"moved_up"` when lines ahead of it were ruled out of that
+   place. `first_choice.passed_over` lists up to five of those, each with what
+   cost it the place: `status`, `replacement`, `project`, or `alias status` and
+   `alias replacement` when the vocabulary that matched it no longer counts. A
+   line passed over for its project, or one that still matches without that
+   vocabulary, stays a candidate behind.
+3. Read `first_choice.doubts` before acting on `first`, and `competing` when
+   `ambiguous` is true. `candidates` is `first` followed by `competing`: the
+   first five matching lines that stand. So a line that `find` cuts off after
+   its five can be listed here when lines ahead of it are ruled out, and a
+   line behind five of the named project is not listed.
+4. Verify `first` with `read` or the [current-answer example](../current-answer/)
+   before relying on it. `current_answer` stays null.
+
+Python callers choose. `find(search, question)` gives the candidates of one
+scan and makes no other call, as [project vocabulary](../project-vocabulary/)
+needs it. `decide(search, question)` gives the answer above. Both take
+`include_context=False`. Make a new `Search` for each question: its limits
+count over its life.
+
+### What it reads, and its limits
+
+- For each candidate, in order, until five stand: the first 20 lines of its
+  note for the frontmatter (more in pieces of 20, up to 100, if the frontmatter
+  is longer) and one `links` call for the relations of the note, with one more
+  for every further 50 relations. A note is read once, however many candidates
+  it holds. A source has no frontmatter of its own and costs the `links` call
+  alone. A candidate's note that its status rules out costs no `links` call. The note that
+  declares an alias and the note of a contradicting line are read in the same
+  way. A note named as a replacement costs the read alone. Where two lines of
+  the vault are identical, or the scan is narrowed with `--project`, the
+  `links` of a note with a pointer at the first answer are read as well, to
+  see which line it means. Expired and visibly replaced pointers need no
+  such call. A scan with no matches needs no further call unless an uncertain
+  alias could supply a match. Even an empty result can cost a read to rule
+  out the note that declares that alias.
+- At most 16 such calls follow the scan, within the same 1 MiB of answers.
+  Beyond that the outcome is `incomplete`.
+- Every answer is held to the scan and to the shape of the contract: `links`
+  names the same vaults as the scan, `read` the one vault it was asked for,
+  and each note keeps the checksum that the scan saw. The scan holds only the vaults
+  that the reader may read, and a relation does not cross from one vault into
+  another. So a line in someone else's private vault cannot rule anything out,
+  dispute anything or be named, and the answer is the same with it and without
+  it. A test pins this.
+- The frontmatter is read as top-level `key: value` lines with plain or
+  quoted keys. A top-level line that is none (a flow mapping, a tag, an
+  anchor or a sequence entry in place of a key, a merge key), a value of
+  `status` or `type` that is not a plain or quoted scalar on one line, or
+  either key twice gives `incomplete`, because any of them can hide a status.
+  The values of other keys are not read, nested or not.
+- **A word that is also the name of a directory is read as that project.** In
+  a vault with `medlar/` and `tansy/`, `tansy bundles top shelf` puts a line in
+  `tansy/` ahead of a line in `medlar/` that is about tansy bundles. A test
+  pins this. Name the project with `--project` to avoid it.
+- A category is part of what a line says and rules nothing out: a
+  `[rejected]` line is the record of a rejection. Only the frontmatter of the
+  note and a relation between notes do.
+- A relation that names one line (`replaces [[Old#^id]]`) replaces no note and
+  is not read. A line is replaced by a `[supersedes]` line, which the scan
+  follows. The server gives a relation to a heading as a relation to its note,
+  and it is read as one.
+- An unfinished reading costs a first answer that `find` would have given. The
+  second set has no such case. The tests show each of them.
+- `status` is no key of the [contract](../../docs/CONTRACT.md#41-notes), which
+  reads `title`, `type` and `author`. It is a convention of the notes. A vault
+  that uses neither it nor `type: archive` or `draft` gets no help from the
+  first rule.
+
 ## Measurements
+
+The sections [Development](#development) and [Holdout](#holdout) measure
+`find` and are history: they are as they were before `decide` existed.
+[Second set](#second-set) and [Second holdout](#second-holdout) measure the
+first answer.
 
 The [development cases](cases.tsv) are independent of
 [#393](../../eval/paraphrase/). The finder, fixtures and gate were frozen at
@@ -135,7 +337,9 @@ scores, bytes and call counts at `a0d77afa9` with context on by default.
 To run the comparison with the
 unmodified [#874 finder](https://github.com/bigthonk/exograph/pull/874)
 from a clone with that history, use the portable binary above and a fresh
-test home.
+test home. `--holdout` runs literal, words and the finder, and #874 with
+`--with-874`. It does not run `decide`, which was not developed on that set
+and is not scored on it.
 
 ```sh
 mkdir -p target/review
@@ -228,3 +432,188 @@ brings top-five rename recall back to 1/6. The aggregate scores do not tell
 us why four renames missed even with context. The scan still costs two calls and 13,421
 bytes per question, the same as #874 and considerably more than strict
 words. These results support an opt-in trial only.
+
+### The ranking that was not merged
+
+[#1003](https://github.com/bigthonk/exograph/pull/1003) reordered the candidates
+by status, project fit and supporting relations and abstained on a tie, a
+dispute or a tentative line. It was scored on the holdout above after its rule
+was frozen at `98831a059`, and it is not merged. These are its numbers beside
+those of `find`, as history. The holdout is used up: it was scored several
+times and its results by class are known. Nothing here was tuned on it, and
+`decide` was not run on it.
+
+| Holdout class | Method | R@1 | R@5 | Wrong first | FP | Abstain | Bytes | Calls |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| synonym | `find` / #1003 | 0/6 / 0/6 | 0/6 / 0/6 | 0 / 0 | 0 / 0 | 6 / 6 | 13421 / 13421 | 2.0 / 2.0 |
+| acronym | `find` / #1003 | 6/6 / 6/6 | 6/6 / 6/6 | 0 / 0 | 0 / 0 | 0 / 0 | 13421 / 13490 | 2.0 / 3.0 |
+| rename | `find` / #1003 | 1/6 / 1/6 | 2/6 / 2/6 | 2 / 2 | 0 / 0 | 3 / 3 | 13421 / 13456 | 2.0 / 2.5 |
+| exact | `find` / #1003 | 6/6 / 6/6 | 6/6 / 6/6 | 0 / 0 | 0 / 0 | 0 / 0 | 13421 / 13490 | 2.0 / 3.0 |
+| distractor | `find` / #1003 | 4/6 / 3/6 | 5/6 / 5/6 | 2 / 1 | 0 / 0 | 0 / 2 | 13421 / 13490 | 2.0 / 3.0 |
+| unavailable | `find` / #1003 | - | - | 0 / 0 | 0 / 0 | 4 / 4 | 13421 / 13421 | 2.0 / 2.0 |
+
+Wrong first answers fell from 4 to 3. Right first answers on distractors fell
+from 4 of 6 to 3 of 6, because two ties became abstentions. That is the reason
+for the rule of `decide`: a tie is doubt about the first answer and does not
+take it away.
+
+### Second set
+
+[`development/`](development/) is a second public set with made-up projects of
+its own: [35 questions](development/cases.tsv) over five directories, one
+source and one private vault. `decide` was developed on it alone. `finder` is
+`find`, which gives the same answers, bytes and calls as on main.
+
+The combined count of wrong first answers and false positives fell from
+13 to 5 here. On the [independent holdout](#second-holdout) it stayed at 18.
+
+```sh
+python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --second --enforce-gates
+```
+
+"Right first" and "Wrong first" compare the first answer with the pinned line:
+the first hit, the first candidate of `find`, or `first` of `decide`. "In first
+five" looks at `candidates`, which for `decide` leaves out what is ruled out.
+"FP" is any candidate for a question without an answer. "Abstain" is no first
+answer, and "Unfinished" those of them with an incomplete reading. "Doubted"
+counts the first answers that `decide` marked as doubtful, right ones and wrong
+ones apart. One Linux run on the debug portable binary. Timing varies.
+
+| Class | Method | Right first | In first five | Wrong first | FP | Abstain | Unfinished | Doubted right | Doubted wrong | Bytes | Calls | ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| exact | literal | 1/5 | 1/5 | 0 | 0 | 4 | 0 | - | - | 116 | 1.0 | 2.29 |
+| exact | words | 5/5 | 5/5 | 0 | 0 | 0 | 0 | - | - | 547 | 1.0 | 2.90 |
+| exact | finder | 5/5 | 5/5 | 0 | 0 | 0 | 0 | - | - | 10600 | 1.0 | 5.31 |
+| exact | decide | 5/5 | 5/5 | 0 | 0 | 0 | 0 | 3 | 0 | 12813 | 3.0 | 9.27 |
+| synonym | literal | 0/3 | 0/3 | 0 | 0 | 3 | 0 | - | - | 67 | 1.0 | 1.78 |
+| synonym | words | 0/3 | 0/3 | 0 | 0 | 3 | 0 | - | - | 344 | 1.0 | 3.49 |
+| synonym | finder | 2/3 | 2/3 | 0 | 0 | 1 | 0 | - | - | 10337 | 1.0 | 5.19 |
+| synonym | decide | 2/3 | 2/3 | 0 | 0 | 1 | 0 | 0 | 0 | 12204 | 4.0 | 10.70 |
+| acronym | literal | 0/3 | 0/3 | 0 | 0 | 3 | 0 | - | - | 67 | 1.0 | 1.78 |
+| acronym | words | 0/3 | 0/3 | 0 | 0 | 3 | 0 | - | - | 257 | 1.0 | 3.38 |
+| acronym | finder | 3/3 | 3/3 | 0 | 0 | 0 | 0 | - | - | 10575 | 1.0 | 5.25 |
+| acronym | decide | 3/3 | 3/3 | 0 | 0 | 0 | 0 | 0 | 0 | 12706 | 3.0 | 9.19 |
+| rename | literal | 0/4 | 0/4 | 3 | 0 | 1 | 0 | - | - | 343 | 1.0 | 1.93 |
+| rename | words | 0/4 | 4/4 | 4 | 0 | 0 | 0 | - | - | 1039 | 1.0 | 3.01 |
+| rename | finder | 3/4 | 4/4 | 1 | 0 | 0 | 0 | - | - | 12645 | 1.0 | 5.89 |
+| rename | decide | 3/4 | 4/4 | 1 | 0 | 0 | 0 | 1 | 0 | 16660 | 3.0 | 10.49 |
+| distractor | literal | 2/13 | 8/13 | 7 | 0 | 4 | 0 | - | - | 383 | 1.0 | 2.01 |
+| distractor | words | 3/13 | 13/13 | 10 | 0 | 0 | 0 | - | - | 799 | 1.0 | 3.02 |
+| distractor | finder | 4/13 | 13/13 | 9 | 0 | 0 | 0 | - | - | 21171 | 1.2 | 9.19 |
+| distractor | decide | 9/13 | 13/13 | 4 | 0 | 0 | 0 | 1 | 3 | 24373 | 4.4 | 15.41 |
+| unavailable | literal | - | - | 0 | 1 | 6 | 0 | - | - | 103 | 1.0 | 1.83 |
+| unavailable | words | - | - | 0 | 5 | 2 | 0 | - | - | 478 | 1.0 | 3.02 |
+| unavailable | finder | - | - | 0 | 3 | 4 | 0 | - | - | 10252 | 1.0 | 5.13 |
+| unavailable | decide | - | - | 0 | 0 | 7 | 0 | 0 | 0 | 10587 | 1.7 | 6.40 |
+
+Three gates are about `decide`. **Nothing lost** compares it with `finder`
+question by question and passes: no right first answer is lost in any class,
+no pinned line leaves the first five, and no wrong first answer or false
+positive is new. This gate also protects a correct first or top-five match
+that `finder` returns beside a broken chain, even though that unfinished
+reading earns no recall credit. **Exact and acronym** passes with all five
+exact and all three acronym answers right first.
+**Fewer wrong** passes on this development set and fails on the holdout.
+An unfinished reading scores no line and no first answer, so it loses what
+`finder` found, and in the last gate it keeps the count of `finder`: it can
+fail a gate and cannot pass one. The set has none.
+Here five wrong first answers became right ones (three by status, one by a
+replacement between notes, one by the named project), and three false
+positives went, because the only matching line was archived, a draft or
+replaced. On the holdout no first answer changed.
+
+Five wrong first answers stay, and nothing that rules a line out speaks
+against them. They are left first on purpose:
+
+| Question | First answer | Why it stays | Doubt shown |
+|---|---|---|---|
+| `Smew ledger closes` | the rule under the old name | The rename is told in a `[note]` line, and no line replaces the old rule. | none |
+| `ramp inspection weekly` | another decision with the same words | Both lines stand in one note. | `tied` |
+| `dock gate closes` | the earlier note | The later line is endorsed. An endorsement of one line does not rule another out. | `tied` |
+| `harbour customs seal` | the source line | The decision that cites the source holds the words apart. A source is not ruled out by a line that cites it. | none |
+| `conveyor belt speed` | a `[proposal]` marked `#hunch` | A category is part of what the line says. | `tied`, `tentative` |
+
+Of the five wrong first answers that stay, three are marked as doubtful. Of
+the 22 right ones, five are: two ties that the scan happens to order well,
+two replacements that start in 2099, and one dispute. The doubt separates
+right from wrong only in part, and two wrong answers carry none.
+On the holdout 8 of 12 wrong and 8 of 39 right first answers carried doubt.
+
+On the first set `decide` gives the candidates and the first answer of `find`
+for every question, as no note there says anything of its standing. Where
+there is a candidate it costs 3.0 to 5.0 calls by class, against 1.0 for
+`find`, and 1,600 to 3,000 bytes more. On this set, every question without
+candidates costs what `find` costs.
+
+### Second holdout
+
+**No right first answer or top-five hit was lost in any class. Wrong first
+answers stayed at 12 and false positives at 6.** The [cases](holdout2/cases.tsv),
+[labels](holdout2/labels.md) and [fixture](holdout2/fixture/) are public.
+The archive SHA-256 was
+`5d2e0ab6b591a9b3a19788287945caea164754d7dca82a4d26d536aeb7da9905`.
+
+On 29 December 2026 an evaluator who wrote neither the rule nor the cases
+scored the 66 questions once. The evaluator compared main’s `find` at
+`1d9afe662e1f3e52cedc00bf00107476806a5928` with `decide` frozen at
+`4b05aa5c848e705214fb04498cef6e3d262ff31f`. **This holdout is used up.**
+The methods returned the same candidates in the same order for every
+question. Both finished every reading.
+
+Results through Abstain apply to **both methods**. A dash means the
+question has no pinned answer. FP counts any result where the label calls
+for abstention. The doubt and cost columns describe `decide`. Main averaged
+43,254 bytes and 1.0 call in every class. Bytes count UTF-8 MCP text per
+question, excluding setup and handshake.
+
+| Class | Cases | Right first | In first five | Wrong first | FP | Abstain | Right with doubt | Wrong with doubt | FP with doubt | Mean bytes | Mean calls |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| rename | 12 | 8/12 | 12/12 | 4 | 0 | 0 | 0 | 3 | 0 | 50097 | 3.0 |
+| distractor | 12 | 4/12 | 12/12 | 8 | 0 | 0 | 2 | 5 | 0 | 50097 | 3.0 |
+| synonym | 12 | 9/12 | 9/12 | 0 | 0 | 3 | 0 | 0 | 0 | 49090 | 4.0 |
+| exact | 6 | 6/6 | 6/6 | 0 | 0 | 0 | 0 | 0 | 0 | 50097 | 3.0 |
+| acronym | 6 | 6/6 | 6/6 | 0 | 0 | 0 | 0 | 0 | 0 | 50097 | 3.0 |
+| unavailable | 6 | – | – | 0 | 0 | 6 | 0 | 0 | 0 | 43254 | 1.0 |
+| tied | 6 | – | – | 0 | 6 | 0 | 0 | 0 | 6 | 50097 | 3.0 |
+| future | 6 | 6/6 | 6/6 | 0 | 0 | 0 | 6 | 0 | 0 | 50097 | 3.0 |
+| **Total** | **66** | **39/54** | **51/54** | **12** | **6** | **9** | **8** | **8** | **6** | **49292** | **3.0** |
+
+**Fewer wrong fails, 18 against 18.** The evaluation plan also counted
+12 against 18 by exempting all six ties with an explicit `tied` warning.
+Each still returned a first answer where the label called for abstention.
+The ordinary `compare.py` gate counts all six. Both methods abstained on all six
+unavailable questions and missed the same three synonyms.
+
+All eight warnings on wrong answers were `tentative`. Six warnings on
+right answers were `replacement_scheduled` and two were `tied`. Four wrong
+answers carried no warning. These are the lines each method returned first
+and the pins in the same note.
+
+| Question | Note | First | Pin |
+|---|---|---:|---:|
+| Leafbell binding sample | [Leafbell rules](holdout2/fixture/vaults/org/leafbell/rules.md#L27-L28) | 27 | 28 |
+| Briskstep bows | [Cueberry rules](holdout2/fixture/vaults/org/cueberry/rules.md#L17-L19) | 19 | 18 |
+| Cueberry prop cart | [Cueberry rules](holdout2/fixture/vaults/org/cueberry/rules.md#L27-L28) | 27 | 28 |
+| rehearsal notes binder | [Cueberry rules](holdout2/fixture/vaults/org/cueberry/rules.md#L33-L35) | 35 | 34 |
+
+For example, the prop cart question matched a rule for Podwick word for
+word. The Cueberry rule puts the cart backstage. Both are in Cueberry’s
+rules note, so the directory preference cannot separate them.
+
+### Format for a fresh set
+
+The second holdout fits the existing `--set` format. Reserve the following
+command for a new set after freezing a rule.
+
+```sh
+python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --set DIRECTORY --enforce-gates
+```
+
+`DIRECTORY` holds `cases.tsv`, `exograph.toml` and `vaults/` as
+[`development/`](development/) does, or `cases.tsv` and `fixture/` as this
+directory does. `cases.tsv` has the columns `class`, `project`, `query` and
+`line`, and may have `note` for a pin outside `rules.md`. Every pin is a line
+of the vault `org`, and a place in any other vault anywhere in an answer
+stops the run. The set needs exact and acronym questions for their gate. The
+reader is the one agent of `exograph.toml` acting for its owner, or the one
+named with `--as` and `--for`.

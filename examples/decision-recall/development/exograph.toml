@@ -1,0 +1,12 @@
+schema = 2
+organisation = "orchard"
+
+[people.noa]
+[people.teo]
+[agents.wren]
+kind = "ai"
+owner = "person:noa"
+
+[legacy]
+noa = "human"
+teo = "human"
