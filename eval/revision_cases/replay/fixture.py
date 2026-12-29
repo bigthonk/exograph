@@ -331,6 +331,7 @@ def _run_project_service(
     spec: dict,
     *,
     exercise_revocation: bool = False,
+    out_dir: Path | None = None,
 ) -> tuple[dict, dict]:
     """Run one synthetic project root through capture, two-client reviews, and export."""
     project = spec["project"]
@@ -570,6 +571,17 @@ def _run_project_service(
             if forbidden in raw_json:
                 raise RuntimeError(f"{project}: leaked forbidden string {forbidden!r} into export")
 
+        if out_dir is not None:
+            # Save a fresh bundle under the live clock while the service is available.
+            bundle1 = export.export_to_file(
+                out_path=out_dir / f"{project}.replay.json",
+                base_url=base_url,
+                auth_file=auth_file,
+                token=bea_cred["token"],
+                salt=FIXED_SALT,
+                synthetic=True,
+            )
+
         if exercise_revocation:
             # 1. Unauthorized exporter (alex has case read, NOT export authorization).
             try:
@@ -756,10 +768,14 @@ def run_end_to_end(binary: Path, *, budget: int = 3, out_dir: Path | None = None
             bundles: list[dict] = []
             project_notes: list[dict] = []
 
-            for idx, spec in enumerate(train_specs):
-                bundle, note = _run_project_service(
-                    binary, work, spec, exercise_revocation=(idx == 0)
-                )
+            # The denial probes change grants and revoke credentials. Give them
+            # their own service root and never save or score that run.
+            probe_work = work / "revocation"
+            probe_work.mkdir()
+            _, denial = _run_project_service(binary, probe_work, train_specs[0], exercise_revocation=True)
+
+            for spec in train_specs:
+                bundle, note = _run_project_service(binary, work, spec, out_dir=out_dir)
                 bundles.append(bundle)
                 project_notes.append(note)
 
@@ -774,17 +790,12 @@ def run_end_to_end(binary: Path, *, budget: int = 3, out_dir: Path | None = None
                 time.sleep(0.1)
 
             for spec in eval_specs:
-                bundle, note = _run_project_service(binary, work, spec)
+                bundle, note = _run_project_service(binary, work, spec, out_dir=out_dir)
                 bundles.append(bundle)
                 project_notes.append(note)
         finally:
             os.environ.clear()
             os.environ.update(old_env)
-
-        if out_dir is not None:
-            out_dir.mkdir(parents=True, exist_ok=True)
-            for spec, bundle in zip(train_specs + eval_specs, bundles):
-                export.write_private_json(out_dir / f"{spec['project']}.replay.json", bundle)
 
         eval_clock = datetime.now(timezone.utc).replace(microsecond=0)
         report_a = benchmark.run_benchmark(bundles, budget=budget, now=eval_clock)
@@ -806,7 +817,7 @@ def run_end_to_end(binary: Path, *, budget: int = 3, out_dir: Path | None = None
             "deterministic": True,
             "benchmark": report_a,
             "single_project_sufficiency": single_report["sample_sufficiency"],
-            "revocation_checks": project_notes[0]["revocation_checks"],
+            "revocation_checks": denial["revocation_checks"],
             "rebuilt_after_later_edit": any(n["rebuilt_after_later_edit"] for n in project_notes),
             "pre_edit_matches_post_rebuild": any(
                 n["pre_edit_matches_post_rebuild"] for n in project_notes

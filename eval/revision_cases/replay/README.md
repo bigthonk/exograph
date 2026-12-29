@@ -20,8 +20,10 @@ python3 eval/revision_cases/replay/fixture.py --binary rattle/rust/target/debug/
 python3 scripts/example-tests/run.py --binary rattle/rust/target/debug/exograph eval/revision_cases/replay
 ```
 
-To save the 0600 exported synthetic replay bundles to a disposable directory
-(for offline replay or external scorer runs):
+With `--export-dir`, the fixture saves an owner-only bundle for each project
+through the live exporter. Revocation probes use a separate service root
+whose data never enters the saved bundles or benchmark. To replay the saved
+bundles locally, run
 
 ```sh
 work=$(mktemp -d)
@@ -109,20 +111,21 @@ atomic `os.replace` commitment**:
   their judgment, the export succeeds cleanly while marking the obsolete
   verification `verification_active: false` so it never counts as an active
   verified label.
-- After serializing, writing, flushing, and `fsync`ing the `0600` temporary
-  file—immediately before `os.replace`—the exporter re-verifies `GET /api/session`,
-  re-lists `GET /api/cases` (aborting if store completeness regresses or a case
-  boundary or expiry changes), re-fetches `GET /api/cases/reviews` sequentially
-  for every exported event to detect amendments, and then **re-reads the local
-  authorization file and checks the UTC clock after all network calls finish**,
-  immediately before `os.replace`. Any failure removes the temporary file and
-  commits nothing. Because `GET /api/cases/reviews` is rechecked sequentially
-  per event without a server-side multi-event snapshot, a review amendment on
-  an earlier event *A* occurring after *A*'s recheck response returns while a
-  later event *B*'s request is still in flight—or a remote server revocation
-  after the final HTTP response—remains a client-side observation window;
-  globally atomic multi-event commitment would require additional service
-  support.
+- After flushing and syncing the owner-only temporary file, the exporter checks
+  the session and lists all cases again. It reads each review history, then
+  lists all cases once more to catch changes during those reads. It checks the
+  local grant and UTC clock after the last request, just before `os.replace`.
+  Failed requests, changes to access, case membership, boundaries, store
+  completeness or reviews, and a shorter **effective expiry** abort the save
+  and remove the temporary file.
+- The earliest deadline seen wins. For example, cutting service retention from
+  an hour to ten minutes aborts a pending one-hour export. If the local grant
+  expires in two minutes, both service deadlines still permit that two-minute
+  export. A later service extension never lengthens the pending export.
+- These reads do not form an atomic server snapshot. A review can change
+  after its own check while other requests are in flight. Access or retention
+  can also change after the last relevant response and before the rename.
+  Closing those windows requires service support.
 
 ### 2. Run preview and confirmed export
 
@@ -152,7 +155,9 @@ python3 eval/revision_cases/replay/export.py \
 
 Omitting `--salt-file` generates a fresh 32-byte CSPRNG salt in memory for a
 single isolated export; [benchmark.py](benchmark.py) refuses to combine bundles
-with differing `identity_namespace` values.
+with differing `identity_namespace` values. The exporter keys
+`export_policy_digest` with the same study salt so the grant fingerprint
+cannot link exports across salts. The raw grant digest stays local.
 
 ### 3. What is included and what is excluded
 
@@ -205,7 +210,8 @@ and exits non-zero on any `LeakageError`:
 - **Pre-correction vs. timeline, delivery, and outcomes separation:** Only
   `pre_correction` (`prior_node` and `candidates`) is exposed to predictors.
   Correction-derived metadata (`timeline.correction_node_id`,
-  `timeline.correction_doc_rev_id`, `timeline.correction_observed`,
+  `timeline.correction_doc_rev_id`, `timeline.correction_content_rev_id`,
+  `timeline.correction_observed`,
   `timeline.correction_valid`), delivery/completeness metadata (`delivery`),
   and `outcomes` never enter predictors.
 - **Strict graph & temporal validation:** Only `mentions`, `src`, and `served`
@@ -227,16 +233,21 @@ and exits non-zero on any `LeakageError`:
   treated as negatives (`retain`). Every such case is preserved in
   `review_coverage` (`verified_revise`, `verified_retain`, `unverified`,
   `uncertain`, `disputed`, `missing`) and listed under `exclusions` with exact
-  reasons (`incomplete_capture`, `paths_truncated`, `missing_reviews`,
+  reasons (`incomplete_capture`, `response_cut`, `graph_limit`, `path_limit`,
+  `paths_truncated`, `missing_reviews`,
   `uncertain_reviews`, `disputed_reviews`, `unverified_reviews`). Store gaps
   (`store_complete: false`) propagate into `dataset` and `sample_sufficiency`.
   Only complete, exhaustively independently reviewed cases enter yield scoring.
 - **Forward-in-time disjoint splitting (including label availability):**
-  Requires a shared `identity_namespace` across combined bundles, groups cases
+  Both split modes require a shared `identity_namespace` and group all cases
+  before excluding any from scoring. An unreviewed case can still link two
+  projects. When one project’s correction becomes another project’s prior
+  revision, identical content gives both the same keyed revision ID. The
+  benchmark uses the correction ID only for validation and grouping. It links cases
   by `project_id`, `source_lineage_id`, `content_lineage_id`, `candidate_id`,
   and all graph `node_id`/`doc_id`/`doc_rev_id`/`content_rev_id` values
-  (including intermediate hops and cross-project identical note revisions),
-  rejects duplicate split IDs, and enforces BOTH
+  (including intermediate hops and corrections). It rejects duplicate split
+  IDs and enforces both
   `max(train.recorded_at) < min(eval.recorded_at)` AND
   `max(train.latest_review_recorded_at) < min(eval.recorded_at)`.
 - **Sample sufficiency:** Single-project datasets, datasets without a valid

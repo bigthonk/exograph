@@ -410,6 +410,11 @@ class Pseudonymizer:
             mac.update(part.encode("utf-8"))
         return f"{prefix}_{mac.hexdigest()[:16]}"
 
+    def policy_digest(self, auth_digest: str) -> str:
+        """Keep the grant fingerprint comparable only within this study."""
+        message = b"exograph-replay-policy-v1\x00" + auth_digest.encode("ascii")
+        return "sha256:" + hmac.new(self._salt, message, hashlib.sha256).hexdigest()
+
     def project_id(self) -> str:
         return self._tag("proj", self._project)
 
@@ -1326,6 +1331,7 @@ def _sanitize_case(
             "before_through": before_through,
             "correction_node_id": pseudo.node_id(corr_handle),
             "correction_doc_rev_id": pseudo.doc_rev_id(corr_rev["note"], corr_rev["checksum"]),
+            "correction_content_rev_id": pseudo.content_rev_id(corr_rev["checksum"]),
             "correction_observed": corr_obs_raw,
             "correction_valid": corr_valid,
         },
@@ -1424,10 +1430,12 @@ def _perform_recheck(
     allow_local: bool,
     fetched_summaries: dict[str, dict],
     fetched_reviews: dict[str, list[dict]],
-    expiry_candidates: list[datetime],
+    store_complete: bool,
+    store_reasons: list[str],
+    expiry: datetime,
     current_utc,
     after_network_hook=None,
-) -> tuple[bool, list[str], datetime]:
+) -> datetime:
     """Recheck local auth, live session, case availability, reviews, and re-verify local auth after HTTP."""
     recheck_now = current_utc()
     rechecked_doc, rechecked_digest = load_export_authorization(auth_file, recheck_now)
@@ -1441,24 +1449,29 @@ def _perform_recheck(
     if rechecked_chain != caller_chain:
         raise ExportAuthorizationError("caller identity changed during export; aborting")
 
-    rechecked_list, recheck_store_complete, recheck_store_reasons = _fetch_all_case_list(
-        client, project, scope, caller_chain, page_limit
-    )
-    rechecked_by_event = {item["event"]: item for item in rechecked_list}
-    updated_expiries = list(expiry_candidates)
-    for event_id, orig_summary in fetched_summaries.items():
-        if event_id not in rechecked_by_event:
-            raise ExportAuthorizationError(
-                "exported case was purged or invalidated before export commit; aborting"
-            )
-        cur_summary = rechecked_by_event[event_id]
-        for field in ("commit", "through", "recorded_at", "complete", "prior", "correction"):
-            if not exact_json_equal(cur_summary[field], orig_summary[field]):
-                raise ExportProtocolError("exported case boundary changed during export; aborting")
-        updated_expiries.append(_parse_service_utc(cur_summary["expires_at"], "recheck.expires_at"))
-        cur_reviews = _fetch_reviews(client, event_id)
-        if not exact_json_equal(cur_reviews, fetched_reviews[event_id]):
+    def recheck_list(deadline: datetime) -> datetime:
+        listed, complete, reasons = _fetch_all_case_list(client, project, scope, caller_chain, page_limit)
+        if complete != store_complete or reasons != store_reasons:
+            raise ExportProtocolError("store completeness changed before atomic commit; retry export")
+        by_event = {item["event"]: item for item in listed}
+        if fetched_summaries.keys() - by_event.keys():
+            raise ExportAuthorizationError("exported case was purged or invalidated before export commit; aborting")
+        if by_event.keys() != fetched_summaries.keys():
+            raise ExportProtocolError("case list changed during export; retry export")
+        for event_id, original in fetched_summaries.items():
+            current = by_event[event_id]
+            for field in ("commit", "through", "recorded_at", "complete", "prior", "correction"):
+                if not exact_json_equal(current[field], original[field]):
+                    raise ExportProtocolError("exported case boundary changed during export; aborting")
+            deadline = min(deadline, _parse_service_utc(current["expires_at"], "recheck.expires_at"))
+        return deadline
+
+    # Retain the strictest deadline, including a policy change while reading reviews.
+    effective_expiry = recheck_list(expiry)
+    for event_id, original_reviews in fetched_reviews.items():
+        if not exact_json_equal(_fetch_reviews(client, event_id), original_reviews):
             raise ExportProtocolError("review history changed during export; retry export")
+    effective_expiry = recheck_list(effective_expiry)
 
     if after_network_hook is not None:
         after_network_hook()
@@ -1474,10 +1487,9 @@ def _perform_recheck(
     ):
         raise ExportAuthorizationError("local export authorization revoked or changed during recheck; aborting")
 
-    effective_expiry = min(updated_expiries)
     if effective_expiry <= now_after or parse_utc(final_doc["expires_at"]) <= now_after:
         raise ExportProtocolError("effective export expiry elapsed before commit")
-    return recheck_store_complete, recheck_store_reasons, effective_expiry
+    return effective_expiry
 
 
 def _prepare_export(
@@ -1552,7 +1564,7 @@ def _prepare_export(
     if recheck_hook is not None:
         recheck_hook()
 
-    rc_complete, rc_reasons, effective_expiry = _perform_recheck(
+    effective_expiry = _perform_recheck(
         client=client,
         auth_file=auth_file,
         auth_digest=auth_digest,
@@ -1563,13 +1575,12 @@ def _prepare_export(
         allow_local=allow_local,
         fetched_summaries=fetched_summaries,
         fetched_reviews=fetched_reviews,
-        expiry_candidates=expiry_candidates,
+        store_complete=store_complete,
+        store_reasons=store_reasons,
+        expiry=min(expiry_candidates),
         current_utc=current_utc,
         after_network_hook=after_network_recheck_hook,
     )
-    if not rc_complete:
-        store_complete = False
-    store_reasons = sorted(set(store_reasons) | set(rc_reasons))
 
     exported_cases.sort(
         key=lambda c: (
@@ -1596,7 +1607,7 @@ def _prepare_export(
         "export_metadata": {
             "exported_at": format_utc(commit_now),
             "expires_at": format_utc(effective_expiry),
-            "export_policy_digest": auth_digest,
+            "export_policy_digest": pseudo.policy_digest(auth_digest),
             "identity_namespace": pseudo.namespace_id(),
             "synthetic": bool(synthetic),
             "case_count": len(exported_cases),
@@ -1611,11 +1622,8 @@ def _prepare_export(
         forbidden_substrings=tuple(sorted(raw_secrets)),
     )
 
-    serialized_store_complete = store_complete
-    serialized_store_reasons = set(store_reasons)
-
     def commit_recheck() -> None:
-        final_complete, final_reasons, latest_exp = _perform_recheck(
+        latest_exp = _perform_recheck(
             client=client,
             auth_file=auth_file,
             auth_digest=auth_digest,
@@ -1626,14 +1634,12 @@ def _prepare_export(
             allow_local=allow_local,
             fetched_summaries=fetched_summaries,
             fetched_reviews=fetched_reviews,
-            expiry_candidates=[effective_expiry],
+            store_complete=store_complete,
+            store_reasons=store_reasons,
+            expiry=effective_expiry,
             current_utc=current_utc,
             after_network_hook=after_network_recheck_hook,
         )
-        if (not final_complete and serialized_store_complete) or (
-            set(final_reasons) - serialized_store_reasons
-        ):
-            raise ExportProtocolError("store completeness changed before atomic commit; retry export")
         if latest_exp < effective_expiry:
             raise ExportProtocolError("case expiry shortened before atomic commit; retry export")
 

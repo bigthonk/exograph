@@ -110,6 +110,7 @@ TIMELINE_KEYS = frozenset(
         "before_through",
         "correction_node_id",
         "correction_doc_rev_id",
+        "correction_content_rev_id",
         "correction_observed",
         "correction_valid",
     }
@@ -286,8 +287,8 @@ def validate_replay_bundle(
     bundle: object,
     *,
     now: datetime | None = None,
-    shared_node_bindings: dict[str, tuple[str, str, str, str]] | None = None,
-    shared_drev_bindings: dict[str, tuple[str, str]] | None = None,
+    shared_node_bindings: dict[str, str] | None = None,
+    shared_drev_bindings: dict[str, tuple[str | None, str]] | None = None,
     shared_kind_bindings: dict[str, str] | None = None,
 ) -> dict:
     """Strictly validate bundle schema, expiry, privacy invariants, graph integrity, and leakage."""
@@ -344,10 +345,10 @@ def validate_replay_bundle(
         raise LeakageError("cases length does not match export_metadata.case_count")
     declared_projects = set(meta["projects"])
 
-    node_bindings: dict[str, tuple[str, str, str, str]] = (
+    node_bindings: dict[str, str] = (
         shared_node_bindings if shared_node_bindings is not None else {}
     )
-    drev_bindings: dict[str, tuple[str, str]] = (
+    drev_bindings: dict[str, tuple[str | None, str]] = (
         shared_drev_bindings if shared_drev_bindings is not None else {}
     )
     kind_bindings: dict[str, str] = (
@@ -392,9 +393,9 @@ def validate_replay_bundle(
         corr_doc_rev_id = _require_id(
             timeline["correction_doc_rev_id"], "doc_rev_id", f"{prefix}.timeline.correction_doc_rev_id"
         )
-        if corr_node_id in kind_bindings and kind_bindings[corr_node_id] != "line":
-            raise LeakageError(f"{prefix}.timeline.correction_node_id conflicts with non-line node binding")
-        kind_bindings[corr_node_id] = "line"
+        corr_crev_id = _require_id(
+            timeline["correction_content_rev_id"], "content_rev_id", f"{prefix}.timeline.correction_content_rev_id"
+        )
 
         recorded_day = recorded_dt.date()
         corr_obs = _parse_optional_date(timeline["correction_observed"], f"{prefix}.timeline.correction_observed")
@@ -434,22 +435,23 @@ def validate_replay_bundle(
         if prior_node_id == corr_node_id or prior_doc_rev_id == corr_doc_rev_id:
             raise LeakageError(f"{prefix}.prior_node cannot equal correction node or correction note revision")
 
-        def bind_entity(nid: str, kind: str, did: str, drev: str, crev: str, where: str) -> None:
-            if nid == corr_node_id or drev == corr_doc_rev_id:
+        def bind_entity(nid: str, kind: str, did: str | None, drev: str, crev: str, where: str) -> None:
+            if did is not None and (nid == corr_node_id or drev == corr_doc_rev_id):
                 raise LeakageError(
                     f"{where} exposes correction or sibling write revision inside pre_correction"
                 )
-            binding = (kind, did, drev, crev)
-            if nid in node_bindings and node_bindings[nid] != binding:
-                raise LeakageError(f"{where} inconsistent node-to-kind/document/revision binding for {nid}")
-            if nid in kind_bindings and kind_bindings[nid] != kind:
+            if node_bindings.setdefault(nid, drev) != drev:
+                raise LeakageError(f"{where} inconsistent node revision binding for {nid}")
+            if kind_bindings.setdefault(nid, kind) != kind:
                 raise LeakageError(f"{where} inconsistent node kind binding for {nid}")
-            node_bindings[nid] = binding
-            kind_bindings[nid] = kind
-            if drev in drev_bindings and drev_bindings[drev] != (did, crev):
-                raise LeakageError(f"{where} inconsistent doc_rev_id-to-doc binding for {drev}")
-            drev_bindings[drev] = (did, crev)
+            # The timeline omits doc_id. Keep any document already learned
+            # from a graph, and bind the revision to its content in either order.
+            known_doc, known_content = drev_bindings.get(drev, (None, crev))
+            if known_content != crev or (known_doc and did and known_doc != did):
+                raise LeakageError(f"{where} inconsistent document or content binding for {drev}")
+            drev_bindings[drev] = (known_doc or did, crev)
 
+        bind_entity(corr_node_id, "line", None, corr_doc_rev_id, corr_crev_id, f"{prefix}.timeline")
         bind_entity(prior_node_id, "line", prior_doc_id, prior_doc_rev_id, prior_crev_id, f"{prefix}.prior_node")
 
         candidates = pre["candidates"]
@@ -842,8 +844,8 @@ def case_exclusion_reasons(case: dict) -> list[str]:
     """Return exact reasons why a case is excluded from exhaustive yield scoring."""
     delivery = case["delivery"]
     cov = case["outcomes"]["coverage"]
-    reasons = []
-    if not delivery["before_complete"] or delivery["page_status"] != "complete":
+    reasons = sorted(set(delivery["incomplete_reasons"]))
+    if not delivery["before_complete"] and "incomplete_capture" not in reasons:
         reasons.append("incomplete_capture")
     if delivery["any_paths_truncated"]:
         reasons.append("paths_truncated")
@@ -865,10 +867,11 @@ def _case_graph_identities(case: dict) -> tuple[set[str], set[str], set[str], se
     pre = case["pre_correction"]
     prior = pre["prior_node"]
     cands: set[str] = set()
-    nodes = {prior["node_id"]}
+    timeline = case["timeline"]
+    nodes = {prior["node_id"], timeline["correction_node_id"]}
     docs = {prior["doc_id"]}
-    drevs = {prior["doc_rev_id"]}
-    crevs = {prior["content_rev_id"]}
+    drevs = {prior["doc_rev_id"], timeline["correction_doc_rev_id"]}
+    crevs = {prior["content_rev_id"], timeline["correction_content_rev_id"]}
     for cand in pre["candidates"]:
         cands.add(cand["candidate_id"])
         nodes.add(cand["node_id"])
@@ -897,8 +900,55 @@ def _case_label_available_at(case: dict) -> str:
     return rev if parse_utc(rev) >= parse_utc(rec) else rec
 
 
+def _lineage_components(all_cases: list[dict]) -> dict[str, int]:
+    """Link projects through every case, even if its labels cannot be scored."""
+    parent = list(range(len(all_cases)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    seen_key: dict[tuple[str, str], int] = {}
+
+    def link(tag: str, val: str, idx: int) -> None:
+        k = (tag, val)
+        if k in seen_key:
+            union(idx, seen_key[k])
+        else:
+            seen_key[k] = idx
+
+    for idx, case in enumerate(all_cases):
+        link("proj", case["project_id"], idx)
+        link("src", case["source_lineage_id"], idx)
+        link("csrc", case["content_lineage_id"], idx)
+        cands, nodes, docs, drevs, crevs = _case_graph_identities(case)
+        for val in cands:
+            link("cand", val, idx)
+        for val in nodes:
+            link("node", val, idx)
+        for val in docs:
+            link("doc", val, idx)
+        for val in drevs:
+            link("drev", val, idx)
+        for val in crevs:
+            link("crev", val, idx)
+
+    return {case["case_id"]: find(idx) for idx, case in enumerate(all_cases)}
+
+
 def validate_split(
-    train_cases: list[dict], eval_cases: list[dict], *, total_scorable: int | None = None
+    train_cases: list[dict],
+    eval_cases: list[dict],
+    *,
+    lineage: dict[str, int] | None = None,
+    total_scorable: int | None = None,
 ) -> dict:
     """Enforce strict forward-in-time (including label availability) and full entity disjointness."""
     if not train_cases or not eval_cases:
@@ -915,58 +965,12 @@ def validate_split(
 
     train_projects = {c["project_id"] for c in train_cases}
     eval_projects = {c["project_id"] for c in eval_cases}
-    if train_projects & eval_projects:
-        raise LeakageError("shared project_id crosses train/eval boundary")
-
     train_lineages = {c["source_lineage_id"] for c in train_cases}
     eval_lineages = {c["source_lineage_id"] for c in eval_cases}
-    if train_lineages & eval_lineages:
-        raise LeakageError("shared source_lineage_id crosses train/eval boundary")
-
-    train_content = {c["content_lineage_id"] for c in train_cases}
-    eval_content = {c["content_lineage_id"] for c in eval_cases}
-    if train_content & eval_content:
-        raise LeakageError("shared content_lineage_id crosses train/eval boundary")
-
-    train_cands: set[str] = set()
-    train_nodes: set[str] = set()
-    train_docs: set[str] = set()
-    train_drevs: set[str] = set()
-    train_crevs: set[str] = set()
-    for c in train_cases:
-        ca, n, d, r, cr = _case_graph_identities(c)
-        train_cands |= ca
-        train_nodes |= n
-        train_docs |= d
-        train_drevs |= r
-        train_crevs |= cr
-
-    eval_cands: set[str] = set()
-    eval_nodes: set[str] = set()
-    eval_docs: set[str] = set()
-    eval_drevs: set[str] = set()
-    eval_crevs: set[str] = set()
-    for c in eval_cases:
-        ca, n, d, r, cr = _case_graph_identities(c)
-        eval_cands |= ca
-        eval_nodes |= n
-        eval_docs |= d
-        eval_drevs |= r
-        eval_crevs |= cr
-
-    if train_cands & eval_cands:
-        raise LeakageError("shared candidate_id crosses train/eval boundary")
-    if train_nodes & eval_nodes:
-        raise LeakageError("shared node_id (including intermediate hops) crosses train/eval boundary")
-    if train_docs & eval_docs:
-        raise LeakageError("shared doc_id (including intermediate hops) crosses train/eval boundary")
-    if train_drevs & eval_drevs:
-        raise LeakageError("shared doc_rev_id crosses train/eval boundary")
-    if train_crevs & eval_crevs:
-        raise LeakageError(
-            "shared project-independent content_rev_id (identical note revision across projects) "
-            "crosses train/eval boundary"
-        )
+    if lineage is None:
+        lineage = _lineage_components(train_cases + eval_cases)
+    if {lineage[cid] for cid in train_case_ids} & {lineage[cid] for cid in eval_case_ids}:
+        raise LeakageError("shared project, lineage or graph entity crosses train/eval boundary")
 
     train_max_event = max(c["timeline"]["recorded_at"] for c in train_cases)
     train_max_label = max(_case_label_available_at(c) for c in train_cases)
@@ -1001,7 +1005,9 @@ def validate_split(
     }
 
 
-def split_forward_disjoint(scorable_cases: list[dict]) -> tuple[list[dict], list[dict], dict | None, str | None]:
+def split_forward_disjoint(
+    scorable_cases: list[dict], *, lineage: dict[str, int] | None = None
+) -> tuple[list[dict], list[dict], dict | None, str | None]:
     """Partition scorable cases into strictly forward, project-, lineage-, and graph-disjoint splits."""
     if not scorable_cases:
         return [], [], None, "no_scorable_cases"
@@ -1010,47 +1016,11 @@ def split_forward_disjoint(scorable_cases: list[dict]) -> tuple[list[dict], list
     if len(distinct_projects) < 2:
         return [], list(scorable_cases), None, "single_project"
 
-    parent = list(range(len(scorable_cases)))
-
-    def find(i: int) -> int:
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    def union(a: int, b: int) -> None:
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[rb] = ra
-
-    seen_key: dict[tuple[str, str], int] = {}
-
-    def link(tag: str, val: str, idx: int) -> None:
-        k = (tag, val)
-        if k in seen_key:
-            union(idx, seen_key[k])
-        else:
-            seen_key[k] = idx
-
-    for idx, case in enumerate(scorable_cases):
-        link("proj", case["project_id"], idx)
-        link("src", case["source_lineage_id"], idx)
-        link("csrc", case["content_lineage_id"], idx)
-        cands, nodes, docs, drevs, crevs = _case_graph_identities(case)
-        for val in cands:
-            link("cand", val, idx)
-        for val in nodes:
-            link("node", val, idx)
-        for val in docs:
-            link("doc", val, idx)
-        for val in drevs:
-            link("drev", val, idx)
-        for val in crevs:
-            link("crev", val, idx)
-
+    if lineage is None:
+        lineage = _lineage_components(scorable_cases)
     comp_map: dict[int, list[dict]] = {}
-    for idx, case in enumerate(scorable_cases):
-        comp_map.setdefault(find(idx), []).append(case)
+    for case in scorable_cases:
+        comp_map.setdefault(lineage[case["case_id"]], []).append(case)
 
     components = []
     for group in comp_map.values():
@@ -1085,7 +1055,7 @@ def split_forward_disjoint(scorable_cases: list[dict]) -> tuple[list[dict], list
 
     train_cases = [c for comp in components[:best_cut] for c in comp[3]]
     eval_cases = [c for comp in components[best_cut:] for c in comp[3]]
-    verification = validate_split(train_cases, eval_cases, total_scorable=len(scorable_cases))
+    verification = validate_split(train_cases, eval_cases, lineage=lineage, total_scorable=len(scorable_cases))
     return train_cases, eval_cases, verification, None
 
 
@@ -1565,8 +1535,8 @@ def run_benchmark(
     all_cases: list[dict] = []
     seen_case_ids: set[str] = set()
     cand_to_node: dict[str, str] = {}
-    shared_node_bindings: dict[str, tuple[str, str, str, str]] = {}
-    shared_drev_bindings: dict[str, tuple[str, str]] = {}
+    shared_node_bindings: dict[str, str] = {}
+    shared_drev_bindings: dict[str, tuple[str | None, str]] = {}
     shared_kind_bindings: dict[str, str] = {}
     namespaces: set[str] = set()
     store_complete = True
@@ -1615,6 +1585,7 @@ def run_benchmark(
         key=lambda c: (c["timeline"]["recorded_at"], c["timeline"]["commit_order"], c["case_id"])
     )
 
+    lineage = _lineage_components(all_cases)
     scorable: list[dict] = []
     exclusions: list[dict] = []
     for case in all_cases:
@@ -1638,10 +1609,12 @@ def run_benchmark(
             raise LeakageError("explicit split references an excluded or unknown case_id")
         train_cases = [by_id[cid] for cid in train_ids]
         eval_cases = [by_id[cid] for cid in eval_ids]
-        split_verification = validate_split(train_cases, eval_cases, total_scorable=len(scorable))
+        split_verification = validate_split(
+            train_cases, eval_cases, lineage=lineage, total_scorable=len(scorable)
+        )
         split_reason = None
     else:
-        train_cases, eval_cases, split_verification, split_reason = split_forward_disjoint(scorable)
+        train_cases, eval_cases, split_verification, split_reason = split_forward_disjoint(scorable, lineage=lineage)
 
     strategies: dict[str, dict] = {}
     if eval_cases:
