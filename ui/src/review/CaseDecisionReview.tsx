@@ -1576,13 +1576,14 @@ export function CaseDecisionReview({
 
   const handleFatalCaseError = useCallback(
     (err: unknown, saved = false) => {
+      const receipt = saved ? 'Judgment saved. The latest verdict is unavailable. ' : '';
       if (err instanceof ApiError) {
         if (err.code === 'not_found') {
           clearRestrictedData('access');
           setCaseError({
             kind: 'access',
             message:
-              (saved ? 'Judgment saved. The latest verdict is unavailable. ' : '') +
+              receipt +
               'This revision case is unavailable with your current access. Your grant or vault access may have changed.',
           });
           onAccessLost?.();
@@ -1592,7 +1593,7 @@ export function CaseDecisionReview({
           clearRestrictedData('expired');
           setCaseError({
             kind: 'expired',
-            message: 'This revision case has expired and can no longer be reviewed.',
+            message: receipt + 'This revision case has expired and can no longer be reviewed.',
           });
           return;
         }

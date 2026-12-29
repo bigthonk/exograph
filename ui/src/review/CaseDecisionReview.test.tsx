@@ -935,6 +935,25 @@ describe('CaseDecisionReview inside CorrectionImpact', () => {
     }
   });
 
+  it.each([
+    [404, 'not_found'],
+    [410, 'case_expired'],
+  ] as const)('keeps only a safe save acknowledgement on history %i', async (status, code) => {
+    let reads = 0;
+    const { user } = setupCaseUi({
+      url: '/review?event=' + EVENT,
+      cases: {
+        readReviews: () =>
+          ++reads === 1
+            ? Promise.resolve({ event: EVENT, reviews: [] })
+            : Promise.reject(new ApiError(status, code, 'restricted detail')),
+      },
+    });
+    await submitSeating(user);
+    expect(screen.getByText(/Judgment saved. The latest verdict is unavailable/)).toBeVisible();
+    expect(screen.queryByText(/Set out 80 chairs|restricted detail|Revise/)).toBeNull();
+  });
+
   it('explains a refused save without case details after access is revoked', async () => {
     let revoked = false;
     const denied = new ApiError(404, 'not_found', 'restricted detail');
