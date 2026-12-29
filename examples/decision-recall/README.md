@@ -58,8 +58,15 @@ only calls read-only MCP tools (`search`, plus bounded `links` and frontmatter
   `BTA holiday approval` is private to Zoe and yields a clean negative result
   (`outcome: "no_match"`, `missing_data: false`) for this reader.
 - Try `Lantern shifts` or `overnight` in `cedar`. An active `[contradiction]`
-  disputes the decision, so the finder abstains (`first_choice.reason: "disputed"`)
-  and returns both sides in `competing` and `candidates`.
+  disputes the decision, so the finder abstains (`first_choice.reason: "disputed"`).
+  `Lantern shifts` matches both lines, so both are candidates. `overnight`
+  matches only the decision: the contradicting line is then listed in
+  `first_choice.dispute_evidence` and is not a candidate.
+- Try `visitor lanyards front desk` in `ivory`. Two decisions hold all four
+  words. One holds `visitor lanyards` and `front desk` as written, the other
+  holds the words apart. The longer run of the query selects the first and
+  keeps the other in `competing`. `visitor desk` stands side by side in
+  neither line, so that query still abstains with `tied_evidence`.
 - Try `Dune permits` in Cobalt and `Lark blue badges` in Slate. Active
   same-project replacement chains resolve to the current destination with
   earlier lines in `replaces`. `Oriole sells` still selects the ferry rule
@@ -81,17 +88,24 @@ A worker or script invoking `recall.py` should inspect fields in this order:
    - `"abstained"` (`decision: "abstain"`, `missing_data: false`): `first` is
      `null`. Read `first_choice.reason` (`"tied_evidence"`, `"disputed"`, or
      `"non_current_status"`), inspect `competing`, or re-run with `--project`.
+     For `"disputed"`, `first_choice.disputed_by` holds the locations of the
+     contradicting lines and `first_choice.dispute_evidence` their text.
    - `"no_match"` (`decision: "abstain"`, `missing_data: false`): complete
      visible scan found no active matching decision (`first: null`,
      `competing: []`, `candidates: []`). This is a **negative result**.
    - `"incomplete"` (`decision: "abstain"`, `missing_data: true`,
-     `incomplete: true`): the scan completed, but a broken replacement path or
-     unverified external contradiction or note-level supersession prevented
-     full verification. `first` is `null` and independently supported hits
-     appear in `competing`.
+     `incomplete: true`): the scan completed, but a broken replacement path,
+     an unverified external contradiction or note-level supersession (of a
+     candidate's note, of the note that declares its alias, or of a note that
+     contradicts it), or a dispute that `search` resolved and `links` did not
+     return prevented full verification. `first` is `null` and independently
+     supported hits appear in `competing`.
 3. `candidates` holds up to five ordered candidates (`[first, *competing]` when
    selected, or equal to `competing` when abstained) for top-five recall
-   consumers. `current_answer` is always `null`.
+   consumers. Every candidate matched the query. A line that only contradicts
+   the leading candidate is dispute evidence (`first_choice.disputed_by` and
+   `first_choice.dispute_evidence`) and never appears in `candidates` or
+   `competing`. `current_answer` is always `null`.
 
 ## What gets ranked and when it abstains
 
@@ -111,7 +125,11 @@ the future.
 
 The lexical tiers are direct phrase, direct all words, the same two matches via
 a replacement chain, one recorded alias, one initialism, words split across a
-replacement chain, and finally same-note context. Tokens are case-folded runs
+replacement chain, and finally same-note context. Two lines that both hold all
+words are ordered by the longest run of consecutive query words that each holds
+as a phrase (`signals.match_run`); the phrase tier is the run of the whole
+query. This is the last lexical step, after status, project fit and supporting
+relations, and an equal run stays a tie. Tokens are case-folded runs
 of letters, digits or underscores. Initials must be consecutive and two to six
 letters long. Short forms in notes must be uppercase. In a query, lowercase
 initials need at least three letters and another query word. An alias or
@@ -133,13 +151,30 @@ For every non-context candidate note (up to six unique notes), the finder
 makes bounded read-only `links` calls (`relation`, `anchor`, `evidence`) and
 concise frontmatter `read` calls (paging in 20-line chunks up to 100 lines for
 non-source notes, handling plain and quoted YAML comments, and failing closed
-as `Incomplete` on unterminated or unsupported frontmatter syntax). No-match
-queries make zero extra calls. Server-resolved `links` edges are authoritative
-for endorsements, contradictions, and note-level
-`supersedes`/`replaces`/`deprecates` relations on inspected notes. Endorsements
-from archived, draft, or non-current review notes receive no credit, and only
-explicitly positive note relations (such as `part_of`, `depends_on`, `governs`,
-`implements`, `supports`, `validates`) count as supporting note relations.
+as `Incomplete` on unterminated or unsupported frontmatter syntax). Unsupported
+syntax includes anything YAML does not read as a plain or quoted top-level key:
+a flow mapping (`{title: Kiln, status: archived}`), a tagged or anchored key
+(`!!str status: archived`), a merge key (`<<`) and a sequence entry. A read
+that ends before a line the scan returned for that note is `Incomplete` too.
+No-match queries make zero extra calls. Server-resolved `links` edges are
+authoritative for endorsements, contradictions, and note-level
+`supersedes`/`replaces`/`deprecates` relations on inspected notes. They can add
+a dispute, and they cannot silently remove one: when the scan resolved a
+contradiction of a candidate and `links` does not return it, coverage is
+incomplete. Endorsements from archived, draft, or non-current review notes
+receive no credit, and only explicitly positive note relations (such as
+`part_of`, `depends_on`, `governs`, `implements`, `supports`, `validates`)
+count as supporting note relations. A contradiction from a note with archived
+or other non-current frontmatter, or from a note that a current note
+supersedes, is no active dispute. A path that only looks old (`legacy/`,
+`drafts/`) does not retire a contradiction.
+
+An alias declared in a retired note (non-current frontmatter or path, or
+superseded by a current note) is no vocabulary. The finder ranks again without
+it, so the same alias declared in a note that still stands, or another kind of
+match on the same line, is still found, and a source cited only by a dropped
+candidate is not demoted. When the note that replaces an alias note is outside
+the scan, the alias candidate is kept and coverage is incomplete.
 
 Candidates are ranked deterministically on visible signals (never answer
 labels):
@@ -215,8 +250,21 @@ raise `Incomplete` so missing data is never mistaken for a negative result.
   observation lines also omit that name.
 - **Scoped `--project` verification.** Narrowing with `--project` keeps scans
   small, but if an external note outside that directory supersedes or
-  contradicts a candidate, the finder cannot verify its dates and marks
+  contradicts a candidate, or supersedes the note that declares its alias or
+  the note that contradicts it, the finder cannot verify its dates and marks
   coverage incomplete.
+- **Ties inside one project.** Two lines that hold the same run of the query
+  and are equal in status, project fit and support stay tied, also when they
+  are in one note and `--project` cannot narrow further. The run counts every
+  word, including words such as `the`.
+- **Deferred from the adjudication.** A `superseded_by` target given by line
+  range without a line id fails closed as incomplete instead of resolving
+  (S2). A detailed hit with missing or empty `text` ends in a non-zero exit
+  that the CLI words as a server error, not as missing data (S3). No portable
+  test shows an active `supported_by` relation breaking a tie (S6). An
+  archived-only alias query makes its `links`/`read` calls before it reports
+  `no_match`, so "zero extra calls" holds only for scans without any candidate
+  (N1). The exit codes of `--enforce-gates` have no automated test (N2).
 - **Stable root assumption.** Multi-page scans and enrichment assume the root
   does not change mid-query; detected changes fail closed with `Incomplete`.
 - **Extra calls for candidate verification.** Verifying frontmatter status and

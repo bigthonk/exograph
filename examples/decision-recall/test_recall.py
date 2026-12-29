@@ -1,5 +1,6 @@
 """Integration and boundary tests. Set EXOGRAPH to the portable binary."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,62 @@ import compare
 import recall
 
 BINARY = os.environ.get("EXOGRAPH", "exograph")
+FRONT = "---\ntitle: {title}\ntype: project\n{extra}derived: true\nauthor: ira\ncreated: 2026-10-01\n---\n"
+STAMP = "#stated (by:ira 2026-10-10) (unsourced - owner fiat, session 2026-10-10) (2026-10-10)"
+
+
+def line_id(line):
+    return hashlib.sha256(line.strip()[2:].encode()).hexdigest()[:12]
+
+
+def note(title, *lines, extra="", relations=()):
+    text = FRONT.format(title=title, extra=extra) + f"# {title}\n\n## Observations\n\n"
+    text += "".join(f"{line}\n" for line in lines)
+    if relations:
+        text += "\n## Relations\n\n" + "".join(f"- {r}\n" for r in relations)
+    return text
+
+
+def frame(body):
+    return {"result": {"structuredContent": body,
+                       "content": [{"type": "text", "text": json.dumps(body)}]}}
+
+
+def served(*bodies):
+    """A search over a server that answers with these bodies, in this order."""
+    server = Mock()
+    server.request.side_effect = [frame(body) for body in bodies]
+    return recall.Search(server)
+
+
+CHK = "sha256:" + "a" * 64
+BY = {"actor": "person:ira", "kind": "human"}
+AUTHOR = {"id": "12345678", "kind": "human", "actor": "person:ira", "chain": ["person:ira"],
+          "owners": {}, "identity_trust": "local", "origin": "implicit"}
+
+
+def observation(path, line_no, lid, text, category="decision", pointers=()):
+    loc = {"vault": "org", "note": path, "lines": [line_no, line_no],
+           "line_id": lid, "checksum": CHK}
+    return {"scope": "notes", "score": 0.5, "loc": loc, "by": BY, "text": [text],
+            "line": {"loc": loc, "category": category, "provenance": "stated",
+                     "author": AUTHOR, "written": "2026-10-10", "sources": [],
+                     "unsourced": "s", "pointers": list(pointers), "anchors": []}}
+
+
+def scan(*hits):
+    return {"vaults": ["org"], "more": False, "hits": list(hits)}
+
+
+def edges(*found):
+    return {"vaults": ["org"], "more": False, "edges": list(found)}
+
+
+def page(path, text, lines=None, **fields):
+    loc = {"vault": "org", "note": path, "checksum": CHK}
+    if lines:
+        loc["lines"] = lines
+    return {"vaults": ["org"], "truncated": False, "loc": loc, "text": text, **fields}
 
 
 class Portable(unittest.TestCase):
@@ -158,12 +215,226 @@ class Portable(unittest.TestCase):
         self.assertEqual([c["loc"]["lines"][0] for c in answer["competing"]], [16, 17])
         self.assertEqual(answer["competing"], answer["candidates"])
 
-        # Contradiction line does not lexically match "overnight" yet appears in both lists.
+        evidence, = answer["first_choice"]["dispute_evidence"]
+        self.assertEqual(evidence["loc"]["lines"], [17, 17])
+
+        # Line 17 does not hold "overnight". It contradicts the only match, so it is
+        # dispute evidence and never a candidate that a top-five score could count.
         narrow = self.ask("overnight", "cedar")
         self.assertEqual(narrow["decision"], "abstain")
         self.assertEqual(narrow["first_choice"]["reason"], "disputed")
-        self.assertEqual([c["loc"]["lines"][0] for c in narrow["competing"]], [16, 17])
+        self.assertEqual([c["loc"]["lines"][0] for c in narrow["candidates"]], [16])
         self.assertEqual(narrow["competing"], narrow["candidates"])
+        self.assertEqual([loc["lines"][0] for loc in narrow["first_choice"]["disputed_by"]], [17])
+        evidence, = narrow["first_choice"]["dispute_evidence"]
+        self.assertEqual(evidence["loc"]["lines"], [17, 17])
+        self.assertEqual(evidence["text"], "Lantern shifts stop at dusk")
+        self.assertEqual(evidence["reason"], {"kind": "contradiction", "source": evidence["loc"]})
+        locs, _, _, _, first = compare.measure(self.server, "overnight", "cedar", "finder")
+        self.assertIsNone(first)
+        self.assertEqual([loc["lines"][0] for loc in locs], [16])
+
+    def grown(self, notes):
+        """A copy of the fixture with more notes, and a session of the usual reader."""
+        self.server.close()
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        shutil.copytree(self.root / "vaults", root / "vaults")
+        shutil.copy2(self.root / "exograph.toml", root / "exograph.toml")
+        for path, text in notes.items():
+            target = root / "vaults/org" / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        subprocess.check_call([BINARY, "sync", "--root", root, "--no-fetch"],
+                              stdout=subprocess.DEVNULL)
+        return self.enterContext(recall.session(BINARY, root, self.reader))
+
+    def test_flow_mapping_or_tagged_key_cannot_hide_an_archived_note(self):
+        basalt = f"- [decision] Basalt vents stay sealed {STAMP}"
+        server = self.grown({
+            "b1/plain.md": FRONT.format(title="Plain", extra="status: archived\n")
+                           + f"# Plain\n\n## Observations\n\n{basalt} one\n",
+            "b1/flow.md": "---\n{title: Flow, status: archived}\n---\n"
+                          f"# Flow\n\n## Observations\n\n{basalt} two\n",
+            "b1/tagged.md": "---\ntitle: Tagged\n!!str status: archived\n---\n"
+                            f"# Tagged\n\n## Observations\n\n{basalt} three\n",
+        })
+        plain = recall.find(recall.Search(server), "basalt vents sealed one")
+        self.assertEqual(plain["first_choice"]["reason"], "non_current_status")
+        for query in ("basalt vents sealed two", "basalt vents sealed three"):
+            with self.subTest(query=query):
+                # The server indexed the line. Its note status cannot be read here.
+                with self.assertRaisesRegex(recall.Incomplete, "mapping key"):
+                    recall.find(recall.Search(server), query)
+
+    def test_an_archived_alias_cannot_hide_the_same_alias_that_still_stands(self):
+        alias = f'- [fact] Alias: "image receipt" = "photo proof" {STAMP}'
+        for name in ("a", "z"):  # Scanned before and after cobalt/language.md.
+            with self.subTest(archived=name):
+                server = self.grown({f"cobalt/{name}.md": note(
+                    f"Retired words {name}", alias, extra="status: archived\n")})
+                for project in ("cobalt", None):
+                    answer = recall.find(recall.Search(server, project), "image receipt refunds")
+                    self.assertEqual(answer["decision"], "select")
+                    self.assertEqual(answer["first"]["loc"]["note"], "cobalt/rules.md")
+                    self.assertEqual(answer["first"]["loc"]["lines"], [12, 12])
+                    self.assertEqual(answer["first"]["reason"]["source"]["note"],
+                                     "cobalt/language.md")
+                    self.assertEqual(answer["competing"], [])
+        # With no declaration left standing the scan is complete and finds nothing.
+        server = self.grown({
+            "cobalt/a.md": note("Retired words", alias, extra="status: archived\n"),
+            "cobalt/language.md": note("Cobalt vocabulary", alias, extra="status: archived\n"),
+        })
+        gone = recall.find(recall.Search(server, "cobalt"), "image receipt refunds")
+        self.assertEqual(gone["outcome"], "no_match")
+
+    def test_an_alias_note_replaced_outside_the_scan_is_missing_data(self):
+        moved = f"- [fact] Vocabulary moved to the handbook {STAMP}"
+        for status, unscoped in (("archived", "selected"), ("active", "no_match")):
+            with self.subTest(replacer=status):
+                server = self.grown({"review/new.md": note(
+                    "New vocabulary", moved, extra=f"status: {status}\n",
+                    relations=["supersedes [[Cobalt vocabulary]]"])})
+                # Scoped to cobalt, the replacing note is not in the scan. Whether the
+                # alias still stands is unknown, which is not a negative result.
+                scoped = recall.find(recall.Search(server, "cobalt"), "image receipt refunds")
+                self.assertEqual(scoped["outcome"], "incomplete")
+                self.assertTrue(scoped["missing_data"])
+                self.assertIsNone(scoped["first"])
+                self.assertEqual(scoped["first_choice"]["reason"], "incomplete_coverage")
+                kept, = scoped["competing"]
+                self.assertEqual((kept["loc"]["note"], kept["loc"]["lines"]),
+                                 ("cobalt/rules.md", [12, 12]))
+                # The whole vault shows the replacing note, so its status decides.
+                full = recall.find(recall.Search(server), "image receipt refunds")
+                self.assertEqual(full["outcome"], unscoped)
+                self.assertFalse(full["missing_data"])
+                if unscoped == "selected":
+                    self.assertEqual(full["first"]["loc"]["note"], "cobalt/rules.md")
+                    self.assertEqual(full["first"]["loc"]["lines"], [12, 12])
+
+    def test_a_retired_contradiction_cannot_break_a_tie(self):
+        notes = {}
+        for case in ("archived", "replaced", "live"):
+            first = f"- [decision] Glaze room {case} opens at seven {STAMP}"
+            notes[f"s1_{case}_a/rules.md"] = note(f"S1 {case} A", first)
+            notes[f"s1_{case}_b/rules.md"] = note(
+                f"S1 {case} B", f"- [decision] Glaze room {case} opens at eight {STAMP}")
+            notes[f"s1_review/{case}.md"] = note(
+                f"S1 {case} review",
+                f"- [contradiction] Hours were never agreed [[S1 {case} A#^{line_id(first)}]] {STAMP}",
+                extra="status: archived\n" if case == "archived" else "")
+        notes["s1_review/second.md"] = note(
+            "S1 second review", f"- [fact] The first review was withdrawn {STAMP}",
+            relations=["supersedes [[S1 replaced review]]"])
+        inside = f"- [decision] Slip room opens at six {STAMP}"
+        notes["s1_inside/rules.md"] = note("S1 inside", inside)
+        notes["s1_inside/review.md"] = note(
+            "S1 inside review",
+            f"- [contradiction] Hours were never agreed [[S1 inside#^{line_id(inside)}]] {STAMP}")
+        notes["s1_outside/review.md"] = note(
+            "S1 outside review", f"- [fact] The inside review was withdrawn {STAMP}",
+            relations=["supersedes [[S1 inside review]]"])
+        server = self.grown(notes)
+        # The whole vault shows that the contradicting note was replaced. A scan of
+        # s1_inside alone cannot judge the replacing note, and says so.
+        whole = recall.find(recall.Search(server), "slip room opens")
+        self.assertEqual(whole["decision"], "select")
+        self.assertEqual(whole["first"]["loc"]["note"], "s1_inside/rules.md")
+        part = recall.find(recall.Search(server, "s1_inside"), "slip room opens")
+        self.assertEqual(part["outcome"], "incomplete")
+        self.assertTrue(part["missing_data"])
+        self.assertIsNone(part["first"])
+        for case in ("archived", "replaced"):
+            with self.subTest(case=case):
+                answer = recall.find(recall.Search(server), f"glaze room {case} opens")
+                self.assertEqual(answer["decision"], "abstain")
+                self.assertFalse(answer["missing_data"])
+                self.assertEqual(answer["first_choice"]["reason"], "tied_evidence")
+                self.assertEqual({c["loc"]["note"] for c in answer["competing"]},
+                                 {f"s1_{case}_a/rules.md", f"s1_{case}_b/rules.md"})
+                for candidate in answer["competing"]:
+                    self.assertFalse(candidate["signals"]["status"]["disputed"])
+        # Control: the same contradiction in a note that stands does break the tie.
+        live = recall.find(recall.Search(server), "glaze room live opens")
+        self.assertEqual(live["decision"], "select")
+        self.assertEqual(live["first"]["loc"]["note"], "s1_live_b/rules.md")
+        disputed, = live["competing"]
+        self.assertEqual(disputed["loc"]["note"], "s1_live_a/rules.md")
+        self.assertTrue(disputed["signals"]["status"]["disputed"])
+        # Alone, the line with the retired contradiction is selected and the live one is not.
+        alone = recall.find(recall.Search(server), "glaze room archived opens at seven")
+        self.assertEqual(alone["decision"], "select")
+        alone = recall.find(recall.Search(server), "glaze room live opens at seven")
+        self.assertEqual(alone["first_choice"]["reason"], "disputed")
+
+    def test_a_dropped_alias_candidate_cannot_demote_the_source_it_cited(self):
+        notes = {}
+        for case, cite, status in (("cited", True, "archived"), ("uncited", False, "archived"),
+                                   ("standing", True, "active")):
+            src = f" src:[[Ledger {case}]]" if cite else ""
+            notes[f"sources/ledger_{case}.md"] = (
+                f"# Ledger {case}\nQuay {case} pallet wrap is checked twice.\n")
+            notes[f"s4_{case}/rules.md"] = note(
+                f"S4 {case}",
+                f"- [decision] Quay {case} skid wrap is checked once #stated "
+                f"(by:ira 2026-10-11){src} (2026-10-11)")
+            notes[f"s4_{case}/language.md"] = note(
+                f"S4 {case} words", f'- [fact] Alias: "pallet" = "skid" {STAMP}',
+                extra=f"status: {status}\n")
+        server = self.grown(notes)
+        for case in ("cited", "uncited"):
+            with self.subTest(case=case):
+                answer = recall.find(recall.Search(server), f"quay {case} pallet wrap")
+                self.assertEqual(answer["decision"], "select")
+                self.assertEqual(answer["first"]["loc"]["note"], f"sources/ledger_{case}.md")
+                self.assertEqual(answer["first"]["loc"]["lines"], [2, 2])
+                self.assertNotIn("cited_by_candidate", answer["first"]["signals"]["relations"])
+                self.assertEqual(answer["competing"], [])
+        # Control: while the alias stands, the decision leads and its source is demoted.
+        standing = recall.find(recall.Search(server), "quay standing pallet wrap")
+        self.assertEqual(standing["decision"], "select")
+        self.assertEqual(standing["first"]["loc"]["note"], "s4_standing/rules.md")
+        source, = standing["competing"]
+        self.assertEqual(source["loc"]["note"], "sources/ledger_standing.md")
+        self.assertTrue(source["signals"]["relations"]["cited_by_candidate"])
+
+    def test_a_tighter_statement_is_not_hidden_by_scattered_words(self):
+        # Both lines of ivory/rules.md hold every word and neither holds the phrase.
+        # Line 13 holds "visitor lanyards" and "front desk" as written, line 14 holds
+        # the words apart. Strict words and #911 put line 13 first, so abstaining hid it.
+        for query in ("visitor lanyards front desk", "visitor lanyards desk", "lanyards front desk"):
+            for project in ("ivory", None):
+                with self.subTest(query=query, project=project):
+                    answer = self.ask(query, project)
+                    self.assertEqual(answer["decision"], "select")
+                    self.assertEqual(answer["first"]["loc"]["note"], "ivory/rules.md")
+                    self.assertEqual(answer["first"]["loc"]["lines"], [13, 13])
+                    self.assertEqual(answer["first_choice"]["beat_competing_on"],
+                                     ["match_evidence"])
+                    self.assertEqual(answer["first"]["signals"]["match_run"], 2)
+                    other, = answer["competing"]
+                    self.assertEqual(other["loc"]["lines"], [14, 14])
+                    self.assertEqual(other["signals"]["match_run"], 1)
+                    words, *_ = compare.measure(self.server, query, project, "words")
+                    self.assertEqual(words[0]["lines"], [13, 13])
+        # Words that neither line holds side by side stay tied, however close they are.
+        apart = self.ask("visitor desk", "ivory")
+        self.assertEqual(apart["decision"], "abstain")
+        self.assertEqual(apart["first_choice"]["reason"], "tied_evidence")
+        self.assertEqual([c["loc"]["lines"][0] for c in apart["competing"]], [13, 14])
+
+    def test_no_public_case_hides_a_first_that_strict_words_had(self):
+        groups = compare.compare(BINARY, False)
+        for (kind, method), rows in groups.items():
+            if method != "finder" or kind == "unavailable":
+                continue
+            for number, (old, new) in enumerate(zip(groups[kind, "words"], rows, strict=True)):
+                with self.subTest(kind=kind, case=number):
+                    self.assertTrue(new[0] or not old[0], "a correct first was hidden")
+                    self.assertFalse(new[2], "wrong first")
+        self.assertTrue(compare.passes(groups))
+        self.assertTrue(compare.safety_passes(groups))
 
     def test_exact_before_chain_and_no_cross_project_join(self):
         answer = self.ask("Lark badges")
@@ -1729,6 +2000,126 @@ class Limits(unittest.TestCase):
         dedup_res = recall.find(recall.Search(srv), "kiln seal holds")
         self.assertEqual(dedup_res["decision"], "select")
         self.assertEqual(dedup_res["first"]["signals"]["relations"]["write_evidence"], 1)
+
+    def test_yaml_that_is_not_a_plain_key_fails_closed(self):
+        for hidden in (
+            "---\n{title: Kiln, status: archived}\n---\n",
+            "---\ntitle: Kiln\n!!str status: archived\n---\n",
+            "---\n&k status: archived\n---\n",
+            "---\n<<: {status: archived}\n---\n",
+            "---\n- status: archived\n---\n",
+            "---\n[status, archived]: x\n---\n",
+            "---\n*k : archived\n---\n",
+        ):
+            with self.subTest(frontmatter=hidden):
+                with self.assertRaisesRegex(recall.Incomplete, "YAML"):
+                    recall.parse_frontmatter(hidden, truncated=False)
+        # Ordinary keys of every shape the fixtures use are still read.
+        plain = "---\ntitle: Kiln\nmeta_1: a\nx-y.z: b\ncreated: 2026-10-01\nstatus: archived\n---\n"
+        self.assertEqual(recall.parse_frontmatter(plain),
+                         ({"title": "Kiln", "status": "archived"}, True))
+
+    def test_a_read_cannot_end_before_a_line_the_scan_returned(self):
+        path = "amber/a_archive.md"
+        hit = observation(path, 13, "aaaaaaaaaaaa", "- [decision] Kiln shelves use thin firebrick #stated")
+        front = "---\ntitle: Amber archive\nstatus: archived\n---\n# Amber archive\n"
+        whole = front + "Filler.\n" * 7 + "- [decision] Kiln shelves use thin firebrick #stated"
+        self.assertEqual(len(whole.splitlines()), 13)
+        # Control: the read that reaches line 13 shows the archived status.
+        seen = recall.find(served(scan(hit), edges(), page(path, whole, [1, 13])),
+                           "thin firebrick")
+        self.assertEqual(seen["first_choice"]["reason"], "non_current_status")
+        for name, body in (
+            ("empty, no span", page(path, "")),
+            ("stops at line 5 without frontmatter", page(path, "# Amber archive" + "\nFiller." * 4, [1, 5])),
+            ("stops at line 12", page(path, "\n".join(whole.splitlines()[:12]), [1, 12])),
+        ):
+            with self.subTest(read=name):
+                self.assertEqual(recall.mcp.check(
+                    "read", {"vault": "org", "note": path, "lines": [1, 20],
+                             "verbosity": "concise"}, True, body), [])
+                with self.assertRaisesRegex(recall.Incomplete, "before a line the scan returned"):
+                    recall.find(served(scan(hit), edges(), body), "thin firebrick")
+
+    def test_a_dispute_the_scan_resolved_survives_a_links_answer_without_it(self):
+        path = "cedar/rules.md"
+        target = observation(path, 1, "aaaaaaaaaaaa", "- [decision] Overnight kiln watch #stated")
+        contra = observation(
+            path, 2, "bbbbbbbbbbbb", "- [contradiction] Daytime kiln watch #stated",
+            category="contradiction",
+            pointers=[{"type": "contradicts", "target": "Cedar rules",
+                       "line_id": "aaaaaaaaaaaa", "resolved": True}])
+        edge = {"kind": "relation", "name": "contradicts", "depth": 1, "by": BY,
+                "from": contra["loc"], "to": target["loc"]}
+        unnamed = {k: v for k, v in edge.items() if k != "name"}
+        front = page(path, "---\ntitle: Cedar rules\n---", [1, 3])
+        self.assertEqual(recall.mcp.check(
+            "links", {"vault": "org", "note": path, "direction": "both",
+                      "kind": ["relation", "anchor", "evidence"], "verbosity": "concise",
+                      "limit": 50}, True, edges(unnamed)), [])
+        # Control: the named edge confirms the dispute.
+        named = recall.find(served(scan(target, contra), edges(edge), front), "overnight")
+        self.assertEqual(named["first_choice"]["reason"], "disputed")
+        self.assertEqual(named["first_choice"]["disputed_by"], [contra["loc"]])
+        for name, answer in (("edge without a name", edges(unnamed)), ("no edge", edges())):
+            with self.subTest(links=name):
+                lost = recall.find(served(scan(target, contra), answer, front), "overnight")
+                self.assertEqual(lost["decision"], "abstain")
+                self.assertIsNone(lost["first"])
+                self.assertEqual(lost["outcome"], "incomplete")
+                self.assertTrue(lost["missing_data"])
+        # A contradiction that starts in the future is no dispute for either view.
+        later = observation(path, 2, "bbbbbbbbbbbb", "- [contradiction] Daytime kiln watch #stated",
+                            category="contradiction", pointers=contra["line"]["pointers"])
+        later["line"]["valid"] = {"from": "2099-01-01"}
+        calm = recall.find(served(scan(target, later), edges(), front), "overnight")
+        self.assertEqual(calm["decision"], "select")
+
+    def test_a_longer_run_of_the_query_breaks_a_tie_and_an_equal_run_still_abstains(self):
+        self.assertEqual(recall.phrase_run(["kiln", "tolls", "rise"], ["kiln", "tolls", "rise"]), 3)
+        self.assertEqual(recall.phrase_run(["kiln", "tolls", "rise"], ["rise", "kiln", "tolls"]), 2)
+        self.assertEqual(recall.phrase_run(["kiln", "tolls", "rise"], ["tolls", "kiln", "rise"]), 1)
+        self.assertEqual(recall.phrase_run(["a", "b", "c", "d"], ["a", "b", "x", "b", "c", "d"]), 3)
+        self.assertEqual(recall.phrase_run(["kiln"], ["kiln"]), 1)
+
+        def hit(n, text, path="a.md"):
+            return {"loc": {"vault": "org", "note": path, "lines": [n, n], "checksum": "a"},
+                    "text": [text]}
+
+        search = Mock()
+        run = hit(2, "Ferry tolls rise at the old quay in spring")
+        apart = hit(1, "Quay tolls and ferry")
+        for hits in ([apart, run], [run, apart]):
+            search.hits.return_value = hits
+            answer = recall.find(search, "ferry tolls quay")
+            self.assertEqual(answer["decision"], "select")
+            self.assertEqual(answer["first"]["loc"], run["loc"])
+            self.assertEqual(answer["first_choice"]["beat_competing_on"], ["match_evidence"])
+            self.assertEqual([c["loc"] for c in answer["competing"]], [apart["loc"]])
+        # The same run in two lines is tied evidence, in one note or in two, and so
+        # are two lines that hold no two words of the query side by side.
+        for first, other in (
+            (run, hit(3, "Ferry tolls fall at the new quay")),
+            (run, hit(3, "Ferry tolls fall at the new quay", "b/a.md")),
+            (apart, hit(3, "Tolls at the quay pay for the ferry")),
+        ):
+            search.hits.return_value = [first, other]
+            tied = recall.find(search, "ferry tolls quay")
+            self.assertEqual(tied["decision"], "abstain")
+            self.assertEqual(tied["first_choice"]["reason"], "tied_evidence")
+        # A phrase still leads a run.
+        phrase = hit(4, "Somewhere far below this long line the ferry tolls quay sign hangs")
+        search.hits.return_value = [run, phrase]
+        self.assertEqual(recall.find(search, "ferry tolls quay")["first"]["loc"], phrase["loc"])
+
+        # Status still comes first: a current line with no run leads a hunch with one.
+        def stated(n, text, provenance):
+            return dict(hit(n, text), line={"category": "decision", "provenance": provenance,
+                                            "unsourced": "s", "valid": {"from": "2020"},
+                                            "pointers": [], "sources": [], "anchors": []})
+        search.hits.return_value = [stated(2, run["text"][0], "hunch"),
+                                    stated(1, apart["text"][0], "stated")]
+        self.assertEqual(recall.find(search, "ferry tolls quay")["first"]["loc"], apart["loc"])
 
     def test_context_needs_a_direct_match_in_that_note_and_cannot_lead(self):
         loc = {"vault": "org", "note": "a.md", "lines": [1, 1], "checksum": "a"}

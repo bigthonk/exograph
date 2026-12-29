@@ -68,6 +68,10 @@ POSITIVE_NOTE_RELATIONS = frozenset({
     "documents", "extends", "governs", "implements", "part_of",
     "refines", "specifies", "supported_by", "supports", "validates",
 })
+# A plain top-level key starting with one of these is a flow collection, a tag,
+# an anchor, an alias or a sequence entry in YAML, and `<<` merges another mapping.
+# Each can carry a `status` this line reader would not see.
+YAML_KEY_INDICATORS = frozenset("-?:,[]{}#&*!|>%@`")
 NOTE_SUPERSEDES_OUT = frozenset({"supersedes", "replaces", "deprecates"})
 NOTE_SUPERSEDED_OUT = frozenset({"superseded_by", "replaced_by", "deprecated_by"})
 RANK_DIMENSIONS = (
@@ -82,6 +86,7 @@ RANK_DIMENSIONS = (
     "current_status",
     "supporting_relations",
     "supporting_relations",
+    "match_evidence",
     "match_evidence",
     "match_evidence",
 )
@@ -187,6 +192,8 @@ def _split_yaml_mapping(line):
     key = key.strip()
     if not key:
         raise Incomplete("unsupported empty YAML mapping key")
+    if key[0] in YAML_KEY_INDICATORS or key == "<<":
+        raise Incomplete("unsupported YAML syntax in frontmatter mapping key")
     return key, value
 
 
@@ -271,6 +278,9 @@ class Search:
         self.calls = self.size = 0
         self.vaults = None
         self.checksums = {}
+        self.extent = {}  # Last line each note is known to have, from the scan.
+        self.meta_cache = {}
+        self.links_cache = {}
 
     def _call(self, tool, args, expected_vaults=None):
         if self.calls >= MAX_CALLS:
@@ -328,6 +338,9 @@ class Search:
                 if hit["scope"] != "notes":
                     raise Incomplete("unexpected non-note hit")
                 self._check_note_loc(hit["loc"], require_project=True)
+                note_key = hit["loc"]["vault"], hit["loc"]["note"]
+                last = hit["loc"]["lines"][-1] if hit["loc"].get("lines") else 1
+                self.extent[note_key] = max(self.extent.get(note_key, 1), last)
                 if is_line_hit(hit):
                     if "lines" not in hit["loc"]:
                         raise Incomplete("line hit missing line range")
@@ -358,6 +371,7 @@ class Search:
     def frontmatter(self, vault, note):
         chunks = []
         line_start = 1
+        known = self.extent.get((vault, note), 0)
         while line_start <= MAX_FRONTMATTER_LINES:
             line_end = min(line_start + FRONTMATTER_CHUNK - 1, MAX_FRONTMATTER_LINES)
             args = dict(vault=vault, note=note, lines=[line_start, line_end], verbosity="concise")
@@ -381,6 +395,9 @@ class Search:
                 if chunk_text or truncated:
                     raise Incomplete("read span response missing lines")
                 ret_end = line_start - 1
+            if not truncated and ret_end < min(line_end, known):
+                # The scan returned a line of this note that this read says does not exist.
+                raise Incomplete("read ended before a line the scan returned")
             chunks.append(chunk_text)
             combined = "\n".join(chunks)
             if truncated:
@@ -428,6 +445,18 @@ def location(loc):
         raise Incomplete("note location missing line range")
     return (loc["vault"], loc["note"], tuple(loc["lines"]),
             loc.get("line_id"), loc["checksum"])
+
+
+def phrase_run(query, words):
+    """Length of the longest run of consecutive query words that a line holds as a phrase.
+
+    A phrase match is the run of the whole query. Between two lines that both hold
+    every word, the longer run is the same evidence, one step short of it.
+    """
+    for n in range(len(query), 1, -1):
+        if any(contains(words, query[i:i+n]) for i in range(len(query) - n + 1)):
+            return n
+    return 1
 
 
 def match(query, text, words, aliases, capitals):
@@ -797,6 +826,7 @@ def evaluate_candidate(entry, query_set, note_tokens, endorsements, contradictio
         -evidence_tier,
         -int(has_supporting_note_rel),
         entry["rank"],
+        -entry["run"],
         entry["chain_len"],
     )
 
@@ -838,6 +868,7 @@ def evaluate_candidate(entry, query_set, note_tokens, endorsements, contradictio
 
     signals = {
         "match": entry["reason"]["kind"],
+        **({"match_run": entry["run"]} if entry["reason"]["kind"] == "all words" else {}),
         "project_fit": {
             "direct_terms": direct_terms,
             "relation_terms": relation_terms,
@@ -950,11 +981,15 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
 
     inspected_set = set(contending_notes)
     candidate_locs = {location(e["hit"]["loc"]) for e in ranked.values()}
-    # Clear scan-inferred line relations for inspected candidates; links is authoritative.
+    # `links` decides the line relations of inspected candidates. The disputes the
+    # scan resolved are kept aside: one that `links` does not account for means
+    # the two views of the same state disagree, and that is never a clean result.
+    scan_disputes = {}
+    dismissed_disputes = set()
     for ckey in candidate_locs:
         if (ckey[0], ckey[1]) in inspected_set:
             endorsements.pop(ckey, None)
-            contradictions.pop(ckey, None)
+            scan_disputes[ckey] = contradictions.pop(ckey, {})
 
     all_scanned_line_keys = set(lines) | future_locs | inactive_locs
     by_note_line_id = defaultdict(list)
@@ -997,15 +1032,16 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
     )
 
     note_meta = {}
-    meta_cache = {}
-    links_cache = {}
+    # Kept on the search, so that ranking again after a retired alias costs no call twice.
+    meta_cache = search.meta_cache
+    links_cache = search.links_cache
     note_relations = defaultdict(
         lambda: {"project_terms": set(), "supporting": [], "superseded_by_note": []}
     )
     write_evidence = defaultdict(int)
     seen_evidence = set()
     cited_source_notes = set()
-    retired_alias_candidates = set()
+    retired_alias_notes = set()
 
     def get_meta(nk):
         if nk in meta_cache:
@@ -1021,8 +1057,13 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
         links_cache[nk] = edges
         return edges
 
-    def is_superseded_by_active_note(nk):
-        """Check 1-hop note-level supersession on a supporting/review/alias note."""
+    def note_supersession(nk):
+        """1-hop note-level supersession of a supporting, review or alias note.
+
+        "superseded" when a scanned, active, explicitly current note replaces it,
+        "unverified" when a replacement exists that this scan cannot judge, else "none".
+        """
+        state = "none"
         for edge in get_links(nk):
             if edge["kind"] != "relation":
                 continue
@@ -1044,18 +1085,41 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
             if replacer is None:
                 continue
             if replacer not in scanned_notes or replacer not in active_relation_notes:
-                return True  # Cannot verify replacement is inactive; withhold positive credit.
+                state = "unverified"
+                continue
             if not is_explicit_non_current_meta(get_meta(replacer)):
-                return True
-        return False
+                return "superseded"
+        return state
 
     def supporting_note_is_current(nk):
-        """For positive endorsement, alias, or relation credit: non-archived, non-superseded."""
+        """For positive endorsement or relation credit: non-archived, non-superseded.
+
+        A replacement that cannot be verified withholds the credit.
+        """
         if nk[1].startswith("sources/") or is_non_current_path(nk[1]):
             return False
         if is_explicit_non_current_meta(get_meta(nk)):
             return False
-        return not is_superseded_by_active_note(nk)
+        return note_supersession(nk) == "none"
+
+    def alias_note_state(nk):
+        """Dropping vocabulary hides a decision, so "retired" needs a verified reason."""
+        if nk[1].startswith("sources/") or is_non_current_path(nk[1]):
+            return "retired"
+        if is_explicit_non_current_meta(get_meta(nk)):
+            return "retired"
+        return {"none": "current", "superseded": "retired",
+                "unverified": "unverified"}[note_supersession(nk)]
+
+    def dispute_note_state(nk):
+        """Dismissing a dispute lets a line be selected, so only explicit status counts.
+
+        A path that merely looks old does not retire a contradiction.
+        """
+        if is_explicit_non_current_meta(get_meta(nk)):
+            return "retired"
+        return {"none": "current", "superseded": "retired",
+                "unverified": "unverified"}[note_supersession(nk)]
 
     def replacer_note_is_explicitly_current(nk):
         """For explicit note-level supersession: check explicit frontmatter, not path heuristics."""
@@ -1063,14 +1127,22 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
             return False
         return not is_explicit_non_current_meta(get_meta(nk))
 
-    # Verify alias source notes used by any candidate; retired alias vocabulary cannot select.
-    for ckey, entry in ranked.items():
+    # Verify alias source notes used by any candidate; retired alias vocabulary cannot
+    # select. The caller ranks again without it, so nothing below is kept in that case.
+    for entry in ranked.values():
         if entry["reason"].get("kind") == "recorded alias":
             alias_loc = entry["reason"].get("source")
             if isinstance(alias_loc, dict) and "note" in alias_loc:
                 alias_nk = (alias_loc["vault"], alias_loc["note"])
-                if not supporting_note_is_current(alias_nk):
-                    retired_alias_candidates.add(ckey)
+                state = alias_note_state(alias_nk)
+                if state == "retired":
+                    retired_alias_notes.add(alias_nk)
+                elif state == "unverified":
+                    # A replacement outside the scan may or may not stand. That is
+                    # missing data, not a negative result.
+                    incomplete = True
+    if retired_alias_notes:
+        return {}, {}, {}, set(), retired_alias_notes, incomplete
 
     for vault, note in contending_notes:
         nk = (vault, note)
@@ -1157,6 +1229,13 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
                     for dkey in dkeys:
                         endorsements[dkey][skey] = (src_loc, is_human)
                 else:
+                    state = dispute_note_state((src_loc["vault"], src_loc["note"]))
+                    if state == "retired":
+                        dismissed_disputes.update((dkey, skey) for dkey in dkeys)
+                        continue
+                    if state == "unverified":
+                        incomplete = True
+                        continue
                     for dkey in dkeys:
                         contradictions[dkey][skey] = src_loc
             elif name == "src" and isinstance(src, dict) and isinstance(dst, dict) and "note" in src and "note" in dst:
@@ -1207,8 +1286,93 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
                         raw_note_project_tokens(other[1], get_meta(other))
                     )
 
+    for ckey, sources in scan_disputes.items():
+        for skey in sources:
+            if skey not in contradictions.get(ckey, {}) and (ckey, skey) not in dismissed_disputes:
+                incomplete = True
+
     return (note_meta, note_relations, write_evidence,
-            cited_source_notes, retired_alias_candidates, incomplete)
+            cited_source_notes, retired_alias_notes, incomplete)
+
+
+def rank_matches(query, capitals, lines, aliases, today):
+    """Rank the scanned lines for one query with the given alias vocabulary."""
+    ranked = {}
+    wanted = set(query)
+    direct = {}
+    fragments = []
+    incomplete = False
+    for hit in lines.values():
+        source = hit["loc"]
+        text = claim(hit)
+        words = tokens(text)
+        evidence = match(query, text, words, aliases.get(project(source), ()), capitals)
+        if not evidence:
+            shared = wanted.intersection(words)
+            if not shared:
+                continue
+            if not hit.get("superseded_by"):
+                if not expired(hit, today) and 2 * len(shared) >= len(wanted):
+                    fragments.append((hit, text, sorted(shared)))
+                continue
+        try:
+            dest, chain = follow(hit, lines)
+        except Incomplete:
+            # The scan was complete. Only this path lacks usable evidence.
+            incomplete = True
+            continue
+        if expired(dest, today):
+            continue
+        loc = dest["loc"]
+        key = location(loc)
+        if evidence:
+            rank, reason = evidence
+            reason = dict(reason)
+            reason.setdefault("source", source)
+            if rank <= 1:
+                if chain:
+                    rank += 2
+                else:
+                    direct.setdefault(key[:2], loc)
+        else:
+            # A former name and a new qualifier can live on different lines.
+            # Require every missing word on this path's destination.
+            missing = wanted - shared
+            if not chain or not missing.issubset(tokens(claim(dest))):
+                continue
+            rank = 6
+            reason = {"kind": "replacement", "source": source,
+                      "from": sorted(shared), "to": sorted(missing)}
+        entry = {
+            "rank": rank,
+            "run": phrase_run(query, words) if reason["kind"] == "all words" else 0,
+            "chain_len": len(chain),
+            "hit": dest,
+            "text": claim(dest),
+            "reason": reason,
+            "chain": chain,
+        }
+        if key not in ranked or (rank, -entry["run"], len(chain)) < (
+                ranked[key]["rank"], -ranked[key]["run"], ranked[key]["chain_len"]):
+            ranked[key] = entry
+
+    # Words search can also return other lines of a note holding the full
+    # query. Keep that context below all matches, without inferring a rename.
+    for frag_hit, text, shared in fragments:
+        loc = frag_hit["loc"]
+        key = location(loc)
+        if key[:2] in direct and key not in ranked:
+            reason = {"kind": "same note", "source": direct[key[:2]], "terms": shared}
+            ranked[key] = {
+                "rank": 7,
+                "run": 0,
+                "chain_len": 0,
+                "hit": frag_hit,
+                "text": text,
+                "reason": reason,
+                "chain": [],
+            }
+    return ranked, incomplete
 
 
 def find(search, question):
@@ -1253,98 +1417,39 @@ def find(search, question):
         if expired(hit, today) or hit.get("superseded_by"):
             inactive_locs.add(key)
 
-    (endorsements, contradictions, ambiguous_targets,
+    (scan_endorsements, scan_contradictions, ambiguous_targets,
      broken_contradiction_sources, broken_contradiction_targets) = collect_line_relations(
         lines, today, scoped=explicit_project is not None
     )
 
-    ranked = {}
     wanted = set(query)
-    direct = {}
-    fragments = []
-    incomplete = False
-    for hit in lines.values():
-        source = hit["loc"]
-        text = claim(hit)
-        words = tokens(text)
-        evidence = match(query, text, words, aliases[project(source)], capitals)
-        if not evidence:
-            shared = wanted.intersection(words)
-            if not shared:
-                continue
-            if not hit.get("superseded_by"):
-                if not expired(hit, today) and 2 * len(shared) >= len(wanted):
-                    fragments.append((hit, text, sorted(shared)))
-                continue
-        try:
-            dest, chain = follow(hit, lines)
-        except Incomplete:
-            # The scan was complete. Only this path lacks usable evidence.
-            incomplete = True
-            continue
-        if expired(dest, today):
-            continue
-        loc = dest["loc"]
-        key = location(loc)
-        if evidence:
-            rank, reason = evidence
-            reason = dict(reason)
-            reason.setdefault("source", source)
-            if rank <= 1:
-                if chain:
-                    rank += 2
-                else:
-                    direct.setdefault(key[:2], loc)
-        else:
-            # A former name and a new qualifier can live on different lines.
-            # Require every missing word on this path's destination.
-            missing = wanted - shared
-            if not chain or not missing.issubset(tokens(claim(dest))):
-                continue
-            rank = 6
-            reason = {"kind": "replacement", "source": source,
-                      "from": sorted(shared), "to": sorted(missing)}
-        entry = {
-            "rank": rank,
-            "chain_len": len(chain),
-            "hit": dest,
-            "text": claim(dest),
-            "reason": reason,
-            "chain": chain,
+    # Vocabulary from a retired note is no evidence. Rank again without it, so a
+    # declaration that still stands (or another kind of match) is not hidden by it,
+    # and so nothing a dropped candidate cited or disputed reaches the ranking.
+    retired_alias_notes = set()
+    while True:
+        usable = {
+            proj: [pair for pair in pairs
+                   if (pair[2]["vault"], pair[2]["note"]) not in retired_alias_notes]
+            for proj, pairs in aliases.items()
         }
-        if key not in ranked or (rank, len(chain)) < (ranked[key]["rank"], ranked[key]["chain_len"]):
-            ranked[key] = entry
-
-    # Words search can also return other lines of a note holding the full
-    # query. Keep that context below all matches, without inferring a rename.
-    for frag_hit, text, shared in fragments:
-        loc = frag_hit["loc"]
-        key = location(loc)
-        if key[:2] in direct and key not in ranked:
-            reason = {"kind": "same note", "source": direct[key[:2]], "terms": shared}
-            ranked[key] = {
-                "rank": 7,
-                "chain_len": 0,
-                "hit": frag_hit,
-                "text": text,
-                "reason": reason,
-                "chain": [],
-            }
-
-    candidate_vault_ids = {
-        (entry["hit"]["loc"]["vault"], entry["hit"]["loc"].get("line_id"))
-        for entry in ranked.values() if entry["hit"]["loc"].get("line_id")
-    }
-    relevant_ambiguous = ambiguous_targets & candidate_vault_ids
-
-    (note_meta, note_relations, write_evidence, cited_sources,
-     retired_alias_candidates, enrich_incomplete) = enrich_candidates(
-        search, ranked, raw_hits, lines, future_locs, inactive_locs,
-        endorsements, contradictions, relevant_ambiguous,
-        broken_contradiction_sources, broken_contradiction_targets, today
-    )
-    for ckey in retired_alias_candidates:
-        ranked.pop(ckey, None)
+        ranked, incomplete = rank_matches(query, capitals, lines, usable, today)
+        candidate_vault_ids = {
+            (entry["hit"]["loc"]["vault"], entry["hit"]["loc"].get("line_id"))
+            for entry in ranked.values() if entry["hit"]["loc"].get("line_id")
+        }
+        relevant_ambiguous = ambiguous_targets & candidate_vault_ids
+        endorsements = defaultdict(dict, {k: dict(v) for k, v in scan_endorsements.items()})
+        contradictions = defaultdict(dict, {k: dict(v) for k, v in scan_contradictions.items()})
+        (note_meta, note_relations, write_evidence, cited_sources,
+         newly_retired, enrich_incomplete) = enrich_candidates(
+            search, ranked, raw_hits, lines, future_locs, inactive_locs,
+            endorsements, contradictions, relevant_ambiguous,
+            broken_contradiction_sources, broken_contradiction_targets, today
+        )
+        if not newly_retired:
+            break
+        retired_alias_notes |= newly_retired
     incomplete = incomplete or enrich_incomplete
 
     candidate_note_keys = {(e["hit"]["loc"]["vault"], e["hit"]["loc"]["note"])
@@ -1419,21 +1524,18 @@ def find(search, question):
     if top_disputed or top_bucket >= 3 or top_rkey[0] == 1:
         competing = list(top_candidates)
         if top_disputed:
-            seen_locs = {location(c["loc"]) for c in competing}
-            for cloc in top_disputed_by:
-                ckey = location(cloc)
-                if ckey not in seen_locs and len(competing) < 5 and ckey in lines:
-                    chit = lines[ckey]
-                    competing.append({
-                        "loc": cloc,
-                        "text": claim(chit),
-                        "reason": {"kind": "contradiction", "source": cloc},
-                    })
-                    seen_locs.add(ckey)
+            # The other side of the dispute is evidence about the leader. A line that
+            # did not match the query is not a candidate, so it is shown here only.
+            evidence = [
+                {"loc": cloc, "text": claim(lines[location(cloc)]),
+                 "reason": {"kind": "contradiction", "source": cloc}}
+                for cloc in top_disputed_by[:5] if location(cloc) in lines
+            ]
             fc = {
                 "decision": "abstain",
                 "reason": "disputed",
                 "disputed_by": top_disputed_by,
+                "dispute_evidence": evidence,
                 "explanation": (
                     "Top candidate is actively contradicted by another visible observation; "
                     "abstaining from a first choice and returning competing evidence separately."
