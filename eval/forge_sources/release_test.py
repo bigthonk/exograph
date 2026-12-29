@@ -98,11 +98,16 @@ class Release(unittest.TestCase):
         at, picked = release.BUILDS[tag]
         tree = run.git(self.repo, "rev-parse", picked + "^{tree}").strip()
         claim = run.git(self.repo, "show", "-s", "--format=%B", picked).rstrip("\n")
+        marker = f"(cherry picked from commit {release.CHANGE})"
         original = run.git(self.repo, "rev-parse", release.CHANGE + "^{tree}").strip()
         blob = run.git(self.repo, "rev-parse", release.CHANGE + ":retry.py").strip()
         executable = run.git(self.repo, "mktree", input=f"100755 blob {blob}\tretry.py\n".encode()).strip()
         cases = [
             (picked + "^", tree, "Set the wait independently", "not_declared"),
+            (picked + "^", tree, claim.replace(release.CHANGE, picked), "not_declared"),
+            (picked + "^", tree, claim.replace(release.CHANGE, release.CHANGE[:7]), "not_declared"),
+            (picked + "^", tree, f"Compare with {marker} for details", "not_declared"),
+            (picked + "^", tree, f"Compare with\f{marker}", "not_declared"),
             (picked + "^", tree, claim + "\nSigned-off-by: Sam <sam@example.test>", "exact"),
             (picked + "^", tree, claim + f"\n(cherry picked from commit {picked})", "exact"),
             ("dispatch-v1", tree, claim, "uncertain"),  # Also adds NEWS.
@@ -121,6 +126,14 @@ class Release(unittest.TestCase):
                 self.assertEqual(row["backport_in_history"]["status"], status)
                 if parent == "dispatch-reverted":
                     self.assertCountEqual(row["backport_in_history"]["commits"], [picked, other])
+
+    def test_root_commits_have_no_parent_change_to_compare(self):
+        root = release.BUILDS["dispatch-v1"][1]
+        claim = f"Copy the initial interval\n\n(cherry picked from commit {root})"
+        other = run.git(self.repo, "-c", "user.name=Sam", "-c", "user.email=sam@example.test",
+                        "commit-tree", root + "^{tree}", "-m", claim).strip()
+        with patch.object(release, "CHANGE", root):
+            self.assertEqual(release.backport(self.repo, [other]), {"status": "uncertain", "commit": other})
 
     def test_wrong_backport_citation_fails_even_with_the_right_wait(self):
         backport = release.backport

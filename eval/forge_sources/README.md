@@ -202,7 +202,9 @@ The `review_only` control predicts 60 seconds for both v2 and the
 unrelated legacy branch from identical review evidence. It must fail on legacy.
 
 This check recognises only the fixture's constant and guarded functions.
-It can miss equivalent rewrites and unmarked picks. It trusts the invented
+It can miss equivalent rewrites and unmarked picks. Even a clean pick can
+be uncertain if a maintenance-only comment elsewhere in `retry.py` changes
+the blob IDs. The check trusts the invented
 build records and dates, and cannot authenticate a commit message or a
 binary, prove semantic equivalence or establish what ran in production.
 
