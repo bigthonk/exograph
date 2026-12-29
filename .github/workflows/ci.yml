@@ -75,12 +75,11 @@ jobs:
             echo "route=full" >> "$GITHUB_OUTPUT"
           fi
 
-
-  # Chooses which heavy jobs share the self-hosted runners. Separate from CI scope,
-  # whose job definition is pinned to the trusted base. The job itself always runs
-  # and its steps continue on error, so a placement failure leaves self_hosted empty
-  # and the jobs stay on GitHub-hosted runners.
   place:
+    # Chooses which heavy jobs share the self-hosted runners. Separate from CI scope,
+    # whose job definition is pinned to the trusted base. The job itself always runs
+    # and its steps continue on error, so a placement failure leaves self_hosted empty
+    # and the jobs stay on GitHub-hosted runners.
     name: CI placement
     needs: scope
     # Always hosted: this job reads the queue to decide where the others run.
