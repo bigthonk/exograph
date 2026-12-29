@@ -159,6 +159,20 @@ UNREAD_BLOCK_RE = re.compile(
     r"|(\*{1,3}|_{1,3})[^*_]+\1$)"          # a line that is only emphasis
 )
 
+# The plain forms. A source is classified only if every line of it is made of tabs and
+# printable ASCII, and the text of each line (see `line_text`) is made of the
+# characters below. Then the text the checker compares is, character for character,
+# the text a person sees. Whatever may be inline markup is left out: `*`, a `_` at the
+# edge of a word, a backquote, `[`, `]`, `\`, `|`, `~`, `^`, `$`, `{`, `}`, a doubled
+# `=` or `%`, and a `<`, `>` or `&` that touches other text.
+RAW_LINE_RE = re.compile(r"[\t\x20-\x7e]*")
+PLAIN_TEXT_RE = re.compile(
+    r"(?:[A-Za-z0-9 \t.,;:?!'\"()/+@#-]"
+    r"|(?<=[A-Za-z0-9])_(?=[A-Za-z0-9])"   # `_` inside a word
+    r"|(?<!=)=(?!=)|(?<!%)%(?!%)"           # a single `=` or `%`
+    r"|(?<![^ \t])[<>&](?![^ \t]))*"       # `<`, `>` or `&` standing alone
+)
+
 # Supported YAML frontmatter grammar (fail closed on unsupported constructs or duplicate keys).
 FM_KEY_RE = re.compile(
     r"""^(?:"([^"\n]+)"|'([^'\n]+)'|([A-Za-z0-9_-]+))\s*:(.*)$"""
@@ -166,6 +180,11 @@ FM_KEY_RE = re.compile(
 FM_END_MARKER_RE = re.compile(r"^(?:---|\.\.\.)[ \t]*$")
 FM_BLOCK_HEADER_RE = re.compile(r"^[>|](?:[+-][1-9]?|[1-9][+-]?)?(?:\s+#.*)?$")
 FM_UNSUPPORTED_VALUE_RE = re.compile(r"^(?:[&*!{?]|<<\s*:)")
+# Frontmatter keys whose values decide the classification of a source.
+FM_SPEAKER_KEYS = ("author", "authors", "sender", "actor", "actors")
+FM_TAG_KEYS = ("tags", "labels", "categories")
+FM_READ_KEYS = (frozenset({"title", "type"}) | frozenset(FM_SPEAKER_KEYS) | frozenset(FM_TAG_KEYS)
+                | AUTOMATED_FM_BOOL_KEYS)
 
 
 class InputError(Exception):
@@ -849,9 +868,45 @@ def normalize_spaces(value):
     return " ".join(str(value).split()).strip().lower()
 
 
+def text_words(value):
+    """The words of a text in lower case: its runs of ASCII letters and digits."""
+    return re.findall(r"[a-z0-9]+", str(value).lower())
+
+
+AUTOMATED_SPEAKER_WORDS = frozenset(tuple(text_words(t)) for t in AUTOMATED_SPEAKER_TOKENS)
+AUTOMATED_TYPE_WORDS = frozenset(tuple(text_words(t)) for t in AUTOMATED_TYPES)
+
+
+def is_automated_type(value):
+    """Whether a frontmatter type or tag names automation, whatever punctuation is around it."""
+    return (normalize_spaces(value) in AUTOMATED_TYPES
+            or tuple(text_words(value)) in AUTOMATED_TYPE_WORDS)
+
+
+def is_automated_title(text):
+    """Whether a title names automation, as written or without its punctuation.
+
+    The second form keeps `_` in a word, as the pattern does: `"GitHub" Actions run`
+    is read as `GitHub Actions run`, and `GITHUB_ACTIONS` stays one word.
+    """
+    return bool(AUTOMATED_TITLE_RE.search(text)
+                or AUTOMATED_TITLE_RE.search(" ".join(re.findall(r"[A-Za-z0-9_]+", text))))
+
+
 def is_automated_speaker(speaker):
     norm = normalize_spaces(speaker)
     if not norm:
+        return True
+    # The words decide, not the punctuation around them: `"ci-bot"`, `(workflow)`, `CI.`.
+    words = text_words(norm)
+    if tuple(words) in AUTOMATED_SPEAKER_WORDS:
+        return True
+    if set(words) & {"bot", "ci", "buildkite", "circleci", "jenkins"}:
+        return True
+    if ("github", "actions") in zip(words, words[1:]):
+        return True
+    # An identity anywhere in it, as in `10:30 agent:helper`.
+    if re.search(r"(?<![a-z0-9])(?:agent|bot|ci|system):[a-z0-9]", norm):
         return True
     if norm.startswith(("agent:", "bot:", "ci:", "system:")):
         return True
@@ -866,6 +921,29 @@ def is_automated_speaker(speaker):
     if subtokens & {"bot", "ci"}:
         return True
     return False
+
+
+def speaker_candidates(content):
+    """The texts that may name the speaker of a line.
+
+    They are what stands before the first colon, and what stands before the first
+    colon that ends a word (one before a space or the line end). The two differ in
+    `10:30 ci-bot: Approved.` and in `https://example.org ci-bot: Approved.`. There
+    the name is also taken alone, after the last word that has a colon of its own.
+    """
+    candidates = []
+    first = content.find(":")
+    if first > 0:
+        candidates.append(content[:first])
+    closing = re.search(r":(?=\s|$)", content)
+    if closing and closing.start() > 0 and closing.start() != first:
+        whole = content[:closing.start()]
+        candidates.append(whole)
+        words = whole.split()
+        last = max(at for at, word in enumerate(words) if ":" in word)
+        if words[last + 1:]:
+            candidates.append(" ".join(words[last + 1:]))
+    return candidates
 
 
 def heading_text(line):
@@ -897,17 +975,64 @@ def underlined_titles(body_lines):
     return titles
 
 
-def has_unsupported_markup(line):
-    """Whether a body line has markup that could make a title this checker does not read.
+def line_text(line):
+    """The text of a body line, the part that is held to the plain forms.
 
-    These are HTML tags, code fences, a heading or an underline inside a quotation or a
-    list item, a line of three or more symbols that is not a rule of dashes, `= Title`,
-    and a line that is only emphasis. A `#` heading, a rule of dashes and plain text are read.
+    It is the line without the spaces and tabs at its ends, without the `#` marks of a
+    heading, and without the quotation marks `>` and list markers (`-`, `*`, `+`, `1.`
+    or `1)` before a space) it begins with. Nothing else is taken off.
     """
+    text = heading_text(line)
+    if text is None:
+        text = line.strip()
+    while True:
+        container = CONTAINER_RE.match(text)
+        if not container:
+            return text
+        text = text[container.end():]
+
+
+def reduce_line(line):
+    """Reduce a line to what it says, for the speaker and marker checks.
+
+    Taken off the front, as often as they come: spaces and tabs, a quotation mark `>`,
+    a list marker and a location prefix (`m<N>`, `p.<N>`, or a date with its label).
+    This reads more of a line than `line_text` takes off. It excuses no character.
+    """
+    text = line.strip()
+    while True:
+        shorter = strip_location_prefixes(text)
+        container = CONTAINER_RE.match(shorter)
+        if container:
+            shorter = shorter[container.end():]
+        if shorter == text:
+            return text
+        text = shorter
+
+
+def is_plain_text(text):
+    """Whether a text has only characters that are shown as they are written."""
+    return PLAIN_TEXT_RE.fullmatch(text) is not None
+
+
+def has_unsupported_markup(line):
+    """Whether a body line is in a form this checker does not read.
+
+    A line is read if it is empty, a `#` heading, a rule of dashes, a line of `=`, or
+    plain text, and if the text of it (see `line_text`) is plain (see `PLAIN_TEXT_RE`).
+    Not read: a character other than a tab or printable ASCII, any character that may
+    be inline markup, HTML tags, code fences, a heading or an underline inside a
+    quotation or a list item, a line of three or more symbols that is not a rule of
+    dashes, and `= Title`.
+    """
+    if not RAW_LINE_RE.fullmatch(line):
+        return True
     stripped = line.strip()
     if HTML_TAG_RE.search(stripped):
         return True
-    if stripped.startswith("#") or not stripped.strip("- \t"):
+    if heading_text(line) is not None:
+        return not is_plain_text(line_text(line))
+    if not stripped.strip("- \t"):
         return False
     inner = strip_location_prefixes(stripped)
     contained = False
@@ -918,43 +1043,80 @@ def has_unsupported_markup(line):
             return True
         container = CONTAINER_RE.match(inner)
         if not container:
-            return False
+            break
         inner = inner[container.end():]
         contained = True
+    if UNDERLINE_RE.fullmatch(stripped):
+        return False
+    return not is_plain_text(line_text(line))
 
 
 def first_unsupported_markup(body_lines, body_start):
     """Line number of the first body line with unsupported markup, or None."""
     underlines = {idx + 1 for idx in underlined_titles(body_lines)}
     for idx, line in enumerate(body_lines):
-        if idx not in underlines and has_unsupported_markup(line):
+        if idx in underlines:
+            if not RAW_LINE_RE.fullmatch(line):
+                return body_start + idx
+        elif has_unsupported_markup(line):
             return body_start + idx
     return None
 
 
+def first_unread_frontmatter(fm, fm_lines):
+    """Line number of the first frontmatter line the checker does not read, or None.
+
+    Every line must be tabs and printable ASCII. Every key, and every value of a key
+    that decides the classification (`FM_READ_KEYS`), must be plain text once decoded.
+    """
+    for idx, line in enumerate(fm_lines):
+        if not RAW_LINE_RE.fullmatch(line):
+            return idx + 1
+    key_lines = [
+        idx + 1 for idx, line in enumerate(fm_lines)
+        if 0 < idx < len(fm_lines) - 1 and line.strip()
+        and not line.startswith((" ", "\t", "#"))
+    ]
+    if len(key_lines) != len(fm):
+        key_lines = [1] * len(fm)
+    for (key, value), lineno in zip(fm.items(), key_lines):
+        parts = [key]
+        if key in FM_READ_KEYS:
+            for item in (value if isinstance(value, list) else [value]):
+                parts += str(item).split("\n")
+        if not all(is_plain_text(part) for part in parts):
+            return lineno
+    return None
+
+
 def unsupported_markup_line(text):
-    """Line number in a source of the first line with unsupported markup, or None."""
-    _, body_lines, body_start, _ = parse_frontmatter(text)
+    """Line number in a source of the first line the checker does not read, or None."""
+    fm, body_lines, body_start, _ = parse_frontmatter(text)
+    fm_lines = text.removeprefix("\ufeff").replace("\r\n", "\n").split("\n")[:body_start - 1]
+    found = first_unread_frontmatter(fm, fm_lines)
+    if found is not None:
+        return found
     return first_unsupported_markup(body_lines, body_start)
 
 
 def frontmatter_automated_reasons(fm, body_lines):
     reasons = []
     fm_type = fm.get("type")
-    if isinstance(fm_type, str) and normalize_spaces(fm_type) in AUTOMATED_TYPES:
+    if isinstance(fm_type, str) and is_automated_type(fm_type):
         reasons.append("automated_source_metadata")
     elif isinstance(fm_type, list):
-        if (any(normalize_spaces(item) in AUTOMATED_TYPES for item in fm_type)
-                or normalize_spaces(" ".join(str(x) for x in fm_type)) in AUTOMATED_TYPES):
+        if (any(is_automated_type(item) for item in fm_type)
+                or is_automated_type(" ".join(str(x) for x in fm_type))):
             reasons.append("automated_source_metadata")
-    for key in ("tags", "labels", "categories"):
+    for key in FM_TAG_KEYS:
         val = fm.get(key)
         items = val if isinstance(val, list) else ([val] if isinstance(val, str) else [])
-        if any(normalize_spaces(item) in AUTOMATED_TYPES for item in items):
+        if any(is_automated_type(item) for item in items):
             reasons.append("automated_source_metadata")
     for key in AUTOMATED_FM_BOOL_KEYS:
         val = fm.get(key)
-        if isinstance(val, str) and val.strip().lower() in ("true", "yes", "1"):
+        if isinstance(val, str) and (val.strip().lower() in ("true", "yes", "1")
+                                     or text_words(val) in (["true"], ["yes"], ["1"])):
             reasons.append("automated_source_metadata")
     for key in AUTOMATED_FM_PRESENCE_KEYS:
         val = fm.get(key)
@@ -962,19 +1124,19 @@ def frontmatter_automated_reasons(fm, body_lines):
             reasons.append("automated_source_metadata")
         elif isinstance(val, list) and val:
             reasons.append("automated_source_metadata")
-    for key in ("author", "authors", "sender", "actor", "actors"):
+    for key in FM_SPEAKER_KEYS:
         val = fm.get(key)
         items = val if isinstance(val, list) else ([val] if isinstance(val, str) else [])
         if any(str(item).strip() and is_automated_speaker(str(item)) for item in items):
             reasons.append("automated_source_metadata")
     title = fm.get("title")
-    if isinstance(title, str) and AUTOMATED_TITLE_RE.search(title):
+    if isinstance(title, str) and is_automated_title(title):
         reasons.append("automated_source_metadata")
     # Every heading is a title, not only the first: a neutral one may come before it.
     # It is one whether it starts with `#` or has `===` or `---` under it.
     titles = [heading_text(line) for line in body_lines]
     titles += underlined_titles(body_lines).values()
-    if any(text and AUTOMATED_TITLE_RE.search(text) for text in titles):
+    if any(text and is_automated_title(text) for text in titles):
         reasons.append("automated_source_metadata")
     return sorted(set(reasons))
 
@@ -1002,13 +1164,14 @@ def strip_location_prefixes(line):
 def has_doc_marker(line):
     """Whether a document-level CI marker starts the line in any form it can take.
 
-    The forms are the raw line and the line without location prefixes, and for a
-    heading also its text, since the marker patterns are anchored at the line start.
+    The forms are the raw line, the line without location prefixes and the reduced
+    line (see `reduce_line`), and for a heading also its text in these forms, since
+    the marker patterns are anchored at the line start.
     """
-    forms = [line, strip_location_prefixes(line)]
+    forms = [line, strip_location_prefixes(line), reduce_line(line)]
     text = heading_text(line)
     if text:
-        forms += [text, strip_location_prefixes(text)]
+        forms += [text, strip_location_prefixes(text), reduce_line(text)]
     return any(form and DOC_AUTOMATED_MARKER_RE.search(form) for form in forms)
 
 
@@ -1031,9 +1194,12 @@ def inspect_lines_block(lines_with_no, not_content=frozenset()):
         if has_doc_marker(raw_line):
             if automated_line is None:
                 automated_line = lineno
-        content = strip_location_prefixes(raw_line if heading is None else heading)
+        content = reduce_line(raw_line if heading is None else heading)
         if not content:
             continue
+        if any(is_automated_speaker(candidate) for candidate in speaker_candidates(content)):
+            if automated_line is None:
+                automated_line = lineno
         speaker_match = MESSAGE_SPEAKER_RE.match(content)
         if speaker_match:
             speaker, spoken = speaker_match.groups()
@@ -1131,8 +1297,8 @@ def analyze_source(doc, at):
     if not body_substantive:
         reasons.append("empty_source")
         citation_resolved = False
-    # No form of the citation is classified while some markup may hide a title.
-    if first_unsupported_markup(body_lines, body_start) is not None:
+    # No form of the citation is classified unless every line is in a form that is read.
+    if unsupported_markup_line(doc["text"]) is not None:
         reasons.append("unsupported_source_markup")
         citation_resolved = False
 

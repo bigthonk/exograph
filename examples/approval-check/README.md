@@ -126,18 +126,52 @@ owner-fiat approvals.
     above it is a title: a citation of that line returns `empty_cited_location`.
     Repeated leading location prefixes (such as
     `m1 Date: 2026-06-15 agent:helper:`) are all stripped before speaker and
-    marker inspection, and every citation form requires substantive non-empty
-    content.
-  - **Markup that is not read**: a title can be written in more ways than the
-    checker reads. If any line of a source has an HTML tag, a code fence, a
-    heading or underline inside a quotation or a list item, a line of three or
-    more symbols other than a rule of dashes (an underline of other characters,
-    a `***` rule, a table line), a `= Title` line, or a line that is only
-    emphasis (`**Title**`), the source is not classified. Every citation of it
-    returns `unknown_source_coverage` (`unsupported_source_markup`, exit `2`),
-    and the source entry gives the first such line as `unsupported_markup_line`.
-    A marker of automation found in the same source still gives
-    `automated_evidence`.
+    marker inspection, and so are the quotation marks `>` and list markers a
+    line begins with (`- workflow: Approved.`). Every citation form requires
+    substantive non-empty content.
+  - **How a speaker is read**: a speaker is the text before the first colon of
+    a line. Where a time or a link stands before the name
+    (`10:30 ci-bot: Approved.`), the text before the first colon that ends a
+    word is read too, whole and without the words that have a colon of their
+    own. A speaker, a frontmatter `type`, tag or author and a title are
+    compared by their words, so quotes, brackets or a full stop round a known
+    name do not hide it: `"ci-bot": Approved.`, `(workflow): Approved.`,
+    `type: "(ci)"` and `# "GitHub" Actions run` are automated.
+  - **Forms that are read**: the rule lists what is read, not what is
+    refused. A source is classified only if every line of it is in one of the
+    forms below. If one is not, every citation of the source returns
+    `unknown_source_coverage` (`unsupported_source_markup`, exit `2`), and the
+    source entry gives the first such line as `unsupported_markup_line`. A
+    marker of automation that is still read in the same source gives
+    `automated_evidence`. No form of markup turns a line into a human one.
+    - Every line, frontmatter included, has only tabs and printable ASCII
+      characters. A no-break space, an invisible character, a typographic
+      quote or dash and a letter of another alphabet are not read: they can
+      make a known name look the same to a person and different to the checker.
+    - A body line is empty, a `#` heading, a rule of dashes, an underline of
+      `=` or `-`, or text. Text may begin with quotation marks `>` and list
+      markers (`-`, `*`, `+`, `1.`, `1)`).
+    - The text of a line, a heading and a title has only letters, digits,
+      spaces, the characters ``. , ; : ? ! ' " ( ) / + @ # -``, a `_` between
+      two letters or digits, a single `=` or `%`, and a `<`, `>` or `&` with a
+      space on each side. Nothing else is read, because it may be inline
+      markup: `*`, `` ` ``, `[`, `]`, `\`, `|`, `~`, `^`, `$`, `{`, `}`, a `_` at
+      the edge of a word, `==`, `%%`, and a `<`, `>` or `&` that touches other
+      text. So emphasis, code, links, HTML, entities and escapes are never
+      interpreted, round a speaker, in a title or anywhere else:
+      `m1 **ci-bot**: Approved.` and `GitHub **Actions** run` over `===` are
+      not human, and neither is `**Nora:** I approve`. A date in brackets or
+      asterisks (`[2026-06-15]`, `**2026-06-15**`) is refused like any other
+      text in them.
+    - In frontmatter, every key and the values of `title`, `type`, `tags`,
+      `labels`, `categories`, `author`, `authors`, `sender`, `actor`,
+      `actors`, `automated`, `bot` and `ci` are held to the same characters
+      after YAML has decoded them. Other values are not read and may hold
+      anything in ASCII, such as a URL with `&`.
+    - Some forms of plain characters are not read either: HTML tags, code
+      fences, a heading or an underline inside a quotation or a list item, a
+      line of three or more symbols other than a rule of dashes (an underline
+      of other characters, a table line), and a `= Title` line.
   - **Direct owner-fiat (`unsourced`)**: allowed only for `--expected-actor`
     directly. Use exactly `review YYYY-MM-DD` or `direct owner sign-off YYYY-MM-DD`
     with the observation date. Free-form rationales could qualify or contradict
@@ -217,9 +251,15 @@ independently of automation classification).
   unmarked machine-generated prose with no automated metadata, speaker, or CI
   marker cannot be distinguished from human text by inspection alone. A title
   is read from a `#` heading or an underlined line. A line without any markup
-  is body text, whatever it says. Other markup that can make a title is not
-  interpreted: such a source returns `unknown_source_coverage` until the
-  markup is removed, even when the title is harmless.
+  is body text, whatever it says. Markup is not interpreted: a source with a
+  character that may be inline markup, or with a character outside printable
+  ASCII, returns `unknown_source_coverage`, even when the line is harmless.
+  This refuses sources in other scripts and sources with typographic quotes
+  or dashes. A name the checker knows is matched whole: with other words
+  beside it (`the workflow:`, `pipeline (main):`) it counts only if one of
+  the words is `bot`, `ci`, `jenkins`, `buildkite` or `circleci`, or two are
+  `github actions`. An emoji short code such as `:robot:` is read as the
+  letters it is written with.
 - **Vault-aggregate skipped counts**: `status.vault.skipped` sums skipped files
   across all vaults the caller can read, so an unreadable or oversize file in
   another readable vault also triggers `incomplete_vault_index` until resolved.

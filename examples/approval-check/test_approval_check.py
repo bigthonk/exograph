@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,83 @@ CALLER = ["--as", "agent:reader", "--for", "person:omar"]
 
 def sha256_bytes(data):
     return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+# Markup that goes round a part of a text, by kind.
+MARKUP_WRAPS = (
+    ("emphasis", "*", "*"), ("emphasis", "**", "**"), ("emphasis", "***", "***"),
+    ("emphasis", "_", "_"), ("emphasis", "__", "__"),
+    ("emphasis", "~~", "~~"), ("emphasis", "==", "=="), ("emphasis", "~", "~"),
+    ("emphasis", "^", "^"), ("code", "$", "$"), ("code", "$`", "`$"),
+    ("code", "`", "`"), ("code", "``", "``"),
+    ("link", "[", "](https://example.org/run/5)"), ("link", "[", "][1]"), ("link", "[", "]"),
+    ("link", "[[", "]]"), ("link", "![", "](run.png)"), ("link", "<https://example.org/", ">"),
+    ("html", "<b>", "</b>"), ("html", "<span class=\"run\">", "</span>"),
+    ("html", "<!-- -->", ""), ("html", "", "<br>"), ("html", "%%", "%%"),
+    ("html", "{", "}"), ("html", "", "{.run}"), ("html", "", "|"),
+)
+UNUSUAL_SPACES = ("\u00a0", "\u1680", "\u2002", "\u2009", "\u202f", "\u205f", "\u3000",
+                  "\u2028", "\u2029", "\u0085", "\x0b", "\x0c", "\x1f")
+UNSEEN_CHARACTERS = ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad", "\u200e",
+                     "\u202e", "\u2066", "\ufe0f", "\u0301", "\u034f", "\x00", "\x1b", "\x7f")
+LOOK_ALIKES = {"a": "\u0430", "c": "\u0441", "e": "\u0435", "i": "\u0456", "j": "\u0458",
+               "o": "\u043e", "p": "\u0440", "s": "\u0455", "x": "\u0445", "y": "\u0443",
+               "A": "\u0410", "B": "\u0412", "C": "\u0421", "G": "\u050c", "J": "\u0408",
+               "P": "\u0420", "T": "\u0422", "W": "\u051c"}
+
+
+def markup_variants(text):
+    """`(kind, marked)` for every kind of inline markup applied to `text` in every place.
+
+    Each result has at least one character that is not plain, and shows a reader the
+    same words as `text` or words that look like them.
+    """
+    words = [m.span() for m in re.finditer(r"[A-Za-z0-9]+", text)]
+    separators = [m.start() for m in re.finditer(r"[ \-_:=]", text)]
+    first_end = words[0][1]
+    out = []
+    for kind, opening, closing in MARKUP_WRAPS:
+        out.append((kind, opening + text + closing))
+        for start, end in words:
+            out.append((kind, text[:start] + opening + text[start:end] + closing + text[end:]))
+        # A part of the first word, and each separator.
+        out.append((kind, text[:1] + opening + text[1:first_end] + closing + text[first_end:]))
+        for at in separators:
+            out.append((kind, text[:at] + opening + text[at] + closing + text[at + 1:]))
+    # A character written as an entity, and entities that show nothing.
+    for at in [0, first_end - 1] + separators:
+        out.append(("entity", f"{text[:at]}&#{ord(text[at])};{text[at + 1:]}"))
+        out.append(("entity", f"{text[:at]}&#x{ord(text[at]):x};{text[at + 1:]}"))
+    for at in separators:
+        if text[at] == " ":
+            out.append(("entity", text[:at] + "&nbsp;" + text[at + 1:]))
+        if text[at] == "-":
+            out.append(("entity", text[:at] + "&hyphen;" + text[at + 1:]))
+    for entity in ("&shy;", "&zwnj;", "&#8203;", "&ZeroWidthSpace;"):
+        out.append(("entity", text[:1] + entity + text[1:]))
+    # A backslash before a character.
+    for at in sorted({0, 1, len(text) - 1, *separators}):
+        out.append(("escape", text[:at] + "\\" + text[at:]))
+    # Another space in place of a separator, and at an edge or inside a word.
+    for space in UNUSUAL_SPACES:
+        for at in separators:
+            out.append(("unusual space", text[:at] + space + text[at + 1:]))
+            out.append(("unusual space", text[:at] + space + text[at:]))
+        out.append(("unusual space", space + text))
+        out.append(("unusual space", text[:1] + space + text[1:]))
+        out.append(("unusual space", text + space))
+    # A line break that is not a line break of the file.
+    out.append(("unusual space", text[:1] + "\r" + text[1:]))
+    for unseen in UNSEEN_CHARACTERS:
+        for at in sorted({0, 1, len(text), *separators}):
+            out.append(("unseen character", text[:at] + unseen + text[at:]))
+    # A letter of another alphabet that looks the same, and a full-width letter.
+    for start, _ in words:
+        letter = text[start]
+        if letter in LOOK_ALIKES:
+            out.append(("other alphabet", text[:start] + LOOK_ALIKES[letter] + text[start + 1:]))
+        out.append(("other alphabet", text[:start] + chr(ord(letter) + 0xFEE0) + text[start + 1:]))
+    return sorted(set(out))
 
 
 class ApprovalCheckTests(unittest.TestCase):
@@ -599,7 +677,7 @@ class ApprovalCheckTests(unittest.TestCase):
             ("GitHub Actions run\n******************", 7),
             ("GitHub Actions run\n=-=-=-=-=-=-=-=-=-", 7),
             ("GitHub Actions run\n\u2550\u2550\u2550\u2550\u2550\u2550", 7),
-            ("| GitHub Actions run |\n| --- |", 7),
+            ("| GitHub Actions run |\n| --- |", 6),
             ("+++\ntitle = \"GitHub Actions run\"\n+++", 6),
             ("GitHub Actions run\n\n===", 8),
             ("# Follow-up notes\n===", 7),
@@ -627,18 +705,388 @@ class ApprovalCheckTests(unittest.TestCase):
         self.assertEqual(reasons, ["automated_source_metadata", "unsupported_source_markup"])
         self.assertEqual(ac.classify_status(reasons), ("automated_evidence", 1))
         # Text the checker reads as plain lines is not held to be markup.
-        for line in ("Nora <nora@example.org>: Approved.", "See <https://example.org/run/5>.",
-                     "m3 Nora: 2 < 3 and 5 > 4", "- Nora: Approved.", "* Omar: Noted.",
+        for line in ("m3 Nora: 2 < 3 and 5 > 4", "- Nora: Approved.", "* Omar: Noted.",
                      "1. Nora: Approved.", "> Omar asked for sign-off.",
-                     "**Nora:** I **approve**.", "Nora: **Approved.**", "**2026-06-16**",
                      "a = b", "#42 is closed", "## Rollback ##", "##", "####", "--", "-",
-                     "==", ":)", "Nora: ...", "| Nora | Approved. |"):
+                     "==", ":)", "Nora: ..."):
             for at in (None, "m1", "2026-06-15"):
                 with self.subTest(line=line, at=at):
                     text = dated + "\n" + line + "\n"
                     self.assertEqual(ac.analyze_source({"text": text}, at),
                                      ("human", [], None, True))
                     self.assertIsNone(ac.unsupported_markup_line(text))
+        # These six were in the list above until the rule was turned round. A line
+        # with a character that may be inline markup is no longer read, whoever speaks:
+        # the same forms around `ci-bot` or `workflow` were read as a human speaker.
+        for line in ("Nora <nora@example.org>: Approved.", "See <https://example.org/run/5>.",
+                     "**Nora:** I **approve**.", "Nora: **Approved.**", "| Nora | Approved. |",
+                     "**2026-06-16**"):
+            for at in (None, "m1", "2026-06-15"):
+                with self.subTest(line=line, at=at):
+                    text = dated + "\n" + line + "\n"
+                    self.assertEqual(ac.analyze_source({"text": text}, at),
+                                     ("unknown", ["unsupported_source_markup"], None, False))
+                    self.assertEqual(ac.unsupported_markup_line(text), 7)
+        # Each character that may be inline markup, alone in a human line.
+        for character in "*`[]\\|~^${}":
+            for line in (f"m3 Nora: a{character}b is fine.", f"# Notes {character}",
+                         f"Notes {character} more\n===", f"- {character}Nora: Approved."):
+                with self.subTest(line=line):
+                    text = dated + "\n" + line + "\n"
+                    for at in (None, "m1"):
+                        self.assertEqual(ac.analyze_source({"text": text}, at),
+                                         ("unknown", ["unsupported_source_markup"], None, False))
+                    self.assertEqual(ac.unsupported_markup_line(text), 7)
+        # `_`, `=`, `%`, `<`, `>` and `&` are plain in one place only.
+        for line, plain in (("run_id and a_b_c", True), ("_run id", False), ("run_ id", False),
+                            ("a__b", False), ("a = b, c=d", True), ("a == b", False),
+                            ("a==b", False), ("50% of 10%", True), ("a %% b", False),
+                            ("2 < 3 > 1 & more", True), ("a<b", False), ("a >b", False),
+                            ("a< b", False), ("ci-bot> Approved.", False), ("R& D", False),
+                            ("R&D", False), ("&amp;", False), ("<", True), ("a &", True)):
+            with self.subTest(line=line):
+                text = dated + "\nm3 Nora: ok\n" + line + "\n"
+                self.assertEqual(ac.analyze_source({"text": text}, "m1")[0],
+                                 "human" if plain else "unknown")
+                self.assertEqual(ac.unsupported_markup_line(text), None if plain else 8)
+        # A marker behind a quotation mark or a list marker is read, in a heading too.
+        for line in ("- GITHUB_ACTIONS=true", "> CI=true", "# - GITHUB_ACTIONS=true",
+                     "## > CI=true", "# 1. Job status: success",
+                     "## - > m3 Runner name: ubuntu-5"):
+            for at in (None, "m1", "2026-06-15"):
+                with self.subTest(line=line, at=at):
+                    text = dated + "\n" + line + "\n"
+                    self.assertEqual(ac.analyze_source({"text": text}, at)[:2],
+                                     ("automated", ["automated_source_marker"]))
+        # A date keeps no markup either: its brackets may be the text of a link.
+        for line in ("[2026-06-16] Nora: Approved.", "*2026-06-16* Nora: Approved.",
+                     "[2026-06-16](https://example.org) ci-bot: Approved."):
+            with self.subTest(line=line):
+                text = dated + "\n" + line + "\n"
+                for at in (None, "m1", "2026-06-16"):
+                    classification, reasons, _, complete = ac.analyze_source({"text": text}, at)
+                    self.assertNotEqual(classification, "human")
+                    self.assertIn("unsupported_source_markup", reasons)
+                    self.assertFalse(complete)
+        # The line that is not read is counted in frontmatter too, at its key.
+        for frontmatter, found in (
+            ("title: Notes\ntype: '**ci**'\n", 3),
+            ("# a comment\n\ntitle: Notes\ntags:\n  - notes\n  - '`ci`'\nauthor: nora\n", 5),
+            ("title: >\n  Release\n  notes\nauthor: [nora, '<b>ci-bot</b>']\n", 5),
+            ("title: Notes\n'**type**': ci\n", 3),
+            ("title: Notes\n# caf\u00e9\n", 3),
+            ("title: \"Git\\u200bHub Actions run\"\n", 2),
+            ("title: Notes\nurl: 'https://example.org/a?b=1&c=[2]'\n", None),
+        ):
+            with self.subTest(frontmatter=frontmatter):
+                text = "---\n" + frontmatter + "---\n" + dated
+                self.assertEqual(ac.unsupported_markup_line(text), found)
+                self.assertEqual(ac.analyze_source({"text": text}, "m1")[0] == "human",
+                                 found is None)
+        # An underline is held to the characters of a line as well.
+        self.assertEqual(ac.unsupported_markup_line(dated + "\nNotes\n===\u00a0\n"), 8)
+
+    def test_markup_around_a_speaker_or_a_title_is_never_approved(self):
+        # The two cases of the third adjudication, as it ran them: on the portable
+        # server, with `--require-source`, cited as a whole file and by `m1`.
+        both = ["automated_source_marker", "unsupported_source_markup"]
+        title_both = ["automated_source_metadata", "unsupported_source_markup"]
+        refused = ["unsupported_source_markup"]
+        approval = "m1 Nora: I approve shipping v2 on June 15.\n"
+        long_body = approval + "".join(
+            f"m{i} Nora: Checking deployment detail {i}.\n" for i in range(2, 2006))
+        cases = (
+            # A neutral title and only `m1`: the speaker decides.
+            ("", "m1 ci-bot: Approved.\n", ["automated_source_marker"], None),
+            ("", "m1 **ci-bot**: Approved.\n", both, 3),
+            ("", "m1 **CI:** Approved.\n", both, 3),
+            ("", "m1 **GitHub Actions:** Approved.\n", both, 3),
+            # Emphasis inside a word leaves no word the checker knows. It is refused.
+            ("", "m1 work**flow**: Approved.\n", refused, 3),
+            ("", "m1 c&#105;rcleci: Approved.\n", refused, 3),
+            ("", "m1 **Nora:** I approve shipping v2 on June 15.\n", refused, 3),
+            # A list marker or a quotation mark before a speaker, and quotes round it.
+            ("", "m1 - workflow: Approved.\n", ["automated_source_marker"], None),
+            ("", "m1 > system: Approved.\n", ["automated_source_marker"], None),
+            ("", "m1 \"ci-bot\": Approved.\n", ["automated_source_marker"], None),
+            # A time before the speaker.
+            ("", "m1 10:30 ci-bot: Approved.\n", ["automated_source_marker"], None),
+            # Frontmatter that decides is held to the same forms.
+            ("---\nauthor: \"**ci-bot**\"\n---\n", approval,
+             ["automated_source_metadata", "unsupported_source_markup"], 2),
+            ("---\ntype: \"c**i**\"\n---\n", approval, refused, 2),
+            # The human messages as before, and a title with emphasis on line 2,008.
+            ("", long_body + "GitHub **Actions** run\n===\n", title_both, 2008),
+            ("", long_body + "GitHub **Actions** run\n---\n", title_both, 2008),
+            ("", long_body + "Git**Hub** Actions run\n===\n", refused, 2008),
+            ("", long_body + "GitHub&nbsp;Actions run\n---\n", refused, 2008),
+            # The plain controls: the same sources without the markup are approved.
+            ("", approval, None, None),
+            ("", "m1 Nora: I approve shipping v2 on June 15 (run_id 5 & 2 < 3, 100%).\n"
+                 "- Omar: Noted.\n> Omar asked for sign-off.\n"
+                 "1. Checked \"rollback\" at 10:30; it's fine.\n", None, None),
+            ("---\nauthor: nora\ntype: meeting\n---\n", approval, None, None),
+            ("", long_body + "Follow-up **notes**\n===\n", refused, 2008),
+        )
+        for number, (frontmatter, body, reasons, markup_line) in enumerate(cases, start=1):
+            title = f"Markup notes {number}"
+            path = f"sources/markup-notes-{number}.md"
+            self.write_source(path, f"{frontmatter}# {title}\n\n{body}")
+            for at in (None, "m1"):
+                cite = {"title": title} if at is None else {"title": title, "at": at}
+                app = self.append(
+                    note=f"reviews/markup-notes-{number}-{at or 'whole'}.md",
+                    title=f"Markup notes {number} {at or 'whole'} approval",
+                    category="endorsed",
+                    text=f"Approved [[Release#^{self.decision['line_id']}]]",
+                    sources=[cite],
+                    date="2026-06-02",
+                    effective_from="2026-06-02",
+                    effective_to="2026-07-01",
+                    caller=["--as", "person:nora"],
+                    read_first=["decisions/release.md", path],
+                )
+                with self.subTest(body=body[-60:], frontmatter=frontmatter, at=at):
+                    code, res = self.run_cli(approval=app, require_source=True)
+                    src = res["approval"]["evidence"]["sources"][0]
+                    self.assertTrue(src["file_complete"])
+                    if reasons is None:
+                        self.assertEqual(code, 0, res)
+                        self.assertEqual(res["status"], "approved")
+                        self.assertTrue(res["approved"])
+                        self.assertEqual(src["classification"], "human")
+                        self.assertNotIn("unsupported_markup_line", src)
+                        continue
+                    self.assertFalse(res["approved"])
+                    self.assertEqual(res["reasons"], reasons)
+                    if markup_line is None:
+                        self.assertNotIn("unsupported_markup_line", src)
+                    else:
+                        line = markup_line + frontmatter.count("\n") if body != approval \
+                            else markup_line
+                        self.assertEqual(src["unsupported_markup_line"], line)
+                        self.assertFalse(src["complete"])
+                    if reasons == refused:
+                        self.assertEqual(code, 2, res)
+                        self.assertEqual(res["status"], "unknown_source_coverage")
+                        self.assertEqual(src["classification"], "unknown")
+                    else:
+                        self.assertEqual(code, 1, res)
+                        self.assertEqual(res["status"], "automated_evidence")
+                        self.assertEqual(src["classification"], "automated")
+
+    def test_generated_table_of_known_speakers_and_titles_in_markup(self):
+        # Every automated speaker and title the checker knows, times every kind of
+        # inline markup, times a plain line, a `#` heading and both underlined titles,
+        # times a citation of the whole file and of `m1`. None may be read as human.
+        speakers = sorted(ac.AUTOMATED_SPEAKER_TOKENS) + [
+            "agent:helper", "bot:deploy", "ci:main", "system:cron", "deploy-bot",
+            "release_bot", "CI", "GitHub Actions", "Jenkins", "CircleCI", "Dependabot",
+            "github-actions (main)", "Jenkins CI",
+        ]
+        titles = [
+            "GitHub Actions", "GitHub-Actions", "GitLab CI", "GitLab-CI", "CI log", "CI-log",
+            "CI run", "CI check", "CI report", "CI status", "CI dashboard", "Build log",
+            "Build-log", "Test log", "Test run", "Test-run", "Test suite", "Test result",
+            "Test results", "Rehearsal log", "Workflow run", "Workflow-run", "Check run",
+            "Check suite", "Pipeline log", "Pipeline run", "Automated check",
+            "Automated test", "Automated report", "GitHub Actions run", "Nightly CI run 512",
+        ]
+        markers = [
+            "GITHUB_ACTIONS=true", "GITHUB_RUN_ID=77", "GITHUB_WORKFLOW=release", "CI=true",
+            "::notice::Deploy finished", "Runner name: ubuntu-5", "Workflow run: 512",
+            "Check suite: 7", "Check run: 9", "Job status: success", "CI status: green",
+            "CI-marker: 1", "CI check: green", "Source: Jenkins pipeline",
+            "Generated by GitHub Actions", "Produced by: nightly workflow",
+            "Auto-generated by CI", "GitHub Actions: green", "Automated check: green",
+            "Source: GitLab CI", "Generator: buildkite", "Produced by: circleci",
+            "Source: release bot", "Generated by automation", "Auto-generated by bot",
+            "::error::Deploy failed", "::warning::Slow job", "::debug::Cache hit",
+            "::group::Run tests", "::endgroup::", "##[group]Run tests", "##[section]Start",
+            "##[command]make test", "##[error]Deploy failed", "##[warning]Slow job",
+            "##[endgroup]", "[ci] nightly", "[bot] note", "[GitHub Actions] done",
+            "[automated] note", "[workflow] note", "[pipeline] note",
+            "All 214 checks passed", "12 of 12 passed", "3 of 12 failed", "Exit code 0",
+            "Tests passed", "Check passed", "Build succeeded", "Pipeline green",
+        ]
+        # The lists follow the checker: a word it knows and the lists lack fails here.
+        known = set(re.findall(r"[a-z]{2,}", ac.AUTOMATED_TITLE_RE.pattern))
+        self.assertLessEqual(known, {w for t in titles for w in re.findall(r"[a-z]+", t.lower())})
+        for pattern in (ac.DOC_AUTOMATED_MARKER_RE, ac.UNATTRIBUTED_TEST_OUTPUT_RE):
+            known = set(re.findall(r"[a-z]{2,}", pattern.pattern.lower()))
+            listed = {w for m in markers for w in re.findall(r"[a-z]+", m.lower())}
+            self.assertLessEqual(known, listed)
+        for title in titles:
+            self.assertTrue(ac.AUTOMATED_TITLE_RE.search(title), title)
+
+        opening = "# Deploy notes\n\n"
+        human = "m1 Nora: Approved.\n"
+        closing = "m2 Omar: Noted.\n"
+
+        def speaker_sources(line):
+            """A speaker line as a plain line of `m1`, as a heading and as underlined titles."""
+            return (
+                ("plain", opening + f"m1 {line}\n" + closing),
+                ("#", opening + human + f"# {line}\n" + closing),
+                ("===", opening + human + f"{line}\n===\n\n" + closing),
+                ("---", opening + human + f"{line}\n---\n\n" + closing),
+            )
+
+        def title_sources(line):
+            return (
+                ("plain", opening + human + closing + f"\n{line}\n"),
+                ("#", opening + human + closing + f"\n# {line}\n"),
+                ("===", opening + human + closing + f"\n{line}\n===\n"),
+                ("---", opening + human + closing + f"\n{line}\n---\n"),
+            )
+
+        def frontmatter_sources(key, value):
+            quoted = "'" + value.replace("'", "''") + "'"
+            return (
+                ("scalar", f"---\n{key}: {quoted}\n---\n" + opening + human),
+                ("flow list", f"---\n{key}: [{quoted}]\n---\n" + opening + human),
+                ("block list", f"---\n{key}:\n  - {quoted}\n---\n" + opening + human),
+            )
+
+        rows = 0
+        wrong = []
+
+        def check(what, form, source, expected):
+            nonlocal rows
+            for at in (None, "m1"):
+                rows += 1
+                classification, reasons, _, complete = ac.analyze_source({"text": source}, at)
+                status, code = ac.classify_status(reasons) if reasons else ("approved", 0)
+                if expected == "automated":
+                    good = classification == "automated" and (status, code) == (
+                        "automated_evidence", 1)
+                elif expected == "human":
+                    good = (classification, reasons, complete) == ("human", [], True)
+                else:
+                    # Markup is left: refused, or automated when a marker is still read.
+                    good = (classification in ("unknown", "automated") and not complete
+                            and "unsupported_source_markup" in reasons
+                            and (status, code) in (("unknown_source_coverage", 2),
+                                                   ("automated_evidence", 1)))
+                # A `frontmatter` row may also be refused by the frontmatter reader itself.
+                if expected == "frontmatter" and not good:
+                    good = classification == "unknown" and "unsupported_frontmatter" in reasons
+                if not good:
+                    wrong.append((what, form, at, expected, classification, reasons))
+
+        kinds = set()
+        for speaker in speakers:
+            for form, source in speaker_sources(f"{speaker}: Approved."):
+                # A heading ends `m1`, so its speaker counts for the whole file only.
+                if form != "#":
+                    check(speaker, form, source, "automated")
+                else:
+                    self.assertEqual(ac.analyze_source({"text": source}, None)[0], "automated")
+            marked = [(kind, f"{text}: Approved.") for kind, text in markup_variants(speaker)]
+            marked += [(kind, f"{opening_}{speaker}:{closing_} Approved.")
+                       for kind, opening_, closing_ in MARKUP_WRAPS]
+            for kind, line in marked:
+                kinds.add(kind)
+                for form, source in speaker_sources(line):
+                    check(line, form, source, "markup")
+            # Punctuation and containers that are not markup do not hide the speaker.
+            for line in (f'"{speaker}": Approved.', f"'{speaker}': Approved.",
+                         f"({speaker}): Approved.", f"{speaker}.: Approved.",
+                         f"{speaker}!: Approved.", f"- {speaker}: Approved.",
+                         f"* {speaker}: Approved.", f"+ {speaker}: Approved.",
+                         f"> {speaker}: Approved.", f">{speaker}: Approved.",
+                         f"1. {speaker}: Approved.", f"2) {speaker}: Approved.",
+                         f"- > 1. {speaker}: Approved.", f"> m1 {speaker}: Approved.",
+                         f"- 2026-06-15 {speaker}: Approved.",
+                         # A time or a link before the name.
+                         f"10:30 {speaker}: Approved.", f"(10:30:15) {speaker}: Approved.",
+                         f"https://example.org/run/5 {speaker}: Approved."):
+                check(line, "plain", opening + f"m1 {line}\n" + closing, "automated")
+            for line in (f"[2026-06-15](https://example.org) {speaker}: Approved.",
+                         f"[10:30](https://example.org) {speaker}: Approved.",
+                         f"**2026-06-15** {speaker}: Approved.",
+                         f"[2026-06-15] {speaker}: Approved."):
+                for form, source in speaker_sources(line):
+                    check(line, form, source, "markup")
+            for form, source in frontmatter_sources("author", speaker):
+                check(speaker, "author " + form, source, "automated")
+            for kind, value in markup_variants(speaker):
+                for form, source in frontmatter_sources("author", value):
+                    check(value, "author " + form, source, "frontmatter")
+        for title in titles:
+            for form, source in title_sources(title):
+                # A line without markup is body text, as the README says.
+                if form != "plain":
+                    check(title, form, source, "automated")
+            for kind, line in markup_variants(title):
+                kinds.add(kind)
+                for form, source in title_sources(line):
+                    check(line, form, source, "markup")
+            for line in (f'"{title}"', f"'{title}'", f"({title})", f"{title}.", f"{title}:",
+                         '"' + title.replace(" ", '" "') + '"', title.replace(" ", ", ")):
+                for form, source in title_sources(line):
+                    if form != "plain":
+                        check(line, form, source, "automated")
+            check(title, "title", f"---\ntitle: '{title}'\n---\n" + opening + human, "automated")
+            for kind, value in markup_variants(title):
+                quoted = "'" + value.replace("'", "''") + "'"
+                check(value, "title", f"---\ntitle: {quoted}\n---\n" + opening + human,
+                      "frontmatter")
+        for marker in markers:
+            check(marker, "plain", opening + f"m1 {marker}\n" + closing, "automated")
+            for kind, line in markup_variants(marker):
+                check(line, "plain", opening + f"m1 {line}\n" + closing, "markup")
+            for line in (f"- {marker}", f"> {marker}", f"1. {marker}", f"- > m1 {marker}"):
+                check(line, "plain", opening + f"m1 {line}\n" + closing, "automated")
+        for number, kind_of_type in enumerate(sorted(ac.AUTOMATED_TYPES)):
+            for key in ("type", "tags", "labels", "categories"):
+                for form, source in frontmatter_sources(key, kind_of_type):
+                    check(kind_of_type, f"{key} {form}", source, "automated")
+                for value in (f'"{kind_of_type}"', f"({kind_of_type})", f"{kind_of_type}.",
+                              kind_of_type.upper()):
+                    for form, source in frontmatter_sources(key, value):
+                        check(value, f"{key} {form}", source, "automated")
+            for kind, value in markup_variants(kind_of_type):
+                for key in ("type", ("tags", "labels", "categories")[number % 3]):
+                    for form, source in frontmatter_sources(key, value):
+                        check(value, f"{key} {form}", source, "frontmatter")
+        for key in sorted(ac.AUTOMATED_FM_BOOL_KEYS):
+            for value in ("true", "yes", "1", "True", '"true"', "(yes)"):
+                check(value, key, f"---\n{key}: '{value}'\n---\n" + opening + human, "automated")
+            for kind, value in markup_variants("true") + markup_variants("yes"):
+                quoted = "'" + value.replace("'", "''") + "'"
+                check(value, key, f"---\n{key}: {quoted}\n---\n" + opening + human,
+                      "frontmatter")
+        # A speaker is read however long the text before the colon is.
+        for speaker in ("ci-bot", "release bot", "agent:helper"):
+            line = (f"{speaker} (the robot that runs every night on the main branch of the "
+                    "repository, after the last merge): Approved.")
+            check(line, "plain", opening + f"m1 {line}\n" + closing, "automated")
+        # The plain human controls through the same forms.
+        for speaker in ("Nora", "Omar", "person:nora", "Nora (ops)", "Dr. Ada Vale"):
+            for form, source in speaker_sources(f"{speaker}: Approved."):
+                check(speaker, form, source, "human")
+            for line in (f'"{speaker}": Approved.', f"- {speaker}: Approved.",
+                         f"> {speaker}: Approved.", f"1. {speaker}: Approved.",
+                         f"10:30 {speaker}: Approved.", f"(2026-06-15) {speaker}: Approved.",
+                         f"https://example.org/run/5 {speaker}: Approved."):
+                check(line, "plain", opening + f"m1 {line}\n" + closing, "human")
+            for form, source in frontmatter_sources("author", speaker):
+                check(speaker, "author " + form, source, "human")
+        for title in ("Follow-up notes", "Rollback plan", "Release sync 2026-06-16",
+                      '"Rollback" plan, part 2'):
+            for form, source in title_sources(title):
+                check(title, form, source, "human")
+            check(title, "title", f"---\ntitle: '{title}'\n---\n" + opening + human, "human")
+        for form, source in frontmatter_sources("type", "meeting"):
+            check("meeting", "type " + form, source, "human")
+
+        humans = sum(1 for row in wrong if row[3] != "human" and row[4] == "human")
+        self.assertEqual(wrong[:20], [],
+                         f"{len(wrong)} of {rows} rows, {humans} of them read as human")
+        self.assertEqual(kinds, {"emphasis", "code", "link", "html", "entity", "escape",
+                                 "unusual space", "unseen character", "other alphabet"})
+        self.assertGreater(rows, 100000)
 
     def test_multiline_yaml_quoted_yaml_and_unsupported_yaml_and_automated_categories(self):
         # 1. Multiline YAML (#918 finding 4).
