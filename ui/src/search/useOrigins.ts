@@ -28,7 +28,14 @@ interface Settled {
   hits: readonly Hit[];
   listing: string;
   attempt: number;
+  /** What is shown for them. */
   origins: ReadonlyMap<Hit, HitOrigin>;
+  /**
+   * The hits that were not asked about, or in vain, after a refusal. What was found for
+   * their lines before is shown for them meanwhile: that is not what was found now, and
+   * with the next attempt they are asked about again.
+   */
+  failed: ReadonlySet<Hit>;
   /** What the person is told of. */
   error: ApiError | undefined;
 }
@@ -38,6 +45,7 @@ const NONE: Settled = {
   listing: '',
   attempt: 0,
   origins: new Map(),
+  failed: new Set(),
   error: undefined,
 };
 
@@ -108,11 +116,13 @@ export function useOrigins(
     const controller = new AbortController();
     running.current = { round, controller };
     const quiet = asked && !goesOn(settled.hits, hits);
-    // More adds to the hits there are, and those keep what was found.
+    // More adds to the hits there are, and those keep what was found for them: not what
+    // is shown in place of a lookup that failed.
     const kept = new Map(
       hits.flatMap((hit) => {
         const origin = settled.origins.get(hit);
-        return origin && origin.state !== 'failed' ? [[hit, origin] as const] : [];
+        const found = origin && origin.state !== 'failed' && !settled.failed.has(hit);
+        return found ? [[hit, origin] as const] : [];
       }),
     );
     void traceHits(
@@ -123,7 +133,15 @@ export function useOrigins(
       ({ origins, error }) => {
         if (controller.signal.aborted) return;
         running.current = null;
-        const now = { hits, listing, attempt, origins: new Map([...kept, ...origins]), error };
+        const failed = new Set<Hit>();
+        const now = {
+          hits,
+          listing,
+          attempt,
+          origins: new Map([...kept, ...origins]),
+          failed,
+          error,
+        };
         if (error) {
           // The hits that came since are not asked about either.
           now.hits = newest.current;
@@ -131,6 +149,7 @@ export function useOrigins(
             const line = hitLine(hit);
             const origin = now.origins.get(hit) ?? knownOrigin(hit) ?? FAILED;
             const was = line && before.get(lineKey(line));
+            if (origin.state === 'failed') failed.add(hit);
             now.origins.set(hit, origin.state === 'failed' && was ? was : origin);
           }
           // Unless the person asked for them meanwhile.

@@ -617,6 +617,61 @@ describe('the results by recorded origin', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('are asked for again where what was found before stood in for a lookup that failed', async () => {
+    const user = userEvent.setup();
+    const { memory, hits } = ferry();
+    const client = serving(memory, ({ cursor }) =>
+      cursor ? page(hits.slice(6)) : page(hits.slice(0, 6), 'c1'),
+    );
+    renderApp(client, '/search?q=ferry&group=origin');
+    await screen.findByText('1 recorded origin among 6 of them');
+    // A write is read, of an audit that contradicts the first copy. While the hits are
+    // looked up again the person asks for more of them, and then the server fails.
+    memory.put({
+      name: 'audit',
+      text: 'The east quay is closed',
+      cites: ['tide-survey'],
+      contradicts: ['copy-01'],
+    });
+    let fail: () => void = () => undefined;
+    const failing = new Promise<void>((_, reject) => {
+      fail = () => {
+        reject(new ApiError(500, 'internal', 'The index broke.'));
+      };
+    });
+    client.state.links = () => failing;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => {
+      expect(asked(client, 'links')).toBe(6 + 3);
+    });
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await waitFor(() => {
+      expect(ranks()).toEqual([1, 7, 8, 9, 10, 11, 12, 13, 14]);
+    });
+    fail();
+    expect(await screen.findByRole('alert')).toHaveTextContent('The index broke.');
+    // What was found before the write stays under the copies: it is not what holds now.
+    const copies = () => rows()[0]?.closest('li');
+    expect(copies()).toHaveTextContent('Origin: harbour-minutes');
+    expect(copies()).not.toHaveTextContent('audit');
+    const lookups = (note: string) =>
+      client.calls.filter((c) => c.tool === 'links' && (c.args as { note: string }).note === note);
+    expect(lookups('copy-01.md')).toHaveLength(2);
+
+    client.state.links = undefined;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('4 recorded origins among 13 of them, 1 not fully known');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(lookups('copy-01.md')).toHaveLength(3);
+    expect(asked(client, 'links')).toBe(6 + 3 + 14);
+    expect(ranks()).toEqual([1, 11, 12, 13, 14]);
+    expect(copies()).toHaveTextContent(
+      'Disagreement: audit, not among these hits, contradicts 1 of these 10 hits: “The east quay is closed”',
+    );
+  });
+
   it('bring nothing back that was found for another search, or before they were turned off', async () => {
     const user = userEvent.setup();
     const { memory, hits } = ferry();
@@ -659,6 +714,54 @@ describe('the results by recorded origin', () => {
     expect(chosen()).toEqual([rows()[2]]);
     expect(rows()[2]).toHaveFocus();
     expect(rows()[2]).toHaveTextContent('survey');
+  });
+
+  it('keep the keys at work when a better hit takes over the group whose link had the focus', async () => {
+    const user = userEvent.setup();
+    const { memory, hits } = ferry();
+    const client = serving(memory, () => page(hits));
+    renderApp(client, '/search?q=ferry&group=origin');
+    await settled();
+    const origin = () => within(list()).getByRole('link', { name: 'harbour-minutes' });
+    const copy = { text: 'The ferry moves to the east quay', cites: ['harbour-minutes'] };
+    const first = rows()[0];
+    act(() => {
+      origin().focus();
+    });
+    expect(chosen()).toEqual([first]);
+    // A write puts another copy first. It stands for the group now, and the link is under it.
+    memory.put({ name: 'copy-00', ...copy });
+    client.state.find = () => page([memory.hit('copy-00'), ...hits]);
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await screen.findByText('4 recorded origins among 14 of them, 1 not fully known');
+    expect(origin().closest('li')).toBe(rows()[0]?.closest('li'));
+    // The hit that was selected is still, as hit 2, and the keys go on from it.
+    expect(rows()[1]).toBe(first);
+    expect(ranks().slice(0, 3)).toEqual([1, 2, 3]);
+    expect(chosen()).toEqual([first]);
+    expect(first).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(rows()[2]).toHaveFocus();
+    expect(chosen()).toEqual([rows()[2]]);
+
+    // Focus that the person took away from the link is not brought back when it moves.
+    act(() => {
+      origin().focus();
+    });
+    await act(async () => {
+      origin().blur();
+      await Promise.resolve();
+    });
+    memory.put({ name: 'copy-000', ...copy });
+    client.state.find = () => page([memory.hit('copy-000'), memory.hit('copy-00'), ...hits]);
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await screen.findByText('4 recorded origins among 15 of them, 1 not fully known');
+    expect(origin().closest('li')).toBe(rows()[0]?.closest('li'));
+    expect(document.body).toHaveFocus();
   });
 
   it('list each of two equal lines of a note once, folded or not', async () => {
