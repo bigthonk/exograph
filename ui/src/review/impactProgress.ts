@@ -177,6 +177,11 @@ function parseRecord(raw: string | null): StoredRecord | null {
 // new mark cannot displace a pending clear, even at the dependent limit.
 const marks = new Map<string, StoredRecord>();
 const removals = new Map<string, StoredRecord>();
+// Failed removals of checks known only as temporary marks. While reads fail,
+// the same revision may also be saved, so these are retried too. They have a
+// list of their own so that they cannot displace a retry for a saved check.
+const overlaps = new Map<string, StoredRecord>();
+const pendingRemovals = [removals, overlaps] as const;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -287,11 +292,13 @@ function readProgress(caller: string, correction: string) {
   } catch {
     kept = false;
   }
-  for (const [key, expected] of removals) {
-    if (!key.startsWith(prefix)) continue;
-    const depKey = key.slice(prefix.length);
-    if (items.get(depKey) === expected.r) items.delete(depKey);
-    kept = false;
+  for (const pending of pendingRemovals) {
+    for (const [key, expected] of pending) {
+      if (!key.startsWith(prefix)) continue;
+      const depKey = key.slice(prefix.length);
+      if (items.get(depKey) === expected.r) items.delete(depKey);
+      kept = false;
+    }
   }
   for (const [key, record] of marks) {
     if (!key.startsWith(prefix)) continue;
@@ -305,33 +312,38 @@ export function readInspected(caller: string, correction: string): InspectedMap 
   return readProgress(caller, correction).inspected;
 }
 
-function removeMatching(key: string, expected: StoredRecord, temporary = false) {
-  // During a read outage, temporary checks must not crowd out retries for
-  // persisted checks. Once readable, the same revision can exist in both.
-  let needsRetry = !temporary;
+// Remove the saved check only at the expected revision. A failure is kept in
+// `pending` for a retry, or in `removals` once the check is known to be saved.
+function removeMatching(key: string, expected: StoredRecord, pending = removals) {
+  let retry = pending;
   try {
     const storage = window.localStorage;
     if (parseRecord(storage.getItem(key))?.r === expected.r) {
-      needsRetry = true;
+      retry = removals;
       storage.removeItem(key);
     }
-    removals.delete(key);
+    for (const list of pendingRemovals) list.delete(key);
   } catch {
-    if (needsRetry) remember(removals, key, expected);
+    // A retry that fails again is already listed.
+    if (retry.get(key) !== expected) remember(retry, key, expected);
   }
 }
 
+// A temporary check may also be saved at the same revision: while reads fail
+// nobody can tell, so its removal is retried as well, in its own bounded list.
 function forgetMark(key: string, expected: StoredRecord) {
   const temporary = marks.delete(key);
-  removeMatching(key, expected, temporary);
+  removeMatching(key, expected, temporary ? overlaps : removals);
 }
 
 // Retry only removals for this caller and correction. A newer inspection
 // at another revision must survive recovery in a stale tab.
 function retryRemovals(caller: string, correction: string) {
   const prefix = dependentStorageKey(caller, correction, '');
-  for (const [key, record] of removals) {
-    if (key.startsWith(prefix)) removeMatching(key, record);
+  for (const pending of pendingRemovals) {
+    for (const [key, record] of pending) {
+      if (key.startsWith(prefix)) removeMatching(key, record, pending);
+    }
   }
 }
 
@@ -355,7 +367,7 @@ export function setDependentInspected(
     try {
       accepted = saveMark(key, record);
       marks.delete(key);
-      removals.delete(key);
+      for (const pending of pendingRemovals) pending.delete(key);
     } catch {
       remember(marks, key, record);
     }
@@ -407,7 +419,7 @@ export function clearCorrectionProgress(
 /** Simulate closing the page without clearing browser storage. */
 export function resetImpactProgress(): void {
   marks.clear();
-  removals.clear();
+  for (const pending of pendingRemovals) pending.clear();
   lastTime = 0;
   emit();
 }

@@ -972,6 +972,58 @@ it('rejects malformed edges missing or forging a checksum or line identifier and
   expect(screen.queryByText(/Browser storage is unavailable/)).toBeNull();
 });
 
+it.each(['Mark unresolved: seats.md, line 111111111111', 'Clear progress'])(
+  'keeps a saved check unresolved after "%s" on its temporary copy while storage is blocked',
+  async (undo) => {
+    const both: LinksResult = { more: false, edges: [citation, mention] };
+    const markSeats = { name: 'Mark inspected: seats.md, line 111111111111' };
+    const markTickets = { name: 'Mark inspected: tickets.md, line 222222222222' };
+    const saved = () =>
+      Object.keys(window.localStorage).filter((key) => key.startsWith(STORAGE_PREFIX));
+
+    // Save the check of seats.md, then close the page.
+    const seeded = openReview(both);
+    await screen.findByText(/Set out 80 chairs/);
+    await seeded.user.click(screen.getByRole('button', markSeats));
+    expect(saved()).toHaveLength(1);
+    seeded.unmount();
+    resetImpactProgress();
+
+    // Reopen with reads and writes blocked: the saved check does not show.
+    const blocked = (['getItem', 'setItem', 'removeItem'] as const).map((method) =>
+      vi.spyOn(Storage.prototype, method).mockImplementation(() => {
+        throw new DOMException('blocked', 'SecurityError');
+      }),
+    );
+    const outage = openReview(both);
+    await screen.findByText(/Set out 80 chairs/);
+    expect(screen.getByText(/0 of 2 loaded dependents inspected/)).toBeInTheDocument();
+    await outage.user.click(screen.getByRole('button', markSeats));
+    expect(screen.getByText(/1 of 2 loaded dependents inspected/)).toBeInTheDocument();
+    await outage.user.click(screen.getByRole('button', { name: undo }));
+    expect(screen.getByText(/0 of 2 loaded dependents inspected/)).toBeInTheDocument();
+
+    // Storage recovers. The next edit marks tickets.md: seats.md stays unresolved.
+    for (const spy of blocked) spy.mockRestore();
+    await outage.user.click(screen.getByRole('button', markTickets));
+    expect(screen.getByText(/1 of 2 loaded dependents inspected/)).toBeInTheDocument();
+    expect(screen.getByRole('button', markSeats)).toBeInTheDocument();
+    expect(saved()).toHaveLength(1);
+    outage.unmount();
+    resetImpactProgress();
+
+    // Restart.
+    openReview(both);
+    await screen.findByText(/Set out 80 chairs/);
+    expect(screen.getByText(/1 of 2 loaded dependents inspected/)).toBeInTheDocument();
+    expect(screen.getByRole('button', markSeats)).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Mark unresolved: tickets.md, line 222222222222' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Browser storage is unavailable/)).toBeNull();
+  },
+);
+
 it('does not claim a negative result when the source note was shortened', async () => {
   // Save a check first, then reopen with an empty links page and a truncated source note.
   const seeded = openReview({ more: false, edges: [citation] });
