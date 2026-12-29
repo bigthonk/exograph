@@ -1,8 +1,9 @@
-"""Read-only note title parser and vault scanner matching Exograph's loader rules.
+"""Read-only note title parser and descriptor-relative vault scanner.
 
 Python 3.11 or later, standard library only. Mirrors `exo_vault::frontmatter`,
-`exo_vault::parse::title_of`, and `examples/import/main.rs` scanning rules without
-modifying or following symlinks in any directory.
+`exo_vault::parse::title_of`, and `examples/import/main.rs` scanning rules using
+descriptor-relative (`dir_fd`) no-follow opens on POSIX so symlink replacement
+cannot escape the validated tree.
 """
 
 from __future__ import annotations
@@ -15,6 +16,10 @@ import stat
 
 # Matches `examples/import/main.rs` and Exograph's vault loader.
 MAX_NOTE_BYTES = 8 * 1024 * 1024
+
+_O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 
 _SIMPLE_ESCAPES = {
     "n": "\n",
@@ -86,6 +91,7 @@ def _split_frontmatter_key(line: str) -> tuple[str, str] | None:
 
 
 def _strip_comment(text: str) -> str:
+    """Match `exo_vault::frontmatter::strip_comment` (`" #"` checked before `"\\t#"`)."""
     if text.startswith("#"):
         return ""
     pos = text.find(" #")
@@ -197,7 +203,7 @@ def _is_block_header(rest: str) -> bool:
     header = (rest[:hash_pos] if hash_pos >= 0 else rest).strip()
     if not header or header[0] not in ("|", ">"):
         return False
-    return all(ch in "+-" or ch.isascii() and ch.isdigit() for ch in header[1:])
+    return all(ch in "+-" or (ch.isascii() and ch.isdigit()) for ch in header[1:])
 
 
 def _block_scalar(rest: str, continuation: list[str]) -> str | None:
@@ -219,7 +225,6 @@ def _block_scalar(rest: str, continuation: list[str]) -> str | None:
             else:
                 out += "\n"
             continue
-        # Match Rust's byte-offset slice `line.get(indent..)`: fall back if line is shorter.
         text = line[indent:] if indent <= len(line) else line.lstrip()
         text = text.rstrip()
         if folded:
@@ -390,90 +395,70 @@ def parse_title(path: str, raw_bytes: bytes) -> tuple[str, str]:
     return file_stem(path), "filename"
 
 
-def validate_plain_directory(path: Path) -> Path:
-    """Verify `path` is an existing plain directory with no symlink components."""
-    if not str(path):
+def _open_dir_step(name: str, dir_fd: int | None = None) -> int:
+    flags = os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW
+    if dir_fd is None:
+        fd = os.open(name, flags)
+    else:
+        fd = os.open(name, flags, dir_fd=dir_fd)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISDIR(st.st_mode):
+            os.close(fd)
+            raise ValueError("expected a plain directory, without symlinks")
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
+def open_plain_directory(path: Path) -> tuple[int, Path]:
+    """Open `path` step-by-step with `O_DIRECTORY | O_NOFOLLOW`, returning `(dir_fd, resolved_path)`.
+
+    Caller owns the returned file descriptor and must close it.
+    """
+    raw = str(path)
+    if not raw:
         raise ValueError("directory path is empty")
     parts = path.parts
-    if not parts:
-        # Path(".") has empty `.parts` in pathlib.
-        try:
-            st = path.lstat()
-        except OSError as exc:
-            raise ValueError(f"cannot inspect directory: {exc.strerror or exc}") from exc
-        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
-            raise ValueError("expected a plain directory, without symlinks")
-        current = path
-    else:
-        current = Path(parts[0])
-        try:
-            st = current.lstat()
-        except OSError as exc:
-            raise ValueError(f"cannot inspect directory: {exc.strerror or exc}") from exc
-        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
-            raise ValueError("expected a plain directory, without symlinks")
-        for part in parts[1:]:
-            current = current / part
-            try:
-                st = current.lstat()
-            except OSError as exc:
-                raise ValueError(f"cannot inspect directory: {exc.strerror or exc}") from exc
-            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
-                raise ValueError("expected a plain directory, without symlinks")
+    cur_fd: int | None = None
     try:
-        resolved = current.resolve(strict=True)
+        if not parts:
+            # Path(".") has empty `.parts` in pathlib.
+            cur_fd = _open_dir_step(".")
+            resolved = Path(".").resolve(strict=True)
+        else:
+            start = parts[0]
+            rest = parts[1:]
+            cur_fd = _open_dir_step(start)
+            for part in rest:
+                nxt = _open_dir_step(part, dir_fd=cur_fd)
+                os.close(cur_fd)
+                cur_fd = nxt
+            resolved = path.resolve(strict=True)
+        st_fd = os.fstat(cur_fd)
+        st_resolved = resolved.lstat()
+        if (st_fd.st_dev, st_fd.st_ino) != (st_resolved.st_dev, st_resolved.st_ino):
+            raise ValueError("directory changed during validation")
+        return cur_fd, resolved
+    except ValueError:
+        if cur_fd is not None:
+            os.close(cur_fd)
+        raise
     except OSError as exc:
-        raise ValueError(f"cannot resolve directory: {exc.strerror or exc}") from exc
-    if not resolved.is_dir():
-        raise ValueError("expected a plain directory, without symlinks")
+        if cur_fd is not None:
+            os.close(cur_fd)
+        raise ValueError("expected a plain directory, without symlinks") from exc
+
+
+def validate_plain_directory(path: Path) -> Path:
+    """Verify `path` is an existing plain directory with no symlink components."""
+    fd, resolved = open_plain_directory(path)
+    os.close(fd)
     return resolved
 
 
-def read_regular_file_bounded(
-    root: Path,
-    rel: str,
-    max_bytes: int = MAX_NOTE_BYTES,
-) -> tuple[bytes | None, str | None]:
-    """Read a regular file under `root` at `/`-separated `rel` without following symlinks.
-
-    Returns `(bytes, None)` on success, or `(None, fixed_reason_code)` on failure.
-    """
-    if not rel or rel.startswith("/") or "\0" in rel:
-        return None, "invalid_source_path"
-    segments = rel.split("/")
-    current = root
-    for idx, seg in enumerate(segments):
-        if seg in ("", ".", ".."):
-            return None, "invalid_source_path"
-        current = current / seg
-        try:
-            st = current.lstat()
-        except FileNotFoundError:
-            return None, "missing_source_file"
-        except PermissionError:
-            return None, "unreadable_source_file"
-        except OSError:
-            return None, "unreadable_source_file"
-        if stat.S_ISLNK(st.st_mode):
-            return None, "symlink_in_source"
-        if idx < len(segments) - 1:
-            if not stat.S_ISDIR(st.st_mode):
-                return None, "missing_source_file"
-        else:
-            if not stat.S_ISREG(st.st_mode):
-                return None, "non_regular_source_file"
-            if st.st_size > max_bytes:
-                return None, "oversize_source_file"
-
-    flags = os.O_RDONLY
-    for flag_name in ("O_NOFOLLOW", "O_NONBLOCK"):
-        flags |= getattr(os, flag_name, 0)
-    try:
-        fd = os.open(current, flags)
-    except FileNotFoundError:
-        return None, "missing_source_file"
-    except OSError:
-        return None, "unreadable_source_file"
+def _read_fd_bounded(fd: int, max_bytes: int) -> tuple[bytes | None, str | None]:
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
@@ -493,8 +478,113 @@ def read_regular_file_bounded(
         return b"".join(chunks), None
     except OSError:
         return None, "unreadable_source_file"
+
+
+def read_regular_file_at(
+    root_fd: int,
+    rel: str,
+    max_bytes: int = MAX_NOTE_BYTES,
+) -> tuple[bytes | None, str | None]:
+    """Read a regular file at `/`-separated `rel` relative to `root_fd` without following symlinks.
+
+    Opens every intermediate directory with `O_DIRECTORY | O_NOFOLLOW` relative to the
+    previous descriptor, binding validation directly to the opened object.
+    Returns `(bytes, None)` on success, or `(None, fixed_reason_code)` on failure.
+    """
+    if not rel or rel.startswith("/") or "\0" in rel:
+        return None, "invalid_source_path"
+    segments = rel.split("/")
+    for seg in segments:
+        if seg in ("", ".", ".."):
+            return None, "invalid_source_path"
+
+    cur_fd = root_fd
+    owned_fd: int | None = None
+    try:
+        for seg in segments[:-1]:
+            try:
+                nxt = os.open(seg, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW, dir_fd=cur_fd)
+            except FileNotFoundError:
+                return None, "missing_source_file"
+            except OSError as exc:
+                # ELOOP on symlink; ENOTDIR if not a directory.
+                if exc.errno == getattr(os, "ELOOP", 40):
+                    return None, "symlink_in_source"
+                try:
+                    st = os.lstat(seg, dir_fd=cur_fd)
+                    if stat.S_ISLNK(st.st_mode):
+                        return None, "symlink_in_source"
+                    if not stat.S_ISDIR(st.st_mode):
+                        return None, "missing_source_file"
+                except FileNotFoundError:
+                    return None, "missing_source_file"
+                except OSError:
+                    pass
+                return None, "unreadable_source_file"
+            if owned_fd is not None:
+                os.close(owned_fd)
+            owned_fd = nxt
+            cur_fd = nxt
+
+        leaf = segments[-1]
+        try:
+            file_fd = os.open(leaf, os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK, dir_fd=cur_fd)
+        except FileNotFoundError:
+            return None, "missing_source_file"
+        except OSError as exc:
+            if exc.errno == getattr(os, "ELOOP", 40):
+                return None, "symlink_in_source"
+            try:
+                st = os.lstat(leaf, dir_fd=cur_fd)
+                if stat.S_ISLNK(st.st_mode):
+                    return None, "symlink_in_source"
+                if not stat.S_ISREG(st.st_mode):
+                    return None, "non_regular_source_file"
+            except FileNotFoundError:
+                return None, "missing_source_file"
+            except OSError:
+                pass
+            return None, "unreadable_source_file"
+        try:
+            return _read_fd_bounded(file_fd, max_bytes)
+        finally:
+            os.close(file_fd)
     finally:
-        os.close(fd)
+        if owned_fd is not None:
+            os.close(owned_fd)
+
+
+def stat_entry_at(root_fd: int, rel: str) -> tuple[os.stat_result | None, str | None]:
+    """Descriptor-relative `lstat` for `/`-separated `rel` without following any symlink."""
+    if not rel or rel.startswith("/") or "\0" in rel:
+        return None, "invalid_path"
+    segments = rel.split("/")
+    if any(seg in ("", ".", "..") for seg in segments):
+        return None, "invalid_path"
+
+    cur_fd = root_fd
+    owned_fd: int | None = None
+    try:
+        for seg in segments[:-1]:
+            try:
+                nxt = os.open(seg, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW, dir_fd=cur_fd)
+            except FileNotFoundError:
+                return None, "missing"
+            except OSError:
+                return None, "unreadable"
+            if owned_fd is not None:
+                os.close(owned_fd)
+            owned_fd = nxt
+            cur_fd = nxt
+        try:
+            return os.lstat(segments[-1], dir_fd=cur_fd), None
+        except FileNotFoundError:
+            return None, "missing"
+        except OSError:
+            return None, "unreadable"
+    finally:
+        if owned_fd is not None:
+            os.close(owned_fd)
 
 
 @dataclass(frozen=True)
@@ -515,39 +605,44 @@ class VaultScan:
     unreadable_count: int
 
 
-def scan_vault_notes(vault_root: Path) -> VaultScan:
-    """Scan existing `.md` notes in `vault_root` using Exograph's loader rules.
+def scan_vault_notes_fd(vault_fd: int) -> VaultScan:
+    """Scan existing `.md` notes relative to an open `vault_fd` without following symlinks.
 
     Read-only: skips hidden directories, symlinks, non-regular files, non-`.md` files,
-    oversize files, and non-UTF-8 filenames. Records any unreadable directory or file as
-    incomplete scan data so missing data is never reported as an empty vault.
+    oversize files, and non-UTF-8 filenames. Every subdirectory and file is opened relative
+    to its parent directory descriptor with `O_NOFOLLOW`. Records any unreadable directory
+    or file so missing data is never reported as an empty vault.
     """
     notes: list[VaultNote] = []
     reasons: set[str] = set()
     unreadable_count = 0
 
-    pending: list[str] = [""]
-    while pending:
-        rel_dir = pending.pop()
-        disk_dir = vault_root / rel_dir if rel_dir else vault_root
+    def walk(dir_fd: int, rel_dir: str) -> None:
+        nonlocal unreadable_count
+        # Duplicate dir_fd because os.scandir(fd) closes the descriptor it receives.
         try:
-            with os.scandir(disk_dir) as entries:
+            scan_fd = os.dup(dir_fd)
+        except OSError:
+            reasons.add("incomplete_vault_scan")
+            unreadable_count += 1
+            return
+        try:
+            with os.scandir(scan_fd) as entries:
                 items = list(entries)
         except OSError:
             reasons.add("incomplete_vault_scan")
             unreadable_count += 1
-            continue
+            return
 
         for entry in items:
             name = entry.name
             try:
                 name.encode("utf-8", errors="strict")
             except UnicodeEncodeError:
-                # Loader skips non-UTF-8 paths (Contract 0).
                 continue
             rel = f"{rel_dir}/{name}" if rel_dir else name
             try:
-                st = entry.stat(follow_symlinks=False)
+                st = os.lstat(name, dir_fd=dir_fd)
             except OSError:
                 reasons.add("incomplete_vault_scan")
                 unreadable_count += 1
@@ -558,8 +653,21 @@ def scan_vault_notes(vault_root: Path) -> VaultScan:
             if stat.S_ISDIR(st.st_mode):
                 if name.startswith("."):
                     continue
-                pending.append(rel)
+                try:
+                    child_fd = os.open(name, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW, dir_fd=dir_fd)
+                except OSError as exc:
+                    if exc.errno == getattr(os, "ELOOP", 40):
+                        # Replaced with a symlink between lstat and open: skip safely.
+                        continue
+                    reasons.add("incomplete_vault_scan")
+                    unreadable_count += 1
+                    continue
+                try:
+                    walk(child_fd, rel)
+                finally:
+                    os.close(child_fd)
                 continue
+
             if not stat.S_ISREG(st.st_mode):
                 continue
             if not name.endswith(".md"):
@@ -567,7 +675,18 @@ def scan_vault_notes(vault_root: Path) -> VaultScan:
             if st.st_size > MAX_NOTE_BYTES:
                 continue
 
-            raw, err = read_regular_file_bounded(vault_root, rel, MAX_NOTE_BYTES)
+            try:
+                file_fd = os.open(name, os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK, dir_fd=dir_fd)
+            except OSError as exc:
+                if exc.errno == getattr(os, "ELOOP", 40):
+                    continue
+                reasons.add("incomplete_vault_scan")
+                unreadable_count += 1
+                continue
+            try:
+                raw, err = _read_fd_bounded(file_fd, MAX_NOTE_BYTES)
+            finally:
+                os.close(file_fd)
             if raw is None:
                 if err != "oversize_source_file":
                     reasons.add("incomplete_vault_scan")
@@ -585,6 +704,7 @@ def scan_vault_notes(vault_root: Path) -> VaultScan:
                 )
             )
 
+    walk(vault_fd, "")
     notes.sort(key=lambda item: item.vault_path)
     return VaultScan(
         notes=notes,
@@ -592,3 +712,12 @@ def scan_vault_notes(vault_root: Path) -> VaultScan:
         missing_data_reasons=sorted(reasons),
         unreadable_count=unreadable_count,
     )
+
+
+def scan_vault_notes(vault_root: Path) -> VaultScan:
+    """Convenience wrapper that opens `vault_root` with `O_DIRECTORY | O_NOFOLLOW` and scans it."""
+    vault_fd, _ = open_plain_directory(vault_root)
+    try:
+        return scan_vault_notes_fd(vault_fd)
+    finally:
+        os.close(vault_fd)

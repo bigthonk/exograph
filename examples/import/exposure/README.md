@@ -7,8 +7,10 @@ the destination vault** and **which private filenames and source titles** would
 become newly discoverable there.
 
 It consumes the existing version-1 plan JSON without modifying `examples/import/plan`
-or `examples/import/apply`. It creates no files, acquires no locks, never copies
-notes, never runs `sync`, and never broadens access.
+or `examples/import/apply`. It creates no destination or collection files,
+acquires no locks, never copies notes, never runs `sync`, and never broadens
+access. Pass `-B` (`python3 -B`) when running from a writable checkout if you
+also want Python to skip writing `__pycache__/` bytecode next to the scripts.
 
 Requires Python 3.11 or later (standard library only).
 
@@ -17,20 +19,20 @@ Requires Python 3.11 or later (standard library only).
 Run the exposure check between planning and copying:
 
 ```sh
-# 1. Build and generate the existing version-1 import plan (keep plan.json private)
-cargo build --locked --example import
+# 1. Build the existing planner and copy examples, then generate the version-1 plan (keep plan.json private)
+cargo build --locked --example import --example import-apply
 examples/import/plan ~/private-notes ~/exograph/vaults/team/maps research > plan.json
 
 # 2. Local preview (keep private: shows paths, filenames, source titles, and readers)
-python3 examples/import/exposure/exposure.py plan.json ~/private-notes ~/exograph/vaults/team/maps
+python3 -B examples/import/exposure/exposure.py plan.json ~/private-notes ~/exograph/vaults/team/maps
 
 # Or pipe directly from the planner without writing plan.json to disk:
 examples/import/plan ~/private-notes ~/exograph/vaults/team/maps research \
-  | python3 examples/import/exposure/exposure.py - ~/private-notes ~/exograph/vaults/team/maps
+  | python3 -B examples/import/exposure/exposure.py - ~/private-notes ~/exograph/vaults/team/maps
 
 # 3. Count-only shareable report (no names, paths, titles, vault IDs, or hashes)
-python3 examples/import/exposure/exposure.py plan.json ~/private-notes ~/exograph/vaults/team/maps --shareable
-python3 examples/import/exposure/exposure.py plan.json ~/private-notes ~/exograph/vaults/team/maps --shareable --json
+python3 -B examples/import/exposure/exposure.py plan.json ~/private-notes ~/exograph/vaults/team/maps --shareable
+python3 -B examples/import/exposure/exposure.py plan.json ~/private-notes ~/exograph/vaults/team/maps --shareable --json
 
 # 4. Only after reviewing the exposure, preview and apply the copy:
 target/debug/examples/import-apply plan.json ~/private-notes ~/exograph/vaults/team/maps
@@ -43,10 +45,12 @@ Optional flags:
   or `<root>/vaults/{person,team,agent}/<name>`) and marks any vault without an
   enclosing `exograph.toml` as having an **unresolved audience**.
 - `--as IDENTITY` (and repeatable `--for IDENTITY`): enforce Exograph's read
-  reach rules (Contract 7.3) for a caller identity chain. If the caller cannot
-  read the destination vault, the report does not read existing vault files or
-  disclose vault readers, returning the same unresolved result whether the vault
-  is configured for other readers or does not exist.
+  reach rules (Contract 7.3) for a caller identity chain before inspecting the
+  destination directory. If the caller cannot read the destination vault, the
+  report does not inspect the destination directory, suppresses destination-derived
+  plan metadata (conflicts, existing matches, ambiguous titles), and returns the
+  same unresolved result whether the vault is configured for other readers or
+  does not exist on disk.
 - `--json`: emit structured JSON instead of text (in either local or
   `--shareable` mode).
 
@@ -56,7 +60,8 @@ Optional flags:
 
 Keep local output as private as `plan.json`: it names source files, destination
 paths, parsed source titles, existing destination titles, and configured readers.
-Terminal text output escapes control characters and doubles backslashes.
+Terminal text output escapes control characters and doubles backslashes across
+all user- and plan-derived strings.
 
 The report separates:
 
@@ -66,13 +71,17 @@ The report separates:
   known readers (`people`, direct `agents`, and `delegated_agents` whose owner
   and `ceiling` permit reading that vault kind when acting for a reader).
 - **Existing Shared / Personal / Unresolved Entries**: Markdown notes already in
-  the destination vault, parsed with Exograph's exact title precedence
-  (frontmatter `title`, else first ATX heading outside fenced code blocks, else
-  filename stem) and tagged with their relation to the plan (`vault_only`,
-  `identical_in_plan`, `changed_in_plan`).
+  the destination vault, parsed with Exograph's title precedence (frontmatter
+  `title`, else first ATX heading outside fenced code blocks, else filename
+  stem) and tagged with their relation to the plan (`vault_only`,
+  `identical_in_plan`, `changed_in_plan`). When a vault scan is incomplete,
+  complete totals are reported as `null` and the readable subset is separated
+  under `observed_existing_entries`.
 - **Proposed Additions**: `status == "copy"` files from the plan, showing
-  whether each filename and title is newly discoverable compared to existing
-  vault entries, plus any existing title matches.
+  whether each filename and exact title is newly discoverable compared to
+  existing vault entries, plus exact title matches and separate case-insensitive
+  title matches (since Exograph resolves exact spellings uniquely before falling
+  back to case-insensitive title lookup).
 - **Already Present** (`identical`), **Refused** (`changed`, `case_collision`,
   `blocked`), and **Excluded** (`ignored` files and directories that will not
   become searchable).
@@ -85,15 +94,17 @@ The report separates:
 The shareable report contains only counts, booleans, `null` for missing data,
 and fixed vocabulary status/reason codes. It omits all filenames, file paths,
 subtree names, note titles, note bodies, SHA-256 checksums, vault IDs,
-organisation names, team names, person names, and agent names.
+organisation names, team names, person names, and agent names — including on
+`stderr` when inputs are invalid.
 
 ### Missing data vs. negative results
 
 | Signal | Confirmed negative result | Missing data |
 | --- | --- | --- |
 | Audience | `audience_status: "resolved"`, `audience_kind: "personal"`, `known_readers.people: ["person:alex"]` (or count `1`) | `audience_status: "unresolved"`, `audience_kind: "unresolved"`, `known_readers: null`, `existing_shared_entries: null` |
-| Existing vault entries | `completeness.complete: true`, `existing_shared_entries: []` (count `0`) | `completeness.complete: false`, `missing_data_reasons` non-empty, `existing_shared_entries: null` when access-denied or audience-unresolved |
-| Newly discoverable filenames / titles | Exact count `0` (or `false` per file) when vault scan is complete and all planned files match their plan checksums | `null` when vault scan is incomplete/denied or a planned source file changed (`stale_plan`), disappeared, or could not be read |
+| Existing vault entries | `completeness.complete: true`, `existing_shared_entries: []` (count `0`) | `completeness.complete: false`, `missing_data_reasons` non-empty, `existing_shared_entries: null` (and `existing_vault_entries: null`) when access-denied, audience-unresolved, or scan-incomplete |
+| Newly discoverable filenames / titles | Exact count `0` (or `false` per file) when vault scan is complete, destination matches plan, and all planned source files match their plan checksums | `null` when vault scan is incomplete/denied, destination drifted (`stale_destination_plan`), or a planned source file changed (`stale_plan`), disappeared, or could not be read |
+| Ambiguous title groups | `0` when `ambiguous_titles` is present and empty in the plan and destination matches | `null` when `ambiguous_titles` is absent from the plan (`missing_ambiguous_titles`), destination drifted, or access is denied |
 
 ## Limitations
 
@@ -106,15 +117,18 @@ organisation names, team names, person names, and agent names.
 - **Hosted credentials are not inspected**: the report never reads
   `credentials/` or tokens. If `[hosted]` or `credentials/` is present, review
   active credentials separately with `exograph credential list`.
-- **No body scanning**: only note titles and plan metadata are read; note bodies
-  are never printed, and secrets inside note text are not scanned here.
+- **Full bytes are read locally; bodies are omitted from output**: the script
+  reads complete note files (up to 8 MiB each) locally to verify plan SHA-256
+  checksums and parse frontmatter/heading titles. Note bodies are never printed
+  and are not scanned for secrets.
 - **Re-check before copying**: files can change between planning, exposure
   preview, and `import-apply`. A source file whose size or SHA-256 no longer
-  matches the plan is flagged as `stale_plan` (missing data); re-run
+  matches the plan is flagged as `stale_plan`, and a destination that no longer
+  matches the plan's statuses is flagged as `stale_destination_plan`; re-run
   `examples/import/plan` before copying.
-- **No symlink traversal**: collection, vault, and root paths must be plain
-  directories without symlink components, and symlinks inside either tree are
-  never followed.
+- **No symlink traversal**: collection, vault, and root directories are opened
+  descriptor-by-descriptor with `O_DIRECTORY | O_NOFOLLOW` on POSIX, and
+  symlinks inside either tree are never followed.
 
 ## Verify
 
@@ -122,13 +136,15 @@ Run the colocated test suite (synthetic fixtures in isolated temporary
 directories; no network, credentials, or paid model calls):
 
 ```sh
-python3 -m unittest discover -s examples/import/exposure -v
+python3 -B -m unittest discover -s examples/import/exposure -v
 ```
 
-To also run the end-to-end integration tests against `examples/import/plan`,
-build the planner first:
+To also run the real planner integration and Rust differential parity tests
+(checking title parsing and access reach against the Rust `exograph` binary and
+`examples/import/plan`):
 
 ```sh
 cargo build --locked --example import
-python3 -m unittest discover -s examples/import/exposure -v
+cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+python3 -B -m unittest discover -s examples/import/exposure -v
 ```

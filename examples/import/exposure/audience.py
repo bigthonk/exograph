@@ -3,7 +3,9 @@
 Python 3.11 or later, standard library only. Mirrors Exograph's schema-2 config rules
 (`exo_config`) and reach rules (`exo_access`, Contract 7.1-7.4). Unknown, missing,
 malformed, or unrecognized reader policies are always reported as unresolved, never as
-private.
+private. When a caller chain (`--as` / `--for`) is supplied, authorization runs before
+inspecting the destination vault directory so inaccessible and nonexistent vaults are
+indistinguishable (Krimto's rule, Contract 7.3).
 """
 
 from __future__ import annotations
@@ -15,7 +17,12 @@ import re
 import stat
 import tomllib
 
+from titles import open_plain_directory
+
 MAX_CONFIG_BYTES = 1024 * 1024
+
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 
 _NAME_RE = re.compile(r"^[a-z0-9][A-Za-z0-9-]*$")
 _VAULT_KINDS = ("org", "team", "person", "agent")
@@ -77,7 +84,9 @@ def parse_chain(as_flag: str, for_flags: list[str]) -> list[tuple[str, str]]:
         chain.append(ident)
     for delegate in chain[1:]:
         if delegate[0] != "agent":
-            raise ValueError(f"only an agent may act after the first identity, not {format_identity(delegate)}")
+            raise ValueError(
+                f"only an agent may act after the first identity, not {format_identity(delegate)}"
+            )
     return chain
 
 
@@ -209,27 +218,15 @@ def _check_team_list(value: object, table: str) -> tuple[tuple[str, ...] | None,
     return tuple(seen), None, None
 
 
-def _read_config_file(path: Path) -> tuple[str | None, str | None, str | None]:
+def _read_config_from_root_fd(root_fd: int) -> tuple[str | None, str | None, str | None]:
+    """Read `exograph.toml` relative to an open `root_fd` without following symlinks."""
+    flags = os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK
     try:
-        st = path.lstat()
+        fd = os.open("exograph.toml", flags, dir_fd=root_fd)
     except FileNotFoundError:
         return None, "missing_config", "exograph.toml is missing"
     except OSError:
-        return None, "unreadable_config", "exograph.toml cannot be inspected"
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-        return None, "unreadable_config", "exograph.toml is not a plain regular file"
-    if st.st_size > MAX_CONFIG_BYTES:
-        return None, "unreadable_config", "exograph.toml exceeds size limit"
-
-    flags = os.O_RDONLY
-    for flag_name in ("O_NOFOLLOW", "O_NONBLOCK"):
-        flags |= getattr(os, flag_name, 0)
-    try:
-        fd = os.open(path, flags)
-    except FileNotFoundError:
-        return None, "missing_config", "exograph.toml is missing"
-    except OSError:
-        return None, "unreadable_config", "exograph.toml cannot be opened"
+        return None, "unreadable_config", "exograph.toml cannot be opened as a plain regular file"
     try:
         fst = os.fstat(fd)
         if not stat.S_ISREG(fst.st_mode) or fst.st_size > MAX_CONFIG_BYTES:
@@ -259,7 +256,7 @@ def parse_org_config(text: str) -> tuple[OrgConfig | None, str | None, str | Non
     """
     try:
         data = tomllib.loads(text)
-    except (tomllib.TOMLDecodeError, ValueError, RecursionError):
+    except (tomllib.TOMLDecodeError, ValueError, TypeError, RecursionError):
         return None, "invalid_config", "exograph.toml is not valid TOML"
 
     if not isinstance(data, dict):
@@ -286,7 +283,6 @@ def parse_org_config(text: str) -> tuple[OrgConfig | None, str | None, str | Non
     if not _is_nonempty_single_line(org_name):
         return None, "invalid_config", "organisation must be a non-empty single line"
 
-    # Validate non-access sections strictly so unsupported policy settings fail closed.
     if "index" in data:
         idx = data["index"]
         if not isinstance(idx, dict):
@@ -343,7 +339,7 @@ def parse_org_config(text: str) -> tuple[OrgConfig | None, str | None, str | Non
         if not isinstance(legacy, dict):
             return None, "invalid_config", "[legacy] must be a table"
         for legacy_name, legacy_kind in legacy.items():
-            if not isinstance(legacy_name, str) or legacy_kind not in _LEGACY_KINDS:
+            if not isinstance(legacy_name, str) or not isinstance(legacy_kind, str) or legacy_kind not in _LEGACY_KINDS:
                 return None, "invalid_config", "[legacy] entries must map names to human, ai, mixed, or unknown"
 
     people: dict[str, tuple[str, ...]] = {}
@@ -383,7 +379,7 @@ def parse_org_config(text: str) -> tuple[OrgConfig | None, str | None, str | Non
             if extra:
                 return None, "unknown_policy_key", f"{table} contains unrecognized keys: {', '.join(extra)}"
             kind = aval.get("kind", "ai")
-            if kind not in ("human", "ai"):
+            if not isinstance(kind, str) or kind not in ("human", "ai"):
                 return None, "invalid_config", f"{table}: kind must be human or ai"
             if "model" in aval and not _is_nonempty_single_line(aval["model"]):
                 return None, "invalid_config", f"{table}: model must be a non-empty single line"
@@ -422,7 +418,6 @@ def parse_org_config(text: str) -> tuple[OrgConfig | None, str | None, str | Non
                 ceiling=ceiling,
             )
 
-    # Cross-table identity rules (Contract 7.1 / `exo_access::Org::check`).
     all_teams: set[str] = set()
     for pteams in people.values():
         all_teams.update(pteams)
@@ -469,32 +464,28 @@ def _has_exact_child(parent: Path, child_name: str) -> bool:
         return False
 
 
-def _locate_vault(
-    vault_dir: Path,
+def _lexical_abs(path: Path) -> Path:
+    """Normalize a path lexically without querying or following symlinks on the vault target."""
+    return Path(os.path.abspath(str(path)))
+
+
+def _locate_vault_lexical(
+    vault_path: Path,
     explicit_root: Path | None,
 ) -> tuple[Path | None, str | None, str, str | None, str | None]:
-    """Return `(root_dir, vault_id, vault_kind, unresolved_code, unresolved_detail)`."""
+    """Derive `(root_dir, vault_id, vault_kind, unresolved_code, unresolved_detail)` without stat'ing `vault_path`.
+
+    Used before caller authorization so unauthorized callers cannot probe whether a vault
+    directory exists on disk.
+    """
+    lex_vault = _lexical_abs(vault_path)
     if explicit_root is not None:
         vaults_dir = explicit_root / "vaults"
-        if not _has_exact_child(explicit_root, "vaults") or not vaults_dir.is_dir():
-            return explicit_root, None, "unknown", "vault_outside_root", "destination vault is not under <root>/vaults/"
         try:
-            rel = vault_dir.relative_to(vaults_dir)
+            rel = lex_vault.relative_to(vaults_dir)
         except ValueError:
             return explicit_root, None, "unknown", "vault_outside_root", "destination vault is outside <root>/vaults/"
         parts = rel.parts
-        # Verify exact on-disk spelling at each segment under vaults/ (Contract 7.2).
-        cur = vaults_dir
-        for seg in parts:
-            if not _has_exact_child(cur, seg):
-                return (
-                    explicit_root,
-                    None,
-                    "unknown",
-                    "vault_case_mismatch",
-                    "destination vault path does not match exact on-disk spelling",
-                )
-            cur = cur / seg
         if parts == ("org",):
             return explicit_root, "org", "org", None, None
         if len(parts) == 2 and parts[0] in ("team", "person", "agent") and is_name(parts[1]):
@@ -507,31 +498,25 @@ def _locate_vault(
             "destination under <root>/vaults/ is not org, team/<name>, person/<name>, or agent/<name>",
         )
 
-    # Without --root, inspect only standard schema-2 vault parent structure.
-    parent = vault_dir.parent
+    parent = lex_vault.parent
     grandparent = parent.parent
-    if vault_dir.name == "org" and parent.name == "vaults" and _has_exact_child(grandparent, "vaults") and _has_exact_child(parent, "org"):
-        if (grandparent / "exograph.toml").exists() or (grandparent / "exograph.toml").is_symlink():
-            return grandparent, "org", "org", None, None
-        return None, "org", "org", "missing_config", "no exograph.toml found for destination vault"
-
-    if (
-        parent.name in ("team", "person", "agent")
-        and is_name(vault_dir.name)
-        and grandparent.name == "vaults"
-    ):
-        candidate_root = grandparent.parent
-        if (
-            _has_exact_child(candidate_root, "vaults")
-            and _has_exact_child(grandparent, parent.name)
-            and _has_exact_child(parent, vault_dir.name)
-        ):
-            vault_id = f"{parent.name}/{vault_dir.name}"
-            if (candidate_root / "exograph.toml").exists() or (candidate_root / "exograph.toml").is_symlink():
-                return candidate_root, vault_id, parent.name, None, None
-            return None, vault_id, parent.name, "missing_config", "no exograph.toml found for destination vault"
-
+    if lex_vault.name == "org" and parent.name == "vaults":
+        return grandparent, "org", "org", None, None
+    if parent.name in ("team", "person", "agent") and is_name(lex_vault.name) and grandparent.name == "vaults":
+        return grandparent.parent, f"{parent.name}/{lex_vault.name}", parent.name, None, None
     return None, None, "unknown", "missing_config", "destination vault is not inside an Exograph root with exograph.toml"
+
+
+def _verify_vault_exact_spelling(root_dir: Path, vault_id: str) -> tuple[str | None, str | None]:
+    """Verify `<root_dir>/vaults/<vault_id>` has exact on-disk spelling (Contract 7.2)."""
+    if not _has_exact_child(root_dir, "vaults"):
+        return "vault_outside_root", "destination vault is not under <root>/vaults/"
+    cur = root_dir / "vaults"
+    for seg in vault_id.split("/"):
+        if not _has_exact_child(cur, seg):
+            return "vault_case_mismatch", "destination vault path does not match exact on-disk spelling"
+        cur = cur / seg
+    return None, None
 
 
 @dataclass(frozen=True)
@@ -614,15 +599,18 @@ def _compute_known_readers(org: OrgConfig, vault_id: str) -> KnownReaders:
 
 
 def resolve_audience(
-    vault_dir: Path,
+    vault_path: Path,
     explicit_root: Path | None = None,
     caller_chain: list[tuple[str, str]] | None = None,
 ) -> AudienceResult:
-    """Resolve destination vault identity, known readers, and access boundaries."""
-    caller_names = [format_identity(i) for i in caller_chain] if caller_chain else None
-    root_dir, vault_id, vault_kind, loc_code, loc_detail = _locate_vault(vault_dir, explicit_root)
+    """Resolve destination vault identity, known readers, and access boundaries.
 
-    credentials_present = bool(root_dir is not None and (root_dir / "credentials").exists())
+    When `caller_chain` is supplied, caller authorization runs BEFORE touching
+    `vault_path` on disk, so an inaccessible vault and a physically absent vault produce
+    the exact same result (Contract 7.3, Krimto's rule).
+    """
+    caller_names = [format_identity(i) for i in caller_chain] if caller_chain else None
+    candidate_root, vault_id, vault_kind, loc_code, loc_detail = _locate_vault_lexical(vault_path, explicit_root)
 
     def unresolved(
         *,
@@ -631,6 +619,7 @@ def resolve_audience(
         policy_source: str,
         access_allowed: bool,
         hosted: bool = False,
+        creds: bool = False,
         out_vault_id: str | None = vault_id,
         out_vault_kind: str = vault_kind,
     ) -> AudienceResult:
@@ -645,120 +634,215 @@ def resolve_audience(
             policy_source=policy_source,
             vault_access_allowed=access_allowed,
             hosted_mode_configured=hosted,
-            credentials_present=credentials_present,
+            credentials_present=creds,
             caller_chain=caller_names,
         )
 
-    if loc_code is not None:
-        # When a caller identity is specified, do not scan a vault whose root/config cannot be verified.
-        return unresolved(
-            code=loc_code,
-            detail=loc_detail or "destination vault audience cannot be resolved",
-            policy_source="missing" if loc_code == "missing_config" else "invalid",
-            access_allowed=caller_chain is None,
-        )
+    # Open the root directory safely via O_DIRECTORY | O_NOFOLLOW (without touching vault_path).
+    root_fd: int | None = None
+    resolved_root: Path | None = None
+    if candidate_root is not None:
+        try:
+            root_fd, resolved_root = open_plain_directory(candidate_root)
+        except ValueError:
+            root_fd = None
+            resolved_root = None
 
-    assert root_dir is not None and vault_id is not None
-    raw_text, read_code, read_detail = _read_config_file(root_dir / "exograph.toml")
-    if read_code is not None:
-        return unresolved(
-            code=read_code,
-            detail=read_detail or "exograph.toml could not be read",
-            policy_source="missing" if read_code == "missing_config" else "invalid",
-            access_allowed=caller_chain is None,
-        )
+    try:
+        credentials_present = False
+        if root_fd is not None:
+            try:
+                os.lstat("credentials", dir_fd=root_fd)
+                credentials_present = True
+            except OSError:
+                credentials_present = False
 
-    assert raw_text is not None
-    org, cfg_code, cfg_detail = parse_org_config(raw_text)
-    if cfg_code is not None:
-        policy_src = "unrecognized" if cfg_code in ("unknown_policy_key", "unsupported_schema") else "invalid"
-        return unresolved(
-            code=cfg_code,
-            detail=cfg_detail or "exograph.toml could not be validated",
-            policy_source=policy_src,
-            access_allowed=caller_chain is None,
-        )
-
-    assert org is not None
-
-    # Enforce caller access boundary BEFORE inspecting vault existence/membership (Krimto's rule, Contract 7.3).
-    if caller_chain is not None:
-        caller_reach = org.reach(caller_chain)
-        if caller_reach is None:
+        if loc_code is not None or root_fd is None or resolved_root is None or vault_id is None:
+            if caller_chain is not None:
+                # If explicit_root had a valid config and caller is refused, check config first
+                # so invalid/unreadable root doesn't leak vault layout details.
+                if root_fd is not None:
+                    raw_text, read_code, _ = _read_config_from_root_fd(root_fd)
+                    if read_code is None and raw_text is not None:
+                        org, cfg_code, _ = parse_org_config(raw_text)
+                        if cfg_code is None and org is not None:
+                            if org.reach(caller_chain) is None:
+                                return unresolved(
+                                    code="caller_refused",
+                                    detail="caller identity chain is not permitted by exograph.toml",
+                                    policy_source="denied",
+                                    access_allowed=False,
+                                    hosted=org.hosted_configured,
+                                    creds=credentials_present,
+                                    out_vault_id=None,
+                                    out_vault_kind="unknown",
+                                )
+                            return unresolved(
+                                code="vault_not_in_caller_reach",
+                                detail="destination vault is outside the caller's read reach or does not exist in exograph.toml",
+                                policy_source="denied",
+                                access_allowed=False,
+                                hosted=org.hosted_configured,
+                                creds=credentials_present,
+                                out_vault_id=None,
+                                out_vault_kind="unknown",
+                            )
+                return unresolved(
+                    code=loc_code or "missing_config",
+                    detail="destination vault audience and caller authorization cannot be established",
+                    policy_source="missing" if (loc_code in (None, "missing_config")) else "invalid",
+                    access_allowed=False,
+                    creds=credentials_present,
+                    out_vault_id=None,
+                    out_vault_kind="unknown",
+                )
+            code = loc_code or "missing_config"
             return unresolved(
-                code="caller_refused",
-                detail="caller identity chain is not permitted by exograph.toml",
-                policy_source="denied",
-                access_allowed=False,
+                code=code,
+                detail=loc_detail or "no exograph.toml found for destination vault",
+                policy_source="missing" if code == "missing_config" else "invalid",
+                access_allowed=True,
+                creds=credentials_present,
+            )
+
+        raw_text, read_code, read_detail = _read_config_from_root_fd(root_fd)
+        if read_code is not None:
+            detail = (
+                "exograph.toml could not be read; caller authorization cannot be established"
+                if caller_chain is not None
+                else (read_detail or "exograph.toml could not be read")
+            )
+            return unresolved(
+                code=read_code,
+                detail=detail,
+                policy_source="missing" if read_code == "missing_config" else "invalid",
+                access_allowed=caller_chain is None,
+                creds=credentials_present,
+                out_vault_id=None if caller_chain is not None else vault_id,
+                out_vault_kind="unknown" if caller_chain is not None else vault_kind,
+            )
+
+        assert raw_text is not None
+        org, cfg_code, cfg_detail = parse_org_config(raw_text)
+        if cfg_code is not None:
+            policy_src = "unrecognized" if cfg_code in ("unknown_policy_key", "unsupported_schema") else "invalid"
+            # Do NOT disclose configured identities or key names to an unauthorized caller.
+            detail = (
+                "exograph.toml cannot be validated; caller authorization cannot be established"
+                if caller_chain is not None
+                else (cfg_detail or "exograph.toml could not be validated")
+            )
+            return unresolved(
+                code=cfg_code,
+                detail=detail,
+                policy_source=policy_src,
+                access_allowed=caller_chain is None,
+                creds=credentials_present,
+                out_vault_id=None if caller_chain is not None else vault_id,
+                out_vault_kind="unknown" if caller_chain is not None else vault_kind,
+            )
+
+        assert org is not None
+
+        # Enforce caller access boundary BEFORE inspecting the destination vault on disk.
+        if caller_chain is not None:
+            caller_reach = org.reach(caller_chain)
+            if caller_reach is None:
+                return unresolved(
+                    code="caller_refused",
+                    detail="caller identity chain is not permitted by exograph.toml",
+                    policy_source="denied",
+                    access_allowed=False,
+                    hosted=org.hosted_configured,
+                    creds=credentials_present,
+                    out_vault_id=None,
+                    out_vault_kind="unknown",
+                )
+            if vault_id not in caller_reach[0]:
+                return unresolved(
+                    code="vault_not_in_caller_reach",
+                    detail="destination vault is outside the caller's read reach or does not exist in exograph.toml",
+                    policy_source="denied",
+                    access_allowed=False,
+                    hosted=org.hosted_configured,
+                    creds=credentials_present,
+                    out_vault_id=None,
+                    out_vault_kind="unknown",
+                )
+
+        # Now that caller is authorized (or no caller was given), verify exact on-disk spelling.
+        spell_code, spell_detail = _verify_vault_exact_spelling(resolved_root, vault_id)
+        if spell_code is not None:
+            return unresolved(
+                code=spell_code,
+                detail=spell_detail or "destination vault spelling does not match disk",
+                policy_source="invalid",
+                access_allowed=True,
                 hosted=org.hosted_configured,
+                creds=credentials_present,
                 out_vault_id=None,
                 out_vault_kind="unknown",
             )
-        if vault_id not in caller_reach[0]:
-            # Identical answer whether the vault is configured for others or unconfigured.
-            return unresolved(
-                code="vault_not_in_caller_reach",
-                detail="destination vault is outside the caller's read reach or does not exist in exograph.toml",
-                policy_source="denied",
-                access_allowed=False,
-                hosted=org.hosted_configured,
-                out_vault_id=None,
-                out_vault_kind="unknown",
-            )
 
-    # Check that the vault itself is configured in exograph.toml (never assume unconfigured == private).
-    if vault_kind == "team":
-        team_name = vault_id.split("/", 1)[1]
-        if team_name not in org.teams:
-            return unresolved(
-                code="unconfigured_team",
-                detail=f"team {team_name!r} is not configured by any person or agent in exograph.toml",
-                policy_source="exograph.toml",
-                access_allowed=True,
-                hosted=org.hosted_configured,
-            )
-    elif vault_kind == "person":
-        person_name = vault_id.split("/", 1)[1]
-        if person_name not in org.people:
-            return unresolved(
-                code="unconfigured_person",
-                detail=f"person {person_name!r} is not under [people] in exograph.toml",
-                policy_source="exograph.toml",
-                access_allowed=True,
-                hosted=org.hosted_configured,
-            )
-    elif vault_kind == "agent":
-        agent_name = vault_id.split("/", 1)[1]
-        if agent_name not in org.agents:
-            return unresolved(
-                code="unconfigured_agent",
-                detail=f"agent {agent_name!r} is not under [agents] in exograph.toml",
-                policy_source="exograph.toml",
-                access_allowed=True,
-                hosted=org.hosted_configured,
-            )
-        if org.owner_of(agent_name) is None:
-            return unresolved(
-                code="suspended_agent",
-                detail=f"agent:{agent_name} is suspended (owner departed and no team); vault is sealed until reassigned",
-                policy_source="exograph.toml",
-                access_allowed=True,
-                hosted=org.hosted_configured,
-            )
+        if vault_kind == "team":
+            team_name = vault_id.split("/", 1)[1]
+            if team_name not in org.teams:
+                return unresolved(
+                    code="unconfigured_team",
+                    detail=f"team {team_name!r} is not configured by any person or agent in exograph.toml",
+                    policy_source="exograph.toml",
+                    access_allowed=True,
+                    hosted=org.hosted_configured,
+                    creds=credentials_present,
+                )
+        elif vault_kind == "person":
+            person_name = vault_id.split("/", 1)[1]
+            if person_name not in org.people:
+                return unresolved(
+                    code="unconfigured_person",
+                    detail=f"person {person_name!r} is not under [people] in exograph.toml",
+                    policy_source="exograph.toml",
+                    access_allowed=True,
+                    hosted=org.hosted_configured,
+                    creds=credentials_present,
+                )
+        elif vault_kind == "agent":
+            agent_name = vault_id.split("/", 1)[1]
+            if agent_name not in org.agents:
+                return unresolved(
+                    code="unconfigured_agent",
+                    detail=f"agent {agent_name!r} is not under [agents] in exograph.toml",
+                    policy_source="exograph.toml",
+                    access_allowed=True,
+                    hosted=org.hosted_configured,
+                    creds=credentials_present,
+                )
+            if org.owner_of(agent_name) is None:
+                return unresolved(
+                    code="suspended_agent",
+                    detail=f"agent:{agent_name} is suspended (owner departed and no team); vault is sealed until reassigned",
+                    policy_source="exograph.toml",
+                    access_allowed=True,
+                    hosted=org.hosted_configured,
+                    creds=credentials_present,
+                )
 
-    readers = _compute_known_readers(org, vault_id)
-    audience_kind = "personal" if vault_kind == "person" else "shared"
-    return AudienceResult(
-        vault_id=vault_id,
-        vault_kind=vault_kind,
-        audience_status="resolved",
-        audience_kind=audience_kind,
-        known_readers=readers,
-        unresolved_reasons=[],
-        unresolved_details=[],
-        policy_source="exograph.toml",
-        vault_access_allowed=True,
-        hosted_mode_configured=org.hosted_configured,
-        credentials_present=credentials_present,
-        caller_chain=caller_names,
-    )
+        readers = _compute_known_readers(org, vault_id)
+        audience_kind = "personal" if vault_kind == "person" else "shared"
+        return AudienceResult(
+            vault_id=vault_id,
+            vault_kind=vault_kind,
+            audience_status="resolved",
+            audience_kind=audience_kind,
+            known_readers=readers,
+            unresolved_reasons=[],
+            unresolved_details=[],
+            policy_source="exograph.toml",
+            vault_access_allowed=True,
+            hosted_mode_configured=org.hosted_configured,
+            credentials_present=credentials_present,
+            caller_chain=caller_names,
+        )
+    finally:
+        if root_fd is not None:
+            os.close(root_fd)
