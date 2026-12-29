@@ -15,6 +15,8 @@ from forge_sources import render  # noqa: E402
 
 STATES = {"objection": "CHANGES_REQUESTED", "reopen": "CHANGES_REQUESTED",
           "repair": "COMMENTED", "clear": "APPROVED", "dismiss": "APPROVED"}
+PULL = re.compile(r"https://[a-z0-9][a-z0-9.-]*/[A-Za-z0-9_][\w.-]*/"
+                  r"[A-Za-z0-9_][\w.-]*/pull/[1-9][0-9]*", re.ASCII)
 
 
 def ids(values):
@@ -41,7 +43,7 @@ def validate_review(row):
     if kind == "clear":
         fields += ("repair",)
         render.number(row["repair"], "repair")
-    render.take(row, "review", fields)
+    render.take(row, "review", fields, ("authorized",))
     render.number(row["id"], "review")
     identifier(row["claim"])
     identifier(row["scope"])
@@ -69,17 +71,22 @@ def trace(objection, reviews, author, revision, complete):
         kind = row["kind"]
         if row is original:
             continue
+        if kind == "repair":
+            implementers.add(login(row["user"]))
+        same_scope = row["claim"] == original["claim"] and row["scope"] == original["scope"]
         if row["submitted_at"] <= original["submitted_at"]:
             row["ignored"] = "before objection"
-        elif row["claim"] != original["claim"] or row["scope"] != original["scope"]:
+        elif kind == "reopen":
+            # An explicit challenge can withdraw clearance even with inconsistent pins.
+            repair = None
+            status, reason = "outstanding", "reopened"
+            if not same_scope or row["commit_id"] != revision:
+                reason = "reopened with conflicting pins"
+        elif not same_scope:
             row["ignored"] = "different claim or scope"
         elif row["commit_id"] != revision:
             row["ignored"] = "different revision"
-        elif kind == "reopen":
-            repair = None
-            status, reason = "outstanding", "reopened"
         elif kind == "repair":
-            implementers.add(login(row["user"]))
             repair = row
             status, reason = "outstanding", "repair awaits independent review"
         elif login(row["user"]) in implementers:
@@ -95,8 +102,12 @@ def trace(objection, reviews, author, revision, complete):
 
 def summarize(entries, pull, claim, revision):
     (header, loc), *events = entries
+    render.take(header, "pull", ("pull", "claim", "user", "head", "merged",
+                                 "merge_commit_sha", "body"),
+                ("objections", "complete", "review_ids", "authorized"))
+    render.take(header["head"], "head", ("sha",), ("ref",))
     if (header["pull"] != pull or header["claim"] != identifier(claim)
-            or not re.fullmatch(r"https://[a-z0-9.-]+/[\w.-]+/[\w.-]+/pull/[1-9][0-9]*", pull)
+            or not PULL.fullmatch(pull)
             or header["head"]["sha"] != render.sha(revision, "head")):
         return {"status": "unknown", "reason": "selection mismatch"}
     author = login(header["user"])
@@ -113,9 +124,12 @@ def summarize(entries, pull, claim, revision):
             raise ValueError("mixed pulls")
         same = render.sha(row["commit_id"], "commit") == revision
         if row["kind"] == "release":
+            render.take(row, "release", ("pull", "kind", "tag", "commit_id"), ("authorized",))
             releases.append(dict(tag=identifier(row["tag"]), revision=row["commit_id"],
                                  selected_revision=same, loc=at))
         elif row["kind"] == "check":
+            render.take(row, "check", ("pull", "kind", "claim", "name", "outcome", "commit_id"),
+                        ("authorized",))
             if row["outcome"] not in ("passed", "failed", "skipped"):
                 raise ValueError("unknown check")
             checks.append(dict(name=identifier(row["name"]), claim=identifier(row["claim"]),
@@ -128,7 +142,8 @@ def summarize(entries, pull, claim, revision):
     reviews.sort(key=lambda r: r["submitted_at"])
     observed = ids([r["id"] for r in reviews])
     roots = {r["id"] for r in reviews if r["kind"] == "objection" and r["claim"] == claim}
-    complete = (header.get("complete") is True and expected == observed and cited == roots
+    complete = (header.get("complete") is True and "review_ids" in header and "objections" in header
+                and expected == observed and cited == roots
                 and all(r.get("objection", r["id"]) in cited for r in reviews)
                 and all(r["repair"] in observed for r in reviews if r["kind"] == "clear"))
     items = [trace(key, reviews, author, revision, complete) for key in sorted(cited | roots)]
@@ -141,12 +156,12 @@ def summarize(entries, pull, claim, revision):
         status = "dismissed" if len(statuses) == 1 else "mixed"
     else:
         status = "repaired"
-    report = dict(status=status, claim=claim, revision=revision, objections=items,
+    report = dict(status=status, complete=complete, claim=claim, revision=revision,
+                  objections=items, releases=releases, checks=checks,
                   pull=dict(url=pull, author=author, merged=merged, merge_commit_sha=commit,
-                            body=render.text(header["body"], "description"), loc=loc),
-                  releases=releases, checks=checks)
+                            body=render.text(header["body"], "description"), loc=loc))
     if not items:
-        report["reason"] = "no cited review history"
+        report["reason"] = "no cited objections" if complete else "no cited review history"
     return report
 
 
@@ -171,6 +186,14 @@ def main():
     parser.add_argument("--claim", required=True)
     parser.add_argument("--revision", required=True)
     args = parser.parse_args()
+    if not PULL.fullmatch(args.pull):
+        parser.error("--pull must be a full https pull URL")
+    try:
+        identifier(args.claim)
+    except ValueError:
+        parser.error("--claim must be an identifier")
+    if not render.SHA.fullmatch(args.revision):
+        parser.error("--revision must be a full lowercase commit ID")
     caller = ["--as", args.actor] + [x for p in args.parents for x in ("--for", p)]
     try:
         with why.connect(args.binary, args.root, caller) as server:

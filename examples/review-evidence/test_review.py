@@ -50,6 +50,37 @@ class Resolution(unittest.TestCase):
     def ask(self, pull=PULL, claim=CLAIM, revision=REV):
         return review.inspect(self, ("org", "sources/pr.md"), pull, claim, revision)
 
+    def test_replay_without_binary(self):
+        for name, revision, expected, lines in CASES:
+            with self.subTest(name=name):
+                self.rows = records(name)
+                report = self.ask(revision=revision)
+                self.assertEqual(report["status"], expected)
+                self.assertEqual(report["complete"], name != "merge")
+                if lines:
+                    item, = report["objections"]
+                    self.assertEqual([r["loc"]["lines"][0] for r in item["history"]], lines)
+                if name == "superseded":
+                    for event in item["history"][1:]:
+                        self.assertEqual(event["ignored"], "different revision")
+                if name == "stale":
+                    self.assertEqual(item["reason"], "repair awaits independent review")
+
+    def test_bad_selection_is_an_invocation_error_before_connecting(self):
+        with tempfile.TemporaryDirectory() as home:
+            for key, value in [("pull", "#14"), ("claim", ""), ("revision", "bbbbbbb"),
+                               ("revision", REV.upper())]:
+                selection = dict(pull=PULL, claim=CLAIM, revision=REV)
+                selection[key] = value
+                args = [s for k, v in selection.items() for s in ("--" + k, v)]
+                proc = subprocess.run(
+                    [sys.executable, "-IB", HERE / "review.py", "--binary", "missing",
+                     "--root", home, "--as", "person:ines", "--source", "org",
+                     "sources/pr.md", *args], env={"HOME": home}, capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 2)
+                self.assertIn("--" + key, proc.stderr)
+                self.assertEqual(proc.stdout, "")
+
     def add(self, template, number, **changes):
         row = dict(template, id=number, submitted_at=f"2026-03-04T11:{number-100:02d}:00Z")
         row.update(changes)
@@ -83,6 +114,25 @@ class Resolution(unittest.TestCase):
         self.clear.update(repair=999)
         self.assertEqual(self.ask()["status"], "unknown")
 
+    def test_earlier_repair_author_cannot_clear_a_replacement(self):
+        self.repair["user"] = "ines"
+        self.add(self.repair, 104, user="theo")
+        self.add(self.clear, 105, repair=104, user="ines")
+        for revision in (REV, "a" * 40):
+            self.repair["commit_id"] = revision
+            item, = self.ask()["objections"]
+            self.assertEqual(item["status"], "outstanding")
+            self.assertEqual(item["history"][-1]["ignored"], "self review")
+
+    def test_explicit_reopening_with_conflicting_pins_withdraws_clearance(self):
+        row = self.add(self.objection, 104, kind="reopen", objection=101, commit_id=REV)
+        for change in [dict(scope="other"), dict(claim="other"), dict(commit_id="a" * 40)]:
+            self.rows[-1] = dict(row, **change)
+            item, = self.ask()["objections"]
+            self.assertEqual(item["status"], "outstanding")
+            self.assertEqual(item["reason"], "reopened with conflicting pins")
+            self.assertEqual(item["history"][-1]["id"], 104)
+
     def test_chronology_and_supersession(self):
         self.rows[1:] = reversed(self.rows[1:])
         self.assertEqual(self.ask()["status"], "repaired")
@@ -98,6 +148,10 @@ class Resolution(unittest.TestCase):
     def test_preemptive_approval_and_tied_times(self):
         self.clear["submitted_at"] = "2026-03-03T09:00:00Z"
         self.assertEqual(self.ask()["status"], "outstanding")
+        self.repair["submitted_at"] = "2026-03-03T08:00:00Z"
+        item, = self.ask()["objections"]
+        self.assertEqual(item["status"], "outstanding")
+        self.assertEqual(item["history"][0]["ignored"], "before objection")
         self.clear["submitted_at"] = self.repair["submitted_at"]
         self.assertEqual(self.ask()["status"], "unknown")
 
@@ -150,6 +204,26 @@ class Resolution(unittest.TestCase):
         self.rows[0] = self.pull
         del self.rows[1]
         self.assertEqual(self.ask()["status"], "unknown")
+
+    def test_wrong_claim_and_checked_empty_inventory(self):
+        for row in self.rows[1:4]:
+            row["claim"] = "other"
+        self.assertEqual(self.ask()["status"], "unknown")
+        self.rows = records("merge")
+        self.rows[0]["complete"] = True
+        result = self.ask()
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "no cited objections")
+        del self.rows[0]["review_ids"]
+        self.assertFalse(self.ask()["complete"])
+
+    def test_unknown_fields_are_rejected_on_every_row(self):
+        self.rows = records("superseded")
+        for row in self.rows:
+            row["unexpected"] = "ignored?"
+            self.assertEqual(self.ask(revision="c" * 40)["reason"], "unavailable")
+            del row["unexpected"]
 
     def test_refusals_are_opaque(self):
         opaque = {"status": "unknown", "reason": "unavailable"}
