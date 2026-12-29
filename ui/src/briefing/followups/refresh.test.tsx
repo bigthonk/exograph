@@ -394,16 +394,25 @@ it('says what it could not read, and takes no missing line for a finding', async
   expect(partial.now()).toBe('inaccessible/incomplete');
   const folder = await reading(BEFORE);
   folder.project.scope = { vault, folder: 'projects' };
-  folder.replace('aaaaaaaaaaaa', folder.at(lines.approval));
+  const taken = folder.at(lines.approval);
+  folder.replace('aaaaaaaaaaaa', taken);
+  // By its title the endorsement may be of a note outside the folder, so it is not placed.
+  expect(folder.now()).toBe('inaccessible/approval');
+  taken.pointers = [{ ...pointer(taken), target: note }];
   expect(folder.now()).toBe('inaccessible/incomplete');
-  // What was found stays found.
-  for (const [recorded, found] of [
-    [BEFORE, 'answered/endorsed'],
-    [CONFIRMED, 'replaced/endorsed'],
+  // What was found stays found. In one folder that takes a pointer with the path of the
+  // note: by its title it may be of a note outside the folder.
+  for (const [recorded, found, endorsement] of [
+    [BEFORE, 'answered/endorsed', lines.approval],
+    [CONFIRMED, 'replaced/endorsed', lines.confirmation],
   ] as const) {
     const some = await reading(recorded);
     some.project.gaps = [gap];
+    expect(some.now()).toBe(found);
     some.project.scope = { vault, folder: 'projects' };
+    expect(some.now()).toBe('inaccessible/approval');
+    const line = some.at(endorsement);
+    line.pointers = [{ ...pointer(line), target: note.replace(/\.md$/, '') }];
     expect(some.now()).toBe(found);
   }
 });
@@ -1041,6 +1050,195 @@ it('keeps a pointer in doubt while a note of the title was not read to its end',
   const single = await among({ [gate]: 'Gate' }, only(gate, shortened));
   expect(single.status()).toBe('answered/endorsed');
   expect(single.status([{ kind: 'cut', what: 'note' }])).toBe('answered/endorsed');
+});
+
+it('keeps a title in doubt in one folder, where a note of that title may lie outside it', async () => {
+  const copy = 'archive/copy.md';
+  // The ids a server gives the endorsement once it names the note of the report like this.
+  const paths = {
+    'projects/entrance': 'bf2aa2371a69',
+    'projects/entrance.md': '0f4d7f0f1eae',
+    'Projects/Entrance': 'fe65c5e96937',
+    'projects/Entrance.md': '476f42d36650',
+  };
+  type Change = (read: ReadResult) => void;
+  // The first reading from a server whose vault has these notes, each with the lines of
+  // `Entrance` after its change, read as the whole vault or as one folder of it. The server
+  // lists the notes of the folder asked for, and counts every top folder of the vault.
+  const quay = async (notes: Record<string, Change>, folder: string | null) => {
+    const captured = turnstileClient(BEFORE);
+    const all = Object.keys(notes).sort();
+    const top = (path: string) => path.slice(0, path.indexOf('/'));
+    const tops = [...new Set(all.map(top))];
+    const get: ApiClient['get'] = async (route, query, options) => {
+      const page = structuredClone(await captured.get(route, query, options));
+      if (route !== 'graph') return page;
+      const [listing] = (page as Graph).vaults;
+      const [listed] = listing?.folders?.[0]?.notes ?? [];
+      if (!listing || !listed) throw new Error('Missing note');
+      const asked = (query as { folder?: string }).folder;
+      listing.folder_index = tops.map((path) => ({
+        path,
+        notes: all.filter((one) => top(one) === path).length,
+      }));
+      listing.folders = tops
+        .filter((path) => asked === undefined || path === asked)
+        .map((path) => ({
+          path,
+          notes: all.filter((one) => top(one) === path).map((one) => ({ ...listed, path: one })),
+        }));
+      listing.notes = listing.folders.reduce((sum, one) => sum + one.notes.length, 0);
+      return page;
+    };
+    const call: ApiClient['call'] = async (tool, args, options) => {
+      if (tool !== 'read') return captured.call(tool, args, options);
+      const path = (args as ReadArgs).note ?? '';
+      const change = notes[path];
+      if (!change) throw new Error(`no note ${path}`);
+      const answer = structuredClone(await captured.call(tool, { ...args, note }, options));
+      const read = answer as ReadResult;
+      if (!('note' in read.loc)) throw new Error('Missing note');
+      read.loc.note = path;
+      for (const line of read.lines ?? []) line.loc.note = path;
+      change(read);
+      return answer;
+    };
+    const project = await loadProject({ ...captured, get, call }, { vault, folder });
+    const refreshed = (approvals: string[] = [lines.approval]) =>
+      refreshFollowups({
+        project,
+        asOf: ON,
+        recorded: BEFORE,
+        kept: [{ ...KEPT, approvals: approvals.map(ref) }],
+      });
+    const status = (approvals?: string[]) => {
+      const [first] = refreshed(approvals);
+      return `${first?.status ?? ''}/${first?.reason ?? ''}`;
+    };
+    return { project, refreshed, status };
+  };
+  // As captured: `[[Entrance#^…]]` names the note of the report by its title.
+  const titled: Change = () => undefined;
+  // The endorsement names it by its path, which gives the line another id (contract 4.4).
+  const pathed =
+    (form: keyof typeof paths): Change =>
+    (read) => {
+      const line = (read.lines ?? []).find((one) => one.loc.line_id === lines.approval);
+      if (!line) throw new Error('Missing line');
+      line.loc.line_id = paths[form];
+      line.pointers = [{ ...pointer(line), target: form }];
+      read.text = read.text.replace(
+        `[[Entrance#^${lines.report}]]`,
+        `[[${form}#^${lines.report}]]`,
+      );
+      expect(read.text).toContain(`[[${form}#^${lines.report}]]`);
+    };
+  // The note ends after the question in line 12: it has neither the report nor its endorsement.
+  const ends: Change = (read) => {
+    read.text = `${read.text.split('\n').slice(0, 12).join('\n')}\n`;
+    read.lines = (read.lines ?? []).filter((one) => (one.loc.lines?.[1] ?? 0) <= 12);
+  };
+  const projects = (all: Loaded) => all.notes.map((one) => [one.path, one.title]);
+
+  // A copy of the note outside the folder: the same title, and the same report by its id.
+  // The server means the first note of the title in path order that holds the line, and
+  // says of the pointer only that it found one.
+  const twice = { [copy]: titled, [note]: titled };
+  const vaulted = await quay(twice, null);
+  expect(projects(vaulted.project)).toEqual([
+    [copy, 'Entrance'],
+    [note, 'Entrance'],
+  ]);
+  expect(vaulted.project.gaps).toEqual([]);
+  expect(vaulted.status()).toBe('inaccessible/approval');
+  // One folder of it: the reading is whole for what was asked, and has no note of the copy.
+  const foldered = await quay(twice, 'projects');
+  expect(projects(foldered.project)).toEqual([[note, 'Entrance']]);
+  expect(foldered.project.gaps).toEqual([]);
+  expect(foldered.project.folders).toEqual([
+    { path: 'archive', notes: 1 },
+    { path: 'projects', notes: 1 },
+  ]);
+  expect(foldered.status()).toBe('inaccessible/approval');
+  // Nothing is taken for approved or for taken back: the endorsement is not shown as either.
+  expect(foldered.refreshed()).toMatchObject([
+    { answer: { line: lines.report, state: 'holds' }, approvals: [] },
+  ]);
+  const shown = view({ project: foldered.project, asOf: ON, recorded: BEFORE, kept: [KEPT] });
+  await userEvent.setup().click(screen.getByText('Recheck answers set aside'));
+  expect(screen.getByText('Could not be checked')).toBeVisible();
+  expect(screen.getByText(/^An endorsement could not be checked, so whether/)).toBeVisible();
+  expect(screen.queryByText('Still answered')).toBeNull();
+  shown.unmount();
+  // A record that names no endorsement changes nothing: the line read may still be one.
+  expect(foldered.status([])).toBe('inaccessible/approval');
+
+  // With the path of the note the pointer is of one note, whatever else has the title.
+  for (const form of ['projects/entrance', 'projects/entrance.md'] as const) {
+    const named = { [copy]: titled, [note]: pathed(form) };
+    for (const folder of [null, 'projects']) {
+      const all = await quay(named, folder);
+      expect(all.project.notes).toHaveLength(folder === null ? 2 : 1);
+      expect(all.project.gaps).toEqual([]);
+      for (const kept of [[paths[form]], []]) {
+        expect([form, folder, all.status(kept)]).toEqual([form, folder, 'answered/endorsed']);
+        expect(all.refreshed(kept)).toMatchObject([
+          { approvals: [{ note, line: paths[form], state: 'holds', of: ref(lines.report) }] },
+        ]);
+        expect(all.refreshed(kept)[0]?.approvals).toHaveLength(1);
+      }
+    }
+    // A path the server found no line by is in doubt, as it is with the whole vault read.
+    for (const folder of [null, 'projects']) {
+      const lost = await quay(
+        {
+          [note]: (read) => {
+            pathed(form)(read);
+            const line = (read.lines ?? []).find((one) => one.loc.line_id === paths[form]);
+            if (!line) throw new Error('Missing line');
+            line.pointers = [{ ...pointer(line), resolved: false }];
+          },
+        },
+        folder,
+      );
+      expect([form, folder, lost.status([paths[form]])]).toEqual([
+        form,
+        folder,
+        'inaccessible/approval',
+      ]);
+    }
+    // A path of another note is no pointer at this one.
+    const other = await quay({ [copy]: pathed(form), [note]: ends }, null);
+    expect(other.status([paths[form]])).toBe('inaccessible/answer');
+  }
+  // In the folder, the path names the note and the title does not, in a reading of one note.
+  const alone = await quay({ [note]: pathed('projects/entrance') }, 'projects');
+  expect(alone.status([paths['projects/entrance']])).toBe('answered/endorsed');
+  // The server reads a path by its letters as they are. In another case the name is no
+  // path of the note: it is found as a title, which a note outside the folder may have.
+  for (const form of ['Projects/Entrance', 'projects/Entrance.md'] as const) {
+    const cased = await quay({ [note]: pathed(form) }, 'projects');
+    expect([form, cased.status([paths[form]])]).toEqual([form, 'inaccessible/approval']);
+  }
+
+  // The other note of the title is whole and has no such line. With the whole vault read,
+  // the id tells which note is meant. In the folder the reading is the same as with the
+  // copy that has the report, so it cannot tell.
+  const short = { [copy]: ends, [note]: titled };
+  const settled = await quay(short, null);
+  expect(projects(settled.project)).toEqual([
+    [copy, 'Entrance'],
+    [note, 'Entrance'],
+  ]);
+  expect(settled.project.gaps).toEqual([]);
+  expect(settled.status()).toBe('answered/endorsed');
+  const unseen = await quay(short, 'projects');
+  expect(unseen.project).toEqual(foldered.project);
+  expect(unseen.status()).toBe('inaccessible/approval');
+  // And so it is with no other note in the vault at all.
+  const single = { [note]: titled };
+  expect((await quay(single, null)).status()).toBe('answered/endorsed');
+  expect((await quay(single, 'projects')).status()).toBe('inaccessible/approval');
 });
 
 it('tells an approval that was taken back from one that never was', async () => {

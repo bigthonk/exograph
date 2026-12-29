@@ -130,6 +130,8 @@ interface Reading {
   named: Map<string, Set<string>>;
   /** The notes that may hold a line whose id the reading cannot tell, or does not have. */
   opaque: Set<string>;
+  /** The reading is of one folder: the notes outside it, and their titles, are not in it. */
+  folder: boolean;
   asOf: string;
   recorded: string;
   /** Not every line was read whole, so a line that was not found may still exist. */
@@ -209,6 +211,7 @@ function readingOf({ project, asOf, recorded = asOf }: Omit<RefreshInput, 'kept'
     known: knownLines(project),
     named,
     opaque,
+    folder: project.scope.folder !== null,
     asOf,
     recorded,
     // An endorsement can be in any note of the vault, and nothing on the endorsed line
@@ -225,7 +228,7 @@ interface Judged {
 }
 
 function endorsements(reading: Reading, target: Entry, kept: readonly Reference[]): Judged {
-  const { entries, known, named, opaque, asOf, recorded } = reading;
+  const { entries, known, named, opaque, folder, asOf, recorded } = reading;
   const found: Approval[] = [];
   const judged = new Set<string>();
   let unknown = false;
@@ -242,7 +245,12 @@ function endorsements(reading: Reading, target: Entry, kept: readonly Reference[
         path !== target.ref.note &&
         (known.has(refKey({ ...target.ref, note: path })) || opaque.has(path)),
     );
-    return rival || !p.resolved ? 'unsure' : 'yes';
+    // Of the notes of a title the server means the first in path order that holds the line,
+    // and a reading of one folder has neither the notes outside it nor their titles. So
+    // there only a path says which note is meant: the server reads a target as a path
+    // before it reads it as a title, and a path is of one note.
+    const path = p.target === target.ref.note || `${p.target}.md` === target.ref.note;
+    return rival || (folder && !path) || !p.resolved ? 'unsure' : 'yes';
   };
   const names = new Set(kept.map(refKey));
   for (const [key, line] of known) {

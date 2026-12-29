@@ -153,7 +153,11 @@ by its own date.
   or placed: it is not in the reading, came without its text, or has a stamp of a month
   that is not over. Or its pointer is in doubt: the server did not resolve it, or another
   note of the same title holds a line with that id, has a line whose id cannot be told, or
-  was not read to its end (the reading has a note gap or a shortened answer for it).
+  was not read to its end (the reading has a note gap or a shortened answer for it). In a
+  project of one folder a pointer that names its note by the title alone is in doubt, too:
+  a note of that title may lie outside the folder, and the server means the first note of
+  the title in path order that holds the line. A pointer with the path of the note
+  (`[[projects/entrance#^id]]`, with or without `.md`) names one note, and is certain there.
   A line that is surely none on the day does not count here: one written down or starting
   later, one by an agent, one that is not stated.
 - `incomplete`: no approval was found, and not every line of the vault was read whole.
@@ -199,6 +203,10 @@ Limits:
   text has an observation outside what the server gave as lines: for example a note read
   from a later line on, where fenced code cannot be told from text. The server names no
   replacement that the viewer may not read, so such an answer still reads as holding.
+- In a project of one folder an answer whose only endorsement names the note by its title
+  reads as `inaccessible` (`approval`) and not as `answered`, whether or not another note
+  has that title: the notes outside the folder are not in the reading. An endorsement
+  with the path of the note is counted.
 - Each question and answer is judged by itself. A question with two kept answers gets two
   results, and nothing here combines them or looks for a dispute between them. An objection
   (`[contradiction]`) is not read either. `buildFollowups` shows positions that disagree
