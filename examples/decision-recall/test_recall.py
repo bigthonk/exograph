@@ -523,20 +523,50 @@ class First(unittest.TestCase):
     def ask(self, query, project=None, server=None):
         return recall.decide(recall.Search(server or self.server, project), query)
 
-    def grown(self, notes, project=None):
-        """A copy of the set with more notes in `org`, and a session of the same reader."""
+    def grown(self, notes, vault="org", base=None):
+        """A copy of the set, or of an earlier copy, with more notes in one vault, and a
+        session of the same reader."""
         self.server.close()
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        shutil.copytree(self.root / "vaults", root / "vaults")
+        shutil.copytree((base or self.root) / "vaults", root / "vaults")
         shutil.copy2(self.root / "exograph.toml", root / "exograph.toml")
         for path, text in notes.items():
-            target = root / "vaults/org" / path
+            target = root / "vaults" / vault / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
         subprocess.check_call([BINARY, "sync", "--root", root, "--no-fetch"],
                               stdout=subprocess.DEVNULL)
         self.grown_root = root
         return self.enterContext(recall.session(BINARY, root, self.reader))
+
+    def test_a_line_the_reader_may_not_see_changes_nothing(self):
+        decision = f"- [decision] Hoist chain is oiled monthly {STAMP}"
+        without = self.ask("hoist chain oiled", server=self.grown(
+            {"damson/hoist.md": note("Hoist", decision)}))
+        # Teo writes against it in a private vault: a contradiction of the line, a note
+        # that claims to replace its note, and a line of the same words.
+        stamp = STAMP.replace("by:noa", "by:teo")
+        private = note(
+            "Hoist doubts",
+            f"- [contradiction] Nobody agreed to that [[Hoist#^{line_id(decision)}]] {stamp}",
+            f"- [decision] Hoist chain is oiled weekly {stamp}",
+            relations=["supersedes [[Hoist]]"],
+            front=FRONT.format(title="Hoist doubts", extra="").replace("author: noa", "author: teo"))
+        server = self.grown({"damson/own.md": private}, vault="person/teo", base=self.grown_root)
+        search = recall.Search(server, None)
+        answer = recall.decide(search, "hoist chain oiled")
+        self.assertEqual(answer, without)
+        self.assertEqual((spot(answer["first"]), answer["first_choice"]["doubts"], answer["ruled_out"]),
+                         ("damson/hoist.md:12", [], []))
+        self.assertNotIn("person/teo", search.vaults)
+        # Teo reads both lines. A relation does not cross from one vault into another, so
+        # for Teo too the private note disputes nothing and replaces nothing in `org`.
+        with recall.session(BINARY, self.grown_root, ["--as", "person:teo"]) as own:
+            answer = recall.decide(recall.Search(own, None), "hoist chain oiled")
+        self.assertEqual([(c["loc"]["vault"], spot(c)) for c in answer["candidates"]],
+                         [("org", "damson/hoist.md:12"), ("person/teo", "damson/own.md:13")])
+        self.assertEqual([d["kind"] for d in answer["first_choice"]["doubts"]], ["tied"])
+        self.assertEqual(answer["ruled_out"], [])
 
     def test_every_case_of_the_second_set(self):
         self.assertEqual({(query, project) for _, query, project, _ in self.cases},

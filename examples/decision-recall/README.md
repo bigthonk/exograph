@@ -233,9 +233,11 @@ needs it. `decide(search, question)` gives the answer above. Both take
 - At most 16 such calls follow the scan, within the same 1 MiB of answers.
   Beyond that the outcome is `incomplete`.
 - Every answer is held to the scan: the same list of vaults, the same checksum
-  for each note, and the shape of the contract. `links` leaves out what the
-  reader may not see, so a private line cannot rule anything out, dispute
-  anything or be named.
+  for each note, and the shape of the contract. The scan holds only the vaults
+  that the reader may read, and a relation does not cross from one vault into
+  another. So a line in someone else's private vault cannot rule anything out,
+  dispute anything or be named, and the answer is the same with it and without
+  it. A test pins this.
 - The frontmatter is read as plain and quoted `key: value` lines. A flow
   mapping, a tag, an anchor, a merge key, a value over several lines for
   `status` or `type`, or either key twice gives `incomplete`, because any of
