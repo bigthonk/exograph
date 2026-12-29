@@ -531,6 +531,8 @@ class ApprovalCheckTests(unittest.TestCase):
             ("p.1 Nora: Approved.\n===\n", "p.1", "empty_cited_location"),
             ("p.1\nApproved by Nora\n-\n", "p.1", "empty_cited_location"),
             ("2026-06-15 Nora: Approved.\n---\n", "2026-06-15", "empty_cited_location"),
+            ("2026-06-15\nNora: Approved.\n===\n", "2026-06-15", "empty_cited_location"),
+            ("- 2026-06-15\nNora: Approved.\n---\n", "2026-06-15", "empty_cited_location"),
         ):
             with self.subTest(text=text):
                 classification, reasons, _, complete = ac.analyze_source({"text": text}, at)
@@ -579,6 +581,8 @@ class ApprovalCheckTests(unittest.TestCase):
             (">## Follow-up notes", 6),
             ("> GitHub Actions run\n> ===", 7),
             ("> GitHub Actions run\n> ---", 7),
+            ("> GitHub Actions run\n> =", 7),
+            ("1. GitHub Actions run\n2. --", 7),
             ("- # GitHub Actions run", 6),
             ("* ## Follow-up notes", 6),
             ("1. # GitHub Actions run", 6),
@@ -627,7 +631,7 @@ class ApprovalCheckTests(unittest.TestCase):
                      "m3 Nora: 2 < 3 and 5 > 4", "- Nora: Approved.", "* Omar: Noted.",
                      "1. Nora: Approved.", "> Omar asked for sign-off.",
                      "**Nora:** I **approve**.", "Nora: **Approved.**", "**2026-06-16**",
-                     "a = b", "#42 is closed", "## Rollback ##", "##", "--", "-",
+                     "a = b", "#42 is closed", "## Rollback ##", "##", "####", "--", "-",
                      "==", ":)", "Nora: ...", "| Nora | Approved. |"):
             for at in (None, "m1", "2026-06-15"):
                 with self.subTest(line=line, at=at):
