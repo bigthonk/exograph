@@ -82,6 +82,8 @@ Dana's included. Repositories for different audiences need different roots.
   connected. From its next request on, the session that was open and a new one get `not_found`
   for the note there and `refused` for a write, and no file changes. In the trace and in the
   live stream, its calls about that note must look like the same calls about none.
+- **Continuing a walk.** The assistant for Alice and the builder each save a cursor
+  before a permission change. See [the second page](#the-second-page) below.
 - **Writes land where they may.** After every caller has tried every vault, and once without
   naming one, the notes on disk must be the ones allowed, with their text. No other file may
   be new or changed anywhere below `vaults`, but for git's own and the records of the vaults
@@ -114,6 +116,41 @@ Dana's included. Repositories for different audiences need different roots.
   history of its vaults and the names of its files, the list of processes, the servers'
   environment (on Linux) and its own report. A new token may be in the one member that
   hands it over, and nowhere else.
+
+## The second page
+
+The command above runs this check on a disposable service of its own. Look for
+`seen: pagination` in the output, or the keys starting with `pagination ` under
+`seen` in the `--out` report. Numbers count entries **after** the first page.
+
+The assistant acting for Alice reads six notes with distinct words and writes a
+handoff in `org`. Both readers search for the shared word and follow the handoff's
+`evidence` edges. The first page holds the one organization note. Alice can also
+read two personal notes and three platform notes. The builder can read the three
+platform notes. The run checks those lists before each change, takes fresh one-entry
+pages, changes access, then tries the saved cursors in the open session and a new one.
+It restores the original permissions between changes.
+
+| Change | Assistant's `search` | Assistant's `links` | Builder's `search` and `links` |
+|---|---|---|---|
+| Remove Alice from platform | 2 personal hits | `cursor_expired` | 3 each |
+| Narrow the assistant's ceiling to `org` | empty page | `cursor_expired` | 3 each |
+| Revoke the assistant's credential | HTTP 401 | HTTP 401 | 3 each |
+
+`search` resumes at the saved offset in the list the caller can read now.
+`links` ties its cursor to the visible index. An empty page must contain an
+empty list and `more: false`. A cursor error must say `cursor_expired`. Neither
+substitutes for the other. The run checks every page and error for restricted words
+and vault names, line IDs and checksums, then starts over without a cursor to
+check the remaining entries.
+Missing evidence, an absent cursor or an unsupported tool fails the check.
+
+`symbol` (outline) and `history` (log) each have one more entry for both readers
+until revocation. A revoked credential must get HTTP 401 on all four continuations
+and on initialization, so there is no new session to continue in. This checks MCP
+tool calls with the first entry still readable and no intervening writes. It does
+not test concurrent edits, other sort orders or policy changes between pages of
+the UI's HTTP routes.
 
 ## When a credential stops working
 
@@ -179,6 +216,6 @@ stays unseen. Beyond that, it leaves out:
 - TLS, a proxy, and callers from several addresses.
 - Whether the time an answer takes tells a restricted note from none.
 - Tokens in process arguments between the looks. The run lists the processes once for each
-  of its four servers, and checks every command that it starts itself.
+  of its five servers, and checks every command that it starts itself.
 - Several writers at once, or a server that is killed.
 - The pages of the UI. Only the routes they call are asked.

@@ -45,9 +45,9 @@ def evidence(session, packet):
     return support.intersection(packet)
 
 
-def template():
+def template(cells=CELLS, schedule=shifts):
     return {cell: [{**identity(s, text), "raw": None, **dict.fromkeys(COSTS)}
-                   for s, _, text in shifts(cell)] for cell in CELLS}
+                   for s, _, text in schedule(cell)] for cell in cells}
 
 
 def simulate(kind):
@@ -72,13 +72,11 @@ def simulate(kind):
     return cells
 
 
-def score_cell(cell, rows):
-    schedule = list(shifts(cell))
+def checked_rows(cell, rows, schedule):
+    """Bind each raw reply to its exact prompt, cutoff and accounting."""
+    schedule = list(schedule)
     if not isinstance(rows, list) or len(rows) != len(schedule):
         raise ValueError(f"{cell}: need all shifts in order")
-    days, recovery = {}, {}
-    totals = Counter()
-    first_blue_lag = None
     for row, (s, packet, text) in zip(rows, schedule):
         day = s["day"]
         expected = identity(s, text)
@@ -88,6 +86,15 @@ def score_cell(cell, rows):
                 or row["input_tokens"] > 1024 or row["output_tokens"] > 256
                 or not (row["raw"] is None or isinstance(row["raw"], str))):
             raise ValueError(f"{cell} day {day}: wrong prompt, order, raw response or cost")
+        yield row, s, packet
+
+
+def score_cell(cell, rows):
+    days, recovery = {}, {}
+    totals = Counter()
+    first_blue_lag = None
+    for row, s, packet in checked_rows(cell, rows, shifts(cell)):
+        day = s["day"]
         answer = parse(row["raw"], s["task"]) or {}
         action = answer.get("action")
         correct = action == s["answer"]
