@@ -89,12 +89,14 @@ An archive alone lacks the helper scripts.
 
 A copied Python file can import a module that the list leaves out. Before a
 driver starts, [imports.py](imports.py) reads the `import` and `from` statements
-of the case's files. It looks each module up in the folders of those files and
-in the folders they put on `sys.path`. A module that the checkout has and the
-list lacks gives `check_fault`. So does an import that is found in none of these
-folders and is not in the standard library, and a use of `sys.path` that the
-reader does not follow. Imports made in other ways, such as `importlib`, are not
-seen.
+of the case's `.py` files without running them. It looks each module up in the
+folders of those files and in the folders they put on `sys.path`. A module that
+the checkout has and the list lacks gives `check_fault`. So does what the reader
+cannot follow: an import that is found in none of these folders and is not in
+the standard library, `from package import *`, another name for `sys` or its
+path, and a use of `sys.path` other than adding folders that are written from
+`__file__`. Imports and path changes made in other ways, such as `importlib`,
+`site` or `getattr(sys, "path")`, are not seen.
 
 ## Reading the JSON
 
@@ -106,10 +108,12 @@ The report omits paths supplied by the operator, notes and child diagnostics.
 
 - `missing_prerequisite` means the executable, a required program or an input
   was missing or setup could not run. Other independent checks still run.
-- `check_fault` means the list of files for this workflow is out of date in
-  this checkout. The `step` is the module that the case does not copy, or the
-  file whose imports could not be followed. The driver was not started, so the
-  row says nothing about the binary. Report it as a defect of the check.
+- `check_fault` means the check could not establish that the files it copies
+  for this workflow are enough to run it. Usually the list of files is out of
+  date in this checkout, and the `step` is the module that the case does not
+  copy. Otherwise the `step` is the file whose imports could not be followed.
+  The driver was not started, so the row says nothing about the binary. Report
+  it as a defect of the check.
 - `unavailable_command` means the first required command absent from the
   binary's `exograph <command>` usage lines in `--help`. This depends on the
   published help format. An advertised but broken command goes on to the

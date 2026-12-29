@@ -2,13 +2,15 @@
 
 check.py runs a case from a folder that holds only the files the case names. A
 file there can import a module that the checkout has and the copy lacks. This
-reads the `import` and `from` statements of the named Python files, wherever
+reads the `import` and `from` statements of the named `.py` files, wherever
 they stand in a file, and looks each module up the way the checkout would: in
 the folder of every named Python file and in every folder one of them puts on
 `sys.path`. The order of those folders is not modelled, so every match has to be
-copied. Imports made by other means, such as `importlib`, are not seen.
+copied. What it cannot follow is a fault as well. Imports and path changes made
+by other means, such as `importlib`, `site` or `getattr(sys, "path")`, are not seen.
 """
 import ast
+from collections import Counter
 from pathlib import PurePosixPath
 import sys
 
@@ -74,17 +76,21 @@ def place(node, name, assigned, seen=()):
 
 def added(tree, name):
     """Yield the folders a file puts on sys.path, or the line of a use that is not followed."""
-    assigned = {}
-    for node in tree.body:
-        targets = node.targets if isinstance(node, ast.Assign) else []
-        for target in targets:
-            if isinstance(target, ast.Name):
-                # A name bound twice has no one value to follow.
-                assigned[target.id] = None if target.id in assigned else node.value
+    # A name stored more than once, anywhere in the file, has no one value to follow.
+    stored = Counter(node.id for node in ast.walk(tree)
+                     if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store))
+    assigned = {target.id: node.value for node in tree.body if isinstance(node, ast.Assign)
+                for target in node.targets if isinstance(target, ast.Name) and stored[target.id] == 1}
     entries = {}
     for node in ast.walk(tree):
-        path = None
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        # Another name for sys or for its path would hide every later change.
+        if isinstance(node, ast.Import):
+            if any(alias.name == "sys" and alias.asname not in (None, "sys") for alias in node.names):
+                yield node.lineno
+        elif isinstance(node, ast.ImportFrom):
+            if node.module == "sys" and any(alias.name in ("path", "*") for alias in node.names):
+                yield node.lineno
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             path = node.func.value
             if node.func.attr == "insert" and len(node.args) == 2 and not node.keywords:
                 entries[id(path)] = node.args[1:]
@@ -109,30 +115,46 @@ def added(tree, name):
 
 
 def provided(repo, folder, parts, names):
-    """The files below one folder that Python loads for a dotted module name."""
+    """What Python loads below one folder for a dotted module name.
+
+    None means the whole name is not there. Otherwise the answer is whether the
+    name starts at a package without __init__.py, and the files to load. For
+    such a package that is its folder: a copy has it when it has a file below.
+    """
     found = []
-    for part in parts:
+    loose = False
+    for index, part in enumerate(parts):
         if (repo / folder / part / "__init__.py").is_file():
             folder = folder / part
             found.append(folder / "__init__.py")
         elif (repo / folder / (part + ".py")).is_file():
-            return [*found, folder / (part + ".py")]
+            # A plain module has no submodules, and what it exports is not a file.
+            return None if parts[index + 1:] else (loose, [*found, folder / (part + ".py")])
         elif (repo / folder / part).is_dir():
-            folder = folder / part  # a package without __init__.py
+            folder = folder / part
+            found.append(folder)
+            loose = loose or not index
         else:
-            return found
-    # `from package import name` loads a module of that name if there is one.
+            return None
+    # `from package import name` loads a module of that name if there is one. A folder of
+    # that name counts as one, since the package may or may not define the name itself.
     for part in names:
-        for module in (folder / (part + ".py"), folder / part / "__init__.py"):
+        if part == "*":
+            raise Unfollowed  # __all__ can name modules of the package
+        for module in (folder / part / "__init__.py", folder / (part + ".py")):
             if (repo / module).is_file():
                 found.append(module)
-    return found
+                break
+        else:
+            if (repo / folder / part).is_dir():
+                found.append(folder / part)
+    return loose, found
 
 
 def faults(repo, names):
     """Yield (path, reason) for each import that a copy of only these files leaves open.
 
-    The path is the module that is not copied, or else the file that the reason is about.
+    The path is what is not copied, or else the file that the reason is about.
     """
     trees = {}
     for name in names:
@@ -149,6 +171,7 @@ def faults(repo, names):
             else:
                 folders.add(entry)
     copied = {PurePosixPath(name) for name in names}
+    copied.update(folder for name in names for folder in PurePosixPath(name).parents)
     for name, tree in trees.items():
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -164,10 +187,18 @@ def faults(repo, names):
                 if level:
                     here = PurePosixPath(name).parents
                     where = [here[level - 1]] if level <= len(here) else []
-                hits = sorted({hit for folder in where
-                               for hit in provided(repo, folder, parts, members)})
-                if not hits and (level or parts[0] not in sys.stdlib_module_names):
+                try:
+                    matches = [match for match in (provided(repo, folder, parts, members)
+                                                   for folder in where) if match is not None]
+                except Unfollowed:
+                    yield name, f"line {node.lineno} imports * from the package {shown}"
+                    continue
+                standard = not level and parts[0] in sys.stdlib_module_names
+                # A module or a package with __init__.py comes before every package without one.
+                if standard or not all(loose for loose, _ in matches):
+                    matches = [(loose, found) for loose, found in matches if not loose]
+                if not matches and not standard:
                     yield name, f"line {node.lineno} imports {shown}, which no folder of the case has"
-                for hit in hits:
+                for hit in sorted({hit for _, found in matches for hit in found}):
                     if hit not in copied:
                         yield hit.as_posix(), f"{name} line {node.lineno} imports {shown}"

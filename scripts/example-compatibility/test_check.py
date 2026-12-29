@@ -369,15 +369,74 @@ class Imports(unittest.TestCase):
         }
         self.assertEqual(self.faults(files, "lib/util.py"),
                          [("lib/util.py", "app/main.py line 4 imports util")])
-        # A plain module has no submodules. A file named like what it exports is not loaded.
-        files = {"a.py": "from far import thing\nimport far.thing\n", "far.py": "", "thing.py": ""}
+        # What a plain module exports is not a file, and it has no submodules.
+        files = {"a.py": "from far import thing\n", "far.py": "", "thing.py": ""}
         self.assertEqual(self.faults(files, "thing.py"), [])
+        files["a.py"] = "import far.thing\n"
+        self.assertEqual(self.faults(files, "thing.py"),
+                         [("a.py", "line 1 imports far.thing, which no folder of the case has")])
+
+    def test_a_package_without_init_is_a_folder_that_the_copy_needs(self):
+        files = {
+            "app/__init__.py": "CONSTANT = 1\n",
+            "app/main.py": "import pkg\nimport pkg.helper\nfrom pkg import other\n"
+                           "from . import CONSTANT\nimport json\n",
+            "app/pkg/helper.py": "", "app/pkg/other.py": "", "app/json/data.txt": "",
+        }
+        data = "app/json/data.txt"  # a folder named like a standard module is not that module
+        self.assertEqual(self.faults(files, data), [])
+        self.assertEqual(self.faults(files, data, "app/pkg/helper.py"),
+                         [("app/pkg/helper.py", "app/main.py line 2 imports pkg.helper")])
+        self.assertEqual(self.faults(files, data, "app/pkg/other.py"),
+                         [("app/pkg/other.py", "app/main.py line 3 imports pkg")])
+        self.assertEqual(sorted(self.faults(files, data, "app/pkg/helper.py", "app/pkg/other.py")), [
+            ("app/pkg", "app/main.py line 1 imports pkg"),
+            ("app/pkg", "app/main.py line 2 imports pkg.helper"),
+            ("app/pkg", "app/main.py line 3 imports pkg"),
+            ("app/pkg/helper.py", "app/main.py line 2 imports pkg.helper"),
+            ("app/pkg/other.py", "app/main.py line 3 imports pkg"),
+        ])
+        # A module comes before a folder of its name, wherever the two are on the path.
+        files = {
+            "x/main.py": "import sys\nfrom pathlib import Path\n"
+                         "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'y'))\n"
+                         "from fresh import answer\n",
+            "x/fresh.py": "answer = 1\n", "y/fresh/notes.txt": "",
+        }
+        self.assertEqual(self.faults(files, "y/fresh/notes.txt"), [])
+        self.assertEqual(self.faults(files, "y/fresh/notes.txt", "x/fresh.py"),
+                         [("x/fresh.py", "x/main.py line 4 imports fresh")])
+        files = {"a.py": "from pkg import sub\n", "pkg/__init__.py": "", "pkg/sub/mod.py": ""}
+        self.assertEqual(self.faults(files), [])
+        self.assertEqual(self.faults(files, "pkg/sub/mod.py"), [("pkg/sub", "a.py line 1 imports pkg")])
+        # Only the first name decides that. A folder further down belongs to its package.
+        files = {
+            "x/main.py": "import sys\nfrom pathlib import Path\n"
+                         "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'y'))\n"
+                         "import pkg.sub.mod\n",
+            "x/pkg/__init__.py": "", "x/pkg/sub/mod.py": "",
+            "y/pkg/__init__.py": "", "y/pkg/sub/__init__.py": "", "y/pkg/sub/mod.py": "",
+        }
+        self.assertEqual(self.faults(files), [])
+        self.assertEqual(self.faults(files, "x/pkg/sub/mod.py"), [
+            ("x/pkg/sub", "x/main.py line 4 imports pkg.sub.mod"),
+            ("x/pkg/sub/mod.py", "x/main.py line 4 imports pkg.sub.mod")])
 
     def test_what_is_not_followed_is_a_fault_too(self):
         unknown = "line 1 imports nowhere_to_be_found, which no folder of the case has"
         self.assertEqual(self.faults({"a.py": "import nowhere_to_be_found\n"}), [("a.py", unknown)])
-        self.assertEqual(self.faults({"a.py": "from . import absent\n", "b/absent.py": ""}),
-                         [("a.py", "line 1 imports ., which no folder of the case has")])
+        for text, shown in (("from .absent import thing\n", ".absent"), ("from .. import thing\n", ".."),
+                            ("import pkg.absent\n", "pkg.absent"), ("from pkg.absent import thing\n", "pkg.absent"),
+                            ("from .json import loads\n", ".json")):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    self.faults({"a.py": text, "pkg/__init__.py": "", "b/absent.py": "", "b/c.py": ""}),
+                    [("a.py", f"line 1 imports {shown}, which no folder of the case has")])
+        # __all__ can name modules of a package, so its star is not followed. Other stars load no file.
+        files = {"a.py": "from plain import *\nfrom os import *\nfrom pkg import *\n", "plain.py": "",
+                 "pkg/__init__.py": "__all__ = ['helper']\n", "pkg/helper.py": ""}
+        for left_out in ((), ("pkg/helper.py",)):
+            self.assertEqual(self.faults(files, *left_out), [("a.py", "line 3 imports * from the package pkg")])
         self.assertEqual(self.faults({"a.py": "def broken(:\n", "b.py": "import json\n"}),
                          [("a.py", "this Python cannot parse it")])
         for line in (
@@ -387,12 +446,20 @@ class Imports(unittest.TestCase):
             "sys.path.insert(0, str(Path(__file__).parent / '../lib'))",
             "sys.path.insert(0, str(Path(__file__).parent / '/opt/lib'))",
             "sys.path.insert(0, str(HERE))\nHERE = Path(__file__).parent",
+            "sys.path.insert(0, str(HERE))\nfor HERE in ():\n    pass",
+            "sys.path.insert(0, str(HERE))\n\n\ndef later():\n    global HERE\n    HERE = None",
             "print(sys.path)",
+            "import sys as runtime; runtime.path.insert(0, str(HERE / 'lib'))",
+            "from sys import path; path.insert(0, str(HERE / 'lib'))",
+            "from sys import *",
         ):
-            text = "import os\nimport sys\nfrom pathlib import Path\nHERE = Path(__file__).parent\n" + line
+            text = ("import os\nimport sys\nfrom pathlib import Path\nHERE = Path(__file__).parent\n"
+                    + line + "\nfrom colorsys import custom_helper")
             with self.subTest(line=line):
-                self.assertEqual(self.faults({"app/a.py": text + "\n"}), [
-                    ("app/a.py", "line 5 uses sys.path in a way that is not followed")])
+                # The module below has the name of a standard one, so only the path can tell.
+                self.assertEqual(self.faults({"app/a.py": text + "\n", "app/lib/colorsys.py": ""},
+                                             "app/lib/colorsys.py"),
+                                 [("app/a.py", "line 5 uses sys.path in a way that is not followed")])
 
     def stale(self, workflow="recorded-history", helper="examples/recorded-history/handoffs.py"):
         whole = next(case for case in check.CASES if case.name == workflow)
