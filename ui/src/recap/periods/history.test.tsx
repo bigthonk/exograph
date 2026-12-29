@@ -119,6 +119,7 @@ it.each([
   change.replace('Refunds', 'Unrelated'),
   change.replace('111111111111', '333333333333'),
   change.replace('2026-03-11', '2026-03-15'),
+  change.replace('2026-03-11', '2026-03'),
   change.replace('(by:alex 2026-03-11)', ''),
   change.replace('supersedes', 'fact'),
 ])('withholds an unverified step (%#)', (excerpt) => {
@@ -135,6 +136,44 @@ it.each([
   );
   expect(screen.getByText(/Decision history is incomplete/)).toBeVisible();
   expect(screen.queryByRole('link')).toBeNull();
+});
+
+it.each([
+  { at: '2026-03-15T03:00:00Z', origin: 'new', label: 'New work · 2026-03-14' },
+  { at: '2026-05-06', origin: 'import', label: 'Imported · 2026-05-06' },
+] as const)(
+  'places the highlight at $at and the linked change on its written day',
+  ({ at, origin, label }) => {
+    const { container } = render(
+      <PeriodReview
+        {...week}
+        kind="year"
+        timeZone="America/New_York"
+        coverage={{ from: '2026-01-01', through: '2026-12-31', complete: true }}
+        evidence={[{ ...restoration, at, origin }]}
+      />,
+    );
+    expect(container).toHaveTextContent(label);
+    expect(history()).toHaveTextContent(/Restoration · Limit €50.*Written 2026-03-15/);
+    expect(screen.queryByText(/Decision history is incomplete/)).toBeNull();
+  },
+);
+
+it('keeps a one-source reflection separate from a replacement with missing support', () => {
+  const view = { ...opening, theme: 'view' as const, summary: 'I reconsidered the limit.' };
+  const { rerender } = render(<PeriodReview {...week} evidence={[view]} />);
+  expect(screen.getByText(view.summary)).toBeVisible();
+  expect(screen.queryByText(/Decision history is incomplete/)).toBeNull();
+  rerender(<PeriodReview {...week} evidence={[{ ...restoration, sources: [end] }]} />);
+  expect(screen.getByText(/Decision history is incomplete/)).toBeVisible();
+});
+
+it('keeps a supplied line span for the first step', async () => {
+  const report = { ...opening, sources: [{ ...start, lines: [12, 12] as [number, number] }] };
+  render(<PeriodReview {...week} evidence={[restoration, report]} />);
+  const chain = within(history());
+  await userEvent.click(chain.getByRole('button', { name: /Inspect sources/ }));
+  expect(chain.getByText(/lines 12–12/)).toBeVisible();
 });
 
 it('uses written days inside the selected period, even when effective dates run backwards', () => {

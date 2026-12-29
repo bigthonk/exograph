@@ -86,7 +86,7 @@ function evidenceOf(input: ReviewInput, window: Window) {
     const day = window.place(item.at);
     if (!day || !summary.trim()) continue;
     const sources = citations(input.readSource, item.sources, item.conflicts);
-    if (decision) reports.push({ day, sources, item });
+    if (decision) reports.push({ sources, item });
     if (!skip && sources) selected.set(theme, { theme, origin, summary, day, sources });
   }
   return {

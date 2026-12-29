@@ -31,7 +31,6 @@ export interface Chain {
 }
 
 export interface Report {
-  day: string;
   sources: Citation[] | null;
   item: Evidence;
 }
@@ -41,9 +40,13 @@ function keyOf({ vault, note, checksum, line_id }: NoteLoc) {
 }
 
 // A second report must never drop an objection or bring back a withheld claim.
-function objectionsOf(reports: Report[]) {
+function referencesOf(reports: Report[]) {
   const objections = new Map<string, Citation[] | null>();
+  const withSpan = new Map<string, NoteLoc>();
   for (const { item, sources } of reports) {
+    for (const source of sources ?? []) {
+      if (!source.contrary && source.loc.lines) withSpan.set(keyOf(source.loc), source.loc);
+    }
     const line = item.sources.at(-1);
     if (!line?.line_id) continue;
     const key = keyOf(line);
@@ -51,7 +54,7 @@ function objectionsOf(reports: Report[]) {
     if (!sources || previous === null) objections.set(key, null);
     else objections.set(key, [...(previous ?? []), ...sources.filter((s) => s.contrary)]);
   }
-  return objections;
+  return { objections, withSpan };
 }
 
 /** Briefing supplies the surviving replacement and its immediate predecessor.
@@ -63,9 +66,9 @@ export function decisionHistory(
   read: ReviewInput['readSource'],
 ) {
   const chains = new Map<string, Chain>();
-  const objections = objectionsOf(reports);
+  const { objections, withSpan } = referencesOf(reports);
   let incomplete = !window.full;
-  for (const { day, sources, item } of reports) {
+  for (const { sources, item } of reports) {
     if (!sources) {
       incomplete = true;
       continue;
@@ -73,6 +76,11 @@ export function decisionHistory(
     if (item.theme !== 'view') continue;
     const supporting = sources.filter((line) => !line.contrary);
     const [before, after] = supporting;
+    // A personal reflection can have a single source and no replacement edge.
+    if (before && !after) {
+      const { category } = parseLine(before.excerpt);
+      if (category !== 'supersedes' && category !== 'superseded') continue;
+    }
     const last = after && step(after);
     const previous = before && step(before);
     if (
@@ -80,13 +88,15 @@ export function decisionHistory(
       !last?.replaces ||
       !previous ||
       last.replaces.id !== previous.source.loc.line_id ||
-      last.written !== day ||
-      previous.written >= day ||
+      previous.written >= last.written ||
       last.source.loc.vault !== previous.source.loc.vault
     ) {
       incomplete = true;
       continue;
     }
+    // The host places an import or instant by graph entry. Its stamp can
+    // name a different day. Both must fall within the covered period.
+    if (!window.place(last.written)) continue;
     const { vault, note, checksum } = previous.source.loc;
     const seen = new Set([last.source.loc.line_id, previous.source.loc.line_id]);
     let newer = last;
@@ -99,7 +109,8 @@ export function decisionHistory(
         break;
       }
       seen.add(id);
-      const loc = { vault, note, checksum, line_id: id };
+      const target = { vault, note, checksum, line_id: id };
+      const loc = withSpan.get(keyOf(target)) ?? target;
       const line = read(loc);
       const earlier = line && step({ loc, ...line, contrary: false });
       if (!earlier || earlier.written >= current.written) {

@@ -86,14 +86,18 @@ same thing or which policy actually applied.
   vault, note and revision. It uses the same filtered lookup, with no new
   server requests. It cannot recover a chain whose closing change the
   host omitted, or trace other titles or multiple targets unambiguously.
-- Three stated lines must have strictly increasing written days within the
-  covered period. **Effective** gives the explicit `@effective` dates and
+- The highlight uses the graph-entry day in the review zone. An imported
+  line may have been written earlier. The trace requires three stated lines
+  with strictly increasing written days inside the covered period. A year
+  or month alone leaves the day unknown.
+  **Effective** gives the explicit `@effective` dates and
   **Observed** the trailing observation date when present. Neither orders
   the steps. The review does not reconstruct intraday order, endorsements,
   historical access or what someone knew at a particular cutoff.
 - **Decision history is incomplete** means coverage is partial or a change
   cannot be checked, for example when a step is unreadable or undated.
-  **No explicit reversal** applies only to the visible evidence. It cannot
+  **No explicit reversal and restoration found in the visible evidence**
+  applies only to the records checked. It cannot
   rule out missing reports. Keep marking known gaps with `complete: false`.
 
 Run `npm test -- src/recap/periods` from `ui/`.
