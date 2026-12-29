@@ -12,6 +12,39 @@ Claude Desktop and Codex. The notes are plain Markdown. You can run it locally.
 
 Pre-alpha · macOS and Linux · Apache-2.0
 
+## What works today
+
+Connect several tools to the same memory through the [Model Context Protocol](docs/GUIDE.md#the-eight-tools).
+A new agent can look up a decision without seeing the conversation that produced it.
+
+- **Follow a claim.** See who recorded it, who they acted for, whether it was
+  stated or inferred, and what sources the author cited.
+- **Follow a correction.** Keep the earlier statement, the line that replaced it
+  and the dates that tell you which applied when.
+- **Check the code.** Link a note to a function at a specific commit and check
+  whether the indexed code has changed since.
+- **Choose where memory lives.** Keep portable Markdown files on your computer
+  or run a server with credentials and separate vaults for people, teams and agents.
+  The self-hosted preview requires you to provide transport security.
+
+Exograph only knows what participants record or index. It can't see your other
+chats, establish that an observation is true or determine who in the world has
+the answer. Those boundaries matter to the [design](docs/ARCHITECTURE.md).
+
+### Search today, reasoning next
+
+When your assistant calls `search`, Exograph matches words in your notes and code and
+returns ranked results. No language model runs inside it. Your assistant can read the
+evidence and work out what it means.
+
+I’m working on a [separate tool you could ask a question](https://github.com/bigthonk/exograph/issues/913).
+By default it would follow recorded relationships with fixed rules and show each step. If
+you chose to connect a language model of your own, it could also suggest an explanation,
+marked as an inference. Neither is in a release. Direct search stays as it is.
+
+[Where this is going](docs/decisions/2026-12-26-better-decisions-first.md) separates what
+Exograph does now from what I’m planning.
+
 ## The model is one node
 
 I think the most interesting example of collective intelligence in AI is the lab
@@ -56,7 +89,12 @@ having to choose it for its memory.
 curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh
 ```
 
-Once it says `Installed exograph` and a version, make your memory:
+Once it says `Installed exograph`, try `~/.local/bin/exograph demo` for an
+[offline handoff](demo/README.md#try-a-handoff-offline). Two simulated assistants
+use a temporary memory to show how Friday replaced Thursday as launch day.
+You need no account, and the demo registers no clients.
+
+When you're ready, make your own memory:
 
 ```sh
 ~/.local/bin/exograph init
@@ -99,6 +137,12 @@ and a briefing on what changed while you were away. In a new memory it shows how
 your first note. It listens on your own machine only, needs 0.2.0 and is a
 [preview](docs/GUIDE.md#browse-your-memory).
 
+In the separate [Larkspur tour](demo/README.md#larkspur-one-week), Dario and
+Elif both see who moved Heron’s launch. Only Dario can see the platform team’s
+internal note. Select the picture to watch the tour.
+
+[![The Larkspur tour compares the notes Dario and Elif can see side by side.](demo/media/viz-still.png)](demo/media/viz.gif)
+
 ### Add your code
 
 Exograph can also index your repositories, so that a note can point at the code it is about
@@ -111,25 +155,6 @@ cd my-project && exograph repo add .
 Running servers take it up without a restart: within seconds, or once the repositories they
 are busy with are done. For what is indexed, and for 0.1.0, which does not have the
 command, see the [guide](docs/GUIDE.md#add-your-code).
-
-## What works today
-
-Connect several tools to the same memory through the [Model Context Protocol](docs/GUIDE.md#the-eight-tools).
-A new agent can look up a decision without seeing the conversation that produced it.
-
-- **Follow a claim.** See who recorded it, who they acted for, whether it was
-  stated or inferred, and what sources the author cited.
-- **Follow a correction.** Keep the earlier statement, the line that replaced it
-  and the dates that tell you which applied when.
-- **Check the code.** Link a note to a function at a specific commit and check
-  whether the indexed code has changed since.
-- **Choose where memory lives.** Keep portable Markdown files on your computer
-  or run a server with credentials and separate vaults for people, teams and agents.
-  The self-hosted preview requires you to provide transport security.
-
-Exograph only knows what participants record or index. It can't see your other
-chats, establish that an observation is true or determine who in the world has
-the answer. Those boundaries matter to the [design](docs/ARCHITECTURE.md).
 
 ## Why Rust and Rattle
 
@@ -303,7 +328,7 @@ settings, raw answers and offline checks](docs/BENCHMARKS.md).
 | | |
 |---|---|
 | [Guide](docs/GUIDE.md) | Index code, set up a team, write from the command line, bring notes in, the eight tools |
-| [Why I’m building Exograph](docs/WHY.md) | Collective intelligence, provenance and a network of independent graphs |
+| [Why I’m building Exograph](docs/WHY.md) | Collective intelligence, provenance and the questions nobody has asked yet |
 | [Architecture](docs/ARCHITECTURE.md) | How the system works today |
 | [Contract](docs/CONTRACT.md) | File layout, tool signatures, identities and access. Version 2 is frozen |
 | [Evaluation](docs/EVAL.md) | The questions, the scoring and the token gate |

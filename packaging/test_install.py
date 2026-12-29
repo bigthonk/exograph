@@ -114,6 +114,7 @@ class Machine:
         self.archive = release.files / release.archive
         check(self.digest() == release.binary(), self.bin, "is not the executable of", release.archive)
         check(self.run("exograph", "--version") == "exograph %s\n" % release.version, "another version is reported")
+        return out
 
     def digest(self):
         return hashlib.sha256(self.bin.read_bytes()).hexdigest()
@@ -183,7 +184,11 @@ class Machine:
 
 def clean_install(base, new):
     m = Machine(base)
-    m.install(new)
+    out = m.install(new)
+    check("exograph demo" in out, out)
+    demo = m.run("exograph", "demo")
+    check(re.search(r"^Current +The launch is Friday\.", demo, re.MULTILINE), demo)
+    check(not m.root.exists(), "demo created the user's memory")
     m.run("exograph", "init", "--name", "alice", "--no-clients")
     check(m.call("status")["server"]["version"] == new.version, "status reports another version")
     m.write("harbour.md", "Harbour", TEAL)
@@ -194,7 +199,8 @@ def clean_install(base, new):
 
 def upgrade(base, old, new):
     m = Machine(base)
-    m.install(old)
+    out = m.install(old)
+    check("exograph demo" not in out, out)
     original = m.digest()
     code = m.home / "code"
     code.mkdir()

@@ -74,6 +74,66 @@ test('going back to #markdown shows it again', async t => {
   await expect(lines(page)).toBeVisible();
 });
 
+for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+  for (const reducedMotion of ['no-preference', 'reduce']) {
+    test(`the footer shows the benchmark table and Back reopens it at ${viewport.width}px (${reducedMotion})`, async t => {
+      const page = await visit(t, home, { viewport, reducedMotion });
+      const details = page.locator('#benchmarks');
+      const caption = details.locator('caption');
+      try {
+        await page.getByRole('link', { name: 'Benchmarks' }).click();
+        await expect(caption).toBeInViewport({ ratio: 1 });
+        await page.getByRole('link', { name: 'Install Exograph' }).click();
+        await details.evaluate(el => { el.open = false; });
+        await expect(caption).toBeHidden();
+        // Listen before Back to catch instant scrolling too. Only an unchanged
+        // position can count as settled without a scrollend.
+        await page.evaluate(() => {
+          window.backScroll = { start: scrollY, end: null };
+          document.addEventListener('scrollend', () => { window.backScroll.end = scrollY; });
+        });
+        await page.goBack();
+        assert.equal(new URL(page.url()).hash, '#benchmarks');
+        await expect(caption).toBeVisible();
+        // A smooth scroll can pass through the caption on its way elsewhere.
+        await page.waitForFunction(() => (window.backScroll.end ?? window.backScroll.start) === scrollY &&
+          Math.abs(document.querySelector('#benchmarks').getBoundingClientRect().top) < 1);
+        await expect(caption).toBeInViewport({ ratio: 1 });
+
+        // One page down from the Install link would leave the caption below us.
+        await page.keyboard.press('PageDown');
+        await page.waitForFunction(() => window.backScroll.end === scrollY &&
+          document.querySelector('#benchmarks caption').getBoundingClientRect().bottom < 0);
+        await page.keyboard.press('End');
+        await expect(page.getByRole('link', { name: 'Benchmarks' })).toBeInViewport({ ratio: 1 });
+      } catch (error) {
+        t.diagnostic(JSON.stringify(await page.evaluate(() => {
+          const el = document.querySelector('#benchmarks');
+          return {
+            hash: location.hash, scrollY, innerWidth, innerHeight, open: el?.open,
+            backScroll: window.backScroll ?? null,
+            details: el?.getBoundingClientRect() ?? null,
+            caption: el?.querySelector('caption')?.getBoundingClientRect() ?? null,
+          };
+        }).catch(() => null)));
+        throw error;
+      }
+    });
+  }
+}
+
+test('opening the comparison in a new tab leaves the original tab alone', async t => {
+  const page = await visit(t, home + '#benchmarks', { reducedMotion: 'reduce' });
+  await page.locator('#benchmarks summary').click();
+  await expect(page.locator('#benchmarks caption')).toBeHidden();
+  const [tab] = await Promise.all([
+    page.context().waitForEvent('page', { timeout: 5000 }),
+    page.getByRole('link', { name: 'Benchmarks' }).click({ modifiers: ['ControlOrMeta'] }),
+  ]);
+  await expect(tab.locator('#benchmarks caption')).toBeVisible();
+  await expect(page.locator('#benchmarks caption')).toBeHidden();
+});
+
 test('without JavaScript the link leads to the heading, which opens the lines', async t => {
   for (const fragment of ['', '#markdown']) {
     const page = await visit(t, home + fragment, { javaScriptEnabled: false });
@@ -84,9 +144,11 @@ test('without JavaScript the link leads to the heading, which opens the lines', 
   }
 });
 
-test('storage has a short answer and technical details stay off the landing page', async t => {
+test('storage explains local notes and what can reach the assistant’s provider', async t => {
   const page = await visit(t, home);
-  await expect(page.locator('#data p')).toHaveText('On your computer.');
+  await expect(page.locator('#data p')).toHaveText(
+    'By default, Exograph saves your notes as Markdown files in ~/exograph on your computer. ' +
+    'Your assistant can send text it retrieves from your notes to its provider.');
   await expect(page.locator('#file')).toBeHidden();
   await expect(page.locator('main')).not.toContainText('Five agents agree');
 });
