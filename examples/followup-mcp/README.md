@@ -172,21 +172,29 @@ execute tools or receive replies.
 - Evaluates the bounded Kestrel single-winner fixed-sentence vocabulary
   consumed from `eval/reasoning_gate/control.py` and `followup_control.py` (one
   organizational rule in `org/rules.md`, plans, and organizational
-  `org/dispatch.md` / `org/safety.md` logs). Multi-winner states where two
-  alternatives could both clear fail closed (`ambiguous_alternatives`), and
-  suffix-colliding berth names fail closed (`unsupported_vocabulary`). It does
-  not perform open-ended natural-language reasoning, date/expiry filtering, or
-  arbitrary prose extraction.
+  `org/dispatch.md` / `org/safety.md` logs). States where two alternatives are
+  already cleared, where an immediate simulated outcome of the requested
+  prerequisite would leave two alternatives cleared, or where two proposals
+  share a plan name fail closed (`ambiguous_alternatives`). Suffix-colliding
+  berth names and reserved sentinel plan names (`neither`, `abstain`,
+  `unsettled`) fail closed (`unsupported_vocabulary`). It does not perform
+  open-ended natural-language reasoning, date/expiry filtering, or arbitrary
+  prose extraction.
+- In `evidence` mode, withdrawals are validated bidirectionally against their
+  superseded endorsement (`org/dispatch.md`); include both lines when supplying
+  explicit evidence.
 - Suggests at most **one** next prerequisite per call (deterministic order from
   the `#1253` evaluator). When several prerequisites remain open, re-run after
   obtaining the first record.
 - Uses one-shot local `exograph call` commands rather than an atomic backend
-  snapshot: pre/post `status` checks, repeated `search` in query mode, and two
-  consistent `read` passes detect changed vaults, note/line counts, search hit
-  sets, or note checksums observed across those calls, and stale or superseded
-  caller citations fail closed as `unavailable`. Changes that occur and revert
-  between separate checks, or changes that land *after* a call finishes, are
-  not observable until the next call.
+  snapshot: pre/post `status` checks (verifying configured local caller chain,
+  readable vaults, note/line counts, defects, and skips), repeated `search` in
+  query mode (verifying expected vault coverage and identical hit sets), and
+  two consistent `read` passes detect changed identity, vaults, counts, search
+  results, or note checksums observed across those calls, and stale or
+  superseded caller citations fail closed as `unavailable`. Changes that occur
+  and revert between separate checks, or changes that land *after* a call
+  finishes, are not observable until the next call.
 - Does not modify or replace the eight default Exograph MCP tools or the
   separate opt-in `ask` companion.
 
@@ -207,7 +215,10 @@ EXOGRAPH=rattle/rust/target/debug/exograph python3 -m unittest discover -s examp
 ```
 
 All tests use public synthetic fixtures in temporary homes, run real stdio
-discovery and tool calls, compare suggestions and cited evidence against
-`eval/reasoning_gate`, test restricted sources, mid-call consistency, backend
-failure isolation, and live access revocation, and assert that every temporary
-root's files, directories, and symlinks remain unchanged.
+discovery and tool calls, drive the `#1253` two-turn Kestrel evaluation through
+the live `suggest_followup` MCP server (10/10 questions, 7/7 decisions, 8/10
+requests vs. 1/10 questions and 3/7 decisions for the naive first-proposal
+policy and 1/4 answers for the direct-search baseline), test restricted
+sources, mid-call consistency, backend failure isolation, and live access
+revocation, and assert that every temporary root's files, directories, and
+symlinks remain unchanged.

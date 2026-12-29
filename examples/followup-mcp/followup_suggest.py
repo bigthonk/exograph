@@ -27,12 +27,15 @@ TIMEOUT_SECONDS = 15.0
 
 READ_ONLY_TOOLS = frozenset({"status", "search", "read"})
 PROVENANCES = frozenset({"stated", "inferred", "hunch"})
+RESERVED_PLAN_NAMES = frozenset({"neither", "abstain", "unsettled"})
 ARG_KEYS = frozenset({"choice", "query", "evidence", "vault"})
 REF_KEYS = frozenset({"vault", "note", "lines", "line_id", "checksum"})
 
 VAULT_RE = re.compile(r"^(org|(team|person|agent)/[a-z0-9][a-z0-9-]*)$")
 LINE_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 CHECKSUM_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+OBS_MARKER_RE = re.compile(r"^\s*-\s*\[([a-z][a-z0-9_-]*)\]\s")
+SRC_RE = re.compile(r"src:\[\[([^\[\]\r\n]+)\]\]")
 
 RULE_RE = re.compile(
     r"^- \[rule\] Kestrel requires a standing Dispatch endorsement for the plan "
@@ -242,7 +245,33 @@ def _record_note_checksum(note_checksums, vault, note, checksum):
     note_checksums[key] = checksum
 
 
-def _check_status(command, deadline):
+def _expected_chain_from_who(who):
+    """Derive the expected ordered Exograph status.server.chain from --as/--for flags."""
+    actor = None
+    parents = []
+    idx = 0
+    while idx < len(who):
+        flag = who[idx]
+        if idx + 1 >= len(who):
+            raise BackendError("malformed caller flags")
+        value = who[idx + 1]
+        if flag == "--as":
+            actor = value
+        elif flag == "--for":
+            for part in value.split(">"):
+                cleaned = part.strip()
+                if not cleaned:
+                    raise BackendError("empty caller in --for chain")
+                parents.append(cleaned)
+        else:
+            raise BackendError("unsupported caller flag")
+        idx += 2
+    if not actor:
+        raise BackendError("missing --as caller")
+    return tuple([*parents, actor])
+
+
+def _check_status(command, expected_chain, deadline):
     ok, body = _call_exograph(command, "status", {}, deadline)
     if not ok:
         raise BackendError("status failed")
@@ -250,9 +279,13 @@ def _check_status(command, deadline):
     vault_info = body.get("vault")
     if not isinstance(server, dict) or not isinstance(vault_info, dict):
         raise BackendError("malformed status")
+    if server.get("identity_trust") != "local":
+        raise BackendError("unexpected identity trust")
     chain = server.get("chain")
     if not isinstance(chain, list) or not chain or not all(isinstance(c, str) and c for c in chain):
         raise BackendError("malformed chain")
+    if tuple(chain) != expected_chain:
+        raise BackendError("reported caller chain does not match configured identity")
     vaults = server.get("vaults")
     if not isinstance(vaults, list) or not all(isinstance(v, str) and VAULT_RE.fullmatch(v) for v in vaults):
         raise BackendError("malformed vaults")
@@ -271,20 +304,33 @@ def _check_status(command, deadline):
     return tuple(chain), frozenset(vaults), notes_count, lines_count
 
 
-def _sources_accessible(command, vault, obs, note_checksums, deadline):
+def _sources_accessible(command, vault, obs, line_text, note_checksums, deadline):
     sources = obs.get("sources")
     if not isinstance(sources, list):
         raise BackendError("malformed observation sources")
-    if len(sources) > MAX_SOURCES_PER_LINE:
-        return False
+    declared_targets = SRC_RE.findall(line_text)
+    if declared_targets and len(sources) < len(declared_targets):
+        raise BackendError("missing structured source metadata for declared src citation")
+    parsed_targets = set()
+    unresolved_found = False
     for src in sources:
         if not isinstance(src, dict):
             raise BackendError("malformed source entry")
-        if src.get("resolved") is not True:
-            return False
+        resolved = src.get("resolved")
+        if type(resolved) is not bool:
+            raise BackendError("missing or non-boolean source resolved flag")
         target = src.get("target")
         if not isinstance(target, str) or not target.strip() or "\0" in target:
             raise BackendError("malformed source target")
+        parsed_targets.add(target)
+        if not resolved:
+            unresolved_found = True
+    if any(target not in parsed_targets for target in declared_targets):
+        raise BackendError("declared src target missing from structured source metadata")
+    if len(sources) > MAX_SOURCES_PER_LINE or unresolved_found:
+        return False
+    for src in sources:
+        target = src["target"]
         ok, body = _call_exograph(
             command,
             "read",
@@ -412,6 +458,7 @@ def _read_verified_ref(command, ref, readable_vaults, note_checksums, deadline):
     obs_loc = obs.get("loc") if isinstance(obs, dict) else None
     category = obs.get("category") if isinstance(obs, dict) else None
     provenance = obs.get("provenance") if isinstance(obs, dict) else None
+    text_marker = OBS_MARKER_RE.match(line_text)
     if (not isinstance(obs_loc, dict)
             or obs_loc.get("vault") != ref["vault"]
             or obs_loc.get("note") != ref["note"]
@@ -420,12 +467,13 @@ def _read_verified_ref(command, ref, readable_vaults, note_checksums, deadline):
             or not isinstance(obs_loc.get("line_id"), str)
             or not LINE_ID_RE.fullmatch(obs_loc["line_id"])
             or not isinstance(category, str) or not category
+            or text_marker is None or text_marker.group(1) != category
             or not isinstance(provenance, str) or provenance not in PROVENANCES):
         raise BackendError("malformed observation metadata")
 
     # Check source accessibility BEFORE staleness so an observation unavailable
     # via a restricted or missing source behaves identically to an absent ref.
-    if not _sources_accessible(command, ref["vault"], obs, note_checksums, deadline):
+    if not _sources_accessible(command, ref["vault"], obs, line_text, note_checksums, deadline):
         return "unavailable", None
 
     if "checksum" in ref and loc["checksum"] != ref["checksum"]:
@@ -485,10 +533,13 @@ def _search_refs(command, query, vault, readable_vaults, deadline):
             or not all(isinstance(v, str) and VAULT_RE.fullmatch(v) for v in page_vaults)):
         raise BackendError("malformed vaults in search")
     page_vault_set = set(page_vaults)
-    if not page_vault_set <= readable_vaults:
-        raise BackendError("unexpected vaults in search")
-    if vault is not None and not page_vault_set <= {vault}:
-        raise BackendError("search vaults exceeded requested filter")
+    if vault is None:
+        if page_vault_set != readable_vaults:
+            raise BackendError("incomplete vault coverage in unfiltered search")
+    else:
+        expected_vaults = {vault} if vault in readable_vaults else set()
+        if page_vault_set != expected_vaults:
+            raise BackendError("search vaults did not match requested filter")
     hits = page.get("hits")
     if not isinstance(hits, list) or len(hits) > MAX_SEARCH_HITS:
         raise BackendError("malformed or oversize search hits")
@@ -816,6 +867,15 @@ def unavailable(reason, choice=DEFAULT_CHOICE, omitted=0):
 
 def _validate_supersessions(official_items):
     by_loc = {(item.vault, item.note, item.line): item for item in official_items}
+    endorsed_by_id = {}
+    for item in official_items:
+        if item.vault == "org" and item.note == "dispatch.md" and item.category == "endorsed":
+            m_end = ENDORSE_RE.match(item.text)
+            if m_end:
+                endorsed_by_id[item.loc["line_id"]] = (item, m_end.group(1))
+
+    # Forward check: every superseded_by edge on an included observation must
+    # resolve to a matching verified replacement in official_items.
     for item in official_items:
         item_endorse = ENDORSE_RE.match(item.text) if item.category == "endorsed" else None
         for s_vault, s_note, s_line, s_line_id, s_checksum in item.superseded_by:
@@ -830,15 +890,42 @@ def _validate_supersessions(official_items):
                 rep_withdraw = WITHDRAW_RE.match(rep.text)
                 if not rep_withdraw or rep_withdraw.group(1) != item_endorse.group(1):
                     return False
+
+    # Reverse check: every withdrawal must reference a verified, matching
+    # endorsement in official_items whose superseded_by points back to it.
+    for item in official_items:
+        if item.vault == "org" and item.note == "dispatch.md" and item.category == "supersedes":
+            m_wd = WITHDRAW_RE.match(item.text)
+            if not m_wd:
+                return False
+            if len(item.supersedes_targets) != 1:
+                return False
+            (target_id,) = tuple(item.supersedes_targets)
+            target = endorsed_by_id.get(target_id)
+            if target is None:
+                return False
+            target_item, target_plan = target
+            if target_plan != m_wd.group(1):
+                return False
+            expected_back = (
+                item.vault,
+                item.note,
+                item.line,
+                item.loc["line_id"],
+                item.loc["checksum"],
+            )
+            if expected_back not in target_item.superseded_by:
+                return False
     return True
 
 
 def _suggest_impl(launch, args, choice):
     binary, root, who = launch
+    expected_chain = _expected_chain_from_who(who)
     command = [binary, "call", "--root", root, *who]
     deadline = time.monotonic() + TIMEOUT_SECONDS
 
-    status_before = _check_status(command, deadline)
+    status_before = _check_status(command, expected_chain, deadline)
     _, readable_vaults, _, _ = status_before
 
     if "query" in args:
@@ -863,7 +950,7 @@ def _suggest_impl(launch, args, choice):
         refs_after = _search_refs(command, args["query"], args.get("vault"), readable_vaults, deadline)
         if sorted(refs, key=_ref_sort_key) != sorted(refs_after, key=_ref_sort_key):
             raise BackendError("search results changed during call")
-    status_after = _check_status(command, deadline)
+    status_after = _check_status(command, expected_chain, deadline)
     if status_after != status_before:
         raise BackendError("caller status changed during call")
 
@@ -911,6 +998,9 @@ def _suggest_impl(launch, args, choice):
 
     if not rules or not plans:
         return unavailable("no_supported_alternatives", choice, omitted)
+
+    if any(plan.lower() in RESERVED_PLAN_NAMES for _, plan, _ in plans):
+        return unavailable("unsupported_vocabulary", choice, omitted)
 
     # Reject duplicate plan names across proposals so distinct alternatives cannot collapse.
     if len({plan for _, plan, _ in plans}) != len(plans):

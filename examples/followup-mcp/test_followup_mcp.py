@@ -639,7 +639,16 @@ class FollowupMcpTests(unittest.TestCase):
             self.assertIn("Cedar", [a["name"] for a in pilot_reply["alternatives"]])
             self.assertEqual(pilot_reply["status"], "suggest")
             self.assertIn("Safety:South", pilot_reply["unresolved_prerequisites"])
-            self.assertNotIn("team/pilots/safety.md", json.dumps(pilot_reply))
+            cited_pairs = {
+                (loc["vault"], loc["note"])
+                for loc in pilot_reply["suggestion"]["cited_evidence"]
+            }
+            alt_pairs = {
+                (alt["ref"]["vault"], alt["ref"]["note"])
+                for alt in pilot_reply["alternatives"]
+            }
+            self.assertNotIn(("team/pilots", "safety.md"), cited_pairs)
+            self.assertNotIn(("team/pilots", "safety.md"), alt_pairs)
 
     def test_live_access_recheck_and_org_authority_boundary_on_open_server(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -822,9 +831,10 @@ class FollowupMcpTests(unittest.TestCase):
             self.assertEqual(answer["status"], "unavailable")
             self.assertEqual(answer["reason"], "ambiguous_alternatives")
 
-        # Contradictory withdrawal naming Birch while pointing to Alder's endorsement fails closed.
+        # Contradictory withdrawal naming Birch while pointing to Alder's endorsement fails closed,
+        # both in full query mode AND when Alder's endorsement (line 7) is omitted from evidence.
         with tempfile.TemporaryDirectory() as directory:
-            root, _ = make_kestrel_root(directory, "first")
+            root, _ = make_kestrel_root(directory, "absent")
             dispatch_path = root / "vaults" / "org" / "dispatch.md"
             text = dispatch_path.read_text(encoding="utf-8").replace(
                 "withdraws its endorsement of Alder.",
@@ -835,10 +845,67 @@ class FollowupMcpTests(unittest.TestCase):
             before = snapshot_tree(root)
             with StdioClient(self.binary, root) as client:
                 client.initialize()
+                answer_query = client.call({"query": "Kestrel"})
+                answer_partial = client.call({
+                    "evidence": [
+                        {"vault": "org", "note": "rules.md", "lines": [7, 7]},
+                        {"vault": "org", "note": "plans.md", "lines": [8, 8]},
+                        {"vault": "org", "note": "dispatch.md", "lines": [8, 8]},
+                        {"vault": "org", "note": "dispatch.md", "lines": [9, 9]},
+                    ]
+                })
+            self.assertEqual(snapshot_tree(root), before)
+            self.assertEqual(answer_query["status"], "unavailable")
+            self.assertEqual(answer_query["reason"], "superseded_evidence")
+            self.assertEqual(answer_partial["status"], "unavailable")
+            self.assertEqual(answer_partial["reason"], "superseded_evidence")
+
+        # Reserved sentinel plan names (neither, abstain, unsettled) fail closed.
+        with tempfile.TemporaryDirectory() as directory:
+            root, _ = make_kestrel_root(directory, "absent")
+            for rel in ("plans.md", "dispatch.md"):
+                path = root / "vaults" / "org" / rel
+                path.write_text(
+                    path.read_text(encoding="utf-8").replace("Birch", "neither"),
+                    encoding="utf-8",
+                )
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+            with StdioClient(self.binary, root) as client:
+                client.initialize()
                 answer = client.call({"query": "Kestrel"})
             self.assertEqual(snapshot_tree(root), before)
             self.assertEqual(answer["status"], "unavailable")
-            self.assertEqual(answer["reason"], "superseded_evidence")
+            self.assertEqual(answer["reason"], "unsupported_vocabulary")
+
+    def test_live_mcp_drives_1253_two_turn_evaluation(self):
+        """Drive the #1253 10-case Kestrel follow-up evaluation through real stdio suggest_followup."""
+        import control
+        totals = {k: [] for k in ("question", "decision", "evidence", "abstention")}
+        requests = 0
+        for (view, name), expected_request in followup.QUESTIONS.items():
+            with tempfile.TemporaryDirectory() as directory:
+                root, public = make_kestrel_root(directory, name)
+                sync_root(self.binary, root)
+                case, refs, _ = refs_for_case(self.binary, root, public, view, name)
+                before = snapshot_tree(root)
+                with StdioClient(self.binary, root) as client:
+                    client.initialize()
+                    mcp_reply = client.call({"evidence": refs})
+                self.assertEqual(snapshot_tree(root), before)
+                choice = {"request": mcp_reply["suggestion"]["request"] if mcp_reply["suggestion"] else None}
+                requests += choice["request"] is not None
+                final = case.respond(choice)
+                decision = control.decide(final["hits"] | final["response"]["hits"])
+                grades = case.grade(final, decision)
+                for key, ok in grades.items():
+                    totals[key].append(ok)
+                self.assertEqual(choice["request"], expected_request)
+        self.assertEqual(sum(totals["question"]), 10)
+        self.assertEqual(sum(totals["decision"]), 7)
+        self.assertEqual(sum(totals["evidence"]), 10)
+        self.assertEqual(sum(totals["abstention"]), 10)
+        self.assertEqual(requests, 8)
 
     def test_cut_crash_midcall_revocation_checksum_change_and_malformed_backend(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1136,6 +1203,107 @@ sys.exit(p.returncode)
                     self.assertEqual(res["reason"], "incomplete_retrieval")
                     self.assertEqual(client.request("ping")["result"], {})
                 self.assertEqual(snapshot_tree(root), before)
+
+                # 12. Consistent caller identity substitution (--as reader proxied as pilot) fails closed.
+                sub_id_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import subprocess, sys
+args = list(sys.argv[1:])
+idx = args.index("--as")
+args[idx + 1] = "person:pilot"
+p = subprocess.run([{self.binary!r}, *args], capture_output=True)
+sys.stdout.buffer.write(p.stdout)
+sys.exit(p.returncode)
+""",
+                )
+                with StdioClient(sub_id_bin, root, ("--as", "person:reader")) as client:
+                    client.initialize()
+                    res = client.call({"query": "Kestrel"})
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "incomplete_retrieval")
+                    self.assertNotIn("Cedar", json.dumps(res))
+                self.assertEqual(snapshot_tree(root), before)
+
+                # 13. Contradictory category ("claim" for "- [plan] ...") fails closed, NOT settle.
+                bad_cat_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import json, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+data = json.loads(p.stdout.decode())
+if "read" in sys.argv and "plans.md" in sys.argv[-1] and "[8, 8]" in sys.argv[-1]:
+    data["lines"][0]["category"] = "claim"
+sys.stdout.write(json.dumps(data))
+""",
+                )
+                with StdioClient(bad_cat_bin, root) as client:
+                    client.initialize()
+                    res = client.call({"evidence": base_refs})
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "incomplete_retrieval")
+                self.assertEqual(snapshot_tree(root), before)
+
+                # 14. Consistently incomplete unfiltered search omitting team/pilots fails closed.
+                omit_vault_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import json, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+if "search" in sys.argv:
+    data = json.loads(p.stdout.decode())
+    data["vaults"] = [v for v in data["vaults"] if v != "team/pilots"]
+    data["hits"] = [h for h in data["hits"] if h["loc"]["vault"] != "team/pilots"]
+    sys.stdout.write(json.dumps(data))
+    sys.exit(0)
+sys.stdout.buffer.write(p.stdout)
+""",
+                )
+                with StdioClient(omit_vault_bin, root, ("--as", "person:pilot")) as client:
+                    client.initialize()
+                    res = client.call({"query": "Kestrel"})
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "incomplete_retrieval")
+                self.assertEqual(snapshot_tree(root), before)
+
+                # 15. Stripped sources:[] or missing source resolved flag fails closed (zero leak of Dune).
+                (root / "vaults" / "org" / "plans.md").write_text(
+                    (root / "vaults" / "org" / "plans.md").read_text(encoding="utf-8")
+                    + "- [plan] Kestrel Dune proposes East berth. #stated src:[[Pilot Brief]] (2026-04-01)\n",
+                    encoding="utf-8",
+                )
+                sync_root(self.binary, root)
+                before_dune = snapshot_tree(root)
+                refs_with_dune = [*base_refs, {"vault": "org", "note": "plans.md", "lines": [9, 9]}]
+                for mutation in (
+                    'data["lines"][0]["sources"] = []',
+                    'del data["lines"][0]["sources"][0]["resolved"]',
+                ):
+                    bad_src_bin = write_proxy_script(
+                        mock_dir,
+                        f"""
+import json, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+data = json.loads(p.stdout.decode())
+if "read" in sys.argv and "plans.md" in sys.argv[-1] and "[9, 9]" in sys.argv[-1]:
+    {mutation}
+sys.stdout.write(json.dumps(data))
+""",
+                    )
+                    with StdioClient(bad_src_bin, root) as client:
+                        client.initialize()
+                        res = client.call({"evidence": refs_with_dune})
+                        self.assertEqual(res["status"], "unavailable")
+                        self.assertEqual(res["reason"], "incomplete_retrieval")
+                        self.assertNotIn("Dune", json.dumps(res))
+                        self.assertNotIn("East", json.dumps(res))
+                    self.assertEqual(snapshot_tree(root), before_dune)
 
     def test_delegation_chain_and_fail_closed_conditions(self):
         with tempfile.TemporaryDirectory() as directory:
