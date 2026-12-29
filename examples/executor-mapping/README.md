@@ -11,16 +11,16 @@ between scoped project identifiers (`principal`, `vault`, `project`) against
 both the proposed handoff and current visible Exograph registration records.
 It reports mapping evidence separately from access rights and execution
 permission, and never writes notes or creates grants. See
-[eval/README.md](eval/README.md) for the failing evaluation question this
-capability addresses and the before-and-after verification results.
+[eval/README.md](eval/README.md) for the colocated evaluation question and
+before-and-after rationale.
 
 ## Replay the synthetic scenarios
 
 Run from the repository root on Linux with Python 3.10+ and the portable
 `exograph` binary (either on `PATH`, built at
 `rattle/rust/target/debug/exograph`, or passed via `EXOGRAPH`). Each run uses
-only public synthetic fixtures in an isolated temporary home (including all
-child `exograph` processes).
+only public synthetic fixtures in an isolated UTC temporary home (including
+all child `exograph` processes).
 
 ```sh
 cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
@@ -48,32 +48,39 @@ register (`team/executor`) and replays five checks:
    inputs and reports inside the audience authorized for the inspected vaults.
 2. Keep existing registration records in the
    [exploration register convention](../exploration/README.md#collect-from-one-vault):
-   - `<vault>/exploration/history.md` starts with `# history` and a
+   - `<vault>/exploration/history.md` starts with `# history` and a single
      `- [scope] <P1> <P2> ... #stated (YYYY-MM-DD)` entry naming the register's
      exact project set. The receiving register also holds the scheduled
-     `- [request] {...} #stated (YYYY-MM-DD)` entry cited by the handoff.
+     `- [request] {...} #stated (YYYY-MM-DD)` entry cited by the handoff, with
+     a unique request ID across the register's history.
    - Each project note `<vault>/exploration/<Project>.md` starts with
-     `# <Project>`, a `- [project] <Project> #stated (YYYY-MM-DD)` marker, and
-     its `[finding]` observations.
-3. Have a human issuer record one `note_append` observation per alias in a
-   readable vault with `category: "approval"`, `provenance: "stated"`,
-   explicit UTC `date`, full-day `@effective[from,to)` (`from` inclusive, `to`
-   exclusive), and a resolved `src:[[...]]` source note in the same vault.
-   Each approval observation binds `mapping_id`, the complete sorted alias set,
-   the sole destination alias, both scoped project identifiers, the allowed
-   operation, and the cited source's `sha256:...` digest so approvals from
-   different mappings cannot be combined and source edits cannot be masked:
+     `# <Project>`, a single `- [project] <Project> #stated (YYYY-MM-DD)`
+     marker, and its `[finding]` observations. Every physical entry in a
+     register note must appear in detailed `read` lines, and unsuperseded
+     register lines must have open-ended `valid == {"from": date}`.
+3. Have a human issuer record all alias approvals for one `mapping_id` in a
+   single readable approval note via `note_append` with `category: "approval"`,
+   `provenance: "stated"`, explicit UTC `date`, full-day `@effective[from,to)`
+   (`from` inclusive, `to` exclusive), and a resolved `src:[[...]]` source
+   note in the same vault. Each approval commits to `mapping_id`, the
+   canonical SHA-256 `spec` digest of the complete mapping specification
+   (`mapping_id`, `issuer`, `allowed_operation`, `valid_from`, `valid_to`,
+   `destination`, and all alias endpoint pairs), both scoped project
+   identifiers, the allowed operation, and the cited source's `sha256:...`
+   digest:
 
    ```text
-   Map mapping map-peak-v1 set a1,b1,c1 dest a1 alias a1 from city:team/executor:Quill to city:team/peak:Peak for trial_closure citing sha256:<64hex>
-   Map mapping map-peak-v1 set a1,b1,c1 dest a1 alias b1 from city:team/executor:Atlas to city:team/peak:River for trial_closure citing sha256:<64hex>
+   Map mapping map-peak-v1 spec sha256:<64hex> alias a1 from city:team/executor:Quill to city:team/peak:Peak for trial_closure citing sha256:<64hex>
+   Map mapping map-peak-v1 spec sha256:<64hex> alias b1 from city:team/executor:Atlas to city:team/peak:River for trial_closure citing sha256:<64hex>
    ```
 
-   An AI agent acting with `--for` cannot author a mapping approval. Record
-   approvals and run verification with UTC calendar dates (strictly no future
-   `written` or observation dates relative to UTC today). To revoke a mapping,
-   append a `supersedes` observation in the same vault pointing at the
-   approval line ID (`[[<Title>#^<line_id>]]`).
+   All visible approvals for a mapping must reside in one approval note and
+   checksum, and no other active approval with the same `mapping_id` may exist
+   in that vault. An AI agent acting with `--for` cannot author a mapping
+   approval. Record approvals and run verification with UTC calendar dates
+   (strictly no future `written` or observation dates relative to UTC today).
+   To revoke a mapping, append a `supersedes` observation in the same vault
+   pointing at the approval line ID (`[[<Title>#^<line_id>]]`).
 4. Prepare `handoff.json` with scoped project identifiers and exact line
    references (`vault/path.md#^line_id`) for the scheduled request and cited
    findings, and prepare `mapping.json` with each approval entry's note
@@ -131,15 +138,17 @@ The JSON report always separates three top-level sections:
 
 | Status | Coverage | Exit | Meaning |
 | --- | --- | ---: | --- |
-| `verified` | `complete` | 0 | Both endpoints, register records, destination, active interval, issuer, operation, mapping membership, and cited evidence (including complete source digest verification) checked out across two identical read passes. |
+| `verified` | `complete` | 0 | Both endpoints, register records, destination, active interval, issuer, operation, complete mapping `spec` digest, single approval record, and cited evidence (including complete source digest verification) checked out across two identical read passes. |
 | `rejected` | `complete` | 1 | A definitive negative result on visible records: `ambiguous_alias` (many-to-one, one-to-many, or duplicate), `expired`, `not_yet_valid`, `interval_mismatch`, `revoked`, `destination_mismatch`, `operation_mismatch`, `issuer_mismatch`, `endpoint_mismatch`, `unmapped_alias`, `checksum_mismatch`, `source_mismatch`, `evidence_mismatch`, or `register_mismatch`. |
-| `unknown` | `incomplete` | 2 | Missing, inaccessible, disputed (`contradicts`, taking precedence over both `supersedes` and approval-note checksum drift), truncated, cut, skipped, inconsistent, unstable, or invalid input/session data. Never treated as a negative result and never passes. |
+| `unknown` | `incomplete` | 2 | Missing (including absent `[scope]` or `[project]` markers), inaccessible, disputed (`contradicts`, taking precedence over both `supersedes` and approval-note checksum drift), truncated, cut, skipped, inconsistent, unstable, or invalid input/session data. Never treated as a negative result and never passes. |
 
 Visibility requires BOTH `principal == status.server.principal` AND
-`vault in status.server.vaults`. When any endpoint or evidence entry is
-outside the caller's visible scope, the verifier does not probe that vault,
-excludes inaccessible rows from conflict grouping and full-request set checks
-(preventing status/alias oracles), omits unverified mapping/request metadata,
+`vault in status.server.vaults`. Effective visibility is computed per joined
+handoff/mapping alias BEFORE conflict grouping and full-request comparisons.
+When any endpoint or evidence entry is outside the caller's visible scope, the
+verifier does not probe that vault, excludes inaccessible rows from conflict
+grouping and full-request set checks (while still enforcing per-alias request
+membership on every visible row), omits unverified mapping/request metadata,
 and emits only `{"alias": "...", "status": "unknown", "reason": "unavailable"}`.
 
 ## Limitations
@@ -150,10 +159,10 @@ and emits only `{"alias": "...", "status": "unknown", "reason": "unavailable"}`.
 - **Local identity trust.** Local `exograph serve` trusts `--as` and `--for`
   flags. Run only against a trusted local root and binary.
 - **Single-root scope and intra-vault links.** Both registers must live under
-  the connected Exograph root's `principal`. Supersession (`[supersedes]`) and
-  disputes (`[contradiction]`) are discovered via Exograph `links` in the same
-  vault as the cited observation; a revocation written in another vault or a
-  deleted note with no trace cannot be detected.
+  the connected Exograph root's `principal`. Supersession (`[supersedes]`),
+  disputes (`[contradiction]`), and conflicting `mapping_id` searches operate
+  within the approval vault; a revocation or conflicting note written in a
+  different vault, or a deleted note with no trace, cannot be detected.
 - **UTC dates.** Exograph `note_append` stamps `written` using the server's
   local calendar date, while this verifier enforces strict `<= today` against
   UTC today with no grace window. Run the server in UTC (or wait for UTC
@@ -161,13 +170,14 @@ and emits only `{"alias": "...", "status": "unknown", "reason": "unavailable"}`.
 - **No cross-call atomic snapshot.** The verifier runs two complete read passes
   and compares the entire `status` response (including `server`, `vault`
   counts/defects/skipped, `repos`, and `totals`), every inspected note checksum
-  and relation edge list, and every verified source checksum. Any change,
-  truncation, `cut` flag, inconsistent top-level `superseded` summary, or
-  stale edge checksum fails closed as `unknown`. Still recheck immediately
-  before acting.
+  and relation edge list, every verified source checksum, and the mapping-ID
+  vault search result. Any change, truncation, `cut` flag, inconsistent
+  top-level `superseded` summary, inconsistent `by` attribution, or missing/stale
+  relation locator fails closed as `unknown`. Still recheck immediately before
+  acting.
 - **No transitive or inferred mappings.** Every alias must be explicitly
-  approved in one-to-one correspondence within a single `mapping_id`. The
-  verifier checks exact canonical wording and source digests, not free-form
+  approved in one-to-one correspondence under one `spec` digest and approval
+  note. The verifier checks exact canonical wording and digests, not free-form
   source prose.
 - **Unverified conditions.** Hosted multi-writer servers, concurrent remote
   syncs, live external executors, and cross-organisation federation are outside

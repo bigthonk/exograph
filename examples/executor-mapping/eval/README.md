@@ -1,5 +1,15 @@
 # Evaluation question — executor-to-receiving project mapping
 
+## Scope note (CONTRIBUTING.md evaluation rule)
+
+GitHub issue `bigthonk/exograph#1380` explicitly scopes this work to a
+standalone read-only verifier under `examples/executor-mapping/` with no edits
+to root `eval/`, shared schemas, installers, or unrelated directories. Per the
+standalone example convention used in `examples/exploration_portfolio/eval/`
+and `examples/claim-audit/eval/`, this colocated evaluation note records
+the question, the pre-change baseline behavior on `main`, and the measured
+post-change results.
+
 ## Question
 
 > When executor aliases (`Quill`, `Atlas`, `Loft`) are handed off across
@@ -8,36 +18,31 @@
 > the caller's visible Exograph records — without disclosing inaccessible
 > project metadata or granting access/execution permission?
 
-## Before this change
+## Baseline on `main` (before this change)
 
-The existing exploration collector (`examples/exploration/collect.py`) and
-handoff reader (`eval/exploration_handoff/`) verify findings, receipts, and
-closures within a single register, and the two-register exercise in
-`bigthonk/factory#354` relied on a manual reviewer to establish whether
-`Quill` corresponds to `Peak` or `Ash`. No read-only Exograph verifier
-existed to:
+On `main`, the existing single-vault collector (`examples/exploration/collect.py`)
+verifies one register at a time (`--vault <vault> --project ...`), and the
+handoff reader (`eval/exploration_handoff/reader.py`) compares execution
+protocols without project-identity mappings. Running `examples/exploration/collect.py`
+independently on two differently named registers (`River`/`Peak`/`Delta` and
+`Elm`/`Pine`/`Ash`, as in `bigthonk/factory#354`) returns `coverage: "complete"`
+for both registers while providing no mechanism to verify whether `Quill`
+corresponds to `Peak` or `Ash`, reject an exchanged destination, detect a
+revoked alias mapping, or check scoped project mappings across access
+boundaries. That gap is the motivating problem stated in issue #1380.
 
-1. Check an explicitly approved scoped-project mapping (`principal`, `vault`,
-   `project`) against both the executor and receiving registration records
-   (`exploration/history.md` and `exploration/<Project>.md`) and the proposed
-   handoff;
-2. Reject many-to-one/one-to-many aliases, expired intervals, revoked
-   approvals, cross-mapping mixes, and exchanged destinations; or
-3. Report per-alias support while preserving vault access boundaries and
-   separating mapping evidence from access rights and execution permission.
-
-## After this change
+## Measured results after this change
 
 Run the deterministic, offline synthetic evaluation from the repository root
 with the portable Exograph binary (no model calls, no private data, isolated
-temporary homes):
+UTC temporary homes):
 
 ```sh
 python3 -I -B examples/executor-mapping/replay.py --binary "$EXOGRAPH"
 python3 -B -Werror -m unittest discover -s examples/executor-mapping -v
 ```
 
-Measured outcomes:
+Measured outcomes with Exograph 0.2.0:
 
 - **Two differently named registers (`Peak` and `Ash`)**: both verify
   independently (`verified`, exit 0) with exact per-alias citations,
@@ -46,11 +51,14 @@ Measured outcomes:
 - **Same-name / matching-measurement control (`team/twin`)**: rejected
   (`endpoint_mismatch`, `destination_mismatch`, exit 1) despite identical
   project names and finding measurements.
+- **Cross-mapping hybrid with same `mapping_id`**: rejected
+  (`evidence_mismatch`, exit 1) via the canonical `spec` digest, single
+  approval-record requirement, and same-vault active-approval search.
 - **Exchanged destination (`Peak -> Delta` and `Peak -> Ash`)**: rejected
   (`destination_mismatch`, exit 1) while reporting `supported_aliases`
   separately.
 - **Revoked mapping (`a1` superseded in `team/peak`)**: rejected (`revoked`,
-  exit 1) while accurately reporting `supported_aliases: ["b1", "c1"]` and
+  exit 1) while reporting `supported_aliases: ["b1", "c1"]` and
   `rejected_aliases: ["a1"]`.
 - **Restricted reader (`person:alex` without `team/ash` access)**: returns
   `unknown` (`incomplete`, exit 2) with zero `read`/`links`/`search` calls to

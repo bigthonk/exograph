@@ -14,8 +14,10 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO_ROOT / "eval"))
 import mcp  # noqa: E402
+import verify as verifier  # noqa: E402
 
 REQUEST_ID = "explore-c6594bc137e06ed4cb49ab5a83be90ce1f51b145e3d30bc32a025f676123adfb"
 ASH_REQUEST_ID = "explore-ash-7b4d2e9a1c3f50861234567890abcdef1234567890abcdef12345678"
@@ -31,12 +33,16 @@ def check(condition, message):
 
 @contextmanager
 def isolated_home(workdir):
-    """Ensure direct mcp.Server subprocesses inherit the isolated home, never the caller's."""
-    keys = ("HOME", "XDG_CONFIG_HOME")
-    saved = {key: os.environ.get(key) for key in keys}
+    """Ensure direct mcp.Server subprocesses inherit the isolated UTC home, never the caller's."""
+    updates = {
+        "HOME": str(workdir),
+        "XDG_CONFIG_HOME": str(workdir),
+        "TZ": "UTC",
+    }
+    saved = {key: os.environ.get(key) for key in updates}
     try:
-        for key in keys:
-            os.environ[key] = str(workdir)
+        for key, value in updates.items():
+            os.environ[key] = value
         yield
     finally:
         for key, prev in saved.items():
@@ -71,6 +77,7 @@ class SyntheticFixture:
         self.env = {
             "HOME": str(self.workdir),
             "XDG_CONFIG_HOME": str(self.workdir),
+            "TZ": "UTC",
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         }
         (self.root / "exograph.toml").write_text(
@@ -182,13 +189,37 @@ class SyntheticFixture:
                         caller=("--as", "person:carol")):
         source_id = self.add_source(ev_vault, source_rel, source_title, source_text)
         self.sync()
-        alias_set = ",".join(sorted(alias for alias, _, _ in pairs))
+
+        def spec_for(chosen_dest_alias):
+            dest_pair = next(p for p in pairs if p[0] == chosen_dest_alias)
+            draft = {
+                "mapping_id": mapping_id,
+                "issuer": issuer,
+                "allowed_operation": operation,
+                "valid_from": valid_from,
+                "valid_to": valid_to,
+                "destination": {
+                    "alias": chosen_dest_alias,
+                    "executor_project": (PRINCIPAL, dest_pair[1][0], dest_pair[1][1]),
+                    "receiving_project": (PRINCIPAL, dest_pair[2][0], dest_pair[2][1]),
+                },
+                "aliases": [
+                    {
+                        "alias": alias,
+                        "executor_project": (PRINCIPAL, exec_proj[0], exec_proj[1]),
+                        "receiving_project": (PRINCIPAL, recv_proj[0], recv_proj[1]),
+                    }
+                    for alias, exec_proj, recv_proj in pairs
+                ],
+            }
+            return verifier.mapping_spec_digest(draft)
+
         overrides = dest_override_by_alias or {}
         observations = []
         for alias, exec_proj, recv_proj in pairs:
-            voted_dest = overrides.get(alias, dest_alias)
+            spec_digest = spec_for(overrides.get(alias, dest_alias))
             text = (
-                f"Map mapping {mapping_id} set {alias_set} dest {voted_dest} "
+                f"Map mapping {mapping_id} spec {spec_digest} "
                 f"alias {alias} "
                 f"from {PRINCIPAL}:{exec_proj[0]}:{exec_proj[1]} "
                 f"to {PRINCIPAL}:{recv_proj[0]}:{recv_proj[1]} "
