@@ -792,6 +792,11 @@
     },
     {
       "file": "welcome.e2e.ts",
+      "title": "the welcome sample keeps the next action in sight after each step",
+      "areas": ["accessibility"]
+    },
+    {
+      "file": "welcome.e2e.ts",
       "title": "first run by keyboard, reset leaves real vaults alone, existing memory opens as usual",
       "areas": ["keyboard", "access", "accessibility"]
     },

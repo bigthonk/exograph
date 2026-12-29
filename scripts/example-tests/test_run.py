@@ -938,14 +938,19 @@ class Checkout(unittest.TestCase):
                 # A file run by itself must start its own tests.
                 self.assertIn('if __name__ == "__main__":', (run.REPO / name).read_text(), name)
 
-    def test_ci_runs_all_of_it_on_the_build_of_the_checkout(self):
+    def jobs(self):
         workflow = (run.REPO / ".github/workflows/ci.yml").read_text()
         jobs = re.split(r"^  ([\w-]+):\n", workflow.split("\njobs:\n", 1)[1], flags=re.M)
-        job = dict(zip(jobs[1::2], jobs[2::2]))["examples"]
-        # Every line of the job but its comments: no filter, shard, retry or ignored failure.
-        lines = [line.strip() for line in job.splitlines()
-                 if line.strip() and not line.strip().startswith("#")]
-        self.assertEqual(lines, [
+        return dict(zip(jobs[1::2], jobs[2::2]))
+
+    def lines(self):
+        """Every line of the job but its comments."""
+        return [line.strip() for line in self.jobs()["examples"].splitlines()
+                if line.strip() and not line.strip().startswith("#")]
+
+    def test_ci_runs_all_of_it_on_the_build_of_the_checkout(self):
+        # No filter, shard, retry or ignored failure.
+        self.assertEqual(self.lines(), [
             "name: examples and evaluations (their own tests)",
             "needs: scope",
             "if: needs.scope.outputs.route == 'full'",
@@ -961,10 +966,22 @@ class Checkout(unittest.TestCase):
             "- run: rustup toolchain install --no-self-update",
             "- run: python3 scripts/example-tests/test_run.py",
             "- run: cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph",
+            "- run: cargo build --locked --example import",
             "- run: python3 scripts/example-tests/run.py --binary rattle/rust/target/debug/exograph",
         ])
-        required = dict(zip(jobs[1::2], jobs[2::2]))["required"]
-        self.assertRegex(required, r"\n    needs: \[.*\bexamples\b.*\]\n")
+        self.assertRegex(self.jobs()["required"], r"\n    needs: \[.*\bexamples\b.*\]\n")
+
+    def test_the_readme_gives_the_builds_and_the_command_of_the_job(self):
+        # Its first block is what a reader runs. Without the planner's build three tests
+        # skip there as they would in the job, and the runner fails their file.
+        steps = [line.removeprefix("- run: ") for line in self.lines() if line.startswith("- run: ")]
+        commands = "".join(step + "\n" for step in steps
+                           if step.startswith("cargo build ") or "example-tests/run.py" in step)
+        self.assertEqual(commands.count("\n"), 3)
+        # Only this page. One that an editorial pull request may change alone, such as
+        # CONTRIBUTING.md, would fail here on main after that pull request had passed.
+        readme = Path(__file__).with_name("README.md").read_text()
+        self.assertEqual(re.findall(r"^```sh\n(.*?)^```$", readme, flags=re.M | re.S)[0], commands)
 
 if __name__ == "__main__":
     unittest.main()
