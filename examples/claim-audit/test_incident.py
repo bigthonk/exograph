@@ -845,6 +845,133 @@ class Incident(unittest.TestCase):
                           if r["decision"][2] == "k6"], [["record limit"]])
         self.assertEqual(incident["status"], "partial")
 
+    def test_a_day_shown_by_a_cut_walk_reaches_the_records_another_walk_shows(self):
+        # k6 <- ... <- k0 <- u <- resume, and carry <- u. The walk from `k6` stops
+        # at the record limit on `u`. It shows that `u` stood on 1 March, and
+        # the walks from `carry` and `u` show that `u` was made from `resume`. So
+        # `resume` stood on 1 March too, before the probe and before its own day.
+        self.decide("u", "resume", DECISIONS)
+        self.decide("carry", "u", DECISIONS)
+        for n, source in enumerate(["u", *("k%d" % n for n in range(6))]):
+            self.decide("k%d" % n, source, DECISIONS)
+        carry = dict(on="2026-03-05", decision=[*DECISIONS, "carry"], run="job-8")
+        k6 = dict(on="2026-03-01", decision=[*DECISIONS, "k6"], run="job-8")
+
+        def review(*rows):
+            self.rewrite(*rows)
+            with patch.object(audit, "MAX_RECORDS", 8):
+                incident = self.review()
+            self.assertEqual([a["target"] for a in incident["affected"]], ["job-8"])
+            return incident, {e["decision"][2]: (e["reliance"], e["replaced_by"], e["gaps"])
+                              for e in incident["decisions"]}
+
+        # Without the day of `k6` the days agree, and the probe replaces the reading.
+        incident, found = review(carry)
+        self.assertEqual([c["run"] for c in found["resume"][1]], ["job-11"])
+        self.assertEqual((found["resume"][0], found["resume"][2]), (audit.REPLACED, []))
+        self.assertEqual(found["carry"], (audit.RELIES, [], []))
+        self.assertEqual([r["decision"][2] for r in incident["review"]],
+                         ["hold", "derate", "carry"])
+        # The link from `u` to `resume` counts whichever walk shows it: the walk
+        # from `carry`, or the walk from `u` itself, which has no day.
+        for rows, relying in (((carry, k6), ["carry", "resume"]), ((k6,), ["resume"])):
+            incident, found = review(*rows)
+            self.assertEqual(found["resume"], (audit.RELIES, [], [INVERTED]))
+            self.assertEqual(found["k6"], ("unknown", [], ["record limit", INVERTED]))
+            self.assertEqual(found.get("carry"), (audit.RELIES, [], [INVERTED])
+                             if "carry" in relying else None)
+            self.assertEqual([(r["decision"][2], r["target"]) for r in incident["review"]],
+                             [(name, "job-8") for name in ["hold", "derate", *relying]])
+            affected, = incident["affected"]
+            self.assertEqual([r["decision"][2] for r in affected["last_reliance"]], relying)
+            self.assertEqual(incident["status"], "partial")
+            self.assertEqual({u["decision"][2]: INVERTED in u["gaps"]
+                              for u in incident["undated"]},
+                             dict.fromkeys(["u", *("k%d" % n for n in range(6)),
+                                            *(["carry"] if "carry" not in relying else [])],
+                                           True))
+        # The day goes on over every link shown, not just the first: u <- v <- resume.
+        self.setUp()
+        self.decide("v", "resume", DECISIONS)
+        self.decide("u", "v", DECISIONS)
+        for n, source in enumerate(["u", *("k%d" % n for n in range(6))]):
+            self.decide("k%d" % n, source, DECISIONS)
+        incident, found = review(k6)
+        self.assertEqual(found["resume"], (audit.RELIES, [], [INVERTED]))
+        self.assertEqual(found["k6"], ("unknown", [], ["record limit", INVERTED]))
+
+    def test_a_day_goes_round_a_cycle_once(self):
+        # k6 <- ... <- k0 <- x <- y <- x. The walk from `k6` stops on `x`, and the
+        # walks from `x` and `y` show the cycle. The day of `k6` goes round it and ends.
+        self.decide("x", "y", DECISIONS)
+        self.decide("y", "x", DECISIONS)
+        for n, source in enumerate(["x", *("k%d" % n for n in range(6))]):
+            self.decide("k%d" % n, source, DECISIONS)
+        self.rewrite(dict(on="2026-03-01", decision=[*DECISIONS, "k6"], run="job-8"),
+                     dict(on="2026-03-03", decision=[*DECISIONS, "x"], run="job-8"),
+                     dict(on="2026-03-05", decision=[*DECISIONS, "y"], run="job-8"))
+        with patch.object(audit, "MAX_RECORDS", 8):
+            incident = self.review()
+        found = {e["decision"][2]: (e["reliance"], e["gaps"]) for e in incident["decisions"]}
+        self.assertEqual({name: found[name] for name in ("k6", "x", "y")},
+                         {"k6": ("unknown", ["record limit", INVERTED]),
+                          "x": ("unknown", ["cycle", INVERTED]),
+                          "y": ("unknown", ["cycle", INVERTED])})
+        self.assertEqual([r["decision"][2] for r in incident["review"]], ["hold", "derate"])
+        # On one day the two contradict nothing. The search for a wrong day ends too.
+        self.rewrite(dict(on="2026-03-03", decision=[*DECISIONS, "x"], run="job-8"),
+                     dict(on="2026-03-03", decision=[*DECISIONS, "y"], run="job-8"))
+        with patch.object(audit, "MAX_RECORDS", 8):
+            incident = self.review()
+        found = {e["decision"][2]: (e["reliance"], e["gaps"]) for e in incident["decisions"]}
+        self.assertEqual((found["x"], found["y"]), (("unknown", ["cycle"]),) * 2)
+
+    def test_a_walk_cut_short_keeps_a_contradiction_another_walk_shows(self):
+        # d6 <- ... <- d1 <- derate (all 3 March) <- lab <- hold (5 March). The walk
+        # from `d6` stops at the record limit on the lab's report, before `hold`.
+        # The walk from `derate` shows the day of `hold`, which contradicts them all.
+        self.repoint(PUBLIC, "lab", (*DECISIONS, "hold"))
+        log = self.log.replace('{"on":"2026-03-01","decision":["org","sources/choices.md","hold"]',
+                               '{"on":"2026-03-05","decision":["org","sources/choices.md","hold"]')
+        log = log.replace('{"on":"2026-03-04","report":["org","sources/reports.md","lab"]',
+                          '{"on":"2026-03-02","report":["org","sources/reports.md","lab"]')
+        self.assertEqual(sum(a != b for a, b in zip(log.splitlines(), self.log.splitlines())), 2)
+        self.log = log
+        names = ["d%d" % n for n in range(1, 7)]
+        for name, source in zip(names, ["derate", *names]):
+            self.decide(name, source, DECISIONS)
+        rows = [dict(on="2026-03-05", withdraw="job-11", reason="Probe disconnected."),
+                *(dict(on="2026-03-03", decision=[*DECISIONS, name], run="job-11")
+                  for name in names)]
+
+        def sixth():
+            self.rewrite(*rows)
+            with patch.object(audit, "MAX_RECORDS", 8):
+                incident = self.review(incident=("2026-03-03", "2026-03-03"))
+            self.assertEqual([a["target"] for a in incident["affected"]], ["job-8", "job-11"])
+            return incident, {e["target"]: (e["reliance"], e["gaps"])
+                              for e in incident["decisions"] if e["decision"][2] == "d6"}
+
+        incident, found = sixth()
+        cut = ["record limit", INVERTED, UNPLACED]
+        self.assertEqual(found, {"job-8": ("unknown", cut), "job-11": ("unknown", cut)})
+        self.assertNotIn("d6", [r["decision"][2] for r in incident["review"]])
+        last = {a["target"]: [r["decision"][2] for r in a["last_reliance"]]
+                for a in incident["affected"]}
+        self.assertEqual(last, {"job-8": ["d1", "d2", "d3", "d4", "derate"], "job-11": []})
+        self.assertEqual([r["target"] for r in incident["review"]], ["job-8"] * 5)
+        self.assertEqual(incident["status"], "partial")
+        # With `hold` on the first day the days agree. The cut walk then shows a
+        # reliance on the probe, which stays for review with its gap.
+        self.log = self.log.replace(
+            '{"on":"2026-03-05","decision":["org","sources/choices.md","hold"]',
+            '{"on":"2026-03-01","decision":["org","sources/choices.md","hold"]')
+        incident, found = sixth()
+        self.assertEqual(found, {"job-8": ("unknown", ["record limit", UNPLACED]),
+                                 "job-11": (audit.RELIES, ["record limit"])})
+        self.assertIn(dict(on="2026-03-03", decision=[*DECISIONS, "d6"]),
+                      incident["affected"][1]["last_reliance"])
+
     def test_an_unread_decision_outside_the_interval_is_a_gap(self):
         self.decide("far", "ghost")
         self.rewrite(dict(on="2026-03-02", decision=[*DECISIONS, "far"], run="job-8"))

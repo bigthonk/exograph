@@ -351,7 +351,7 @@ def surviving(source, withdrawn):
                 and receipt["record"]["result"] == "pass")
 
 
-def basis(path, observations, on, days, stood):
+def basis(path, observations, on, days, stood, inverted):
     """Each citation under a decision, nearest first, with how the log places it.
 
     `stood` gives the day by which a record stood: the start of the history for
@@ -361,7 +361,8 @@ def basis(path, observations, on, days, stood):
     day by which the next record towards the decision stood is left out.
 
     A dated decision whose day is not the day by which it stood contradicts a
-    derivation, and then nothing under this decision is placed. Otherwise an
+    derivation. `inverted` says that one stands at or behind this decision, and
+    then nothing under this decision is placed. Otherwise an
     observation is "placed" when the decision reaches its report through dated
     decisions alone and its day is before each of theirs. On the decision's own
     day, on the very report it was derived from, it is "same day". Any other is
@@ -369,13 +370,10 @@ def basis(path, observations, on, days, stood):
     record's own run carries no date and always counts.
     """
     steps = list(reversed(path))
-    limits, possible, inverted = [], on, False
+    limits, possible = [], on
     for step in steps:
-        ref = reference(step)
         limits.append(possible)
-        possible = min(possible, stood.get(ref, possible))
-        if "decided_by" in step and days.get(ref, possible) != possible:
-            inverted = True
+        possible = min(possible, stood.get(reference(step), possible))
     certain = "" if inverted else on
     cites = []
     for index, (step, limit) in enumerate(zip(steps, limits)):
@@ -392,7 +390,7 @@ def basis(path, observations, on, days, stood):
         if "run" in step:
             cites.append((step, "placed"))
         certain = ""
-    return cites, inverted
+    return cites
 
 
 def incident_review(interval, support, events, walk, logs, ledger, fixed):
@@ -421,15 +419,47 @@ def incident_review(interval, support, events, walk, logs, ledger, fixed):
     # Every dated decision the reader can open orders the records under it too,
     # whether or not its day is inside the interval.
     walks, stood = {}, dict.fromkeys(fixed, coverage["from"])
-    for key, on in days.items() if affected else ():
-        walks[key] = reviewed, _ = walk(key)
-        if reviewed["path"] and "decided_by" in reviewed["path"][-1]:
-            for ref in map(reference, reviewed["path"]):
-                stood[ref] = min(stood.get(ref, on), on)
+    for key in days if affected else ():
+        walks[key] = walk(key)
+    # A decision nobody dated has no day to give. Its walk still shows links.
+    for log in sorted(logs) if affected else ():
+        for name, record in (ledger(log) or {}).items():
+            key = (*log, name)
+            if key not in walks and record["claim"] == premise["claim"]:
+                walks[key] = walk(key)
+    # A walk may stop at the record limit. So no walk speaks for itself alone:
+    # each day goes on along every link that any walk shows, and a day that
+    # contradicts a derivation counts for every decision that leads to it.
+    made_from, decided = {}, set()
+    for key, (reviewed, _) in walks.items():
+        refs = list(map(reference, reviewed["path"]))
+        made_from.update(zip(refs[1:], refs))
+        if key in days and refs and "decided_by" in reviewed["path"][-1]:
+            decided.add(key)
+            for ref in refs:
+                stood[ref] = min(stood.get(ref, days[key]), days[key])
+    for ref, on in sorted(stood.items(), key=lambda item: item[1]):
+        while ref in made_from:
+            ref = made_from[ref]
+            if ref in stood and stood[ref] <= on:
+                break  # A day as early went on from here already.
+            stood[ref] = on
+    wrong = {key for key in decided if stood[key] != days[key]}
+
+    def contradicted(path):
+        """Whether a wrong day stands on this path or behind its end in another walk."""
+        seen, ref = set(), reference(path[-1]) if path else None
+        while ref is not None and ref not in seen:
+            if ref in wrong:
+                return True
+            seen.add(ref)
+            ref = made_from.get(ref)
+        return False
 
     def reach(path, on, named=()):
         """Targets the ancestry cites for certain, those it may cite, and standing passes."""
-        cites, inverted = basis(path, observations, on, days, stood)
+        inverted = contradicted(path)
+        cites = basis(path, observations, on, days, stood, inverted)
         sure = {origin: premise} if origin in map(reference, path) else {}
         loose, fresh = {}, {}
         for cite, state in cites:
@@ -510,7 +540,7 @@ def incident_review(interval, support, events, walk, logs, ledger, fixed):
             later = key in dated and key not in stood
             if key in days or later or record["claim"] != premise["claim"]:
                 continue
-            reviewed, hidden = walk(key)
+            reviewed, hidden = walks[key]
             sure, loose, _, inverted = reach(reviewed["path"], as_of)
             targets = [t for t in affected if t in sure or t in loose]
             if targets or hidden or inverted:

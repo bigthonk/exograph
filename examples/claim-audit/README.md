@@ -317,6 +317,13 @@ it, the exception included, and every target that its claim records do
 not cite is `unknown`. `timing` places the decision's day
 `before withdrawal`, on the `withdrawal day` or `after withdrawal`.
 
+A walk that stops at 128 records is not read alone. The review walks
+every dated decision and every decision on this claim in a selected
+log. A day goes on along each link that any of these walks shows, and
+a day that contradicts a derivation counts for every decision that
+leads to it over those links. The entry keeps its `record limit` gap.
+A link that no walk reaches orders nothing, and the result is partial.
+
 | `incident.status` | Meaning |
 | --- | --- |
 | review | Complete. At least one explicit reliance in the interval |
