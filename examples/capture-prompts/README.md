@@ -190,13 +190,21 @@ capture. Neither is needed here.
 `inspect_topic` reads a topic note and its relation links through a fresh
 verified session, checks the note's SHA-256 checksum, line spans, observation
 completeness, contract shapes and full currency (`valid.from` and `valid.to`),
-and returns one of three statuses:
+and returns one of three statuses. Every observation and every link endpoint
+in the note must carry the checksum of the revision that was read. For each
+proposal it reads the cited message again: `resolved` only says that a source
+of that title exists, not that the message still names this proposer and
+wording.
 
 | Status | Meaning | Decision count |
 | --- | --- | --- |
 | `recorded` | Caller has read access; note and relation links were read in full and verified. | Exact integer (`direct_choices + adopted_proposals` over current lines). Unadopted proposals and future-effective lines count as `0` current decisions. |
 | `missing` | Caller has read access (`vault` is in `status.server.vaults`); note does not exist. | `0` (nothing recorded yet; distinct from a recorded proposal or rejection). |
-| `unavailable` | Vault is not readable by this caller, or identity, `read`, `links`, checksum, observation coverage or frontmatter verification failed or was truncated. | `null` / `None` (never reported as `0`). |
+| `unavailable` | Vault is not readable by this caller, or identity, `read`, `links`, checksum, observation coverage or frontmatter verification failed or was truncated. Also when an observation or link endpoint is of another revision, or an adoption cites a proposal that is not in the note or whose cited message is gone or changed. | `null` / `None` (never reported as `0`). |
+
+A proposal nobody adopted whose cited message is gone or changed reads back
+as `recorded` with role `unknown`: it counts as neither a proposal nor a
+decision. A source that cannot be read at all gives `unavailable`.
 
 Every write verifies that the caller chain begins with `person:<name>` and
 restricts capture to that caller's own private vault (`person/<name>`). A

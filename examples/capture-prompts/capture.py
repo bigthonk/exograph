@@ -52,6 +52,10 @@ VAULT_RE = re.compile(r"org|(?:team|person|agent)/[a-z0-9][a-z0-9-]*")
 AT_RE = re.compile(r"m[0-9]+")
 
 
+class Unsupported(replay.Stop):
+    """The cited source or message is gone, or no longer gives this proposer and wording."""
+
+
 @dataclass(frozen=True)
 class OwnerDecision:
     """A decision the owner stated directly. The topic stays fixed across edits."""
@@ -654,6 +658,10 @@ def read_note_strict(client, vault, note, *, allow_title=False, require_source=F
     if f"sha256:{hashlib.sha256(full_raw.encode()).hexdigest()}" != checksum:
         raise replay.Incomplete("The reconstructed note text does not match its checksum.")
 
+    # A line of another revision can carry another validity: hold each to this checksum.
+    if any((obs.get("loc") or {}).get("checksum") != checksum for obs in typed):
+        raise replay.Incomplete("An indexed observation is not of the revision that was read.")
+
     if not require_source:
         seen_lines = set()
         for obs in typed:
@@ -693,12 +701,12 @@ def read_source_strict(client, vault, source_title, source_at, *, proposed_by=No
         raise ValueError("Source citation requires a message anchor like m1.")
     source = read_note_strict(client, vault, source_title, allow_title=True, require_source=True)
     if source is None:
-        raise replay.Stop(
+        raise Unsupported(
             f"No source {source_title!r} exists under sources/ in {vault}."
         )
     matched = [line for line in source["text"] if re.match(re.escape(source_at) + r"\b", line)]
     if len(matched) != 1:
-        raise replay.Stop(
+        raise Unsupported(
             f"Source {source['note']} must have exactly one line starting with {source_at}."
         )
     quote = matched[0]
@@ -706,7 +714,7 @@ def read_source_strict(client, vault, source_title, source_at, *, proposed_by=No
         if not source_supports_proposal(
             quote, source_at=source_at, proposed_by=proposed_by, text=text
         ):
-            raise replay.Stop(
+            raise Unsupported(
                 f"Source {source['note']} @{source_at} does not attribute this proposal wording to {proposed_by}."
             )
     return SourceEvidence(
@@ -775,6 +783,7 @@ def same_current_observation(line, typed, raw_text):
 
 def find_duplicate(client, vault, line):
     """Search one vault completely for an identical current observation."""
+    same_head = f"- [{line['category']}] {line['text']} #{line['provenance']} (by:"
     cursor = None
     for _ in range(replay.PAGES):
         args = {
@@ -801,15 +810,29 @@ def find_duplicate(client, vault, line):
                 or (body["more"] and not body.get("cursor"))):
             raise replay.Incomplete("The search for an existing observation did not finish completely.")
         for hit in body.get("hits") or []:
-            if "line_id" not in hit["loc"]:
-                continue
+            loc = hit["loc"]
             typed_line = hit.get("line")
             hit_text = hit.get("text")
+            if "line_id" not in loc and typed_line is None and "by" not in hit:
+                # Other note text: a heading, prose or a source message. Outside
+                # sources/ it is never this entry itself without the line it is on.
+                if (not str(loc.get("note")).startswith("sources/") and isinstance(hit_text, list)
+                        and any(isinstance(shown, str) and shown.lstrip().startswith(same_head)
+                                for shown in hit_text)):
+                    raise replay.Incomplete("A search hit showed this observation without its line.")
+                continue
             if (not isinstance(typed_line, dict) or not isinstance(hit_text, list)
                     or not hit_text or not isinstance(hit_text[0], str) or not hit_text[0].strip()):
                 raise replay.Incomplete("A search observation hit omitted required detailed fields.")
+            span = loc.get("lines")
+            hit_line_id = loc.get("line_id")
+            if (typed_line.get("loc") != loc
+                    or not isinstance(span, list) or len(span) != 2
+                    or not all(type(n) is int for n in span) or span[0] < 1 or span[1] != span[0]
+                    or not isinstance(hit_line_id, str) or not LINE_ID_RE.fullmatch(hit_line_id)):
+                raise replay.Incomplete("A search observation hit omitted its line span or line ID.")
             if same_current_observation(line, typed_line, hit_text[0]):
-                return hit["loc"]
+                return loc
         cursor = body.get("cursor")
         if not body["more"]:
             return None
@@ -838,18 +861,28 @@ def _canonical_stamp(obs):
     return f"(by:{actor_name}@{author['id']} {obs['written']})"
 
 
-def classify_note(note_data, edges, *, expected_title):
+def classify_note(note_data, edges, *, expected_title, source_supports=None):
     """Classify every observation line in a topic note into verified roles.
 
-    Raises replay.Incomplete if a canonical adoption line points to a verified
-    proposal in the same note with matching wording, yet the expected relation
-    edge is missing from `links` (missing verification evidence, never a
-    verified zero-decision result).
+    Raises replay.Incomplete where the evidence of an adoption is missing, which
+    is never a verified zero-decision result: an edge that names another revision
+    of this note, a canonical adoption line whose proposal is not in the note or
+    whose proposal has no supporting source, or one whose wording matches a
+    verified proposal while `links` has no relation edge between the two.
+
+    `source_supports(title, at, proposed_by, text)` reads the cited message again.
+    `resolved` only says that a source of that title exists.
     """
     vault = note_data["vault"]
     note = note_data["note"]
     title = frontmatter_title(note_data["text"])
     title_ok = title == expected_title
+
+    for edge in edges:
+        for end in (edge.get("from"), edge.get("to")):
+            if (isinstance(end, dict) and end.get("vault") == vault and end.get("note") == note
+                    and end.get("checksum") != note_data["checksum"]):
+                raise replay.Incomplete("A relation edge names another revision of the topic note.")
 
     outgoing_mentions = {}
     for edge in edges:
@@ -914,14 +947,17 @@ def classify_note(note_data, edges, *, expected_title):
             if raw.startswith(prefix) and raw.endswith(suffix):
                 body_text = raw[len(prefix):-len(suffix)]
                 if valid(body_text):
-                    if sources[0].get("resolved") is True:
+                    supported = sources[0].get("resolved")
+                    if supported is True and source_supports is not None:
+                        supported = source_supports(src_target, src_at, author["actor"], body_text)
+                    if supported is True:
                         entry["role"] = ROLE_PROPOSAL
                         entry["text"] = body_text
                         entry["proposed_by"] = author["actor"]
                         entry["source_title"] = src_target
                         entry["source_at"] = src_at
                         proposals_by_id[line_id] = entry
-                    elif sources[0].get("resolved") is False:
+                    elif supported is False:
                         unresolved_proposals_by_id[line_id] = {
                             "current": current,
                             "text": body_text,
@@ -977,6 +1013,10 @@ def classify_note(note_data, edges, *, expected_title):
                                 target["adopted_by"].append(line_id)
                         else:
                             unresolved_target = unresolved_proposals_by_id.get(pid)
+                            if target is None and unresolved_target is None:
+                                raise replay.Incomplete(
+                                    f"Proposal #^{pid} cited by adoption #^{line_id} is not in the note."
+                                )
                             if (unresolved_target is not None and unresolved_target["current"]
                                     and valid(adopted_text) and adopted_text == unresolved_target["text"]):
                                 raise replay.Incomplete(
@@ -1112,9 +1152,11 @@ def verify(
             and edge.get("from", {}).get("vault") == vault
             and edge.get("from", {}).get("note") == note
             and edge.get("from", {}).get("line_id") == written["line_id"]
+            and edge.get("from", {}).get("checksum") == append_checksum
             and edge.get("to", {}).get("vault") == vault
             and edge.get("to", {}).get("note") == note
             and edge.get("to", {}).get("line_id") == proposal.line_id
+            and edge.get("to", {}).get("checksum") == append_checksum
             for edge in edges
         )
         if not linked:
@@ -1550,7 +1592,22 @@ def inspect_topic(binary, root, project, topic, *, chain=CHAIN, vault=None):
                     "entries": [],
                 }
             edges = read_links_strict(client, target_vault, note)
-            title_ok, entries = classify_note(note_data, edges, expected_title=title)
+            checked = {}
+
+            def source_supports(*cited):
+                if cited not in checked:
+                    try:
+                        read_source_strict(
+                            client, target_vault, cited[0], cited[1], proposed_by=cited[2], text=cited[3]
+                        )
+                        checked[cited] = True
+                    except Unsupported:
+                        checked[cited] = False
+                return checked[cited]
+
+            title_ok, entries = classify_note(
+                note_data, edges, expected_title=title, source_supports=source_supports
+            )
     except (replay.Stop, replay.Incomplete, RuntimeError, KeyError, TypeError, ValueError, AttributeError):
         return unavailable("read unavailable")
 

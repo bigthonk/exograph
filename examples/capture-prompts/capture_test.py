@@ -1,5 +1,6 @@
 """capture-1 and capture-2 tests: direct choices, assistant proposals, adoption and boundaries."""
 from collections import Counter
+import copy
 from dataclasses import replace
 import json
 import os
@@ -67,6 +68,29 @@ class Capture(unittest.TestCase):
 
     def inspect(self, project="juniper", topic="rollback-rehearsal", **kwargs):
         return capture.inspect_topic(BINARY, self.root, project, topic, **kwargs)
+
+    def altered(self, tool, change):
+        """Change real replies of one tool. Each changed reply must still pass the shape checker."""
+        real_call = capture.replay.Client.call_when_ready
+        changed = []
+
+        def call(client, name, **args):
+            ok, body = real_call(client, name, **args)
+            if name == tool and ok:
+                reply = copy.deepcopy(body)
+                if change(reply):
+                    self.assertFalse(capture.replay.mcp.check(tool, args, True, reply))
+                    changed.append(args)
+                    body = reply
+            return ok, body
+
+        return patch.object(capture.replay.Client, "call_when_ready", call), changed
+
+    def assert_unavailable(self, seen):
+        self.assertEqual(seen["status"], "unavailable")
+        for key in ("decisions", "direct_choices", "adopted_proposals", "assistant_proposals",
+                    "unknown", "entries"):
+            self.assertIsNone(seen[key], key)
 
     # ---- existing capture-1 invariants (direct user choice)
 
@@ -458,8 +482,10 @@ class Capture(unittest.TestCase):
         }
         edges = [{
             "kind": "relation", "name": "mentions",
-            "from": {"vault": capture.VAULT, "note": note_path, "line_id": aid},
-            "to": {"vault": capture.VAULT, "note": note_path, "line_id": pid},
+            "from": {"vault": capture.VAULT, "note": note_path, "line_id": aid,
+                     "checksum": note_data["checksum"]},
+            "to": {"vault": capture.VAULT, "note": note_path, "line_id": pid,
+                   "checksum": note_data["checksum"]},
         }]
         title_ok, entries = capture.classify_note(note_data, edges, expected_title="juniper rollback-rehearsal")
         self.assertTrue(title_ok)
@@ -1454,6 +1480,273 @@ class Capture(unittest.TestCase):
         )
         with self.assertRaisesRegex(capture.replay.Stop, "active proposing agent"):
             self.offer(accept_proposal, proposal=wrong_agent)
+
+    # ---- evidence that is gone or of another revision is never a verified count
+
+    def adopt_seeded_proposal(self):
+        self.seed_source()
+        self.offer(accept_proposal, proposal=capture.PROPOSAL)
+        pid = self.inspect()["entries"][0]["line_id"]
+        self.offer(
+            accept_adoption,
+            adoption=capture.ProposalAdoption("juniper", "rollback-rehearsal", pid),
+        )
+        seen = self.inspect()
+        self.assertEqual((seen["status"], seen["decisions"], seen["assistant_proposals"]), ("recorded", 1, 1))
+        return pid
+
+    def test_adoption_whose_proposal_is_gone_reports_unavailable_not_zero(self):
+        pid = self.adopt_seeded_proposal()
+
+        # Delete only the proposal line from the Markdown file and rebuild the index.
+        path = os.path.join(self.root, "vaults", NOTE)
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines(keepends=True)
+        kept = [line for line in lines if not line.startswith("- [proposal] ")]
+        self.assertEqual(len(kept), len(lines) - 1)
+        with open(path, "w", encoding="utf-8") as f:
+            f.writelines(kept)
+        capture._rebuild_index(BINARY, self.root)
+        disk = self.disk()
+        self.assertIn(f"[[juniper rollback-rehearsal#^{pid}]]", disk[NOTE])
+        self.assertNotIn("- [proposal] ", disk[NOTE])
+
+        self.assert_unavailable(self.inspect())
+        # No path that reads the note takes the surviving line for a verified state.
+        for options in (
+            dict(decision=capture.OwnerDecision("juniper", "rollback-rehearsal", WEDNESDAY)),
+            dict(proposal=capture.PROPOSAL),
+            dict(adoption=capture.ProposalAdoption("juniper", "rollback-rehearsal", pid)),
+        ):
+            with self.assertRaisesRegex(capture.replay.Incomplete, "is not in the note"):
+                self.offer(accept, **options)
+        self.assertEqual(self.disk(), disk)
+
+    def test_cited_message_changed_or_gone_after_adoption_reports_unavailable(self):
+        self.adopt_seeded_proposal()
+        tuesday = capture.PROPOSAL.text
+        edits = {
+            "removed": "# Juniper handoff\n\nm2 person:alice: I saw this.\n",
+            "withdrawn": "# Juniper handoff\n\nm1 agent:codex: Withdrew the Tuesday suggestion.\n",
+            "other speaker": f"# Juniper handoff\n\nm1 person:alice: Proposed: {tuesday}.\n",
+            "other wording": f"# Juniper handoff\n\nm1 agent:codex: Proposed: {WEDNESDAY}.\n",
+            "said twice": capture.PROPOSAL_SOURCE_TEXT + f"m1 agent:codex: Proposed: {WEDNESDAY}.\n",
+        }
+        for name, content in edits.items():
+            with self.subTest(name):
+                self.seed_source(content=content)
+                # The source title is intact: the proposal line still cites a resolved source.
+                with capture.replay.Client(BINARY, self.root, capture.CHAIN) as client:
+                    client.identify(capture.CHAIN)
+                    note = capture.read_note_strict(
+                        client, capture.VAULT, "decisions/juniper/rollback-rehearsal.md"
+                    )
+                self.assertEqual(
+                    [line["sources"] for line in note["lines"]],
+                    [[{"target": capture.PROPOSAL_SOURCE_TITLE, "at": "m1", "resolved": True}], []],
+                )
+                self.assert_unavailable(self.inspect())
+
+                # With the message back, the same note reads as before.
+                self.seed_source()
+                seen = self.inspect()
+                self.assertEqual(seen["status"], "recorded")
+                self.assertEqual(seen["decisions"], 1)
+                self.assertEqual(
+                    [e["role"] for e in seen["entries"]], [capture.ROLE_PROPOSAL, capture.ROLE_ADOPTION]
+                )
+
+    def test_proposal_whose_cited_message_changed_is_not_read_back_as_a_proposal(self):
+        self.seed_source()
+        self.offer(accept_proposal, proposal=capture.PROPOSAL)
+        self.assertEqual(self.inspect()["assistant_proposals"], 1)
+        for content in (
+            "# Juniper handoff\n\nm2 person:alice: I saw this.\n",
+            "# Juniper handoff\n\nm1 agent:codex: Withdrew the Tuesday suggestion.\n",
+        ):
+            self.seed_source(content=content)
+            seen = self.inspect()
+            self.assertEqual(seen["status"], "recorded")
+            self.assertEqual(seen["decisions"], 0)
+            self.assertEqual(seen["assistant_proposals"], 0)
+            self.assertEqual(seen["unknown"], 1)
+            self.assertEqual([e["role"] for e in seen["entries"]], [capture.ROLE_UNKNOWN])
+
+    def test_source_that_cannot_be_read_is_not_taken_for_a_changed_message(self):
+        self.seed_source()
+        self.offer(accept_proposal, proposal=capture.PROPOSAL)
+        self.offer(accept, decision=capture.OwnerDecision("juniper", "other-topic", WEDNESDAY))
+        real_call = capture.replay.Client.call_when_ready
+        refused = []
+
+        # A read of the source that fails is no evidence about what the message says:
+        # the proposal is neither verified nor shown as one whose message changed.
+        def refuse_source(client, tool, **args):
+            if tool == "read" and args.get("note") == capture.PROPOSAL_SOURCE_TITLE:
+                refused.append(args)
+                return False, {"error": {"code": "internal", "message": "try again"}}
+            return real_call(client, tool, **args)
+
+        with patch.object(capture.replay.Client, "call_when_ready", refuse_source):
+            self.assert_unavailable(self.inspect())
+            self.assertEqual(len(refused), 1)
+            # A note that cites no source is read as before.
+            self.assertEqual(self.inspect(topic="other-topic")["decisions"], 1)
+            self.assertEqual(len(refused), 1)
+        self.assertEqual(self.inspect()["assistant_proposals"], 1)
+
+    def test_observation_of_another_revision_fails_closed(self):
+        self.offer(accept)
+        self.assertEqual(self.inspect()["decisions"], 1)
+        stale = "sha256:" + "0" * 64
+
+        def stale_and_expired(reply):
+            for obs in reply.get("lines") or []:
+                obs["loc"]["checksum"] = stale
+                obs["valid"]["to"] = "2000-01-01"
+            return bool(reply.get("lines"))
+
+        def stale_only(reply):
+            for obs in reply.get("lines") or []:
+                obs["loc"]["checksum"] = stale
+            return bool(reply.get("lines"))
+
+        disk = self.disk()
+        for change in (stale_and_expired, stale_only):
+            with self.subTest(change.__name__):
+                patched, changed = self.altered("read", change)
+                with patched:
+                    self.assert_unavailable(self.inspect())
+                    with self.assertRaisesRegex(capture.replay.Incomplete, "revision that was read"):
+                        self.offer(
+                            accept,
+                            decision=capture.OwnerDecision("juniper", "rollback-rehearsal", WEDNESDAY),
+                        )
+                self.assertEqual(len(changed), 2)
+        self.assertEqual(self.disk(), disk)
+        self.assertEqual(self.inspect()["decisions"], 1)
+
+    def test_link_endpoint_of_another_revision_fails_closed(self):
+        for end in ("from", "to"):
+            with self.subTest(end), tempfile.TemporaryDirectory() as tmp:
+                root = os.path.join(tmp, "stale-" + end)
+                capture._init_disposable_root(BINARY, root, with_proposal_source=True)
+                counts = Counter()
+                capture.offer(
+                    BINARY, root, counts, proposal=capture.PROPOSAL,
+                    enabled_project="juniper", handoff=True, ask=accept_proposal,
+                )
+                before = capture.inspect_topic(BINARY, root, "juniper", "rollback-rehearsal")
+                pid = before["entries"][0]["line_id"]
+
+                def previous_revision(reply, end=end, previous=before["checksum"]):
+                    mentions = [e for e in reply["edges"] if e.get("name") == "mentions"]
+                    for edge in mentions:
+                        edge[end]["checksum"] = previous
+                    return bool(mentions)
+
+                patched, changed = self.altered("links", previous_revision)
+                with patched:
+                    # The write path: the append lands, and is not counted as a verified save.
+                    with self.assertRaisesRegex(capture.replay.Stop, "did not resolve to the original proposal"):
+                        capture.offer(
+                            BINARY, root, counts,
+                            adoption=capture.ProposalAdoption("juniper", "rollback-rehearsal", pid),
+                            enabled_project="juniper", handoff=True, ask=accept_adoption,
+                        )
+                    self.assertEqual(counts, {"shown": 2, "accepted": 2, "saved": 1})
+                    self.assertEqual([args.get("line_id") for args in changed], [changed[0]["line_id"]])
+                    self.assertRegex(changed[0]["line_id"], r"^[0-9a-f]{12}$")
+                    # The inspection path.
+                    self.assert_unavailable(capture.inspect_topic(BINARY, root, "juniper", "rollback-rehearsal"))
+                    self.assertEqual(len(changed), 2)
+                    self.assertNotIn("line_id", changed[1])
+
+                # The same memory, read without the change: both endpoints are of the note's revision.
+                after = capture.inspect_topic(BINARY, root, "juniper", "rollback-rehearsal")
+                self.assertEqual((after["status"], after["decisions"]), ("recorded", 1))
+                self.assertNotEqual(after["checksum"], before["checksum"])
+
+    def test_links_from_other_notes_keep_a_topic_readable(self):
+        pid = self.adopt_seeded_proposal()
+        with capture.replay.Client(BINARY, self.root, capture.CHAIN) as client:
+            client.identify(capture.CHAIN)
+            client.must(
+                "note_append",
+                vault=capture.VAULT,
+                note="decisions/juniper/see-also.md",
+                title="juniper see-also",
+                observations=[{
+                    "category": "note",
+                    "text": f"See [[juniper rollback-rehearsal]] and [[juniper rollback-rehearsal#^{pid}]]",
+                    "provenance": "stated",
+                    "unsourced": capture.DIRECT_SOURCE,
+                }],
+            )
+        seen = self.inspect()
+        self.assertEqual((seen["status"], seen["decisions"], seen["unknown"]), ("recorded", 1, 0))
+
+    def test_duplicate_hit_without_complete_location_fails_closed_before_append(self):
+        other = capture.OwnerDecision("juniper", "other-topic", capture.REHEARSAL.text)
+        self.offer(accept, decision=other)
+        disk = self.disk()
+
+        def strip(*keys, markers=()):
+            def change(reply):
+                hits = [h for h in reply.get("hits") or [] if "line" in h]
+                for hit in hits:
+                    for key in keys:
+                        hit["loc"].pop(key)
+                        hit["line"]["loc"].pop(key)
+                    for key in markers:
+                        hit.pop(key)
+                return bool(hits)
+            return change
+
+        cases = (
+            ("line_id", strip("line_id"), "line span or line ID"),
+            ("lines", strip("lines"), "line span or line ID"),
+            ("both", strip("line_id", "lines"), "line span or line ID"),
+            ("no typed line", strip("line_id", markers=("line", "by")), "without its line"),
+        )
+        for name, change, message in cases:
+            with self.subTest(name):
+                patched, changed = self.altered("search", change)
+                with patched:
+                    with self.assertRaisesRegex(capture.replay.Incomplete, message):
+                        self.offer(accept)
+                self.assertEqual(len(changed), 1)
+                self.assertEqual(self.disk(), disk)
+                self.assertEqual(self.counts["saved"], 1)
+
+        # The same search, unchanged, finds the entry and still writes no second copy.
+        result, _ = self.offer(accept)
+        self.assertIn("Already at person/alice decisions/juniper/other-topic.md line 12", result)
+        self.assertEqual(self.disk(), disk)
+
+    def test_ordinary_note_hits_do_not_block_a_save(self):
+        # A source may quote the very entry. Its lines are text, not observations.
+        quoted = (
+            f"- [decision] {capture.REHEARSAL.text} #stated (by:codex@0a1b2c3d 2026-12-01) "
+            f"(unsourced - owner fiat, {capture.DIRECT_SOURCE}) (2026-12-01)"
+        )
+        self.seed_source(content=capture.PROPOSAL_SOURCE_TEXT + quoted + "\n")
+        seen = []
+
+        def watch(reply):
+            seen.extend(reply.get("hits") or [])
+            return False
+
+        patched, _ = self.altered("search", watch)
+        with patched:
+            result, _ = self.offer(accept)
+        self.assertIn("Saved at person/alice decisions/juniper/rollback-rehearsal.md line 12", result)
+        self.assertEqual(
+            sorted(hit["text"][0] for hit in seen if "line" not in hit and "line_id" not in hit["loc"]),
+            sorted(capture.PROPOSAL_SOURCE_TEXT.splitlines()[:1] + capture.PROPOSAL_SOURCE_TEXT.splitlines()[2:]
+                   + [quoted]),
+        )
+        self.assertEqual(self.inspect()["decisions"], 1)
 
     # ---- access boundaries & missing data vs negative result
 
