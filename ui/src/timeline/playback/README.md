@@ -127,7 +127,10 @@ ends with the sheet.
   When any part of the note or its linked evidence was skipped, failed, cut, truncated, or
   left an unread replacement, the availability summary says that evidence is incomplete rather
   than reporting a negative result. A replacement that a shortened list still names is listed
-  when its note was read, and the evidence stays incomplete: the list may have held more.
+  when its note was read, with its outcomes and what disputes it as far as these were read,
+  and the evidence stays incomplete: the list may have held more. The cards below follow the
+  lists as the server gave them, so a replacement that only a shortened list names is on none
+  of them.
 - Availability compares each line's stamp (`written`) against the selected day; a stamp is
   what the line says about when it was written down and does not prove when the vault first
   held it. Endorsements and withdrawals outside reflection cards are not evaluated here.

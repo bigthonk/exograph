@@ -16,7 +16,7 @@ import {
   type Dates,
   type Stamped,
 } from '../model';
-import type { Reflections } from '../reflections';
+import { reflect, type Reflections } from '../reflections';
 import { count } from './words';
 
 /** The most lines one `read` gives. */
@@ -205,12 +205,62 @@ const lineKey = (loc: Pick<NoteLoc, 'vault' | 'note' | 'line_id'>) =>
   `${loc.vault}\n${loc.note}\n${loc.line_id ?? ''}`;
 
 /**
+ * The reads with each shortened line's list of replacements restored, once for all that
+ * follows a replacement: the note's own whole list where the read gives one, as
+ * `reflections/model.ts` takes it, and else every replacement that the line's list or the
+ * note's shortened one names, each once. `short` holds the lines that have no whole list:
+ * one more replacement of them may be unknown. `added` says that a shortened list was used.
+ */
+function restoreLists(reads: readonly ReadResult[]) {
+  const key = (read: ReadResult) =>
+    'note' in read.loc ? `${read.loc.vault}\n${read.loc.note}` : '';
+  const wholeBy = new Map<string, NoteLoc[]>();
+  // A list that the server cut is short, and still names replacements: `readEvidence` read
+  // their notes for it.
+  const partBy = new Map<string, NoteLoc[]>();
+  for (const read of reads) {
+    for (const entry of read.superseded ?? []) {
+      const at = `${key(read)}\n${String(entry.line)}`;
+      if (entry.cut) partBy.set(at, [...(partBy.get(at) ?? []), ...entry.by]);
+      else wholeBy.set(at, entry.by);
+    }
+  }
+  const short = new Set<ObsLine>();
+  let added = false;
+  const restored = reads.map((read): ReadResult => {
+    if (!('note' in read.loc) || !read.lines?.some((line) => line.cut)) return read;
+    const lines = read.lines.map((line): ObsLine => {
+      if (!line.cut) return line;
+      const number = line.loc.lines?.[0];
+      const at = `${key(read)}\n${String(number)}`;
+      const whole = number === undefined ? undefined : wholeBy.get(at);
+      if (whole) return { ...line, superseded_by: whole };
+      const part = number === undefined ? undefined : partBy.get(at);
+      if (!part) {
+        short.add(line);
+        return line;
+      }
+      added = true;
+      const named = [...(line.superseded_by ?? []), ...part];
+      const by = new Map(named.map((loc) => [loc.line_id === undefined ? loc : lineKey(loc), loc]));
+      const full = { ...line, superseded_by: [...by.values()] };
+      short.add(full);
+      return full;
+    });
+    return { ...read, lines };
+  });
+  return { reads: restored, short, added };
+}
+
+/**
  * Classifies every evidence line of `evidence` against the selected historical `day`: the
  * entries of the cards about the note, any other observation line of the note itself, the
  * lines read that replace one of these at any remove, and what the cards hold on such a
  * replacement (its outcomes and what disputes it), whichever note it is in.
  * `all` is `reflect` over everything read. The cards about the note are chosen here, as
- * `about` chooses them for the screen.
+ * `about` chooses them for the screen. Where a shortened list of replacements was restored,
+ * the cards are worked out once more over the restored lists, for availability alone: what
+ * they hold on a line is looked up by the same links that lead to the line.
  * Uses each line's stamp (`written`) only, never effective or observation dates.
  */
 export function evidenceAvailability(
@@ -220,7 +270,15 @@ export function evidenceAvailability(
   day: string,
 ): EvidenceAvailability {
   type Entry = Reflections['unlinked'][number];
+  // One set of links for the replacements and for what the cards hold on them. `reflect`
+  // leaves a shortened list as it is, so a line that only such a list leads to is a
+  // prediction to none of the cards of `all`, and its outcome is on none of them.
+  const lists = restoreLists(evidence.reads);
+  const linked = lists.added ? reflect({ reads: lists.reads, today: all.today }) : all;
+  /** As the screen has them, and then as the restored lists make them. */
+  const views = linked === all ? [all] : [all, linked];
   const cards = about(all, vault, evidence.path);
+  const cardSets = linked === all ? [cards] : [cards, about(linked, vault, evidence.path)];
   interface Draft {
     key: string;
     loc: NoteLoc;
@@ -253,37 +311,39 @@ export function evidenceAvailability(
     });
   };
 
-  for (const card of cards.changes) {
-    addEntry(card.before, 'Earlier line');
-    addEntry(card.after, 'Replacement');
-    for (const dispute of card.disputes) addEntry(dispute.entry, 'Dispute');
-  }
-  for (const card of cards.predictions) {
-    addEntry(card.prediction, 'Prediction');
-    for (const outcome of card.outcomes) addEntry(outcome.entry, 'Outcome');
-    for (const aside of card.aside) addEntry(aside.entry, 'Outcome not counted');
-    for (const dispute of card.disputes) addEntry(dispute.entry, 'Dispute');
-  }
-  for (const card of cards.open) {
-    addEntry(card.prediction, 'Prediction');
-    for (const aside of card.aside) addEntry(aside.entry, 'Outcome not counted');
-    for (const dispute of card.disputes) addEntry(dispute.entry, 'Dispute');
-  }
-  for (const card of cards.withheld) {
-    addEntry(card.before, 'Earlier line');
-    if (card.after) addEntry(card.after, 'Replacement');
-    for (const dispute of card.disputes) addEntry(dispute.entry, 'Dispute');
-  }
-  for (const entry of cards.unlinked) {
-    addEntry(entry, 'Unlinked outcome');
+  for (const set of cardSets) {
+    for (const card of set.changes) {
+      addEntry(card.before, 'Earlier line');
+      addEntry(card.after, 'Replacement');
+      for (const dispute of card.disputes) addEntry(dispute.entry, 'Dispute');
+    }
+    for (const card of set.predictions) {
+      addEntry(card.prediction, 'Prediction');
+      for (const outcome of card.outcomes) addEntry(outcome.entry, 'Outcome');
+      for (const aside of card.aside) addEntry(aside.entry, 'Outcome not counted');
+      for (const dispute of card.disputes) addEntry(dispute.entry, 'Dispute');
+    }
+    for (const card of set.open) {
+      addEntry(card.prediction, 'Prediction');
+      for (const aside of card.aside) addEntry(aside.entry, 'Outcome not counted');
+      for (const dispute of card.disputes) addEntry(dispute.entry, 'Dispute');
+    }
+    for (const card of set.withheld) {
+      addEntry(card.before, 'Earlier line');
+      if (card.after) addEntry(card.after, 'Replacement');
+      for (const dispute of card.disputes) addEntry(dispute.entry, 'Dispute');
+    }
+    for (const entry of set.unlinked) {
+      addEntry(entry, 'Unlinked outcome');
+    }
   }
 
-  // Normalize every read note once (restoring cut replacement lists from `read.superseded`,
-  // matching `reflections/model.ts`) so standalone items, transitive downstream replacements,
-  // and iterative prediction ancestry all share one consistent representation.
+  // Every read note once, with the lists restored above, so standalone items, transitive
+  // downstream replacements, and iterative prediction ancestry all share one consistent
+  // representation.
   const groups = new Map<string, ReadResult[]>();
   const starts = new Map<string, string | undefined>();
-  for (const read of evidence.reads) {
+  for (const read of lists.reads) {
     if (!('note' in read.loc)) continue;
     const gkey = `${read.loc.vault}\n${read.loc.note}`;
     groups.set(gkey, [...(groups.get(gkey) ?? []), read]);
@@ -310,17 +370,6 @@ export function evidenceAvailability(
     const cutAt = new Set(
       group.filter((r) => r.cut).map((r) => Math.max(0, ...textByLine(r).keys())),
     );
-    const completeBy = new Map(
-      group.flatMap((r) => (r.superseded ?? []).filter((s) => !s.cut).map((s) => [s.line, s.by])),
-    );
-    // A list that the server cut is short, and still names replacements: `readEvidence` read
-    // their notes for it.
-    const partBy = new Map<number, NoteLoc[]>();
-    for (const read of group) {
-      for (const entry of read.superseded ?? []) {
-        if (entry.cut) partBy.set(entry.line, [...(partBy.get(entry.line) ?? []), ...entry.by]);
-      }
-    }
     const noteTitle = view
       ? view.text.has(1)
         ? view.title
@@ -330,27 +379,12 @@ export function evidenceAvailability(
         : '';
 
     const registerLine = (
-      rawLine: ObsLine,
+      line: ObsLine,
       raw: string | undefined,
       number: number,
       fallbackIndex: number,
     ) => {
-      const numbered = rawLine.cut === true && number < Number.MAX_SAFE_INTEGER;
-      const whole = numbered ? completeBy.get(number) : undefined;
-      const part = numbered && !whole ? partBy.get(number) : undefined;
-      if (rawLine.cut && !whole) shortList = true;
-      // Without a whole list, every replacement that either short list names, each once.
-      const named = part ? [...(rawLine.superseded_by ?? []), ...part] : [];
-      const restored =
-        whole ??
-        (part
-          ? [
-              ...new Map(
-                named.map((loc) => [loc.line_id === undefined ? loc : lineKey(loc), loc]),
-              ).values(),
-            ]
-          : undefined);
-      const line = restored ? { ...rawLine, superseded_by: restored } : rawLine;
+      if (lists.short.has(line)) shortList = true;
       allNormalizedLines.push(line);
       const id = line.loc.line_id;
       const key =
@@ -406,7 +440,7 @@ export function evidenceAvailability(
   // What the cards of any note read hold on a line: a prediction's outcomes, counted or not,
   // and what disputes it, them, or either side of a replacement. `about` keeps a card for the
   // screen only when it shows a line of the note, so the card of a replacement in another
-  // note is not among `cards`.
+  // note is not among `cards`. By the restored lists too: they are the links walked below.
   const heldOn = new Map<string, Array<{ entry: Entry; role: string }>>();
   const unreadOn = new Set<string>();
   const hold = (key: string, entry: Entry, role: string) => {
@@ -414,20 +448,22 @@ export function evidenceAvailability(
     if (held) held.push({ entry, role });
     else heldOn.set(key, [{ entry, role }]);
   };
-  for (const card of all.predictions) {
-    for (const outcome of card.outcomes) hold(card.prediction.key, outcome.entry, 'Outcome');
-  }
-  for (const card of [...all.predictions, ...all.open]) {
-    const { key } = card.prediction;
-    hold(key, card.prediction, 'Prediction');
-    for (const aside of card.aside) hold(key, aside.entry, 'Outcome not counted');
-    for (const dispute of card.disputes) hold(key, dispute.entry, 'Dispute');
-    if (card.unread) unreadOn.add(key);
-  }
-  for (const card of [...all.changes, ...all.withheld]) {
-    for (const { entry, against } of card.disputes) {
-      const side = against === 'before' ? card.before : card.after;
-      if (side) hold(side.key, entry, 'Dispute');
+  for (const view of views) {
+    for (const card of view.predictions) {
+      for (const outcome of card.outcomes) hold(card.prediction.key, outcome.entry, 'Outcome');
+    }
+    for (const card of [...view.predictions, ...view.open]) {
+      const { key } = card.prediction;
+      hold(key, card.prediction, 'Prediction');
+      for (const aside of card.aside) hold(key, aside.entry, 'Outcome not counted');
+      for (const dispute of card.disputes) hold(key, dispute.entry, 'Dispute');
+      if (card.unread) unreadOn.add(key);
+    }
+    for (const card of [...view.changes, ...view.withheld]) {
+      for (const { entry, against } of card.disputes) {
+        const side = against === 'before' ? card.before : card.after;
+        if (side) hold(side.key, entry, 'Dispute');
+      }
     }
   }
 
@@ -494,7 +530,9 @@ export function evidenceAvailability(
   const predictionKeys = new Set<string>();
   const predicted = withReplacements([
     ...allNormalizedLines.filter((line) => line.category === 'prediction'),
-    ...[...cards.predictions, ...cards.open].map((card) => normal(card.prediction.line)),
+    ...cardSets
+      .flatMap((set) => [...set.predictions, ...set.open])
+      .map((card) => normal(card.prediction.line)),
   ]);
   for (const line of predicted) {
     if (line.loc.line_id !== undefined) predictionKeys.add(lineKey(line.loc));
@@ -592,9 +630,12 @@ export function evidenceAvailability(
   const mainReads = groups.get(mainKey) ?? [];
   const hasUnread =
     hasUnreadDownstream ||
-    cards.withheld.some((item) => item.why === 'unread') ||
-    cards.predictions.some((item) => item.unread) ||
-    cards.open.some((item) => item.unread);
+    cardSets.some(
+      (set) =>
+        set.withheld.some((item) => item.why === 'unread') ||
+        set.predictions.some((item) => item.unread) ||
+        set.open.some((item) => item.unread),
+    );
   const mainIncomplete =
     mainReads.length === 0 ||
     !mainViewFound ||

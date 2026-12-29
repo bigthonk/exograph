@@ -519,6 +519,115 @@ describe('the late correction', () => {
     expect(evidence.queryByRole('heading', { name: 'Predictions and outcomes' })).toBeNull();
   });
 
+  it('lists the outcome of a replacement that only a shortened list names, and says what is missing', async () => {
+    const X = 'e'.repeat(12);
+    const reads = made({
+      'forecast.md': [{ id: A, text: `[prediction] ${text('Forty crates arrive', '2026-02-01')}` }],
+      'other.md': [
+        {
+          id: X,
+          text: `[supersedes] ${text(`[[forecast#^${A}]] Forty-five crates arrive`, '2026-02-05')}`,
+        },
+      ],
+      'revised.md': [
+        {
+          id: B,
+          text: `[supersedes] ${text(`[[forecast#^${A}]] Fifty crates arrive`, '2026-02-10')}`,
+        },
+        {
+          id: C,
+          text: `[outcome] ${text(`fulfilled: fifty crates came, for [[revised#^${B}]]`, '2026-03-10')}`,
+        },
+        { id: D, text: `[fact] ${text('It rained on the quay', '2026-03-13')}` },
+      ],
+    });
+    const [forecast, ...rest] = reads;
+    const first = forecast?.lines?.[0];
+    const [locX, locB] = first?.superseded_by ?? [];
+    if (!forecast || !first || !locX || !locB) throw new Error('expected two replacements');
+    expect([locX.line_id, locB.line_id]).toEqual([X, B]);
+    // The server cut the prediction: one replacement is left on the line, and the note's own
+    // list, shortened too, names both.
+    const cut: ReadResult = {
+      ...forecast,
+      lines: [{ ...first, cut: true, superseded_by: [locX] }],
+      superseded: [{ line: first.loc.lines?.[0] ?? 0, by: [locX, locB], cut: true }],
+    };
+    const { user } = yard(
+      [cut, ...rest],
+      [
+        {
+          path: 'forecast.md',
+          title: 'Forecast',
+          lines: [
+            { id: 'a', category: 'prediction', written: '2026-02-01', date: '2026-02-01' },
+            // The map shows a note on a day when a line of it applies: the first is replaced.
+            { id: 'still', written: '2026-02-01', date: '2026-02-01' },
+          ],
+        },
+        {
+          path: 'other.md',
+          title: 'Other',
+          lines: [
+            { id: 'x', written: '2026-02-05', date: '2026-02-05', supersedes: 'forecast.md#a' },
+          ],
+        },
+        {
+          path: 'revised.md',
+          title: 'Revised',
+          lines: [
+            { id: 'b', written: '2026-02-10', date: '2026-02-10', supersedes: 'forecast.md#a' },
+          ],
+        },
+      ],
+      'forecast.md',
+    );
+    await open(user);
+    await show(user, '2026-02-20', '2026-02-20');
+    await day();
+
+    await user.click(screen.getByRole('button', { name: 'Evidence: Forecast' }));
+    const region = await screen.findByRole('region', { name: 'Evidence: Forecast' });
+    const evidence = within(region);
+    const times = (box: HTMLElement, words: string) => box.textContent.split(words).length - 1;
+    /** How often `words` stand in the evidence outside the list of availability: on a card. */
+    const onCards = (words: string) =>
+      times(region, words) -
+      times(evidence.getByRole('region', { name: 'Evidence availability for 2026-02-20' }), words);
+    // The outcome of 10 March was read whole, in the note of the replacement: listed once.
+    const afterGroup = within(
+      await evidence.findByRole('group', { name: 'Recorded after 2026-02-20 (by stamp)' }),
+    );
+    const late = afterGroup.getAllByRole('listitem');
+    expect(late).toHaveLength(1);
+    expect(late[0]).toHaveTextContent(/^Outcome/);
+    expect(late[0]).toHaveTextContent('fulfilled: fifty crates came');
+    expect(late[0]).toHaveTextContent('Stamped 2026-03-10 (18 days after 2026-02-20).');
+    // The shortened list may have held more: the warning stays beside the count.
+    expect(
+      evidence.getByText(
+        '1 item stamped after 2026-02-20; 3 items stamped on or before 2026-02-20. Some evidence was not read whole, so more items from after 2026-02-20 or with unknown recording time may be missing.',
+      ),
+    ).toBeVisible();
+    expect(evidence.queryByText(/is stamped after 2026-02-20, but/)).toBeNull();
+    const byGroup = within(
+      evidence.getByRole('group', { name: 'Already recorded by 2026-02-20 (by stamp)' }),
+    );
+    expect(byGroup.getAllByRole('listitem')).toHaveLength(3);
+    // A line of the linked note that is about neither is no evidence of this one.
+    expect(evidence.queryByText(/It rained on the quay/)).toBeNull();
+    // The cards are those of the note by the lists as the server gave them: the replacement
+    // that only the shortened list names is on none, and neither is its outcome.
+    expect(evidence.getByRole('heading', { name: 'Changes of position' })).toBeVisible();
+    expect(evidence.getByRole('heading', { name: 'Outcome not known' })).toBeVisible();
+    expect(evidence.queryByRole('heading', { name: 'Predictions and outcomes' })).toBeNull();
+    expect(byGroup.getAllByRole('listitem')[2]).toHaveTextContent('Fifty crates arrive');
+    expect(onCards('Fifty crates arrive')).toBe(0);
+    expect(onCards('fulfilled: fifty crates came')).toBe(0);
+    // The replacement that the line still names is on a card as before.
+    expect(onCards('Forty-five crates arrive')).toBeGreaterThan(0);
+  });
+
   it('claims no backdating for a replacement whose earlier line could not be read', async () => {
     const period = '@effective[2026-03-01,2026-05-01)';
     const reads = made({

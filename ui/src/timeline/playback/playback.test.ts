@@ -1353,4 +1353,233 @@ describe('the evidence', () => {
     expect(chain.by.map((item) => item.loc.line_id)).toEqual([A, B, C]);
     expect(chain.after.map((item) => [item.loc.line_id, item.roles])).toEqual([[D, ['Dispute']]]);
   });
+
+  it('lists the outcome of a replacement that only a shortened list names, with the lists whole or short', async () => {
+    const [X, C, F, G, H] = ['c', 'd', 'e', 'f', '1'].map((c) => c.repeat(12));
+    if (!X || !C || !F || !G || !H) throw new Error('expected ids');
+    const crates = made({
+      'a.md': [{ id: A, text: `[prediction] ${text('Forty crates arrive', '2026-02-01')}` }],
+      'x.md': [
+        {
+          id: X,
+          text: `[supersedes] ${text(`[[a#^${A}]] Forty-five crates arrive`, '2026-02-05')}`,
+        },
+      ],
+      'b.md': [
+        { id: B, text: `[supersedes] ${text(`[[a#^${A}]] Fifty crates arrive`, '2026-02-10')}` },
+        {
+          id: C,
+          text: `[outcome] ${text(`fulfilled: fifty crates arrived, for [[b#^${B}]]`, '2026-03-10')}`,
+        },
+        // None of these is about a line of a.md, or about one that replaces it.
+        { id: F, text: `[fact] ${text('It rained', '2026-03-13')}` },
+        { id: G, text: `[prediction] ${text('Ten vans come', '2026-02-11')}` },
+        {
+          id: H,
+          text: `[outcome] ${text(`fulfilled: ten vans came, for [[b#^${G}]]`, '2026-03-14')}`,
+        },
+      ],
+    });
+    const [readA, readX, readB] = crates;
+    const first = readA?.lines?.[0];
+    const lineB = readB?.lines?.[0];
+    if (!readA || !readX || !readB || !first || !lineB) throw new Error('expected three reads');
+    const [locX, locB] = first.superseded_by ?? [];
+    if (!locX || !locB) throw new Error('expected two replacements');
+    expect([locX.line_id, locB.line_id]).toEqual([X, B]);
+    const number = first.loc.lines?.[0] ?? 0;
+    type Locs = (typeof locX)[];
+    /** `a.md` with its line cut: `inline` on the line, `listed` in the note's own list. */
+    const cutA = (inline: Locs, listed: Locs, short: boolean) => ({
+      ...readA,
+      lines: [{ ...first, cut: true as const, superseded_by: inline }],
+      superseded: [{ line: number, by: listed, ...(short ? { cut: true as const } : {}) }],
+    });
+    /** `b.md` as far as its replacement: the outcome is in the part that did not come. */
+    const partB = {
+      ...readB,
+      truncated: true,
+      text: readB.text.split('\n').slice(0, 3).join('\n') + '\n',
+      lines: [lineB],
+    };
+    const opened = async (noteA: typeof readA, noteB: typeof readB) => {
+      const asked: string[] = [];
+      const client = {
+        call: ((tool: string, { note: name }: { note: string }) => {
+          if (tool === 'links') return Promise.resolve(linked([]));
+          asked.push(name);
+          return Promise.resolve(
+            [noteA, readX, noteB].find((r) => 'note' in r.loc && r.loc.note === name),
+          );
+        }) as never,
+      };
+      const found = await readEvidence(
+        client,
+        { vault: 'team/yard', path: 'a.md', title: 'a' },
+        signal,
+        quiet,
+      );
+      const all = reflect({ reads: found.reads, today: '2026-06-01' });
+      // The cards on screen are those of the note, and never the card of the replacement.
+      const shown = about(all, 'team/yard', 'a.md');
+      expect(shown.predictions).toEqual([]);
+      expect(shown.unlinked).toEqual([]);
+      const info = evidenceAvailability(found, all, 'team/yard', '2026-02-20');
+      const ids = (items: typeof info.after) => items.map((item) => item.loc.line_id);
+      return { asked, info, after: info.after.map((item) => [item.loc.line_id, item.roles]), ids };
+    };
+
+    const cases: Array<{
+      name: string;
+      noteA: typeof readA;
+      /** The lines of 20 February or before, in order. */
+      by: string[];
+      /** Whether the evidence is whole when `b.md` is. */
+      whole: boolean;
+    }> = [
+      { name: 'the line whole', noteA: readA, by: [A, X, B], whole: true },
+      {
+        name: 'the line cut, the list whole',
+        noteA: cutA([locX], [locX, locB], false),
+        by: [A, X, B],
+        whole: false,
+      },
+      {
+        name: 'the line cut to one, the list cut to both',
+        noteA: cutA([locX], [locX, locB], true),
+        by: [A, X, B],
+        whole: false,
+      },
+      {
+        name: 'the line cut to none, the list cut to the later one',
+        noteA: cutA([], [locB], true),
+        by: [A, B],
+        whole: false,
+      },
+      {
+        name: 'the line cut to both, the list cut to one',
+        noteA: cutA([locX, locB], [locX], true),
+        by: [A, X, B],
+        whole: false,
+      },
+    ];
+    for (const { name, noteA, by, whole } of cases) {
+      // The outcome was read with its replacement: it is listed once, as an outcome.
+      const read = await opened(noteA, readB);
+      expect(read.asked, name).toEqual(
+        by.map((id) => (id === A ? 'a.md' : id === X ? 'x.md' : 'b.md')),
+      );
+      expect(read.after, name).toEqual([[C, ['Outcome']]]);
+      expect(read.ids(read.info.by), name).toEqual(by);
+      expect(read.info.unknown, name).toEqual([]);
+      expect(read.info.total, name).toBe(by.length + 1);
+      expect(read.info.incomplete, name).toBe(!whole);
+      expect(availabilitySummary(read.info), name).toBe(
+        `1 item stamped after 2026-02-20; ${String(by.length)} items stamped on or before 2026-02-20.${
+          whole
+            ? ''
+            : ' Some evidence was not read whole, so more items from after 2026-02-20 or with unknown recording time may be missing.'
+        }`,
+      );
+
+      // The outcome was not read: nothing stands in for it, and the evidence is not whole.
+      const unread = await opened(noteA, partB);
+      expect(unread.after, name).toEqual([]);
+      expect(unread.ids(unread.info.by), name).toEqual(by);
+      expect(unread.info.unknown, name).toEqual([]);
+      expect(unread.info.incomplete, name).toBe(true);
+      expect(availabilitySummary(unread.info), name).toBe(
+        `None of the ${String(by.length)} read items is stamped after 2026-02-20, but some evidence was not read whole, so later-recorded items or items with unknown recording time may be missing.`,
+      );
+    }
+  });
+
+  it('lists the outcome of a line of the note that only a shortened list makes a replacement', async () => {
+    const [P, R, O, F] = ['a', 'b', 'c', 'd'].map((c) => c.repeat(12));
+    if (!P || !R || !O || !F) throw new Error('expected ids');
+    const crates = made({
+      'p.md': [{ id: P, text: `[prediction] ${text('Forty crates arrive', '2026-02-01')}` }],
+      'r.md': [
+        { id: R, text: `[supersedes] ${text(`[[p#^${P}]] Fifty crates arrive`, '2026-02-10')}` },
+      ],
+      'o.md': [
+        {
+          id: O,
+          text: `[outcome] ${text(`fulfilled: fifty crates arrived, for [[r#^${R}]]`, '2026-03-10')}`,
+        },
+        // Not about a line of r.md.
+        { id: F, text: `[fact] ${text('It rained', '2026-03-13')}` },
+      ],
+    });
+    const [readP, readR, readO] = crates;
+    const first = readP?.lines?.[0];
+    if (!readP || !readR || !readO || !first) throw new Error('expected three reads');
+    const [locR] = first.superseded_by ?? [];
+    if (!locR) throw new Error('expected a replacement');
+    /** `p.md` as the server cuts it: nothing on the line, and a shortened list in the note. */
+    const cutP = {
+      ...readP,
+      lines: [{ ...first, cut: true as const, superseded_by: [] }],
+      superseded: [{ line: first.loc.lines?.[0] ?? 0, by: [locR], cut: true as const }],
+    };
+    const links: LinksResult = {
+      more: false,
+      edges: [
+        { kind: 'relation', depth: 1, from: loc('o.md'), to: loc('r.md') },
+        { kind: 'relation', depth: 1, from: loc('r.md'), to: loc('p.md') },
+      ],
+    };
+    const opened = async (noteP: typeof readP, outcome: boolean) => {
+      const client = {
+        call: ((tool: string, { note: name }: { note: string }) => {
+          if (tool === 'links') return Promise.resolve(links);
+          if (name === 'o.md' && !outcome)
+            return Promise.reject(new ApiError(500, 'internal', 'no'));
+          return Promise.resolve(
+            [noteP, readR, readO].find((r) => 'note' in r.loc && r.loc.note === name),
+          );
+        }) as never,
+      };
+      const found = await readEvidence(
+        client,
+        { vault: 'team/yard', path: 'r.md', title: 'r' },
+        signal,
+        quiet,
+      );
+      expect(found.failed).toBe(outcome ? 0 : 1);
+      const all = reflect({ reads: found.reads, today: '2026-06-01' });
+      const info = evidenceAvailability(found, all, 'team/yard', '2026-02-20');
+      return {
+        info,
+        after: info.after.map((item) => [item.loc.line_id, item.roles]),
+        by: info.by.map((item) => [item.loc.line_id, item.roles]),
+      };
+    };
+
+    const earlier = [
+      [P, ['Earlier line']],
+      [R, ['Replacement', 'Prediction']],
+    ];
+    for (const [name, noteP] of [
+      ['the list whole', readP],
+      ['the list shortened', cutP],
+    ] as const) {
+      const read = await opened(noteP, true);
+      expect(read.after, name).toEqual([[O, ['Outcome']]]);
+      expect(read.by, name).toEqual(earlier);
+      expect(read.info.unknown, name).toEqual([]);
+      expect(read.info.incomplete, name).toBe(noteP === cutP);
+
+      // The note of the outcome fails: no outcome is made up, and the evidence says so.
+      const unread = await opened(noteP, false);
+      expect(unread.after, name).toEqual([]);
+      // Without an outcome, the cards have no prediction in the replacement.
+      expect(unread.by, name).toEqual([
+        [P, ['Earlier line']],
+        [R, ['Replacement']],
+      ]);
+      expect(unread.info.unknown, name).toEqual([]);
+      expect(unread.info.incomplete, name).toBe(true);
+    }
+  });
 });
