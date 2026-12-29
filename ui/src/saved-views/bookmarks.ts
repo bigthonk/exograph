@@ -1,4 +1,5 @@
 import type { Session } from '../api/generated';
+import { removeCheckpoint } from './checkpoint';
 
 export interface Bookmark {
   id: string;
@@ -43,6 +44,8 @@ export function save(session: Session, name: string, fragment: string) {
   localStorage.setItem(prefix(session) + crypto.randomUUID(), JSON.stringify({ name, fragment }));
 }
 
+/** Removes a bookmark and the checkpoint kept for it. */
 export function forget(session: Session, id: string) {
+  removeCheckpoint(id);
   localStorage.removeItem(prefix(session) + id);
 }
