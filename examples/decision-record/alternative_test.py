@@ -1,4 +1,6 @@
 """Fresh-session checks for decision_record.py alternative. Set EXOGRAPH_BINARY as for run_test.py."""
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -9,6 +11,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import decision_record
 import record
 import run
 
@@ -103,6 +106,9 @@ class Alternative(unittest.TestCase):
         self.assertEqual((reason["status"], reason["sources"][0]["at"]), ("cited", "m4"))
         plan, = match["decisions"]
         old, current = plan["versions"]
+        self.assertEqual(plan["questions"][0]["text"], "Which day does Juniper go out?")
+        self.assertIn("Rehearse the rollback", plan["next"][0]["text"])
+        self.assertIn("Thursday", old["text"])
         self.assertFalse(old["latest"])
         self.assertEqual(old["reasons"][0]["status"], "direct")
         self.assertEqual(old["reasons"][0]["unsourced"], "call with Alice, 2026-12-02")
@@ -130,6 +136,16 @@ class Alternative(unittest.TestCase):
         for project in ("*", "../decisions", "sources"):
             self.assertEqual(self.lookup("overnight", project=project, code=2), hidden)
         self.assertEqual(self.lookup("overnight", binary=self.root / "absent", code=2), hidden)
+
+    def test_incomplete_search_hit_is_not_a_negative_answer(self):
+        args = ["decision_record.py", "alternative", "--root", str(self.root), "--as", "person:alice",
+                "--vault", VAULT, "--project", "decisions", "weekend"]
+        with mock.patch.object(sys, "argv", args), mock.patch.object(record, "Client") as client:
+            client.return_value.__enter__.return_value.must.return_value = {
+                "hits": [{"loc": {"vault": VAULT, "note": "decisions/options.md"}}]}
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(decision_record.main(), 2)
+            self.assertEqual(json.loads(output.getvalue()), {"status": "unavailable"})
 
     def test_matching_correction_of_an_unrelated_fact_does_not_hide_a_proposal(self):
         run.seed(BINARY, self.root, self.scenario)
@@ -189,6 +205,54 @@ class Alternative(unittest.TestCase):
         run.sync(BINARY, self.root)
         self.assertEqual(self.lookup("overnight", code=2), {"status": "unavailable"})
 
+    def test_every_pointer_of_a_matching_correction_must_resolve_in_the_project(self):
+        run.seed(BINARY, self.root, self.scenario)
+        old = "- [rejected] Overnight #stated (2026-12-01)"
+        fact = "- [fact] Budget approved #stated (2026-12-01)"
+        self.note("outside/other.md", "Other", old)
+        outside = "[[Other#^%s]]" % record.line_id(old)
+        self.note("decisions/options.md", "Options", old, fact,
+                  "- [supersedes] Evening [[Options#^%s]] [[Missing#^%s]] #stated (2026-12-02)"
+                  % (record.line_id(old), record.line_id(old)),
+                  "- [supersedes] Midnight [[Options#^%s]] %s #stated (2026-12-02)" % (record.line_id(fact), outside),
+                  "- [supersedes] Dawn %s #stated (2026-12-02)" % outside)
+        run.sync(BINARY, self.root)
+        for words in ("Evening", "Overnight", "Midnight", "Dawn"):
+            with self.subTest(words=words):
+                self.assertEqual(self.lookup(words, code=2), {"status": "unavailable"})
+
+    def test_reverse_reason_and_missing_question(self):
+        run.seed(BINARY, self.root, self.scenario)
+        why = "- [reason] Support covers one region at a time #stated src:[[Juniper sync 2026-12-01]] @m4 (2026-12-01)"
+        option = "- [rejected] Weekend [[Options#^%s]] #stated (2026-12-01)" % record.line_id(why)
+        self.note("decisions/options.md", "Options", why, option,
+                  "- [decision] Monday [[Options#^%s]] [[Missing#^0123456789ab]] #stated (2026-12-01)"
+                  % record.line_id(option))
+        run.sync(BINARY, self.root)
+        match, = self.lookup("weekend")["matches"]
+        self.assertEqual(match["option"][0]["reasons"], [])
+        plan, = match["decisions"]
+        self.assertEqual(plan["questions"], [])
+        self.assertTrue(plan["versions"][0]["incomplete_links"])
+
+    def test_duplicate_messages_mixed_evidence_and_ambiguous_titles(self):
+        run.seed(BINARY, self.root, self.scenario)
+        self.note("sources/duplicate.md", "Repeated", "m1 Too late", "m1 Too late")
+        for name in ("one", "two"):
+            self.note("sources/" + name + ".md", "Minutes", "m1 Too late")
+        option = "- [rejected] Weekend #stated src:[[Repeated]] @m1 (2026-12-01)"
+        link = "[[Options#^%s]]" % record.line_id(option)
+        self.note("decisions/options.md", "Options", option,
+                  "- [reason] Too late " + link + " #stated src:[[Repeated]] @m1 (2026-12-01)",
+                  "- [reason] Support covers one region at a time " + link + " #stated src:[[Juniper sync 2026-12-01]]"
+                  " @m4 (unsourced - owner fiat, dispatch) (2026-12-01)",
+                  "- [alternative] Overnight #stated src:[[Minutes]] @m1 (2026-12-01)")
+        run.sync(BINARY, self.root)
+        found, = self.lookup("weekend")["matches"][0]["option"]
+        self.assertTrue(found["missing_source"])
+        self.assertEqual([r["status"] for r in found["reasons"]], ["unverified", "unverified"])
+        self.assertEqual(self.lookup("overnight", code=2), {"status": "unavailable"})
+
     def test_ambiguous_and_out_of_project_corrections_are_incomplete(self):
         run.seed(BINARY, self.root, self.scenario)
         old = "- [alternative] Overnight #stated (2026-12-01)"
@@ -231,6 +295,7 @@ class Alternative(unittest.TestCase):
         run.sync(BINARY, self.root)
         old, new = self.lookup("weekend")["matches"][0]["option"]
         self.assertFalse(old["latest"])
+        self.assertEqual(old["valid"]["to"], "2026-12-02")
         self.assertEqual(new["written"], "2026-12-02")
         self.assertIsNone(new["date"])
         self.assertEqual(new["valid"], {})
@@ -279,7 +344,7 @@ class Alternative(unittest.TestCase):
                 answer = self.lookup("huge", project=project, code=code)
                 self.assertEqual(answer["status"], "unavailable" if code else "found")
 
-    def test_review_condition_and_corrected_reason_follow_their_own_pointers(self):
+    def test_corrected_reason_follows_its_own_pointer(self):
         run.seed(BINARY, self.root, self.scenario)
         option = "- [rejected] Split release #stated (2026-12-01)"
         link = "[[Options#^%s]]" % record.line_id(option)

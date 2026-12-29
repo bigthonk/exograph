@@ -185,7 +185,8 @@ alone creates only the sources and configuration.
 
 - A project here is one directory tree in one vault. Keep separate projects in separate
   directories, for example `decisions/juniper` and `decisions/spruce`. Use letters, digits,
-  underscores, hyphens and internal dots in directory names. Omit spaces, globs and
+  underscores, hyphens and dots in directory names. Dots cannot start a name.
+  Use `--project=-name` for a leading hyphen. Omit spaces, globs and
   the trailing slash. For notes at the vault root use `show --find`. The vault
   controls access. The directory narrows the results
   within it. The command calls only `search`, `read` and `links` as the named caller.
@@ -214,16 +215,22 @@ alone creates only the sources and configuration.
   unsourced statement and where it was given. `guess` and `unverified` withhold the
   explanation, including when a source cannot be read. For other lines, `sources` lists
   readable message references without checking the wording. `unsourced` gives the
-  place of a direct statement. `missing_source` flags an unreadable message or the
-  absence of both a message and a direct statement marker. This view omits code pins.
-  Empty lists mean no qualifying item **within this project**. Other directories may
-  hold related records. Older inline explanations stay in the option text.
+  place of a direct statement. `missing_source` flags a citation without a readable,
+  unique numbered message (including day or page citations), or a line with neither
+  a citation nor a direct statement marker. This view omits code pins, so a pin on
+  its own also gets that flag. Older inline explanations stay in the option text.
+- Empty lists mean no qualifying item **within this project**. `incomplete_links`
+  flags a pointer written on a displayed line that could not be followed inside
+  the project. A correction with such a pointer makes its history unavailable.
+  Incoming links from other projects are omitted. Use `show` on a note you can
+  read to check for broken pointers.
 - JSON `found` (exit 0) returns up to five matches, stated rejections first, then in
   path and line order. `more` means narrow the words. `no_match` (exit 1) means none in
   the visible records matched. `unavailable` (exit 2) covers missing or inaccessible
   records, incomplete searches, ambiguous source titles and exceeded limits. It also
   covers a history in the answer that crosses the project boundary or a correction
-  of two distinct parts. Unrelated histories can still be read. Check the
+  of two distinct parts. Unrelated histories can still be read. The same response
+  for hidden and absent data avoids revealing which records exist. Check the
   identity, vault and directory or try a smaller project. The lookup is for small
   projects with up to 200 record search hits, 100 lines shown and 64 KiB of output.
 

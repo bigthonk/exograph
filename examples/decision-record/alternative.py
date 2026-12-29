@@ -68,10 +68,44 @@ class Project(record.Memory):
 
     def line(self, key):
         # A correction may be about a fact in a note with no decision
-        # categories. Allow start() to identify that original in this project.
+        # categories. Allow those originals only inside the project.
         if key[0] == self.vault and key[1].startswith(self.prefix):
             return super().line(key)
         return None
+
+    def incomplete_links(self, line):
+        """Check each written pointer against its directed edge. A line ID
+        alone can also occur in another note with a different title."""
+        note = self.note(line["vault"], line["note"])
+        key = record.key_of(line)
+        resolved = set()
+        for target in note["named"].get(key, ()):
+            if not self.line(target):
+                return True
+            vault, path, line_id = target
+            resolved.add((path, line_id))
+            resolved.add((self.note(vault, path)["title"], line_id))
+        return any(pointer not in resolved for pointer in record.POINTER.findall(line["text"]))
+
+    def originals_outside_record(self, line):
+        """Ignore a matching correction only if all branches lead back to
+        in-project lines such as facts. A single known fact is not enough."""
+        todo, seen = [line], set()
+        while todo:
+            current = todo.pop()
+            key = record.key_of(current)
+            if key in seen:
+                continue
+            seen.add(key)
+            if current["category"] != "supersedes":
+                if current["category"] in CATEGORIES:
+                    return False
+                continue
+            older = self.note(current["vault"], current["note"])["replaces"].get(key)
+            if not older or self.incomplete_links(current):
+                return False
+            todo.extend(self.line(k) for k in older)
+        return True
 
     def linked(self, versions, category):
         """A pointer in either direction, to or from any version of this part."""
@@ -94,18 +128,21 @@ class Project(record.Memory):
         owners = self.owners[key]
         if len(owners) != 1 or any(k not in self.lines for k in line["replaced_by"]):
             raise record.Stop("ambiguous or incomplete correction")
+        incomplete = self.incomplete_links(line)
         if line["category"] == "supersedes":
             # A correction can also point outside the project or at a non-record
             # line. Neither contributes a root above. Only allow joins of
             # branches of the same part, without reading outside the project.
             older = self.note(line["vault"], line["note"])["replaces"].get(key)
-            if not older or any(self.owners.get(k) != owners for k in older):
+            if incomplete or not older or any(self.owners.get(k) != owners for k in older):
                 raise record.Stop("correction of another part")
         self.remaining -= 1
         if self.remaining < 0:
             raise record.Stop("too many lines to show")
         out = {k: line[k] for k in ("note", "line_id", "date", "written", "valid", "label", "category", "by")}
         out["latest"] = not line["replaced_by"]
+        if incomplete:
+            out["incomplete_links"] = True
         if reason and line["label"] != "stated":
             return dict(out, status="guess")
         entry = self.entry(line, set(), reasons=False)
@@ -169,7 +206,7 @@ def lookup(client, vault, project, words):
             continue
         if asked <= set(record.question_words.words_of(record.fold(line["words"]))):
             if key not in memory.owners:
-                if memory.start(line)["category"] not in CATEGORIES:
+                if memory.originals_outside_record(line):
                     continue
                 raise record.Stop("no original for this correction")
             found.update(memory.owners[key])
