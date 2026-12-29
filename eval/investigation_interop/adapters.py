@@ -71,15 +71,16 @@ def adapt_exograph_export(
     result, _ = load_json_file(result_path, limit=MAX_ENVELOPE_BYTES)
 
     notes: list[str] = []
-    if ledger_path is None:
+    if ledger_path is None or validate_result(result):
         report = check_exchange(
             request,
             [AttemptRecord(result=result, receipt=None)],
             allowed_scopes=allowed_scopes,
         )
-        notes.append(
-            "No Exograph state ledger was supplied; opaque result_refs could not be resolved."
-        )
+        if ledger_path is None:
+            notes.append(
+                "No Exograph state ledger was supplied. Opaque result_refs could not be resolved."
+            )
         return {
             "mode": "local_export_adapter",
             "adapter": "exograph_915",

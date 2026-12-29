@@ -136,6 +136,10 @@ COUNTS_CONDITIONS_KEYS = frozenset({
 FACTORY_DELIVERED_STATUSES = frozenset({"verified", "review", "unknown", "saved"})
 
 
+class ReceiptDigestError(ValueError):
+    """Original bytes are missing or disagree with their content address."""
+
+
 class ScopeDeniedError(Exception):
     """Internal signal to abort receipt/chain traversal immediately upon scope rejection."""
 
@@ -429,7 +433,7 @@ def parse_factory_evidence(
         raise ValueError("Factory result_ref must use sha256:<64-hex>.")
     actual_sha = sha256_bytes(raw)
     if actual_sha != expected_sha:
-        raise ValueError("Factory evidence bytes do not match sha256 result_ref.")
+        raise ReceiptDigestError("Factory evidence bytes do not match sha256 result_ref.")
 
     data = parse_json_bytes(raw)
     if type(data) is not dict:
@@ -586,13 +590,15 @@ def exograph_records(ledger: Any, ledger_raw: bytes) -> list[AttemptRecord]:
 def _decode_standalone(rcpt: Receipt, allowed_scopes: set[str] | None) -> Receipt:
     raw = rcpt.raw_bytes
     digest = extract_sha256_ref(rcpt.receipt_ref)
-    if digest is not None and (raw is None or sha256_bytes(raw) != digest):
-        raise ValueError("Receipt bytes do not match the sha256 reference.")
     if raw is not None:
         decoded = parse_standalone_receipt(raw, rcpt.receipt_ref, allowed_scopes=allowed_scopes)
         if decoded.scope_rejected:
             raise ScopeDeniedError()
+        if digest is not None and sha256_bytes(raw) != digest:
+            raise ReceiptDigestError("Receipt bytes do not match the sha256 reference.")
         return decoded
+    if digest is not None:
+        raise ReceiptDigestError("Content-addressed receipts require original bytes.")
 
     # Direct opaque objects have no wire representation. Apply the same field
     # checks as on the wire, including exact integer types for attempt numbers.
@@ -676,9 +682,13 @@ def _verify_history(
             else:
                 raise ValueError("Unsupported receipt format.")
             if not _strict_equal(decoded, rcpt):
-                raise ValueError("Receipt differs from its original bytes.")
+                _add(findings, code, "Receipt fields differ from the original bytes.", idx)
+                return []
+        except ReceiptDigestError:
+            _add(findings, code, "Missing original bytes or incorrect receipt digest.", idx)
+            return []
         except (ValueError, RecursionError):
-            _add(findings, code, "Receipt does not match its original data or producer format.", idx)
+            _add(findings, code, "Cannot decode receipt under the declared producer format.", idx)
             return []
 
         # Invalid result shapes get their normal schema findings below.

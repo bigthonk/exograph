@@ -145,6 +145,21 @@ class HistoryTests(unittest.TestCase):
         for report in self.exograph_reports(vector.request, [restored]):
             self.assertTrue(report["conformant"], report)
 
+    def test_invalid_exograph_result_precedes_malformed_row(self):
+        req, records = ledger_history()
+        bad_result = dict(records[-1].result)
+        del bad_result["outcome"]
+        bad_ledger = json.loads(records[-1].receipt.raw_bytes)
+        bad_ledger["attempts"][-1]["accepted"] = 1
+        self.request.write_text(canonical_json(req))
+        self.result.write_text(canonical_json(bad_result))
+        self.ledger.write_text(canonical_json(bad_ledger))
+        for report in (
+            adapt_exograph_export(self.request, self.result, ledger_path=self.ledger)["report"],
+            self.run_cli("adapt", "--format", "exograph", "--result", self.result, "--ledger", self.ledger),
+        ):
+            self.assert_withheld(report, "invalid_result")
+
     def test_exograph_latest_attempt_required(self):
         req, records = ledger_history()
         direct, adapter, cli = self.exograph_reports(req, records[:1])
@@ -238,13 +253,15 @@ class HistoryTests(unittest.TestCase):
         req = base_request()
         record, _ = make_counts_attempt(req, attempt_number=1, outcome="refuted",
                                         counts=[1, 1, 1], receipt_scope="private/project")
-        for hashed in (False, True):
-            with self.subTest(hashed=hashed):
+        for hashed, suffix in ((False, b""), (True, b""), (True, b" ")):
+            with self.subTest(hashed=hashed, suffix=suffix):
                 doc = json.loads(record.receipt.raw_bytes)
                 if hashed:
                     del doc["receipt_ref"]
                 raw = canonical_json(doc).encode("ascii")
                 ref = "sha256:" + sha256_bytes(raw) if hashed else doc["receipt_ref"]
+                # A denied scope also takes precedence over a bad digest.
+                raw += suffix
                 receipt = parse_standalone_receipt(raw, expected_ref=ref)
                 result = dict(record.result, result_refs=[ref])
                 self.request.write_text(canonical_json(req))
@@ -283,6 +300,7 @@ class HistoryTests(unittest.TestCase):
             for report in (check_exchange(req, records), self.run_cli("check", *args)):
                 if suffix:
                     self.assert_withheld(report, "receipt_digest_mismatch")
+                    self.assertIn("digest", report["findings"][0]["message"])
                 else:
                     self.assertTrue(report["conformant"], report)
                     self.assertEqual(report["attempts"][0]["recomputed_observation"], "single_save")
@@ -308,6 +326,18 @@ class HistoryTests(unittest.TestCase):
                 else:
                     receipt = replace(receipt, raw_bytes=None, attempt_number=True)
                 self.assert_withheld(check_exchange(req, [replace(record, receipt=receipt)]), "invalid_receipt")
+
+    def test_standalone_integrity_diagnostics_distinguish_parse_and_field_errors(self):
+        req = base_request()
+        record, _ = make_counts_attempt(req, attempt_number=1, outcome="refuted", counts=[1, 1, 1])
+        for receipt, reason in (
+            (replace(record.receipt, raw_bytes=b"{"), "decode"),
+            (replace(record.receipt, counts=[1, 2, 2]), "fields"),
+        ):
+            with self.subTest(reason=reason):
+                report = check_exchange(req, [replace(record, receipt=receipt)])
+                self.assert_withheld(report, "invalid_receipt")
+                self.assertIn(reason, report["findings"][0]["message"])
 
     def test_unhashable_delivery_status(self):
         for status in ([], {}):

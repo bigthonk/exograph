@@ -340,6 +340,8 @@ def validate_request(
     decision_refs and evidence_refs are treated strictly as opaque strings and are
     never opened as filesystem paths. Factory's stricter 32-item / 256-char limits
     are enforced via max_refs and max_ref_len in the Factory parser.
+    Set exograph_ledger only for #915 local records. It permits escaped NULs
+    in evidence_refs, matching the producer's nonblank record ID check.
     """
     findings: list[dict[str, str]] = []
     if type(value) is not dict:
