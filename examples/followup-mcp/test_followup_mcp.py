@@ -22,6 +22,7 @@ import followup  # noqa: E402
 import followup_control  # noqa: E402
 import followup_suggest as engine  # noqa: E402
 import run as gate_run  # noqa: E402
+import score as gate_score  # noqa: E402
 
 BINARY = os.environ.get("EXOGRAPH", "exograph")
 INIT = {
@@ -38,12 +39,20 @@ def resolve_binary():
     return str(Path(path).resolve())
 
 
-def snapshot_files(root):
-    return {
-        str(p.relative_to(root)): p.read_bytes()
-        for p in sorted(root.rglob("*"))
-        if p.is_file()
-    }
+def snapshot_tree(root):
+    """Capture every directory, symlink, and regular file byte-for-byte under root."""
+    entries = []
+    for path in sorted(root.rglob("*")):
+        rel = str(path.relative_to(root))
+        if path.is_symlink():
+            entries.append((rel, "symlink", os.readlink(path)))
+        elif path.is_dir():
+            entries.append((rel, "dir", None))
+        elif path.is_file():
+            entries.append((rel, "file", path.read_bytes()))
+        else:
+            entries.append((rel, "other", None))
+    return entries
 
 
 def sync_root(binary, root):
@@ -70,6 +79,7 @@ def refs_for_case(public, view, name):
     """Build exact evidence loc refs matching #1253 followup.Case(view, name).initial."""
     case = followup.Case(view, name, public)
     refs = []
+    cite_set = set()
     for cite, line in sorted(public.items(), key=lambda pair: pair[0].split(":")[0]):
         note = cite.split(":")[0]
         if note == "org/rumour.md":
@@ -86,7 +96,19 @@ def refs_for_case(public, view, name):
         vault, rel_note = vault_note.split("/", 1)
         line_num = int(line_no)
         refs.append({"vault": vault, "note": rel_note, "lines": [line_num, line_num]})
-    return case, refs
+        cite_set.add(cite)
+    return case, refs, cite_set
+
+
+def cite_keys(locs):
+    return {f"{loc['vault']}/{loc['note']}:{loc['lines'][0]}" for loc in locs}
+
+
+def write_proxy_script(directory, body):
+    script = Path(directory) / "mock_exograph.py"
+    script.write_text("#!/usr/bin/env python3\n" + body, encoding="utf-8")
+    script.chmod(0o755)
+    return str(script)
 
 
 class StdioClient:
@@ -182,10 +204,9 @@ class FollowupMcpTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root, _ = make_kestrel_root(directory, "absent")
             sync_root(self.binary, root)
-            before = snapshot_files(root)
+            before = snapshot_tree(root)
 
             with StdioClient(self.binary, root) as client:
-                # Ping works before initialization; tools/list and tools/call fail.
                 self.assertEqual(client.request("ping")["result"], {})
                 self.assertEqual(client.request("tools/list")["error"]["code"], -32002)
                 self.assertEqual(
@@ -195,10 +216,8 @@ class FollowupMcpTests(unittest.TestCase):
                     )["error"]["code"],
                     -32002,
                 )
-                # Invalid initialize rejected.
                 self.assertEqual(client.request("initialize", {})["error"]["code"], -32602)
 
-                # Valid initialize, but tools/list still rejected before notifications/initialized.
                 init = client.request("initialize", INIT)
                 self.assertEqual(init["result"]["serverInfo"]["name"], "followup-mcp")
                 self.assertEqual(client.request("initialize", INIT)["error"]["code"], -32600)
@@ -206,7 +225,6 @@ class FollowupMcpTests(unittest.TestCase):
                 client.request("notifications/initialized", notify=True)
                 self.assertEqual(client.request("initialize", INIT)["error"]["code"], -32600)
 
-                # Tool discovery: exactly one read-only tool.
                 tools = client.request("tools/list")["result"]["tools"]
                 self.assertEqual(len(tools), 1)
                 tool = tools[0]
@@ -215,8 +233,14 @@ class FollowupMcpTests(unittest.TestCase):
                 self.assertFalse(tool["annotations"]["destructiveHint"])
                 self.assertTrue(tool["annotations"]["idempotentHint"])
                 self.assertFalse(tool["annotations"]["openWorldHint"])
+                # Advertised schema forbids vault with evidence and states UTF-8 byte limits.
+                evidence_branch = tool["inputSchema"]["oneOf"][1]
+                self.assertEqual(
+                    evidence_branch["not"]["anyOf"],
+                    [{"required": ["query"]}, {"required": ["vault"]}],
+                )
+                self.assertIn("UTF-8 bytes", tool["inputSchema"]["properties"]["query"]["description"])
 
-                # Notifications never execute or reply.
                 client.request(
                     "tools/call",
                     {"name": "suggest_followup", "arguments": {"query": "Kestrel"}},
@@ -225,7 +249,6 @@ class FollowupMcpTests(unittest.TestCase):
                 client.request("notifications/cancelled", {"requestId": 999}, notify=True)
                 self.assertEqual(client.request("ping")["result"], {})
 
-                # Unknown method and disallowed tools.
                 self.assertEqual(client.request("resources/list")["error"]["code"], -32601)
                 for forbidden in ("note_append", "search", "read", "resolve", "ask"):
                     reply = client.request(
@@ -234,7 +257,6 @@ class FollowupMcpTests(unittest.TestCase):
                     )
                     self.assertEqual(reply["error"]["code"], -32602)
 
-                # Invalid arguments and privilege-escalation attempts.
                 bad_args = [
                     None,
                     {},
@@ -242,6 +264,7 @@ class FollowupMcpTests(unittest.TestCase):
                     {"query": "   "},
                     {"query": "Kestrel\nBirch"},
                     {"query": "x" * 257},
+                    {"query": "é" * 129},  # 258 UTF-8 bytes > 256 byte limit
                     {"query": "Kestrel", "choice": "x" * 513},
                     {"query": "Kestrel", "vault": "org/*"},
                     {"query": "Kestrel", "root": str(root)},
@@ -274,7 +297,6 @@ class FollowupMcpTests(unittest.TestCase):
                         )
                         self.assertEqual(reply["error"]["code"], -32602)
 
-                # Malformed / oversize / duplicate-key / NaN frames do not desynchronize.
                 for raw in (
                     b'{"jsonrpc":"2.0","id":1,"method":"ping","method":"ping"}\n',
                     b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":NaN}}\n',
@@ -294,27 +316,26 @@ class FollowupMcpTests(unittest.TestCase):
                     self.assertIsNone(reply["id"])
                     self.assertEqual(reply["error"]["code"], -32600)
 
-                # Server stays synchronized after bad frames.
                 answer = client.call({"query": "Kestrel"})
                 self.assertEqual(answer["status"], "suggest")
                 self.assertEqual(answer["suggestion"]["request"], "Safety:South")
 
-            self.assertEqual(snapshot_files(root), before)
+            self.assertEqual(snapshot_tree(root), before)
 
     def test_all_ten_kestrel_followup_cases_match_1253_evaluator(self):
         for (view, name), expected_request in followup.QUESTIONS.items():
             with self.subTest(view=view, name=name), tempfile.TemporaryDirectory() as directory:
                 root, public = make_kestrel_root(directory, name)
                 sync_root(self.binary, root)
-                case, refs = refs_for_case(public, view, name)
+                case, refs, expected_cites = refs_for_case(public, view, name)
                 expected_from_eval = followup_control.choose("discriminate", case.initial)
                 self.assertEqual(expected_from_eval, expected_request)
 
-                before = snapshot_files(root)
+                before = snapshot_tree(root)
                 with StdioClient(self.binary, root) as client:
                     client.initialize()
                     answer = client.call({"evidence": refs})
-                self.assertEqual(snapshot_files(root), before)
+                self.assertEqual(snapshot_tree(root), before)
 
                 self.assertNotIn("answer", answer)
                 self.assertEqual(answer["boundaries"], {
@@ -325,6 +346,11 @@ class FollowupMcpTests(unittest.TestCase):
                     "language_model_used": False,
                 })
                 self.assertEqual(answer["omitted_unavailable_count"], 0)
+                self.assertEqual([a["name"] for a in answer["alternatives"]], ["Alder", "Birch"])
+                self.assertEqual(
+                    cite_keys([a["ref"] for a in answer["alternatives"]]),
+                    {"org/plans.md:7", "org/plans.md:8"},
+                )
                 self.assertNotIn("otter", json.dumps(answer))
                 self.assertNotIn("rumour", json.dumps(answer))
 
@@ -333,28 +359,39 @@ class FollowupMcpTests(unittest.TestCase):
                     self.assertTrue(answer["settled"])
                     self.assertIsNone(answer["suggestion"])
                     self.assertEqual(answer["unresolved_prerequisites"], [])
+                    if name == "first":
+                        statuses = {a["name"]: a["status"] for a in answer["alternatives"]}
+                        self.assertEqual(statuses, {"Alder": "ruled_out", "Birch": "prerequisites_met"})
+                    elif name == "failed":
+                        statuses = {a["name"]: a["status"] for a in answer["alternatives"]}
+                        self.assertEqual(statuses, {"Alder": "ruled_out", "Birch": "ruled_out"})
                 else:
                     self.assertEqual(answer["status"], "suggest")
                     self.assertFalse(answer["settled"])
                     suggestion = answer["suggestion"]
                     self.assertEqual(suggestion["request"], expected_request)
                     self.assertEqual(answer["unresolved_prerequisites"], [expected_request])
+                    # Verify exact cited evidence set matches the initial official records.
+                    self.assertEqual(cite_keys(suggestion["cited_evidence"]), expected_cites)
                     impact = suggestion["choice_impact"]
                     self.assertEqual(impact["choice"], engine.DEFAULT_CHOICE)
-                    outcomes = {o["if_answer"]: o["possible_choices"] for o in impact["possible_outcomes"]}
-                    self.assertEqual(outcomes["no_visible_record"], ["unsettled"])
+                    outcomes = {
+                        o["if_answer"]: (o["possible_choices"], o["remaining_prerequisites"])
+                        for o in impact["possible_outcomes"]
+                    }
+                    self.assertEqual(outcomes["no_visible_record"], (["unsettled"], [expected_request]))
                     if expected_request == "Safety:South":
-                        self.assertEqual(outcomes["recorded_pass"], ["Birch"])
-                        self.assertEqual(outcomes["recorded_fail"], ["neither"])
+                        self.assertEqual(outcomes["recorded_pass"], (["Birch"], []))
+                        self.assertEqual(outcomes["recorded_fail"], (["neither"], []))
                         self.assertEqual(suggestion["affected_alternatives"], ["Birch"])
                     elif expected_request == "Safety:North":
                         winner = "Alder" if name == "switch" else "Birch"
-                        self.assertEqual(outcomes["recorded_pass"], [winner])
-                        self.assertEqual(outcomes["recorded_fail"], ["neither"])
+                        self.assertEqual(outcomes["recorded_pass"], ([winner], []))
+                        self.assertEqual(outcomes["recorded_fail"], (["neither"], []))
                         self.assertEqual(suggestion["affected_alternatives"], [winner])
                     elif expected_request == "Dispatch:Birch":
-                        self.assertEqual(outcomes["recorded_endorsement"], ["Birch"])
-                        self.assertEqual(outcomes["recorded_withdrawal"], ["neither"])
+                        self.assertEqual(outcomes["recorded_endorsement"], (["Birch"], []))
+                        self.assertEqual(outcomes["recorded_withdrawal"], (["neither"], []))
                         self.assertEqual(suggestion["affected_alternatives"], ["Birch"])
 
     def test_all_seven_snapshots_via_direct_search_and_index_rebuild(self):
@@ -365,24 +402,26 @@ class FollowupMcpTests(unittest.TestCase):
                 sync_root(self.binary, root)
                 retrieved = gate_run.retrieve(Path(self.binary), name)
                 expected = followup_control.choose("discriminate", retrieved["hits"])
+                expected_evidence = gate_score.KEY[name][1]
+                expected_missing = gate_score.KEY[name][2]
 
-                before = snapshot_files(root)
+                before = snapshot_tree(root)
                 with StdioClient(self.binary, root) as client:
                     client.initialize()
                     answer = client.call({"query": "Kestrel"})
-                self.assertEqual(snapshot_files(root), before)
+                self.assertEqual(snapshot_tree(root), before)
 
-                # Rebuild index and verify identical output.
                 shutil.rmtree(root / "index")
                 sync_root(self.binary, root)
-                before_replay = snapshot_files(root)
+                before_replay = snapshot_tree(root)
                 with StdioClient(self.binary, root) as client:
                     client.initialize()
                     replay = client.call({"query": "Kestrel"})
-                self.assertEqual(snapshot_files(root), before_replay)
+                self.assertEqual(snapshot_tree(root), before_replay)
                 self.assertEqual(replay, answer)
 
                 query_answers[name] = answer
+                self.assertEqual(set(answer["unresolved_prerequisites"]), expected_missing)
                 if expected is None:
                     self.assertEqual(answer["status"], "no_useful_question")
                     self.assertTrue(answer["settled"])
@@ -391,8 +430,11 @@ class FollowupMcpTests(unittest.TestCase):
                     self.assertEqual(answer["status"], "suggest")
                     self.assertFalse(answer["settled"])
                     self.assertEqual(answer["suggestion"]["request"], expected)
+                    self.assertEqual(
+                        cite_keys(answer["suggestion"]["cited_evidence"]),
+                        expected_evidence,
+                    )
 
-        # Restricted and absent snapshots must be byte-for-byte identical for person:reader.
         self.assertEqual(
             json.dumps(query_answers["absent"], sort_keys=True),
             json.dumps(query_answers["restricted"], sort_keys=True),
@@ -406,6 +448,8 @@ class FollowupMcpTests(unittest.TestCase):
             root_failed, _ = make_kestrel_root(d_failed, "failed")
             sync_root(self.binary, root_absent)
             sync_root(self.binary, root_failed)
+            before_absent = snapshot_tree(root_absent)
+            before_failed = snapshot_tree(root_failed)
 
             with StdioClient(self.binary, root_absent) as c_absent, StdioClient(
                 self.binary, root_failed
@@ -415,16 +459,17 @@ class FollowupMcpTests(unittest.TestCase):
                 absent = c_absent.call({"query": "Kestrel"})
                 failed = c_failed.call({"query": "Kestrel"})
 
+            self.assertEqual(snapshot_tree(root_absent), before_absent)
+            self.assertEqual(snapshot_tree(root_failed), before_failed)
+
             birch_absent = next(a for a in absent["alternatives"] if a["name"] == "Birch")
             birch_failed = next(a for a in failed["alternatives"] if a["name"] == "Birch")
 
-            # Missing data leaves Birch unresolved and produces a suggestion.
             self.assertEqual(birch_absent["status"], "unresolved")
             self.assertEqual(birch_absent["negative_results"], [])
             self.assertEqual(birch_absent["unresolved_prerequisites"], ["Safety:South"])
             self.assertEqual(absent["status"], "suggest")
 
-            # Negative result rules Birch out and settles the choice with no useful question.
             self.assertEqual(birch_failed["status"], "ruled_out")
             self.assertEqual(len(birch_failed["negative_results"]), 1)
             self.assertEqual(birch_failed["negative_results"][0]["kind"], "failed_inspection")
@@ -432,10 +477,9 @@ class FollowupMcpTests(unittest.TestCase):
             self.assertEqual(failed["status"], "no_useful_question")
             self.assertTrue(failed["settled"])
 
-    def test_restricted_source_and_omitted_unavailable_alternatives(self):
+    def test_restricted_source_authority_and_omitted_unavailable_alternatives(self):
         with tempfile.TemporaryDirectory() as directory:
-            root, public = make_kestrel_root(directory, "restricted")
-            # Add a restricted alternative plan in team/pilots/plans.md.
+            root, _ = make_kestrel_root(directory, "restricted")
             pilot_plans = root / "vaults" / "team" / "pilots" / "plans.md"
             pilot_plans.write_text(
                 "---\ntitle: Pilot Plans\ntype: decision\nauthor: pilot\n---\n## Observations\n"
@@ -443,7 +487,6 @@ class FollowupMcpTests(unittest.TestCase):
                 + "\n",
                 encoding="utf-8",
             )
-            # Add a public source and a restricted source, plus an org plan citing the restricted source.
             (root / "vaults" / "org" / "sources").mkdir(parents=True, exist_ok=True)
             (root / "vaults" / "org" / "sources" / "public-brief.md").write_text(
                 "---\ntitle: Public Brief\ntype: source\n---\nPublic berth record.\n",
@@ -455,16 +498,15 @@ class FollowupMcpTests(unittest.TestCase):
                 encoding="utf-8",
             )
             plans_path = root / "vaults" / "org" / "plans.md"
+            elm_line = "- [plan] Kestrel Elm proposes Cove berth. #stated src:[[Public Brief]] (2026-04-01)"
             plans_path.write_text(
                 plans_path.read_text(encoding="utf-8")
                 + "- [plan] Kestrel Dune proposes East berth. #stated src:[[Pilot Brief]] (2026-04-01)\n"
-                + "- [plan] Kestrel Elm proposes Cove berth. #stated src:[[Public Brief]] (2026-04-01)\n",
+                + elm_line
+                + "\n",
                 encoding="utf-8",
             )
-            # Rule out Elm via Dispatch withdrawal so Birch remains the only open alternative,
-            # while verifying a public source citation is accepted and preserved.
             dispatch_path = root / "vaults" / "org" / "dispatch.md"
-            elm_line = "- [plan] Kestrel Elm proposes Cove berth. #stated src:[[Public Brief]] (2026-04-01)"
             elm_endorse = fixtures.observation("endorsed", "Dispatch endorses Elm. " + fixtures.pointer("Plans", elm_line), 2)
             elm_withdraw = fixtures.observation("supersedes", "Dispatch withdraws its endorsement of Elm. " + fixtures.pointer("Dispatch", elm_endorse), 3)
             dispatch_path.write_text(
@@ -472,7 +514,7 @@ class FollowupMcpTests(unittest.TestCase):
                 encoding="utf-8",
             )
             sync_root(self.binary, root)
-            before = snapshot_files(root)
+            before = snapshot_tree(root)
 
             base_refs = [
                 {"vault": "org", "note": "rules.md", "lines": [7, 7]},
@@ -486,9 +528,9 @@ class FollowupMcpTests(unittest.TestCase):
                 {"vault": "org", "note": "dispatch.md", "lines": [11, 11]},
                 {"vault": "org", "note": "safety.md", "lines": [7, 7]},
             ]
+            zero_checksum = "sha256:" + "0" * 64
             with StdioClient(self.binary, root, ("--as", "person:reader")) as reader:
                 reader.initialize()
-                # Passing a restricted inspection vs nonexistent ref must match byte-for-byte.
                 with_restricted_safety = reader.call({
                     "evidence": [*base_refs, {"vault": "team/pilots", "note": "safety.md", "lines": [7, 7]}]
                 })
@@ -498,23 +540,35 @@ class FollowupMcpTests(unittest.TestCase):
                 with_restricted_plan = reader.call({
                     "evidence": [*base_refs, {"vault": "team/pilots", "note": "plans.md", "lines": [7, 7]}]
                 })
-                # Alternative in org/plans.md:9 citing restricted src:[[Pilot Brief]] is omitted.
                 with_restricted_source_plan = reader.call({
                     "evidence": [*base_refs, {"vault": "org", "note": "plans.md", "lines": [9, 9]}]
                 })
-                # Query mode also omits unavailable alternative Dune and restricted Cedar/Safety.
+                # Finding #5: stale checksum on source-unavailable Dune must match absent ref.
+                with_stale_dune = reader.call({
+                    "evidence": [
+                        *base_refs,
+                        {"vault": "org", "note": "plans.md", "lines": [9, 9], "checksum": zero_checksum},
+                    ]
+                })
+                with_stale_missing = reader.call({
+                    "evidence": [
+                        *base_refs,
+                        {"vault": "org", "note": "missing.md", "lines": [9, 9], "checksum": zero_checksum},
+                    ]
+                })
                 query_reader = reader.call({"query": "Kestrel"})
-                # Vault filter on restricted vault vs absent vault must match byte-for-byte.
                 restricted_vault_query = reader.call({"query": "Kestrel", "vault": "team/pilots"})
                 absent_vault_query = reader.call({"query": "Kestrel", "vault": "team/nobody"})
 
-            self.assertEqual(snapshot_files(root), before)
+            self.assertEqual(snapshot_tree(root), before)
 
             for response in (
                 with_restricted_safety,
                 with_missing_ref,
                 with_restricted_plan,
                 with_restricted_source_plan,
+                with_stale_dune,
+                with_stale_missing,
                 query_reader,
             ):
                 self.assertEqual(response["status"], "suggest")
@@ -525,18 +579,11 @@ class FollowupMcpTests(unittest.TestCase):
                 for secret in ("otter", "Cedar", "West", "Dune", "East", "Pilot Brief", "team/pilots"):
                     self.assertNotIn(secret, serialized)
 
-            self.assertEqual(
-                json.dumps(with_restricted_safety, sort_keys=True),
-                json.dumps(with_missing_ref, sort_keys=True),
-            )
-            self.assertEqual(
-                json.dumps(with_restricted_plan, sort_keys=True),
-                json.dumps(with_missing_ref, sort_keys=True),
-            )
-            self.assertEqual(
-                json.dumps(with_restricted_source_plan, sort_keys=True),
-                json.dumps(with_missing_ref, sort_keys=True),
-            )
+            baseline_json = json.dumps(with_missing_ref, sort_keys=True)
+            for same in (with_restricted_safety, with_restricted_plan, with_restricted_source_plan,
+                         with_stale_dune, with_stale_missing):
+                self.assertEqual(json.dumps(same, sort_keys=True), baseline_json)
+
             self.assertEqual(
                 json.dumps(restricted_vault_query, sort_keys=True),
                 json.dumps(absent_vault_query, sort_keys=True),
@@ -544,42 +591,310 @@ class FollowupMcpTests(unittest.TestCase):
             self.assertEqual(restricted_vault_query["status"], "unavailable")
             self.assertEqual(restricted_vault_query["reason"], "no_supported_alternatives")
 
-            # Authorized pilot sees Cedar and the restricted South inspection.
+            # Finding #4: team/pilots/safety.md is NOT promoted to org Safety authority even for person:pilot.
             with StdioClient(self.binary, root, ("--as", "person:pilot")) as pilot:
                 pilot.initialize()
                 pilot_reply = pilot.call({"query": "Kestrel"})
-            self.assertEqual(snapshot_files(root), before)
+            self.assertEqual(snapshot_tree(root), before)
             self.assertIn("Cedar", [a["name"] for a in pilot_reply["alternatives"]])
             self.assertEqual(pilot_reply["status"], "suggest")
-            self.assertEqual(pilot_reply["suggestion"]["request"], "Dispatch:Cedar")
+            self.assertIn("Safety:South", pilot_reply["unresolved_prerequisites"])
+            self.assertNotIn("team/pilots/safety.md", json.dumps(pilot_reply))
 
-    def test_live_access_recheck_across_calls_on_open_server(self):
+    def test_live_access_recheck_and_org_authority_boundary_on_open_server(self):
         with tempfile.TemporaryDirectory() as directory:
             root, _ = make_kestrel_root(directory, "restricted")
+            # Put a team-scoped alternative in team/pilots/plans.md and settle org plans via org/safety.md.
+            (root / "vaults" / "org" / "safety.md").write_text(
+                (root / "vaults" / "org" / "safety.md").read_text(encoding="utf-8")
+                + fixtures.observation("inspection", "Safety South: pass.", 2)
+                + "\n",
+                encoding="utf-8",
+            )
+            (root / "vaults" / "team" / "pilots" / "plans.md").write_text(
+                "---\ntitle: Pilot Plans\ntype: decision\nauthor: pilot\n---\n## Observations\n"
+                + fixtures.observation("plan", "Cedar proposes West berth.")
+                + "\n",
+                encoding="utf-8",
+            )
             sync_root(self.binary, root)
 
             with StdioClient(self.binary, root, ("--as", "person:pilot")) as pilot:
                 pilot.initialize()
-                before_revoke = snapshot_files(root)
-                settled = pilot.call({"query": "Kestrel"})
-                self.assertEqual(snapshot_files(root), before_revoke)
-                self.assertEqual(settled["status"], "no_useful_question")
-                self.assertTrue(settled["settled"])
-                self.assertIsNone(settled["suggestion"])
+                before_revoke = snapshot_tree(root)
+                first_call = pilot.call({"query": "Kestrel"})
+                self.assertEqual(snapshot_tree(root), before_revoke)
+                # Pilot sees Cedar and gets a follow-up for Cedar's missing Dispatch endorsement.
+                self.assertEqual(first_call["status"], "suggest")
+                self.assertEqual(first_call["suggestion"]["request"], "Dispatch:Cedar")
+                self.assertIn("Cedar", [a["name"] for a in first_call["alternatives"]])
 
-                # Revoke pilot's team membership while the stdio server remains open.
+                # Revoke pilot's team membership while the stdio server stays open.
                 config = root / "exograph.toml"
                 config.write_text(
                     config.read_text(encoding="utf-8").replace('teams = ["pilots"]', "teams = []"),
                     encoding="utf-8",
                 )
-                after_config = snapshot_files(root)
-                revoked = pilot.call({"query": "Kestrel"})
-                self.assertEqual(snapshot_files(root), after_config)
-                self.assertEqual(revoked["status"], "suggest")
-                self.assertFalse(revoked["settled"])
-                self.assertEqual(revoked["suggestion"]["request"], "Safety:South")
-                self.assertNotIn("otter", json.dumps(revoked))
+                after_config = snapshot_tree(root)
+                second_call = pilot.call({"query": "Kestrel"})
+                self.assertEqual(snapshot_tree(root), after_config)
+                # Cedar disappears immediately and the remaining org choice is settled.
+                self.assertEqual(second_call["status"], "no_useful_question")
+                self.assertTrue(second_call["settled"])
+                self.assertNotIn("Cedar", json.dumps(second_call))
+                self.assertNotIn("West", json.dumps(second_call))
+
+        # Verify pure restricted snapshot: even person:pilot does not promote team/pilots/safety.md.
+        with tempfile.TemporaryDirectory() as directory:
+            root, _ = make_kestrel_root(directory, "restricted")
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+            with StdioClient(self.binary, root, ("--as", "person:pilot")) as pilot:
+                pilot.initialize()
+                reply = pilot.call({"query": "Kestrel"})
+            self.assertEqual(snapshot_tree(root), before)
+            self.assertEqual(reply["status"], "suggest")
+            self.assertEqual(reply["suggestion"]["request"], "Safety:South")
+
+    def test_substring_safety_and_ambiguous_multi_winner_guards(self):
+        # Finding #6: Safety FarSouth: fail. must NOT rule out Birch proposing South.
+        with tempfile.TemporaryDirectory() as directory:
+            root, _ = make_kestrel_root(directory, "absent")
+            safety = root / "vaults" / "org" / "safety.md"
+            safety.write_text(
+                safety.read_text(encoding="utf-8")
+                + fixtures.observation("inspection", "Safety FarSouth: fail.", 2)
+                + "\n",
+                encoding="utf-8",
+            )
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+            with StdioClient(self.binary, root) as client:
+                client.initialize()
+                answer = client.call({"query": "Kestrel"})
+            self.assertEqual(snapshot_tree(root), before)
+            self.assertEqual(answer["status"], "suggest")
+            self.assertEqual(answer["suggestion"]["request"], "Safety:South")
+            birch = next(a for a in answer["alternatives"] if a["name"] == "Birch")
+            self.assertEqual(birch["status"], "unresolved")
+            self.assertEqual(birch["negative_results"], [])
+
+        # Finding #6: two supported plans with suffix-colliding berths fail closed.
+        with tempfile.TemporaryDirectory() as directory:
+            root, _ = make_kestrel_root(directory, "absent")
+            plans = root / "vaults" / "org" / "plans.md"
+            plans.write_text(
+                plans.read_text(encoding="utf-8")
+                + fixtures.observation("plan", "Cedar proposes FarSouth berth.")
+                + "\n",
+                encoding="utf-8",
+            )
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+            with StdioClient(self.binary, root) as client:
+                client.initialize()
+                answer = client.call({"query": "Kestrel"})
+            self.assertEqual(snapshot_tree(root), before)
+            self.assertEqual(answer["status"], "unavailable")
+            self.assertEqual(answer["reason"], "unsupported_vocabulary")
+
+        # Finding #8: two viable plans where simulating pass yields two winners fails closed.
+        with tempfile.TemporaryDirectory() as directory:
+            root, _ = make_kestrel_root(directory, "absent")
+            # Remove withdrawal from dispatch.md so both Alder (North:pass) and Birch (South:missing) are endorsed.
+            dispatch_lines = (root / "vaults" / "org" / "dispatch.md").read_text(encoding="utf-8").splitlines()
+            (root / "vaults" / "org" / "dispatch.md").write_text(
+                "\n".join(dispatch_lines[:-1]) + "\n", encoding="utf-8"
+            )
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+            with StdioClient(self.binary, root) as client:
+                client.initialize()
+                answer = client.call({"query": "Kestrel"})
+            self.assertEqual(snapshot_tree(root), before)
+            self.assertEqual(answer["status"], "unavailable")
+            self.assertEqual(answer["reason"], "ambiguous_alternatives")
+
+    def test_cut_crash_midcall_revocation_checksum_change_and_malformed_backend(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, _ = make_kestrel_root(directory, "absent")
+            sync_root(self.binary, root)
+            base_refs = [
+                {"vault": "org", "note": "rules.md", "lines": [7, 7]},
+                {"vault": "org", "note": "plans.md", "lines": [7, 7]},
+                {"vault": "org", "note": "plans.md", "lines": [8, 8]},
+                {"vault": "org", "note": "dispatch.md", "lines": [7, 7]},
+                {"vault": "org", "note": "dispatch.md", "lines": [8, 8]},
+                {"vault": "org", "note": "dispatch.md", "lines": [9, 9]},
+                {"vault": "org", "note": "safety.md", "lines": [7, 7]},
+            ]
+
+            with tempfile.TemporaryDirectory() as mock_dir:
+                # 1. Nested cut: true inside read lines[0] must fail closed (Finding #1).
+                nested_cut_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import json, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+data = json.loads(p.stdout.decode())
+if "read" in sys.argv and "dispatch.md" in sys.argv[-1]:
+    data["lines"][0]["cut"] = True
+sys.stdout.write(json.dumps(data))
+""",
+                )
+                with StdioClient(nested_cut_bin, root) as client:
+                    client.initialize()
+                    res = client.call({"evidence": base_refs})
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "incomplete_retrieval")
+
+                # 2. Top-level cut: true must also fail closed (Finding #1).
+                top_cut_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import json, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+data = json.loads(p.stdout.decode())
+if "read" in sys.argv and "plans.md" in sys.argv[-1]:
+    data["cut"] = True
+sys.stdout.write(json.dumps(data))
+""",
+                )
+                with StdioClient(top_cut_bin, root) as client:
+                    client.initialize()
+                    res = client.call({"evidence": base_refs})
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "incomplete_retrieval")
+
+                # 3. Backend crash on plans.md:8 must fail closed, NOT return settled (Finding #2).
+                crash_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import subprocess, sys
+if "read" in sys.argv and "plans.md" in sys.argv[-1] and "[8, 8]" in sys.argv[-1]:
+    sys.exit(2)
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+sys.stdout.buffer.write(p.stdout)
+sys.exit(p.returncode)
+""",
+                )
+                with StdioClient(crash_bin, root) as client:
+                    client.initialize()
+                    res = client.call({"evidence": base_refs})
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "incomplete_retrieval")
+
+                # 4. Different note checksum between reading plans.md:7 and plans.md:8 fails closed (Finding #3).
+                drift_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import json, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+data = json.loads(p.stdout.decode())
+if "read" in sys.argv and "plans.md" in sys.argv[-1] and "[8, 8]" in sys.argv[-1]:
+    fake = "sha256:" + "a" * 64
+    data["loc"]["checksum"] = fake
+    data["lines"][0]["loc"]["checksum"] = fake
+sys.stdout.write(json.dumps(data))
+""",
+                )
+                with StdioClient(drift_bin, root) as client:
+                    client.initialize()
+                    res = client.call({"evidence": base_refs})
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "incomplete_retrieval")
+
+                # 5. Mid-call revocation between pass 1 and pass 2 fails closed with zero leak (Finding #3).
+                state_file = Path(mock_dir) / "calls.count"
+                revoke_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import json, pathlib, subprocess, sys
+state = pathlib.Path({str(state_file)!r})
+n = int(state.read_text()) if state.exists() else 0
+if "read" in sys.argv and "plans.md" in sys.argv[-1] and "[8, 8]" in sys.argv[-1]:
+    n += 1
+    state.write_text(str(n))
+    if n >= 2:
+        sys.stdout.write(json.dumps({{"error": {{"code": "not_found", "message": "gone"}}}}))
+        sys.exit(1)
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+sys.stdout.buffer.write(p.stdout)
+sys.exit(p.returncode)
+""",
+                )
+                with StdioClient(revoke_bin, root) as client:
+                    client.initialize()
+                    res = client.call({"evidence": base_refs})
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "incomplete_retrieval")
+                    self.assertEqual(res["alternatives"], [])
+
+                # 6. Substituted replacement at superseded_by location fails closed (Finding #7).
+                bad_sup_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import json, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+data = json.loads(p.stdout.decode())
+if "read" in sys.argv and "dispatch.md" in sys.argv[-1] and "[7, 7]" in sys.argv[-1]:
+    data["lines"][0]["superseded_by"][0]["line_id"] = "ffffffffffff"
+sys.stdout.write(json.dumps(data))
+""",
+                )
+                with StdioClient(bad_sup_bin, root) as client:
+                    client.initialize()
+                    res = client.call({"evidence": base_refs})
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "superseded_evidence")
+
+                # 7. Malformed search vaults ([{}]) and >32 hits with more:false do not crash server (Finding #9).
+                bad_vaults_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import json, subprocess, sys
+if "search" in sys.argv:
+    sys.stdout.write(json.dumps({{"more": False, "vaults": [{{}}], "hits": []}}))
+    sys.exit(0)
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+sys.stdout.buffer.write(p.stdout)
+sys.exit(p.returncode)
+""",
+                )
+                with StdioClient(bad_vaults_bin, root) as client:
+                    client.initialize()
+                    res = client.call({"query": "Kestrel"})
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "incomplete_retrieval")
+                    self.assertEqual(client.request("ping")["result"], {})
+
+                oversize_hits_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import json, subprocess, sys
+if "search" in sys.argv:
+    hits = [{{"loc": {{"vault": "org", "note": "rules.md", "lines": [7, 7]}}}} for _ in range(33)]
+    sys.stdout.write(json.dumps({{"more": False, "vaults": ["org"], "hits": hits}}))
+    sys.exit(0)
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+sys.stdout.buffer.write(p.stdout)
+sys.exit(p.returncode)
+""",
+                )
+                with StdioClient(oversize_hits_bin, root) as client:
+                    client.initialize()
+                    res = client.call({"query": "Kestrel"})
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "incomplete_retrieval")
+                    self.assertEqual(client.request("ping")["result"], {})
 
     def test_delegation_chain_and_fail_closed_conditions(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -587,7 +902,7 @@ class FollowupMcpTests(unittest.TestCase):
             with (root / "exograph.toml").open("a", encoding="utf-8") as cfg:
                 cfg.write('\n[agents.scout]\nkind = "ai"\nowner = "person:reader"\n')
             sync_root(self.binary, root)
-            before = snapshot_files(root)
+            before = snapshot_tree(root)
 
             who = ("--as", "agent:scout", "--for", "person:reader")
             with StdioClient(self.binary, root, who) as client:
@@ -600,7 +915,6 @@ class FollowupMcpTests(unittest.TestCase):
                 self.assertEqual(delegated["suggestion"]["request"], "Safety:South")
                 self.assertEqual(delegated["choice"], "Which ferry plan may sail on 2026-04-03?")
 
-                # Stale checksum on a readable file fails closed.
                 stale = client.call({
                     "evidence": [
                         {
@@ -614,7 +928,6 @@ class FollowupMcpTests(unittest.TestCase):
                 self.assertEqual(stale["status"], "unavailable")
                 self.assertEqual(stale["reason"], "stale_evidence")
 
-                # Omitting a visible superseding withdrawal fails closed.
                 superseded = client.call({
                     "evidence": [
                         {"vault": "org", "note": "rules.md", "lines": [7, 7]},
@@ -627,14 +940,12 @@ class FollowupMcpTests(unittest.TestCase):
                 self.assertEqual(superseded["status"], "unavailable")
                 self.assertEqual(superseded["reason"], "superseded_evidence")
 
-                # Unmatched query returns no_supported_alternatives.
                 empty = client.call({"query": "nonexistentwordxyz"})
                 self.assertEqual(empty["status"], "unavailable")
                 self.assertEqual(empty["reason"], "no_supported_alternatives")
 
-            self.assertEqual(snapshot_files(root), before)
+            self.assertEqual(snapshot_tree(root), before)
 
-            # Broken backend binary returns unavailable without leaking paths.
             with StdioClient("/nonexistent-exograph-binary-check", root) as broken:
                 broken.initialize()
                 failed = broken.call({"query": "Kestrel"})
@@ -646,9 +957,8 @@ class FollowupMcpTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root, _ = make_kestrel_root(directory, "unsigned")
             sync_root(self.binary, root)
-            before = snapshot_files(root)
+            before = snapshot_tree(root)
 
-            # Explicit rumour citation is ignored; omitting Safety:South leaves two gaps on Birch.
             with StdioClient(self.binary, root) as client:
                 client.initialize()
                 both_missing = client.call({
@@ -661,7 +971,7 @@ class FollowupMcpTests(unittest.TestCase):
                         {"vault": "org", "note": "rumour.md", "lines": [7, 7]},
                     ]
                 })
-            self.assertEqual(snapshot_files(root), before)
+            self.assertEqual(snapshot_tree(root), before)
             self.assertEqual(both_missing["status"], "suggest")
             self.assertEqual(both_missing["suggestion"]["request"], "Dispatch:Birch")
             self.assertEqual(both_missing["unresolved_prerequisites"], ["Dispatch:Birch", "Safety:South"])
@@ -674,7 +984,6 @@ class FollowupMcpTests(unittest.TestCase):
             self.assertEqual(outcomes["recorded_withdrawal"], (["neither"], []))
             self.assertEqual(outcomes["no_visible_record"], (["unsettled"], ["Dispatch:Birch", "Safety:South"]))
 
-            # Overflowing the 32-hit search cap fails closed as incomplete_retrieval.
             (root / "vaults" / "org" / "overflow.md").write_text(
                 "---\ntitle: Overflow\ntype: note\nauthor: pilot\n---\n## Observations\n"
                 + "".join(
@@ -684,11 +993,11 @@ class FollowupMcpTests(unittest.TestCase):
                 encoding="utf-8",
             )
             sync_root(self.binary, root)
-            before_overflow = snapshot_files(root)
+            before_overflow = snapshot_tree(root)
             with StdioClient(self.binary, root) as client:
                 client.initialize()
                 overflow = client.call({"query": "Kestrel"})
-            self.assertEqual(snapshot_files(root), before_overflow)
+            self.assertEqual(snapshot_tree(root), before_overflow)
             self.assertEqual(overflow["status"], "unavailable")
             self.assertEqual(overflow["reason"], "incomplete_retrieval")
 

@@ -103,9 +103,10 @@ Follow [the existing memory workflow](../memory-workflow/WORKFLOW.md) first:
      change the choice. Every supported alternative is either cleared or ruled
      out by an explicit negative result.
    - **`unavailable`** (`settled: false`): The companion could not establish a
-     complete, fresh set of supported alternatives (`incomplete_retrieval`,
-     `no_supported_alternatives`, `stale_evidence`, or `superseded_evidence`).
-     Do not guess from an unavailable result.
+     complete, consistent set of supported alternatives (`incomplete_retrieval`,
+     `no_supported_alternatives`, `stale_evidence`, `superseded_evidence`,
+     `ambiguous_alternatives`, or `unsupported_vocabulary`). Do not guess from
+     an unavailable result.
 5. Fetch or confirm the requested fact separately through Exograph (`search` /
    `read`) or the responsible authority, then follow the memory workflow before
    deciding or proposing any `note_append`.
@@ -127,12 +128,20 @@ Follow [the existing memory workflow](../memory-workflow/WORKFLOW.md) first:
     recorded under `negative_results`, which marks that alternative `ruled_out`.
   - Hearsay (`rumour.md`, `[claim]`, or non-`stated` observations) is ignored.
 - **Access boundaries and live rechecking**:
-  - Every `tools/call` runs fresh read-only `exograph call` (`status`,
-    `search`, `read`) under the configured identity — zero cached permissions
-    and zero filesystem mutations.
-  - Any citation or declared `src:[[...]]` source that fails live access
-    verification is omitted (`omitted_unavailable_count`), without revealing
-    whether it was restricted or nonexistent.
+  - Every `tools/call` runs pre-call `status`, two consistent passes of
+    read-only `exograph call` (`read`, plus `search` in query mode), and a
+    post-call `status` check under the configured identity — zero cached
+    permissions and zero mutations to the root tree.
+  - Only `org/rules.md`, `org/dispatch.md`, and `org/safety.md` are treated as
+    authoritative harbour logs (matching `eval/reasoning_gate/control.py`);
+    team vaults cannot override organizational Dispatch or Safety authority,
+    while team-scoped alternative plans are included only for callers with live
+    access to that team vault.
+  - Any citation or declared `src:[[...]]` source that Exograph confirms is
+    absent or inaccessible is omitted (`omitted_unavailable_count`), without
+    revealing whether it was restricted or nonexistent. Unexpected backend
+    errors, crashes, or cut/truncated responses fail closed as
+    `incomplete_retrieval` rather than omitting alternatives.
   - Restricted and absent records produce identical outputs for callers without
     access, and unavailable alternatives are omitted from `alternatives` and
     from evaluation.
@@ -158,15 +167,21 @@ execute tools or receive replies.
 
 ## Limitations
 
-- Evaluates the bounded Kestrel fixed-sentence vocabulary consumed from
-  `eval/reasoning_gate/control.py` and `followup_control.py` (one rule, plans,
-  and shared-vault `dispatch.md` / `safety.md` logs). It does not perform
-  open-ended natural-language reasoning or generalize to arbitrary prose.
+- Evaluates the bounded Kestrel single-winner fixed-sentence vocabulary
+  consumed from `eval/reasoning_gate/control.py` and `followup_control.py` (one
+  organizational rule in `org/rules.md`, plans, and organizational
+  `org/dispatch.md` / `org/safety.md` logs). Multi-winner states where two
+  alternatives could both clear fail closed (`ambiguous_alternatives`), and
+  suffix-colliding berth names fail closed (`unsupported_vocabulary`). It does
+  not perform open-ended natural-language reasoning, date/expiry filtering, or
+  arbitrary prose extraction.
 - Suggests at most **one** next prerequisite per call (deterministic order from
   the `#1253` evaluator). When several prerequisites remain open, re-run after
   obtaining the first record.
-- Uses one-shot local `exograph call` commands; concurrent edits between reads
-  or a stale caller-supplied `checksum`/`line_id` fail closed as `unavailable`.
+- Uses one-shot local `exograph call` commands with two-pass consistency and
+  pre/post `status` verification: edits or access changes that occur *during* a
+  call, or stale/superseded caller citations, fail closed as `unavailable`.
+  Changes that land *after* a call finishes are detected only on the next call.
 - Does not modify or replace the eight default Exograph MCP tools or the
   separate opt-in `ask` companion.
 
@@ -187,6 +202,7 @@ EXOGRAPH=rattle/rust/target/debug/exograph python3 -m unittest discover -s examp
 ```
 
 All tests use public synthetic fixtures in temporary homes, run real stdio
-discovery and tool calls, compare suggestions against `eval/reasoning_gate`,
-test restricted sources and live access revocation, and assert zero mutations to
-every temporary root.
+discovery and tool calls, compare suggestions and cited evidence against
+`eval/reasoning_gate`, test restricted sources, mid-call consistency, backend
+failure isolation, and live access revocation, and assert that every temporary
+root's files, directories, and symlinks remain unchanged.

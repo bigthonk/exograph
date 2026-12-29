@@ -66,7 +66,11 @@ GUIDANCE = (
 
 
 class BackendError(RuntimeError):
-    """Raised when Exograph returns an incomplete, cut, or failed response."""
+    """Raised when Exograph returns an incomplete, cut, inconsistent, or failed response."""
+
+
+class AmbiguousAlternativesError(RuntimeError):
+    """Raised when multiple alternatives could simultaneously satisfy all prerequisites."""
 
 
 @dataclass(frozen=True)
@@ -78,19 +82,20 @@ class VerifiedLine:
     note: str
     line: int
     superseded_by: tuple
+    supersedes_targets: frozenset
 
 
-def _unique_fields(pairs):
+def _parse_backend_object(pairs):
     obj = dict(pairs)
     if len(obj) != len(pairs):
-        raise ValueError("duplicate JSON field")
-    return obj
-
-
-def _reject_cut(obj):
+        raise BackendError("duplicate JSON field")
     if obj.get("cut"):
         raise BackendError("cut response")
     return obj
+
+
+def _reject_constant(value):
+    raise BackendError(f"invalid JSON constant: {value}")
 
 
 def _valid_text(value, max_bytes):
@@ -172,7 +177,30 @@ def validate_args(args):
     return True
 
 
-def _call_exograph(command, tool, tool_args, deadline):
+def _is_confirmed_unavailable_error(returncode, stdout_bytes):
+    """Return True only when Exograph explicitly reports a missing/inaccessible note or line."""
+    if returncode != 1 or not stdout_bytes:
+        return False
+    try:
+        body = json.loads(
+            stdout_bytes.decode("utf-8"),
+            object_pairs_hook=_parse_backend_object,
+            parse_constant=_reject_constant,
+        )
+    except (ValueError, UnicodeDecodeError, BackendError):
+        return False
+    if not isinstance(body, dict):
+        return False
+    err = body.get("error")
+    if not isinstance(err, dict):
+        return False
+    code = err.get("code")
+    if code == "not_found":
+        return True
+    return code == "invalid_argument" and err.get("field") == "lines"
+
+
+def _call_exograph(command, tool, tool_args, deadline, *, allow_not_found=False):
     if tool not in READ_ONLY_TOOLS:
         raise ValueError(f"disallowed tool: {tool}")
     remaining = deadline - time.monotonic()
@@ -189,18 +217,28 @@ def _call_exograph(command, tool, tool_args, deadline):
     except (OSError, subprocess.SubprocessError) as exc:
         raise BackendError("backend invocation failed") from exc
     if proc.returncode != 0:
-        return False, None
+        if allow_not_found and _is_confirmed_unavailable_error(proc.returncode, proc.stdout):
+            return False, None
+        raise BackendError(f"backend returned exit code {proc.returncode}")
     try:
         body = json.loads(
             proc.stdout.decode("utf-8"),
-            object_pairs_hook=_unique_fields,
-            object_hook=_reject_cut,
+            object_pairs_hook=_parse_backend_object,
+            parse_constant=_reject_constant,
         )
-    except (ValueError, UnicodeDecodeError) as exc:
+    except (ValueError, UnicodeDecodeError, RecursionError) as exc:
         raise BackendError("invalid backend JSON") from exc
     if not isinstance(body, dict):
         raise BackendError("expected object from backend")
     return True, body
+
+
+def _record_note_checksum(note_checksums, vault, note, checksum):
+    key = (vault, note)
+    prior = note_checksums.get(key)
+    if prior is not None and prior != checksum:
+        raise BackendError("note checksum changed during call")
+    note_checksums[key] = checksum
 
 
 def _check_status(command, deadline):
@@ -211,6 +249,9 @@ def _check_status(command, deadline):
     vault_info = body.get("vault")
     if not isinstance(server, dict) or not isinstance(vault_info, dict):
         raise BackendError("malformed status")
+    chain = server.get("chain")
+    if not isinstance(chain, list) or not chain or not all(isinstance(c, str) and c for c in chain):
+        raise BackendError("malformed chain")
     vaults = server.get("vaults")
     if not isinstance(vaults, list) or not all(isinstance(v, str) and VAULT_RE.fullmatch(v) for v in vaults):
         raise BackendError("malformed vaults")
@@ -222,24 +263,29 @@ def _check_status(command, deadline):
             raise BackendError("skipped files")
     elif skipped:
         raise BackendError("skipped files")
-    return set(vaults)
+    return tuple(chain), frozenset(vaults)
 
 
-def _sources_accessible(command, vault, obs, deadline):
+def _sources_accessible(command, vault, obs, note_checksums, deadline):
     sources = obs.get("sources")
-    if not isinstance(sources, list) or len(sources) > MAX_SOURCES_PER_LINE:
+    if not isinstance(sources, list):
+        raise BackendError("malformed observation sources")
+    if len(sources) > MAX_SOURCES_PER_LINE:
         return False
     for src in sources:
-        if not isinstance(src, dict) or src.get("resolved") is not True:
+        if not isinstance(src, dict):
+            raise BackendError("malformed source entry")
+        if src.get("resolved") is not True:
             return False
         target = src.get("target")
         if not isinstance(target, str) or not target.strip() or "\0" in target:
-            return False
+            raise BackendError("malformed source target")
         ok, body = _call_exograph(
             command,
             "read",
             {"vault": vault, "note": target, "lines": [1, 1], "verbosity": "detailed"},
             deadline,
+            allow_not_found=True,
         )
         if not ok:
             return False
@@ -248,12 +294,63 @@ def _sources_accessible(command, vault, obs, deadline):
                 or body.get("vaults") != [vault] or not isinstance(loc, dict)
                 or loc.get("vault") != vault
                 or not isinstance(loc.get("note"), str)
-                or not loc["note"].startswith("sources/")):
+                or not isinstance(loc.get("checksum"), str)
+                or not CHECKSUM_RE.fullmatch(loc["checksum"])):
+            raise BackendError("malformed source read")
+        if not loc["note"].startswith("sources/"):
             return False
+        _record_note_checksum(note_checksums, vault, loc["note"], loc["checksum"])
     return True
 
 
-def _read_verified_ref(command, ref, deadline):
+def _extract_superseded_by(obs):
+    sup_by = obs.get("superseded_by", [])
+    if not isinstance(sup_by, list):
+        raise BackendError("malformed superseded_by")
+    entries = []
+    for target in sup_by:
+        if (not isinstance(target, dict)
+                or not isinstance(target.get("vault"), str)
+                or not VAULT_RE.fullmatch(target["vault"])
+                or not _valid_note_path(target.get("note"))
+                or not isinstance(target.get("lines"), list)
+                or len(target["lines"]) != 2
+                or type(target["lines"][0]) is not int
+                or type(target["lines"][1]) is not int
+                or target["lines"][0] != target["lines"][1]
+                or target["lines"][0] < 1
+                or not isinstance(target.get("line_id"), str)
+                or not LINE_ID_RE.fullmatch(target["line_id"])
+                or not isinstance(target.get("checksum"), str)
+                or not CHECKSUM_RE.fullmatch(target["checksum"])):
+            raise BackendError("malformed superseded_by entry")
+        entries.append((
+            target["vault"],
+            target["note"],
+            target["lines"][0],
+            target["line_id"],
+            target["checksum"],
+        ))
+    return tuple(entries)
+
+
+def _extract_supersedes_targets(obs):
+    pointers = obs.get("pointers", [])
+    if not isinstance(pointers, list):
+        raise BackendError("malformed pointers")
+    targets = set()
+    for ptr in pointers:
+        if not isinstance(ptr, dict):
+            raise BackendError("malformed pointer entry")
+        if (ptr.get("type") == "supersedes"
+                and ptr.get("resolved") is True
+                and isinstance(ptr.get("line_id"), str)
+                and LINE_ID_RE.fullmatch(ptr["line_id"])):
+            targets.add(ptr["line_id"])
+    return frozenset(targets)
+
+
+def _read_verified_ref(command, ref, note_checksums, deadline):
     ok, body = _call_exograph(
         command,
         "read",
@@ -264,6 +361,7 @@ def _read_verified_ref(command, ref, deadline):
             "verbosity": "detailed",
         },
         deadline,
+        allow_not_found=True,
     )
     if not ok:
         return "unavailable", None
@@ -279,9 +377,24 @@ def _read_verified_ref(command, ref, deadline):
             or loc.get("lines") != ref["lines"]
             or not isinstance(loc.get("checksum"), str)
             or not CHECKSUM_RE.fullmatch(loc["checksum"])
-            or not isinstance(lines, list) or len(lines) != 1
+            or not isinstance(lines, list)
             or not isinstance(text, str)):
-        return "unavailable", None
+        raise BackendError("malformed or truncated read response")
+
+    _record_note_checksum(note_checksums, ref["vault"], ref["note"], loc["checksum"])
+
+    line_text = text.rstrip("\r\n")
+    if "\n" in line_text or "\r" in line_text:
+        raise BackendError("multi-line text in single-line read")
+
+    if not lines:
+        if "checksum" in ref and loc["checksum"] != ref["checksum"]:
+            return "stale", None
+        if "line_id" in ref:
+            return "stale", None
+        return "ignored", None
+    if len(lines) != 1:
+        raise BackendError("unexpected line count in single-line read")
 
     obs = lines[0]
     obs_loc = obs.get("loc") if isinstance(obs, dict) else None
@@ -292,6 +405,11 @@ def _read_verified_ref(command, ref, deadline):
             or obs_loc.get("checksum") != loc["checksum"]
             or not isinstance(obs_loc.get("line_id"), str)
             or not LINE_ID_RE.fullmatch(obs_loc["line_id"])):
+        raise BackendError("malformed observation metadata")
+
+    # Check source accessibility BEFORE staleness so an observation unavailable
+    # via a restricted or missing source behaves identically to an absent ref.
+    if not _sources_accessible(command, ref["vault"], obs, note_checksums, deadline):
         return "unavailable", None
 
     if "checksum" in ref and loc["checksum"] != ref["checksum"]:
@@ -299,29 +417,11 @@ def _read_verified_ref(command, ref, deadline):
     if "line_id" in ref and obs_loc["line_id"] != ref["line_id"]:
         return "stale", None
 
-    line_text = text.rstrip("\r\n")
-    if "\n" in line_text or "\r" in line_text:
-        return "unavailable", None
-
     if obs.get("provenance") != "stated":
         return "ignored", None
 
-    if not _sources_accessible(command, ref["vault"], obs, deadline):
-        return "unavailable", None
-
-    superseded_keys = []
-    sup_by = obs.get("superseded_by", [])
-    if not isinstance(sup_by, list):
-        return "unavailable", None
-    for target in sup_by:
-        if (not isinstance(target, dict)
-                or not isinstance(target.get("vault"), str)
-                or not isinstance(target.get("note"), str)
-                or not isinstance(target.get("lines"), list)
-                or len(target["lines"]) != 2
-                or type(target["lines"][0]) is not int):
-            return "unavailable", None
-        superseded_keys.append((target["vault"], target["note"], target["lines"][0]))
+    superseded_by = _extract_superseded_by(obs)
+    supersedes_targets = _extract_supersedes_targets(obs)
 
     canonical_loc = {
         "vault": obs_loc["vault"],
@@ -337,8 +437,16 @@ def _read_verified_ref(command, ref, deadline):
         vault=ref["vault"],
         note=ref["note"],
         line=ref["lines"][0],
-        superseded_by=tuple(superseded_keys),
+        superseded_by=superseded_by,
+        supersedes_targets=supersedes_targets,
     )
+
+
+def _read_pass(command, refs, note_checksums, deadline):
+    results = []
+    for ref in refs:
+        results.append(_read_verified_ref(command, ref, note_checksums, deadline))
+    return results
 
 
 def _search_refs(command, query, vault, readable_vaults, deadline):
@@ -357,11 +465,13 @@ def _search_refs(command, query, vault, readable_vaults, deadline):
             or any(page.get(flag) for flag in ("cut", "partial", "unindexed", "skipped"))):
         raise BackendError("incomplete search")
     page_vaults = page.get("vaults")
-    if not isinstance(page_vaults, list) or not set(page_vaults) <= readable_vaults:
+    if (not isinstance(page_vaults, list)
+            or not all(isinstance(v, str) and VAULT_RE.fullmatch(v) for v in page_vaults)
+            or not set(page_vaults) <= readable_vaults):
         raise BackendError("unexpected vaults in search")
     hits = page.get("hits")
-    if not isinstance(hits, list):
-        raise BackendError("malformed search hits")
+    if not isinstance(hits, list) or len(hits) > MAX_SEARCH_HITS:
+        raise BackendError("malformed or oversize search hits")
     refs = []
     seen = set()
     for hit in hits:
@@ -401,38 +511,71 @@ def _is_shared_vault(vault):
 
 
 def _evaluator_key(item):
-    if item.vault == "org":
-        return f"org/{item.note}:{item.line}"
-    if item.note in ("dispatch.md", "safety.md"):
-        return f"org/{item.note}:{item.vault}:{item.line}"
     return f"{item.vault}/{item.note}:{item.line}"
 
 
+def _has_berth_suffix_collision(plans):
+    berths = sorted({berth for _, _, berth in plans})
+    for i, first in enumerate(berths):
+        for second in berths[i + 1:]:
+            if first.endswith(second) or second.endswith(first):
+                return True
+    return False
+
+
+def _parse_dispatch_sets(dispatch_lines):
+    endorsed = set()
+    withdrawn = {}
+    for row in dispatch_lines:
+        m_end = ENDORSE_RE.match(row.text)
+        if m_end:
+            endorsed.add(m_end.group(1))
+        m_wd = WITHDRAW_RE.match(row.text)
+        if m_wd:
+            withdrawn.setdefault(m_wd.group(1), []).append(row)
+    return endorsed, withdrawn
+
+
+def _parse_safety_sets(safety_lines):
+    passed = set()
+    failed = {}
+    for row in safety_lines:
+        m_ins = INSPECT_RE.match(row.text)
+        if not m_ins:
+            continue
+        berth, outcome = m_ins.group(1), m_ins.group(2)
+        if outcome == "pass":
+            passed.add(berth)
+        else:
+            failed.setdefault(berth, []).append(row)
+    return passed, failed
+
+
 def _build_alternatives(plans, dispatch_lines, safety_lines):
+    endorsed, withdrawn = _parse_dispatch_sets(dispatch_lines)
+    passed, failed = _parse_safety_sets(safety_lines)
     alternatives = []
     for item, plan, berth in plans:
         negative = []
-        for row in dispatch_lines:
-            if f"withdraws its endorsement of {plan}." in row.text:
-                negative.append({
-                    "kind": "withdrawal",
-                    "authority": "Dispatch",
-                    "subject": plan,
-                    "ref": row.loc,
-                })
-        for row in safety_lines:
-            if f"{berth}: fail." in row.text:
-                negative.append({
-                    "kind": "failed_inspection",
-                    "authority": "Safety",
-                    "subject": berth,
-                    "ref": row.loc,
-                })
+        for row in withdrawn.get(plan, ()):
+            negative.append({
+                "kind": "withdrawal",
+                "authority": "Dispatch",
+                "subject": plan,
+                "ref": row.loc,
+            })
+        for row in failed.get(berth, ()):
+            negative.append({
+                "kind": "failed_inspection",
+                "authority": "Safety",
+                "subject": berth,
+                "ref": row.loc,
+            })
         unresolved = []
         if not negative:
-            if not any(f"endorses {plan}." in row.text for row in dispatch_lines):
+            if plan not in endorsed:
                 unresolved.append(f"Dispatch:{plan}")
-            if not any(f"{berth}: pass." in row.text for row in safety_lines):
+            if berth not in passed:
                 unresolved.append(f"Safety:{berth}")
         if negative:
             alt_status = "ruled_out"
@@ -451,6 +594,35 @@ def _build_alternatives(plans, dispatch_lines, safety_lines):
     return alternatives
 
 
+def _exact_cleared_plans(plans, sim_hits):
+    endorsed = set()
+    withdrawn = set()
+    passed = set()
+    failed = set()
+    for key, text in sim_hits.items():
+        if key.startswith("org/dispatch.md:"):
+            m_end = ENDORSE_RE.match(text)
+            if m_end:
+                endorsed.add(m_end.group(1))
+            m_wd = WITHDRAW_RE.match(text)
+            if m_wd:
+                withdrawn.add(m_wd.group(1))
+        elif key.startswith("org/safety.md:"):
+            m_ins = INSPECT_RE.match(text)
+            if m_ins:
+                if m_ins.group(2) == "pass":
+                    passed.add(m_ins.group(1))
+                else:
+                    failed.add(m_ins.group(1))
+    cleared = []
+    for _, plan, berth in plans:
+        if plan in withdrawn or berth in failed:
+            continue
+        if plan in endorsed and berth in passed and plan not in cleared:
+            cleared.append(plan)
+    return cleared
+
+
 def _outcome_choices(plans, evaluator_hits, extra_key=None, extra_line=None):
     sim_hits = dict(evaluator_hits)
     if extra_key is not None and extra_line is not None:
@@ -459,19 +631,13 @@ def _outcome_choices(plans, evaluator_hits, extra_key=None, extra_line=None):
     remaining = list(dict.fromkeys(decision["missing"]))
     if remaining:
         return ["unsettled"], remaining
-    dispatch = [sim_hits[c] for c in decision["evidence"] if c.startswith("org/dispatch.md:")]
-    safety = [sim_hits[c] for c in decision["evidence"] if c.startswith("org/safety.md:")]
-    cleared = []
-    for _, plan, berth in plans:
-        if any(f"withdraws its endorsement of {plan}." in row for row in dispatch):
-            continue
-        if any(f"{berth}: fail." in row for row in safety):
-            continue
-        if (any(f"endorses {plan}." in row for row in dispatch)
-                and any(f"{berth}: pass." in row for row in safety)):
-            if plan not in cleared:
-                cleared.append(plan)
-    return (cleared if cleared else ["neither"]), []
+    cleared = _exact_cleared_plans(plans, sim_hits)
+    if len(cleared) > 1:
+        raise AmbiguousAlternativesError("multiple alternatives satisfy all prerequisites")
+    expected = cleared[0] if cleared else "neither"
+    if decision["answer"] != expected:
+        raise AmbiguousAlternativesError("reference decision mismatch")
+    return [decision["answer"]], []
 
 
 def _format_outcome_label(choices, remaining):
@@ -597,38 +763,58 @@ def unavailable(reason, choice=DEFAULT_CHOICE, omitted=0):
     }
 
 
-def suggest(launch, args):
-    """Recheck access on a local Exograph root and return one bounded suggestion."""
-    choice = args.get("choice", DEFAULT_CHOICE)
+def _validate_supersessions(official_items):
+    by_loc = {(item.vault, item.note, item.line): item for item in official_items}
+    for item in official_items:
+        for s_vault, s_note, s_line, s_line_id, s_checksum in item.superseded_by:
+            rep = by_loc.get((s_vault, s_note, s_line))
+            if (rep is None
+                    or rep.loc["line_id"] != s_line_id
+                    or rep.loc["checksum"] != s_checksum
+                    or rep.category != "supersedes"
+                    or item.loc["line_id"] not in rep.supersedes_targets):
+                return False
+    return True
+
+
+def _suggest_impl(launch, args, choice):
     binary, root, who = launch
     command = [binary, "call", "--root", root, *who]
     deadline = time.monotonic() + TIMEOUT_SECONDS
 
-    try:
-        readable_vaults = _check_status(command, deadline)
-        if "query" in args:
-            refs = _search_refs(command, args["query"], args.get("vault"), readable_vaults, deadline)
-        else:
-            seen = set()
-            refs = []
-            for item in args["evidence"]:
-                key = (item["vault"], item["note"], item["lines"][0])
-                if key not in seen:
-                    seen.add(key)
-                    refs.append(item)
+    status_before = _check_status(command, deadline)
+    _, readable_vaults = status_before
 
-        verified = []
-        omitted = 0
-        for ref in refs:
-            state, item = _read_verified_ref(command, ref, deadline)
-            if state == "ok":
-                verified.append(item)
-            elif state == "unavailable":
-                omitted += 1
-            elif state == "stale":
-                return unavailable("stale_evidence", choice, omitted)
-    except BackendError:
-        return unavailable("incomplete_retrieval", choice)
+    if "query" in args:
+        refs = _search_refs(command, args["query"], args.get("vault"), readable_vaults, deadline)
+    else:
+        seen = set()
+        refs = []
+        for item in args["evidence"]:
+            key = (item["vault"], item["note"], item["lines"][0])
+            if key not in seen:
+                seen.add(key)
+                refs.append(item)
+
+    # Two-pass verification with shared note-checksum tracking and pre/post status check.
+    note_checksums = {}
+    pass1 = _read_pass(command, refs, note_checksums, deadline)
+    pass2 = _read_pass(command, refs, note_checksums, deadline)
+    if pass1 != pass2:
+        raise BackendError("inconsistent reads across passes")
+    status_after = _check_status(command, deadline)
+    if status_after != status_before:
+        raise BackendError("caller status changed during call")
+
+    verified = []
+    omitted = 0
+    for state, item in pass1:
+        if state == "ok":
+            verified.append(item)
+        elif state == "unavailable":
+            omitted += 1
+        elif state == "stale":
+            return unavailable("stale_evidence", choice, omitted)
 
     verified.sort(key=lambda item: (item.vault, item.note, item.line))
 
@@ -638,22 +824,26 @@ def suggest(launch, args):
     safety_lines = []
     official_items = []
 
+    # Preserve #1253 authority boundary: org/rules.md, org/dispatch.md, and
+    # org/safety.md are the only authoritative harbour logs. Supported plan
+    # alternatives may live in org or a readable team vault.
     for item in verified:
         if not _is_shared_vault(item.vault) or item.note == "rumour.md" or item.category == "claim":
             continue
-        if item.category == "rule" and RULE_RE.match(item.text):
-            rules.append(item)
-            official_items.append(item)
+        if item.vault == "org" and item.note == "rules.md" and item.category == "rule":
+            if RULE_RE.match(item.text):
+                rules.append(item)
+                official_items.append(item)
         elif item.category == "plan":
             match = PLAN_RE.match(item.text)
             if match:
                 plans.append((item, match.group(1), match.group(2)))
                 official_items.append(item)
-        elif item.note == "dispatch.md" and item.category in ("endorsed", "supersedes"):
+        elif item.vault == "org" and item.note == "dispatch.md" and item.category in ("endorsed", "supersedes"):
             if ENDORSE_RE.match(item.text) or WITHDRAW_RE.match(item.text):
                 dispatch_lines.append(item)
                 official_items.append(item)
-        elif item.note == "safety.md" and item.category == "inspection":
+        elif item.vault == "org" and item.note == "safety.md" and item.category == "inspection":
             if INSPECT_RE.match(item.text):
                 safety_lines.append(item)
                 official_items.append(item)
@@ -661,18 +851,38 @@ def suggest(launch, args):
     if not rules or not plans:
         return unavailable("no_supported_alternatives", choice, omitted)
 
-    verified_keys = {(item.vault, item.note, item.line) for item in official_items}
-    for item in official_items:
-        if any(sup_key not in verified_keys for sup_key in item.superseded_by):
-            return unavailable("superseded_evidence", choice, omitted)
+    if _has_berth_suffix_collision(plans):
+        return unavailable("unsupported_vocabulary", choice, omitted)
 
-    evaluator_hits = {_evaluator_key(item): item.text for item in official_items}
+    if not _validate_supersessions(official_items):
+        return unavailable("superseded_evidence", choice, omitted)
+
+    plan_names = {plan for _, plan, _ in plans}
+    plan_berths = {berth for _, _, berth in plans}
+    relevant_dispatch = [
+        row for row in dispatch_lines
+        if (ENDORSE_RE.match(row.text) and ENDORSE_RE.match(row.text).group(1) in plan_names)
+        or (WITHDRAW_RE.match(row.text) and WITHDRAW_RE.match(row.text).group(1) in plan_names)
+    ]
+    relevant_safety = [
+        row for row in safety_lines
+        if INSPECT_RE.match(row.text) and INSPECT_RE.match(row.text).group(1) in plan_berths
+    ]
+    relevant_items = sorted(
+        [*rules, *(item for item, _, _ in plans), *relevant_dispatch, *relevant_safety],
+        key=lambda item: (item.vault, item.note, item.line),
+    )
+
+    evaluator_hits = {_evaluator_key(item): item.text for item in relevant_items}
     decision = control.decide(evaluator_hits)
     request = followup_control.choose("discriminate", evaluator_hits)
-    alternatives = _build_alternatives(plans, dispatch_lines, safety_lines)
+    alternatives = _build_alternatives(plans, relevant_dispatch, relevant_safety)
     unresolved = list(dict.fromkeys(decision["missing"]))
 
     if request is None:
+        cleared = _exact_cleared_plans(plans, evaluator_hits)
+        if len(cleared) > 1:
+            return unavailable("ambiguous_alternatives", choice, omitted)
         return {
             "kind": "followup_suggestion",
             "status": "no_useful_question",
@@ -705,7 +915,7 @@ def suggest(launch, args):
             "subject": subject,
             "question": question,
             "affected_alternatives": affected,
-            "cited_evidence": [item.loc for item in official_items],
+            "cited_evidence": [item.loc for item in relevant_items],
             "choice_impact": impact,
         },
         "alternatives": alternatives,
@@ -714,3 +924,16 @@ def suggest(launch, args):
         "boundaries": dict(BOUNDARIES),
         "guidance": GUIDANCE,
     }
+
+
+def suggest(launch, args):
+    """Recheck access on a local Exograph root and return one bounded suggestion."""
+    choice = args.get("choice", DEFAULT_CHOICE)
+    try:
+        return _suggest_impl(launch, args, choice)
+    except AmbiguousAlternativesError:
+        return unavailable("ambiguous_alternatives", choice)
+    except BackendError:
+        return unavailable("incomplete_retrieval", choice)
+    except Exception:
+        return unavailable("incomplete_retrieval", choice)

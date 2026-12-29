@@ -28,7 +28,7 @@ LOCATION_SCHEMA = {
             "type": "string",
             "minLength": 1,
             "maxLength": engine.MAX_NOTE_PATH_BYTES,
-            "description": "Vault-relative Markdown path ending in .md.",
+            "description": "Vault-relative Markdown path ending in .md (1-256 UTF-8 bytes, single line).",
         },
         "lines": {
             "type": "array",
@@ -76,18 +76,24 @@ TOOL = {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": engine.MAX_CHOICE_BYTES,
-                "description": "Optional decision question label (defaults to the Kestrel crossing choice).",
+                "description": (
+                    "Optional decision question label (1-512 UTF-8 bytes, single line; "
+                    "defaults to the Kestrel crossing choice)."
+                ),
             },
             "query": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": engine.MAX_QUERY_BYTES,
-                "description": "Search words for read-only Exograph note retrieval. Mutually exclusive with evidence.",
+                "description": (
+                    "Search words for read-only Exograph note retrieval (1-256 UTF-8 bytes, "
+                    "single line). Mutually exclusive with evidence."
+                ),
             },
             "vault": {
                 "type": "string",
                 "pattern": r"^(org|(team|person|agent)/[a-z0-9][a-z0-9-]*)$",
-                "description": "Optional exact vault filter when using query.",
+                "description": "Optional exact vault filter (allowed only with query).",
             },
             "evidence": {
                 "type": "array",
@@ -98,8 +104,11 @@ TOOL = {
             },
         },
         "oneOf": [
-            {"required": ["query"]},
-            {"required": ["evidence"]},
+            {"required": ["query"], "not": {"required": ["evidence"]}},
+            {
+                "required": ["evidence"],
+                "not": {"anyOf": [{"required": ["query"]}, {"required": ["vault"]}]},
+            },
         ],
     },
 }
@@ -196,12 +205,15 @@ def serve(launch):
                 continue
             else:
                 reply["id"] = request["id"]
-                response = dispatch(
-                    request["method"],
-                    request.get("params", {}),
-                    phase,
-                    launch,
-                )
+                try:
+                    response = dispatch(
+                        request["method"],
+                        request.get("params", {}),
+                        phase,
+                        launch,
+                    )
+                except Exception:
+                    response = error(-32603, "Internal error")
                 reply.update(response)
                 if request["method"] == "initialize" and "result" in reply:
                     phase = "starting"
