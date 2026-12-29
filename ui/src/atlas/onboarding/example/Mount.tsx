@@ -5,6 +5,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Session } from '../../../api/generated';
+import { liveAccess } from '../../../live/bus';
+import { useLiveAccess } from '../../../live/useLiveAccess';
 import { useMemoryRefresh } from '../../../live/useMemoryRefresh';
 import type { StreamStatus } from '../../../live/types';
 import { AtlasCanvas } from '../../AtlasCanvas';
@@ -34,7 +36,12 @@ export function Mount({
 }) {
   const { store, snapshot } = useAtlasStore(source, session.vaults.read, startAt);
   const [filters, setFilters] = useState(startFilters);
-  const [selected, setSelected] = useState<string | null>(null);
+  // A note the person chose, or the first one as a live call named it: that one under the
+  // access it was heard under (live/bus.ts), and no longer.
+  const [chosen, setSelected] = useState<{ key: string; access?: number } | null>(null);
+  const access = useLiveAccess();
+  const selected =
+    chosen && (chosen.access === undefined || chosen.access === access) ? chosen.key : null;
   const heading = useRef<HTMLHeadingElement>(null);
   const { overview, asOf, drawn } = snapshot;
   // What reads the first note without a reload: a write, or coming back to the window.
@@ -68,7 +75,9 @@ export function Mount({
           lineMarks={null}
           extraEdges={[]}
           counts={counts}
-          onSelectNote={setSelected}
+          onSelectNote={(key) => {
+            setSelected(key === null ? null : { key });
+          }}
           onFocusVault={nothing}
           onFocusNote={nothing}
           onOpenNote={nothing}
@@ -86,7 +95,9 @@ export function Mount({
           onNow={() => void store.setAsOf(null)}
           {...(onAdd ? { onAdd } : {})}
           onFirstMemory={(memory) => {
-            if (memory.note !== undefined) setSelected(noteKey(memory.vault, memory.note));
+            if (memory.note !== undefined) {
+              setSelected({ key: noteKey(memory.vault, memory.note), access: liveAccess() });
+            }
             onFirstMemory?.(memory);
           }}
           returnFocus={heading}

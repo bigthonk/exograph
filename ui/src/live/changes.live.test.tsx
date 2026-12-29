@@ -7,9 +7,9 @@ import { act, render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { SessionProvider } from '../app/session';
+import { SessionContext } from '../app/session-context';
 import { KeyboardContext } from '../keyboard/context';
-import { fakeClient } from '../test/fixtures';
+import { fakeClient, SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 import {
   LOOK_READING_MS,
@@ -92,13 +92,21 @@ let clock = Date.UTC(2027, 5, 3);
 function renderHost(source: LiveSource) {
   render(
     <ThemeProvider>
-      <SessionProvider client={fakeClient()}>
+      <SessionContext.Provider
+        value={{
+          api: fakeClient(),
+          state: { status: 'ready', session: SESSION },
+          signIn: vi.fn(),
+          signOut: vi.fn(),
+          retry: vi.fn(),
+        }}
+      >
         <MemoryRouter initialEntries={['/search']}>
           <KeyboardContext.Provider value={KEYBOARD}>
             <LiveHost source={source} />
           </KeyboardContext.Provider>
         </MemoryRouter>
-      </SessionProvider>
+      </SessionContext.Provider>
     </ThemeProvider>,
   );
 }

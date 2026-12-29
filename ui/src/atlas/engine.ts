@@ -15,7 +15,7 @@ import {
   type Camera,
   type Viewport,
 } from './camera';
-import { subscribeLiveEvents } from '../live/bus';
+import { subscribeLiveDiscard, subscribeLiveEvents } from '../live/bus';
 import { additions, drawGrowth, type Additions, type Growth } from './growth';
 import { subscribeAtlas, type AtlasPulse, type FiringPlace } from './firing';
 import { noteKey, type VaultKind, type ShelfCell } from './layout';
@@ -226,6 +226,20 @@ export class AtlasEngine {
         const time = performance.now();
         for (const [k, v] of this.writers) if (time - v.time > 20000) this.writers.delete(k);
         this.writers.set(noteKey(event.write.vault, event.write.note), { actor, time });
+      }),
+    );
+    // Who wrote is known from the trace alone. Once the trace lets go of its calls, no
+    // growth names an actor from them: not one to come, and not the one being drawn.
+    this.cleanups.push(
+      subscribeLiveDiscard(() => {
+        this.writers.clear();
+        if (!this.growth?.author) return;
+        const unsigned = { ...this.growth };
+        delete unsigned.author;
+        this.growth = unsigned;
+        // A slow frame may have been kept with the label in it.
+        this.snapshot = null;
+        this.schedule();
       }),
     );
     this.listen();

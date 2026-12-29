@@ -10,6 +10,9 @@ import type { LiveSource, StreamHandlers } from './types';
 
 const BACKOFF_MS = [1000, 2000, 4000, 8000, 15000] as const;
 
+/** What the drawer says when GET /api/trace is not there for this caller (404). */
+export const UNAVAILABLE = 'Trace history unavailable';
+
 function backoff(attempt: number): number {
   return BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)] ?? 15000;
 }
@@ -71,12 +74,15 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
           if (options.getToken) traceOptions.getToken = options.getToken;
           if (options.baseUrl) traceOptions.baseUrl = options.baseUrl;
           const result = await fetchTracePage(traceOptions);
+          signal.throwIfAborted();
           if (result.kind === 'denied') {
             handlers.onDenied('unauthorized', result.token);
             return;
           }
           if (result.kind === 'missing') {
-            handlers.onOpen();
+            // No answer is not an empty one: only a page says that there are no calls.
+            // Like a refusal it ends this trace, and nothing kept from before stays.
+            handlers.onLost(UNAVAILABLE, true);
             return;
           }
           if (result.kind === 'refused') {
@@ -109,6 +115,7 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
             if (options.getToken) moreOptions.getToken = options.getToken;
             if (options.baseUrl) moreOptions.baseUrl = options.baseUrl;
             const more = await fetchTracePage(moreOptions);
+            signal.throwIfAborted();
             if (more.kind === 'denied') {
               handlers.onDenied('unauthorized', more.token);
               return;
