@@ -120,7 +120,7 @@ export function resetSeen(): void {
 
 function subscribe(listener: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key.startsWith(SEEN_KEY)) listener();
+    if (event.key === null || event.key.startsWith(`${SEEN_KEY}:`)) listener();
   };
   listeners.add(listener);
   window.addEventListener('storage', onStorage);

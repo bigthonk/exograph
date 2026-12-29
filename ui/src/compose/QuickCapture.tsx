@@ -158,6 +158,7 @@ export default function QuickCapture({
                   checksum: '',
                 }}
                 words={words}
+                active={step.at === 'add'}
                 onWords={setWords}
                 first={addField}
                 handle={form}

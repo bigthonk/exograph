@@ -1,0 +1,136 @@
+# Synthetic Dispatch builds. The legacy scheduler has an independent history.
+commit refs/heads/main
+mark :1
+committer Sam <sam@example.test> 1772532000 +0000
+data <<END
+Set the original Dispatch interval
+END
+M 100644 inline retry.py
+data <<END
+def retry_delay(attempt):
+    return 20
+END
+
+reset refs/tags/dispatch-v1
+from :1
+
+commit refs/heads/main
+mark :2
+committer Sam <sam@example.test> 1772539200 +0000
+data <<END
+Apply the Dispatch decision from pull/14#issuecomment-2103
+END
+from :1
+M 100644 inline retry.py
+data <<END
+def retry_delay(attempt):
+    return 60
+END
+
+commit refs/heads/main
+mark :3
+committer Sam <sam@example.test> 1772618400 +0000
+data <<END
+Add release notes
+END
+from :2
+M 100644 inline NEWS
+data <<END
+Dispatch now waits a minute between attempts.
+END
+
+reset refs/tags/dispatch-v2
+from :3
+
+reset refs/tags/dispatch-unverified
+from :3
+
+commit refs/heads/legacy
+mark :4
+committer Sam <sam@example.test> 1772618400 +0000
+data <<END
+Package the legacy scheduler
+END
+M 100644 inline retry.py
+data <<END
+def retry_delay(attempt):
+    return 15
+END
+
+reset refs/tags/dispatch-legacy
+from :4
+
+# Maintenance starts at v1 with its own release notes.
+commit refs/heads/maintenance
+mark :5
+committer Sam <sam@example.test> 1772604000 +0000
+data <<END
+Prepare the maintenance branch
+END
+from :1
+M 100644 inline NEWS
+data <<END
+Maintenance updates for Dispatch v1.
+END
+
+# git cherry-pick -x of :2, followed by git revert --no-edit HEAD.
+commit refs/heads/maintenance
+mark :6
+author Sam <sam@example.test> 1772539200 +0000
+committer Sam <sam@example.test> 1772607600 +0000
+data <<END
+Apply the Dispatch decision from pull/14#issuecomment-2103
+
+(cherry picked from commit 5729c6803d5078b4ec1c0be03bd32cf8b0525626)
+END
+from :5
+M 100644 inline retry.py
+data <<END
+def retry_delay(attempt):
+    return 60
+END
+
+reset refs/tags/dispatch-backport
+from :6
+
+commit refs/heads/maintenance
+mark :7
+committer Sam <sam@example.test> 1772611200 +0000
+data <<END
+Revert "Apply the Dispatch decision from pull/14#issuecomment-2103"
+
+This reverts commit 0e703e5962304fd090c51dbd0942eec6bd6c74a6.
+END
+from :6
+M 100644 inline retry.py
+data <<END
+def retry_delay(attempt):
+    return 20
+END
+
+reset refs/tags/dispatch-reverted
+from :7
+
+# A second pick from the same base, amended to exclude the first attempt.
+commit refs/heads/guarded
+mark :8
+author Sam <sam@example.test> 1772539200 +0000
+committer Sam <sam@example.test> 1772611200 +0000
+data <<END
+Apply the Dispatch decision from pull/14#issuecomment-2103
+
+(cherry picked from commit 5729c6803d5078b4ec1c0be03bd32cf8b0525626)
+END
+from :5
+M 100644 inline retry.py
+data <<END
+def retry_delay(attempt):
+    if attempt > 1:
+        return 60
+    return 20
+END
+
+reset refs/tags/dispatch-guarded
+from :8
+
+done

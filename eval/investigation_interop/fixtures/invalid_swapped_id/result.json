@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "request_id": "inv-other-200",
+  "attempt_id": "inv-other-200:1",
+  "outcome": "supported",
+  "result_refs": ["rcpt-other-200-1"],
+  "limitations": [
+    "synthetic_fixture: Disposable local note only."
+  ]
+}

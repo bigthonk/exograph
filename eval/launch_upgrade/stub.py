@@ -8,8 +8,7 @@ Claude Code 2.1.354 and Codex 0.179.0, run in an empty home on 2026-12-25:
 - `codex mcp add` replaces the server without a word, its environment and limits included.
 
 Every call is a line of `calls.jsonl` beside the home. When `die-at` is there too, and names
-this command (such as `claude mcp add`), the program that ran it is killed: an `init` that
-ends half way.
+this command (such as `claude mcp add`), the drill interrupts its own `init` half way.
 """
 import json
 import os
@@ -91,7 +90,14 @@ def main():
     fatal = HOME.parent / "die-at"
     if fatal.exists() and fatal.read_text().split() == [program, *args[:2]]:
         fatal.unlink()
-        os.kill(os.getppid(), signal.SIGKILL)
+        # Drill.init starts a new session. Its group ID stays reserved while
+        # we belong to it, even if init exits before the signal.
+        client = os.getpgrp()
+        if client > 1 and os.getppid() == client:
+            try:
+                os.kill(client, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
         sys.exit(1)
     {"claude": claude, "codex": codex}[program](*args[1:])
 

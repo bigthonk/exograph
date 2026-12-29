@@ -30,6 +30,17 @@
      "commit_id": "b23fa38ef218f4c048036c8ccacaa0a58b333860"
     }
    ]
+  },
+  {
+   "number": 18,
+   "user": "sam",
+   "created_at": "2026-03-03T12:00:00Z",
+   "edited_at": null,
+   "state": "open",
+   "title": "Receipts are lost on failover",
+   "body": "A standby drops acknowledgements.\nTransferred from https://example.test/juniper/dispatch/issues/16",
+   "comments": [],
+   "events": []
   }
  ],
  "pulls": [

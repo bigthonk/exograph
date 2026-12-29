@@ -47,9 +47,11 @@ node --test site/layout-tests/*.test.mjs
 ```
 
 They open the homepage offline in Chromium at 390 × 844 and 1280 × 800. In light and dark
-modes they check that the opening screen has every next step on it, that keyboard focus in
-the navigation and on the opening screen stays in sight with a ring of at least 3 to 1
-contrast, and that axe finds no accessibility fault.
+modes they check that all four links below the lead fit on the opening screen with 60 px
+to spare for wider fonts. They repeat that check at 360 × 740, 1280 × 720 and 1366 × 768.
+At the first two sizes they also check that keyboard focus in the navigation and on the
+opening screen stays in sight with a ring of at least 3 to 1 contrast, and that axe finds
+no accessibility fault.
 In light mode they check that the navigation keeps its rows from 320 to 1440 px wide, that no
 text or box of any page is cut off at the sides, that the tables need no sideways scrolling,
 and that each section opens at its heading.

@@ -14,6 +14,12 @@ const root = process.env.SITE_DIR ? pathToFileURL(process.env.SITE_DIR + '/') : 
 const site = 'https://example.test/';
 const phone = { width: 390, height: 844 };
 const desktop = { width: 1280, height: 800 };
+const openingScreens = [
+  phone, desktop,
+  { width: 360, height: 740 },
+  { width: 1280, height: 720 },
+  { width: 1366, height: 768 },
+];
 // Where the opening screen sends a visitor for evidence, and the navigation for more.
 const evidence = 'experience/index.html';
 
@@ -69,18 +75,22 @@ const inside = (box, { width, height }) =>
   box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height;
 
 for (const colorScheme of ['light', 'dark']) {
-  for (const viewport of [phone, desktop]) {
-    test(`the opening screen offers each next step, ${viewport.width} ${colorScheme}`, async t => {
+  for (const viewport of openingScreens) {
+    test(`the opening screen offers each next step, ${viewport.width}×${viewport.height} ${colorScheme}`, async t => {
       const page = await open(t, '', viewport, { colorScheme });
       assert.equal((await page.locator('h1').innerText()).replace(/\s+/g, ' '), 'The model is one node.');
       assert.equal(await page.locator('#mission h2').innerText(), 'What if the smartest member of the team is a model?');
+      // Leave room for extra lines when the system fonts are wider than the runner's.
+      const bounds = { ...viewport, height: viewport.height - 60 };
       for (const target of ['atlas/index.html', 'mission/index.html', '#install', 'start/index.html']) {
         const link = page.locator(`.pitch a[href="${target}"]`);
         assert.equal(await link.count(), 1, target);
-        assert.ok(inside(await link.boundingBox(), viewport), `${target} is off the opening screen`);
+        assert.ok(inside(await link.boundingBox(), bounds), `${target} must fit with 60 px to spare`);
       }
     });
+  }
 
+  for (const viewport of [phone, desktop]) {
     test(`axe finds nothing, ${viewport.width} ${colorScheme}`, async t => {
       const page = await open(t, '', viewport, { colorScheme });
       for (const summary of await page.locator('summary:visible').all()) await summary.click();
@@ -166,7 +176,7 @@ test('each section opens at its heading, from its address and from its link', as
       const box = await page.locator(`#${id} h2`).boundingBox();
       assert.ok(inside(box, viewport), `#${id} at ${viewport.width}: ${JSON.stringify(box)}`);
     };
-    for (const id of ['install', 'benchmarks', 'mission', 'agents', 'data', 'limits']) {
+    for (const id of ['install', 'mission', 'limits']) {
       await shown(await open(t, '#' + id, viewport), id);
       const page = await open(t, '', viewport);
       await page.locator(`a[href="#${id}"]`).first().click();
@@ -175,6 +185,38 @@ test('each section opens at its heading, from its address and from its link', as
     }
   }
 });
+
+for (const viewport of [phone, desktop]) {
+  for (const [label, id, selectors] of [
+    ['Benchmarks', 'benchmarks', ['summary', 'table caption', 'tbody tr:first-child']],
+    ['Data', 'data', ['h2', 'p']],
+    ['Agent setup', 'agents', [
+      'h3:text-is("Connect your assistant")', 'pre code:text-is("exograph init")', 'p.lead',
+    ]],
+  ]) {
+    test(`footer and direct links show ${label} at ${viewport.width}px`, async t => {
+      const shown = async page => {
+        assert.equal(new URL(page.url()).hash, '#' + id);
+        for (const selector of selectors) {
+          const target = page.locator(`#${id} ${selector}`);
+          await target.waitFor();
+          assert.ok(inside(await target.boundingBox(), viewport), `#${id} ${selector} is off screen`);
+        }
+      };
+      const page = await open(t, '', viewport);
+      const link = page.locator('footer').getByRole('link', { name: label, exact: true });
+      await link.click();
+      await shown(page);
+      if (id === 'benchmarks') {
+        await page.locator('#benchmarks summary').click();
+        assert.ok(await page.locator('#benchmarks table').isHidden());
+        await link.click();
+        await shown(page);
+      }
+      await shown(await open(t, '#' + id, viewport));
+    });
+  }
+}
 
 test('a keyboard reaches the navigation and the next steps, with the focus in sight', async t => {
   for (const [viewport, colorScheme] of [[phone, 'light'], [phone, 'dark'], [desktop, 'light'], [desktop, 'dark']]) {
@@ -217,7 +259,7 @@ test('a keyboard reaches the navigation and the next steps, with the focus in si
     await page.keyboard.press('Tab');
     assert.ok((await focused()).main, 'the skip link passes the navigation');
 
-    const notes = page.locator('#benchmarks details');
+    const notes = page.locator('details#benchmarks');
     await notes.locator('summary').focus();
     await page.keyboard.press('Enter');
     await notes.getByText(/6bc1419/).waitFor();
@@ -228,13 +270,21 @@ test('without JavaScript the page still fits and every step is there', async t =
   const page = await open(t, '', phone, { javaScriptEnabled: false });
   assert.deepEqual(await spills(page), []);
   assert.ok(await page.locator(`footer a[href="${evidence}"]`).isVisible());
-  await page.locator('#benchmarks summary').click();
+  await page.locator('footer a[href="#benchmarks"]').click();
+  const summary = page.locator('#benchmarks summary');
+  assert.ok(inside(await summary.boundingBox(), phone));
+  await summary.click();
   await page.getByText(/6bc1419/).waitFor();
 });
 
 test('the homepage leads to each page beside it', async t => {
-  for (const [folder, section] of [['mission', '.pitch'], ['agents', '#agents'], ['engineering', '#benchmarks'],
-    ['atlas', '.pitch'], ['start', '.pitch']]) {
+  for (const [folder, section] of [
+    ['mission', '.pitch'],
+    ['agents', 'section[aria-labelledby="agent-title"]'],
+    ['engineering', '.why'],
+    ['atlas', '.pitch'],
+    ['start', '.pitch'],
+  ]) {
     for (const from of [section, 'footer']) {
       const page = await open(t, '', phone);
       await page.locator(`${from} a[href="${folder}/index.html"]`).click();

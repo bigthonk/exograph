@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "case": {"project": "fair", "scope": "org", "event": "e1", "reader": "bea"},
+  "before": {
+    "through": 5, "prior": "hall-1", "complete": true,
+    "pages": [
+      {
+        "cursor": null, "next": "p2",
+        "candidate": {"revision": "seats-1", "reason": "decision", "observed": "2026-06-01", "valid": ["2026-06-01", null]},
+        "paths": [[["seats-1", "mentions", "capacity-note-1"]]]
+      },
+      {
+        "cursor": "p2", "next": "p3",
+        "candidate": {"revision": "tickets-1", "reason": "decision", "observed": "2026-06-01", "valid": ["2026-06-01", null]},
+        "paths": [[["tickets-1", "mentions", "seating-note-1"], ["seats-1", "mentions", "capacity-note-1"]]]
+      },
+      {
+        "cursor": "p3", "next": "p4",
+        "candidate": {"revision": "lunch-1", "reason": "decision", "observed": "2026-06-01", "valid": ["2026-06-01", null]},
+        "paths": [[["lunch-1", "served", "capacity-note-1"]]]
+      },
+      {
+        "cursor": "p4", "next": null,
+        "candidate": {"revision": "music-1", "reason": "decision", "observed": "2026-06-01", "valid": ["2026-06-01", null]},
+        "paths": []
+      }
+    ]
+  },
+  "correction": {
+    "commit": 6, "revision": "hall-2", "recorded_at": "2026-06-04T09:00:00Z",
+    "observed": "2026-06-03", "valid": ["2026-06-02", null]
+  },
+  "inspected": ["tickets-1"],
+  "reviews": [
+    {"id": "r1", "candidate": "seats-1", "verdict": "revise", "evidence": "hall-2",
+     "reviewer": "bea", "provenance": "human", "recorded_at": "2026-06-04T09:01:00Z"},
+    {"id": "r2", "candidate": "lunch-1", "verdict": "retain", "evidence": "plan-1",
+     "reviewer": "bea", "provenance": "human", "recorded_at": "2026-06-04T09:02:00Z"}
+  ]
+}

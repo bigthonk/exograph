@@ -32,6 +32,7 @@ import {
   parseLine,
   pointerText,
 } from '../provenance';
+import { DecisionCheck } from './DecisionCheck';
 import {
   MAX_TEXT,
   anchorsIn,
@@ -47,8 +48,10 @@ import {
   type DraftSource,
   type EvidenceMode,
 } from './draft';
+import { SaveCheck } from './SaveCheck';
 import { StaleComparison } from './StaleComparison';
 import { readingText, useComposer, type NoteState, type ServerProblem } from './useComposer';
+import { draftOwner } from './access';
 import { useVaultSources } from './useVaultSources';
 
 /** Categories offered for a new observation; any lowercase word is accepted. */
@@ -121,7 +124,17 @@ function noteStatus(note: NoteState, draft: Draft): ReactNode {
   }
 }
 
-export function Composer({ request, onDone, onCancel }: ComposerProps) {
+export function Composer(props: ComposerProps) {
+  const owner = draftOwner(useReadySession());
+  const [openedAs] = useState(owner);
+  const { onCancel } = props;
+  useEffect(() => {
+    if (openedAs !== owner) onCancel();
+  }, [openedAs, owner, onCancel]);
+  return openedAs === owner ? <DraftForm {...props} /> : null;
+}
+
+function DraftForm({ request, onDone, onCancel }: ComposerProps) {
   // The frame's keys stay quiet while the composer is open; a `g` chord would drop the draft.
   useOverlay(true);
   const session = useReadySession();
@@ -196,6 +209,7 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
   const gone = note.state === 'existing' && note.gone;
   const unread = 'Nothing can be appended until the whole note was read.';
   const blocked =
+    composer.decision.blocked ??
     reading ??
     (phase === 'opening'
       ? 'Opening a write session…'
@@ -214,7 +228,14 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
   // Set before the first await, so a double click or a second Cmd+Enter sends nothing.
   const sending = useRef(false);
   const submit = async () => {
-    if (phase !== 'ready' || sending.current || reading !== undefined || gone) return;
+    if (
+      composer.decision.blocked ||
+      phase !== 'ready' ||
+      sending.current ||
+      reading !== undefined ||
+      gone
+    )
+      return;
     setAttempted(true);
     if (openProblem || problems.length > 0) {
       setFocusSummary((n) => n + 1);
@@ -280,6 +301,7 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
       initialFocus={firstField}
     >
       <form
+        inert={composer.decision.comparing}
         noValidate
         aria-label={composeTitle(request)}
         className="flex min-h-0 flex-1 flex-col"
@@ -358,8 +380,17 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
             </div>
           ) : null}
 
+          {composer.lostSave ? <SaveCheck save={composer.lostSave} /> : null}
           {composer.change ? (
             <StaleComparison
+              confirm={
+                composer.decision.confirm
+                  ? () => {
+                      textRef.current?.focus();
+                      composer.decision.confirm?.();
+                    }
+                  : undefined
+              }
               change={composer.change}
               category={draft.category}
               text={draft.text}
@@ -710,6 +741,12 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
             </Row>
           </div>
 
+          <DecisionCheck
+            decision={composer.decision}
+            field={textRef}
+            busy={phase !== 'ready' || reading !== undefined}
+            draft={draft}
+          />
           <section aria-labelledby={id('preview-title')} className="flex flex-col gap-2">
             <h3 id={id('preview-title')} className="text-sm font-medium text-fg-muted">
               Preview
@@ -729,7 +766,7 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
             <Kbd>Enter</Kbd>
             <span className="ml-1">to append</span>
           </p>
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
             <p
               id={id('append-reason')}
               aria-live="polite"

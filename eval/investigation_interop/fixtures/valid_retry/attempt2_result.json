@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "request_id": "inv-retry-fixture-1",
+  "attempt_id": "inv-retry-fixture-1:2",
+  "outcome": "supported",
+  "result_refs": ["rcpt-retry-fixture-2"],
+  "limitations": [
+    "synthetic_fixture: Disposable local note only."
+  ]
+}

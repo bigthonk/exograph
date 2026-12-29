@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Remove one kind of provenance record at a time from a restored copy and compare what
+"""Remove provenance records from fresh restored copies and compare what
 Exograph answers with what check.py finds. Synthetic data in a temporary directory."""
 
 import argparse
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import json
@@ -26,6 +27,8 @@ expect = restore.expect
 
 LEGACY = {"vault": "org", "note": "legacy.md"}
 HANDOVER = {"vault": "org", "note": "handover.md"}
+APPROVER = "person:bob"
+CHOICE = "Hand the ovens over to Bob."
 NOTES = {"timing": restore.SHARED, "handover": HANDOVER, "legacy": LEGACY}
 
 # Lines and records in the forms of older versions: a stamp with no author id, no stamp
@@ -71,6 +74,26 @@ def decision(text):
              "unsourced": "Kitchen meeting"}]
 
 
+def append_session(binary, root, caller, read, *notes):
+    """Keep the detailed receipts for one session's write log."""
+    writes = []
+    server = restore.mcp.Server(binary, root, caller)
+    try:
+        server.handshake()
+        ok, body, _ = server.call("read", read)
+        expect(ok, True, body)
+        for note in notes:
+            if writes and note["note"] == writes[-1]["note"]:
+                note["expected_checksum"] = writes[-1]["checksum"]
+            ok, body, _ = server.call("note_append", dict(note, verbosity="detailed"))
+            expect(ok, True, body)
+            writes.append(body)
+    finally:
+        result = server.close()
+    expect(result, 0, "server shutdown")
+    return writes
+
+
 def seed(binary, root, upstream):
     """The root of eval/restore, then the legacy note, two more writes by Scout for Alice
     in one new session, and one by Bob."""
@@ -82,30 +105,15 @@ def seed(binary, root, upstream):
     log.parent.mkdir(exist_ok=True)
     log.write_text(json.dumps(ENTRY_V1, separators=(",", ":")) + "\n")
 
-    writes = [first]
-
-    def session(caller, read, *notes):
-        server = restore.mcp.Server(binary, root, caller)
-        try:
-            server.handshake()
-            ok, body, _ = server.call("read", read)
-            expect(ok, True, body)
-            for note in notes:
-                if note["note"] == writes[-1]["note"]:
-                    note["expected_checksum"] = writes[-1]["checksum"]
-                ok, body, _ = server.call("note_append", dict(note, verbosity="detailed"))
-                expect(ok, True, body)
-                writes.append(body)
-        finally:
-            result = server.close()
-        expect(result, 0, "server shutdown")
-
-    session(["--as", "agent:scout", "--for", "person:alice"], restore.PRIVATE,
-            dict(restore.SHARED, observations=decision("Check at ten minutes.")),
-            dict(restore.SHARED, observations=decision("Turn the tray once.")))
-    session(["--as", "person:bob"], restore.SOURCE,
-            dict(HANDOVER, title="Handover", observations=decision("Bob takes the ovens.")))
-    return private, writes, anchor, head
+    scout = append_session(
+        binary, root, ["--as", "agent:scout", "--for", "person:alice"], restore.PRIVATE,
+        dict(restore.SHARED, expected_checksum=first["checksum"],
+             observations=decision("Check at ten minutes.")),
+        dict(restore.SHARED, observations=decision("Turn the tray once.")))
+    bob = append_session(binary, root, ["--as", APPROVER], restore.SOURCE,
+                         dict(HANDOVER, title="Handover",
+                              observations=decision("I approve the handover of the ovens to me.")))
+    return private, [first, *scout, *bob], anchor, head
 
 
 def named(actor, agent, kind):
@@ -126,6 +134,8 @@ def ask(binary, root, tool, args, person):
 
 
 def observe(binary, root):
+    expect(ask(binary, root, "read", dict(restore.PRIVATE, verbosity="detailed"), "bob"),
+           "not_found", "Bob cannot read Alice's trial")
     answers = {}
     for person in ("alice", "bob"):
         answers[person] = {"status": ask(binary, root, "status", {}, person)}
@@ -207,13 +217,11 @@ def without_writes(answers, note, lost):
     return after
 
 
-def without_author(answers, author, writes):
-    """The same answers when Scout's record is gone: the name on the stamp is all that is
-    left, so who Scout acted for and with which client is not said."""
-    after = without_writes(answers, "timing", {write["write_id"] for write in writes})
-    implicit = named(author["actor"], "scout", "ai")
+def without_author(answers, note, writes, implicit):
+    """Only the name on the stamp remains."""
+    after = without_writes(answers, note, {write["write_id"] for write in writes})
     for views in after.values():
-        for line in views["timing"]["read"]["lines"]:
+        for line in views[note]["read"]["lines"]:
             line["author"] = implicit
     return after
 
@@ -240,6 +248,127 @@ def facts(findings):
     return [{key: value for key, value in item.items() if key != "recover"} for item in findings]
 
 
+def kitchen(root, views, receipt):
+    """Who takes the ovens? Only Bob's recorded approval authorizes this choice."""
+    review = check.approval_review(root, views["handover"]["read"], receipt, APPROVER)
+    return dict(choice=CHOICE if review == [] else None, review=review,
+                facts=[line["loc"] for line in views["legacy"]["read"]["lines"]
+                       if line["category"] == "fact"])
+
+
+ALICE, BOB = "person:alice", APPROVER
+POLICY = {
+    "delivery": ("any", (ALICE, BOB)),
+    "restart": ("all", (ALICE, BOB)),
+    "extension": ("all", (ALICE, BOB)),
+    "overtime": ("any", (ALICE, BOB)),
+    "inspection": ("any", (ALICE, BOB)),
+    "cleanup": ("all", (ALICE,)),
+}
+
+
+def sign_offs(binary, root):
+    receipts = {action: {} for action in POLICY}
+
+    def sign(person, votes):
+        notes = []
+        for action, vote in votes.items():
+            note = dict(vault="org", note=f"{action}.md",
+                        observations=decision(f"{vote} the {action}."))
+            if receipts[action]:
+                note["expected_checksum"] = receipts[action][ALICE]["checksum"]
+            else:
+                note["title"] = action.title()
+            notes.append(note)
+        writes = append_session(binary, root, ["--as", person], restore.SOURCE, *notes)
+        for action, receipt in zip(votes, writes):
+            receipts[action][person] = receipt
+
+    sign(ALICE, dict(delivery="Approve", restart="Approve", extension="Deny",
+                     overtime="Deny", inspection="Deny", cleanup="Approve"))
+    sign(BOB, dict(delivery="Approve", restart="Approve", extension="Approve", overtime="Deny"))
+    sign(BOB, dict(inspection="Approve"))  # same author, independent log
+    return receipts
+
+
+def authority(root, reads, receipts, day):
+    """Replay the same signed decisions with different evidence of the kitchen role."""
+    yesterday = day - timedelta(days=1)
+    present = {(ALICE, day): "member"}
+    missing = {(ALICE, yesterday): "member"}
+    departed = {(ALICE, day): "revoked"}
+    alternative = {**departed, (BOB, day): "member"}
+    cases = (
+        ("member", "cleanup", present, 1, "permitted"),
+        ("missing", "cleanup", missing, 1, "hold"),
+        ("revoked", "cleanup", departed, 1, "revoked"),
+        ("unknown alternative", "delivery", departed, 2, "hold"),
+        ("eligible alternative", "delivery", alternative, 2, "permitted"),
+        ("both required", "restart", alternative, 2, "revoked"),
+    )
+    results = []
+    for name, action, roles, count, current in cases:
+        rule, reviewers = POLICY[action]
+        for policy, expected in (("fixed-at-adoption", "permitted"), ("current-member", current)):
+            history, permission = check.authority_review(
+                root, reads[action], action, rule, reviewers, receipts[action],
+                policy=policy, action_date=day, membership=roles)
+            expect(history, ("approved", count, 0), f"{name} {policy} attribution")
+            expect(permission, expected, f"{name} {policy} permission")
+            results.append(f"AUTHORITY  {day} {action} ({name}) {policy}, both readers: "
+                           f"{history[1]} verified, {permission}")
+    return results
+
+
+def project(binary, snapshot, work, head, receipts):
+    """Rebuild each loss separately. Compare the outcome and both verified counts."""
+    bob = receipts["delivery"][BOB]
+    record = Path("vaults/org/.exograph/authors") / f"{bob['author']['id']}.md"
+    log = restore.log_file(snapshot, "org", bob["write_id"]).relative_to(snapshot)
+    complete = dict(delivery=("approved", 2, 0), restart=("approved", 2, 0),
+                    extension=("denied", 1, 1), overtime=("denied", 0, 2),
+                    inspection=("approved", 1, 1), cleanup=("approved", 1, 0))
+    without_log = dict(complete, delivery=("approved", 1, 0), restart=("hold", 1, 0),
+                       extension=("denied", 0, 1), overtime=("hold", 0, 1))
+    without_record = dict(without_log, inspection=("hold", 0, 1))
+
+    day = datetime.now(timezone.utc).date() + timedelta(days=1)
+
+    def verify(root, expected, *, check_authority=False):
+        for person in ("alice", "bob"):
+            results, reads = {}, {}
+            for action, (rule, reviewers) in POLICY.items():
+                note = dict(vault="org", note=f"{action}.md", verbosity="detailed")
+                reads[action] = ask(binary, root, "read", note, person)
+                results[action] = check.decision_review(
+                    root, reads[action], action, rule, reviewers, receipts[action])
+            expect(results, expected, f"{root.name} for {person}")
+            if check_authority:
+                rows = authority(root, reads, receipts, day)
+        if check_authority:
+            print(*rows, sep="\n")
+        return results
+
+    for name, lost, expected in (("complete", (), complete),
+                                 ("record", (record,), without_record),
+                                 ("log", (log,), without_log),
+                                 ("both", (record, log), without_record)):
+        root = work / f"project-{name}"
+        shutil.copytree(snapshot, root)
+        for path in lost:
+            (root / path).unlink()
+        restore.rebuild(binary, root, head)
+        results = verify(root, expected, check_authority=not lost)
+        print(f"PROJECT  {name} (approvals/denials): " + ", ".join(
+            f"{action} {outcome} {yes}/{no}" for action, (outcome, yes, no) in results.items()))
+        if lost:
+            for path in lost:
+                shutil.copy2(snapshot / path, root / path)
+            restore.sync(binary, root)
+            verify(root, complete)
+    print("PASS  Both readers recovered all six decisions after each repair.")
+
+
 def run(binary, fixture, work):
     root, upstream, snapshot = work / "original", work / "upstream", work / "snapshot"
     private, writes, anchor, head = seed(fixture, root, upstream)
@@ -247,6 +376,9 @@ def run(binary, fixture, work):
     session = writes[1]["write_id"].split(".")[0]
     restore.backup(root, snapshot)
     before = check.inventory(root)
+    receipts = sign_offs(fixture, root)
+    project_snapshot = work / "project"
+    restore.backup(root, project_snapshot)
     shutil.rmtree(root)
     shutil.rmtree(upstream)
 
@@ -256,6 +388,28 @@ def run(binary, fixture, work):
     answers = observe(binary, control)
     check_baseline(control, answers, private, writes, anchor)
     files = restore.files(control)
+    receipt = writes[3]
+    baseline = kitchen(control, answers["alice"], receipt)
+    expect((baseline["choice"], baseline["review"], len(baseline["facts"])),
+           (CHOICE, [], 3), "complete handover")
+
+    def check_choice(root, current, name, reason=None):
+        expected = dict(baseline)
+        if reason:
+            details = {"author_record": dict(author=receipt["author"]["id"]),
+                       "write_entry": dict(write=receipt["write_id"])}
+            review = None if reason == "unavailable" else [check.finding(
+                reason, "org", note=HANDOVER["note"], line_id=receipt["written"][0]["line_id"],
+                **details[reason])]
+            expected.update(choice=None, review=review)
+        for person in ("alice", "bob"):
+            result = kitchen(root, current[person], receipt)
+            expect(result, expected, f"{name}: handover for {person}")
+            if reason and person == "alice":
+                review = result["review"]
+                print(f"HOLD  {name}: {json.dumps(review) if review else 'unavailable'}")
+
+    check_choice(control, answers, "control")
     report = check.check(control)
     expect((report["missing"], report["unexplained"]), ([], []), "complete copy")
     expect(check.compare(control, before), ([], []), "complete copy against the inventory")
@@ -268,14 +422,16 @@ def run(binary, fixture, work):
     expect(restore.files(control), files, "the check changed the root")
     print("CONTROL  Complete copy: no loss found. Four older forms counted, none called a loss.")
 
-    def lose(name, damage, expected, missing=(), unexplained=(), gone=(), differs=()):
+    def lose(name, damage, expected, missing=(), unexplained=(), gone=(), differs=(), hold=None):
         copy = work / name
         shutil.copytree(snapshot, copy)
         damage(copy)
         restore.rebuild(binary, copy, head)
         if expected == answers:
             raise AssertionError(f"{name}: the loss should change an answer")
-        expect(observe(binary, copy), expected, f"{name}: answers")
+        current = observe(binary, copy)
+        expect(current, expected, f"{name}: answers")
+        check_choice(copy, current, name, hold)
         report = check.check(copy)
         expect(facts(report["missing"]), list(missing), f"{name}: missing")
         expect(facts(report["unexplained"]), list(unexplained), f"{name}: unexplained")
@@ -287,7 +443,9 @@ def run(binary, fixture, work):
         for item in found[0] + found[1]:
             shutil.copy2(snapshot / item["file"], copy / item["file"])
         restore.sync(binary, copy)
-        expect(observe(binary, copy), answers, f"{name}: recovered answers")
+        recovered = observe(binary, copy)
+        expect(recovered, answers, f"{name}: recovered answers")
+        check_choice(copy, recovered, f"{name}: recovered")
         report = check.check(copy)
         expect((report["missing"], report["unexplained"], check.compare(copy, before)),
                ([], [], ([], [])), f"{name}: recovered")
@@ -298,12 +456,21 @@ def run(binary, fixture, work):
 
     record = f"vaults/org/.exograph/authors/{author['id']}.md"
     lose("author", lambda copy: (copy / record).unlink(),
-         without_author(answers, author, writes[:3]),
+         without_author(answers, "timing", writes[:3], named("agent:scout", "scout", "ai")),
          missing=[dict(kind="author_record", vault="org", author=author["id"], entries=3, lines=3,
                        file=record)],
          gone=[(record, "absent", 12, 0)])
     print("LOSS  Author record: status is unchanged and Scout no longer acts for Alice. "
-          "Found: 1 record, 3 writes, 3 lines.")
+          "Found: 1 record, 3 writes, 3 lines. Bob's approval still holds.")
+
+    bob = receipt["author"]["id"]
+    approval = f"vaults/org/.exograph/authors/{bob}.md"
+    lose("approver", lambda copy: (copy / approval).unlink(),
+         without_author(answers, "handover", [receipt], named(APPROVER, "bob", "unknown")),
+         missing=[dict(kind="author_record", vault="org", author=bob, entries=1, lines=1,
+                       file=approval)],
+         gone=[(approval, "absent", 11, 0)], hold="author_record")
+    print("LOSS  Bob's author record: the text and actor still match, the author is implicit.")
 
     second = log("org", writes[1])
     lose("log", lambda copy: (copy / second).unlink(),
@@ -333,7 +500,7 @@ def run(binary, fixture, work):
          without_writes(answers, "handover", {writes[3]["write_id"]}),
          unexplained=[dict(kind="unlogged_lines", vault="org", lines=1,
                            notes={"handover.md": 1})],
-         gone=[(last, "absent", 1, 0)])
+         gone=[(last, "absent", 1, 0)], hold="write_entry")
     print("REVIEW  Newest write log: one stamped line has no entry, as after a hand edit. "
           "The inventory settles it.")
 
@@ -345,11 +512,12 @@ def run(binary, fixture, work):
 
     lines = (snapshot / note).read_bytes().count(b"\n")
     lose("no-trace", lose_both, without_handover(answers), gone=[(last, "absent", 1, 0)],
-         differs=[(note, "absent", lines, 0)])
+         differs=[(note, "absent", lines, 0)], hold="unavailable")
     print("NO TRACE  Newest write log and its note: the files show nothing. "
           "Only the inventory names both.")
-    print("PASS  Every loss had the expected answers and counts, and each file copied back "
-          "restored them.")
+    print("PASS  Both readers kept three facts throughout. Every repair restored the original "
+          "answers, counts and handover choice.")
+    project(binary, project_snapshot, work, head, receipts)
 
 
 if __name__ == "__main__":

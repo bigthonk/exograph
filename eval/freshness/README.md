@@ -16,6 +16,67 @@ commands. The tests on the last line need no build. They check stale
 corrections, mixed checksums, alternating successes, roles, timeouts,
 shutdown errors and transcript fallback.
 
+## Can a worker act between two writes?
+
+Run this companion check alongside the latency measurement above. Use the
+installed release or pass the same binary path to both runs.
+
+```sh
+exograph --version
+python3 eval/freshness/interleave.py --binary exograph --out interleavings.json
+EXOGRAPH=exograph python3 eval/freshness/interleave_test.py
+```
+
+Without `EXOGRAPH`, the last command runs just the offline controls.
+Each schedule gets a temporary home and a new synthetic root. Ana writes
+`org/rule.md`, Ben writes `org/review.md`, and Pat keeps one reader open
+from before the first write. The runner waits up to 15 seconds for Ana
+to report `indexer` through `status` before starting the others. It checks
+that Ana still holds the lease and that Ben and Pat are readers before
+the first write. A second Pat starts a fresh `call` process
+for each question. Both have exactly the same access. All questions name
+the shared vault. No credentials, repositories, network or model are needed.
+
+For this exercise, a gate needs an active endorsement pointing at its
+exact rule line. Ben withdraws approval by superseding his endorsement.
+The historical link remains. Ana changes the gate by superseding her rule.
+
+| Schedule | After the first change | After the second change |
+| --- | --- | --- |
+| Withdrawal first | Gate one, approval withdrawn | Gate two, approval withdrawn |
+| Replacement first | Gate two, approval still names gate one | Gate two, approval withdrawn |
+| Paused reviewer | Ben prepares a withdrawal and waits while Ana replaces the rule between Pat's reads and search | Ben resumes and withdraws approval |
+
+Every row starts with endorsed gate one. Both intermediate decisions must
+be **inconclusive**, even when the two readers agree. Only Ben's new
+endorsement authorizes gate two. For the paused writer, an event holds
+Ben before he sends the write until Pat completes another full sweep.
+
+At each barrier, Pat reads both notes, searches for Alder and follows the
+outgoing relations of both notes. Each call is followed by the fresh
+control. The check compares the replies with each other and with the
+acknowledged files, including line IDs, checksums, validity, resolved
+pointers and supersession. A missing answer, `not_found`, `not_indexed`
+or a partial result cannot establish withdrawal. An explicit empty edge
+list is valid only when the fixture expects no outgoing link.
+
+Read `trials[].writes` in acknowledgement order and
+`phases[].sweeps` in observation order. Each sweep keeps its verdict,
+reason and paired checks. Times are monotonic seconds from trial start.
+`before_replace` grades the paused case's reads before Ana writes.
+The same reads are graded again at decision time under `checks`.
+`processes` and `control_calls` hold the calls and answers.
+An incomplete or inconsistent sweep stays inconclusive. The runner
+repeats the whole sweep without sleeps until both readers match the
+acknowledged pair in one sweep. A wrong decision, unexpected error or
+missed barrier deadline (12 seconds) fails the run with exit 1.
+
+These are controlled orders of separate local writes. They measure what
+was returned at the probes. They establish neither cross-note atomicity
+nor how often a live workload would encounter a mixed decision. Both
+readers use the same index. This check does not pause the server inside
+a write or cover hosted identities.
+
 ## Procedure
 
 Four independent `serve` processes share a temporary root. Each person asks
