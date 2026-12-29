@@ -76,8 +76,9 @@ rm -rf "$work"
 
 Run the colocated test suite (uses isolated temporary homes and verifies both roots stay
 unchanged, including Harbor late correction, `note_append`, no-change controls, missing,
-unbound and mismatched captures, access revocation, line redaction, changed source files
-and negative results):
+unbound and mismatched captures, access revocation, line redaction, changed source files,
+negative results, packets that name a path outside the vault, a recorded author kind or
+citation that the server does not confirm, and a note searched together with its siblings):
 
 ```sh
 EXOGRAPH=rattle/rust/target/debug/exograph \
@@ -133,17 +134,18 @@ Common `unknown` reasons:
 | `missing_packet` | No `--packet` was given or the file does not exist. Historical dispatch evidence is unknown; timestamps are never used as a fallback. |
 | `unbound_packet` | A `--packet` was supplied without `--expected-digest`. Without an independently retained digest, two same-scope captures from different times cannot be told apart. |
 | `mismatched_packet` | The packet's `vault`, `note`, `effective` day, `query` or `--expected-digest` does not match this review. No packet content is displayed. |
-| `invalid_packet` | The packet failed JSON, duplicate-key, nesting-depth, regular-file / final-component `O_NOFOLLOW`, 2 MiB size, digest, Contract v2 shape, vault-scope, unused-response, cross-response metadata consistency or search-vs-note consistency checks. |
+| `invalid_packet` | The packet failed JSON, duplicate-key, nesting-depth, regular-file / final-component `O_NOFOLLOW`, 2 MiB size, digest, Contract v2 shape, vault-scope, note-path, unused-response, cross-response metadata consistency or search-vs-note consistency checks. It is also the reason when the server, reading the packet's own Markdown under the current root's configuration and author records, does not give what the packet records of a line: its dates, its pointers, its author's actor, kind or chain, or the target or position of a citation. |
 | `incomplete_packet` | The packet lacked a required response or contained a `cut`, `skipped`, `unindexed`, `partial` or error response. |
 | `not_found` | The vault or note is absent or outside the current caller's Exograph access boundary. Authorization denial and absent notes produce identical output and withhold all packet content. |
 | `restricted_or_unavailable` | An observation line evidenced in the dispatch packet is no longer present verbatim in a note readable by the current caller; dispatch content is withheld rather than displaying newly restricted or redacted text. |
 | `undated` | A matching observation lacks an effective range / observation date (such as Harbor's `box supplier` on `2026-02-20`), so applicability on `--effective` is unknown rather than negative. |
 | `unconfirmed`, `unconfirmed_replacement`, `indirect`, `leads_only` | The record has only unconfirmed inferences, indirect links or partial leads, not a settled decision. |
-| `incomplete`, `server_unavailable` | The live scoped read could not be completed (for example due to local OS filesystem permission errors, symlinks inside the root, skipped files or truncated replies) or the local server could not start. All packet content is withheld. |
+| `incomplete`, `server_unavailable` | The live scoped read could not be completed (for example due to local OS filesystem permission errors, symlinks inside the root, skipped files or truncated replies, or a search that left out a line of the note that holds the words) or the local server could not start. All packet content is withheld. |
 
 `capture` exits `0` on a complete capture, `1` on an unavailable, oversized (> 2 MiB
-serialized) or incomplete capture (writing nothing), and `2` on invalid CLI arguments or
-an `--out` path that is inside `--root`, already exists, or has a symlink final component.
+serialized), incomplete or unverifiable capture (writing nothing), and `2` on invalid CLI
+arguments or an `--out` path that is inside `--root`, already exists, or has a symlink
+final component.
 `compare` exits `0` when it prints the JSON report (including `unknown`) and `2` on
 invalid CLI arguments.
 
@@ -165,6 +167,26 @@ invalid CLI arguments.
   Exograph's read tools served in that scoped read. It cannot prove that a human or agent
   actually noticed, understood or acted on those lines, or rule out information read
   outside that scope.
+- **A capture is checked the way `compare` will check it.** Before `capture` reports
+  success it serves the packet's own notes from a scratch root and asks again. If that
+  does not give the reading the packet holds, it prints `capture failed:
+  unverifiable_capture` and writes nothing. This is so for a note whose path is longer
+  than the 1,024 characters or 64 segments that a search takes as `path`: it is searched
+  by a directory above it, and when a sibling note matches too, the packet would hold
+  hits that its own notes cannot give again. Such a note is captured only while no
+  sibling matches.
+- **Who wrote a line is what the current root says.** An endorsement counts only from a
+  human author. `compare` asks the server, under the current root's configuration and
+  author records, who wrote each preserved line. If it names another actor, kind or
+  chain than the packet records, or none, the dispatch side is `unknown`
+  (`invalid_packet`), also for a genuine packet from a time when the root said otherwise.
+- **Words are compared as the resolver compares them.** A line of the note that holds a
+  query word anywhere in its text, in any case, with every other word in the line or in
+  the note's title, must be among the matches of the search, or the reading is
+  `incomplete`. `limit` is held by `limits`. The server itself looks for words by their
+  beginnings, so a query word that only occurs inside a longer word of such a line
+  (`arbor` in `Harbor`) gives `incomplete` and not a negative result. So does a line that
+  holds one of several words in a note whose title the text does not settle.
 - **Not a cryptographic signature.** The packet's `digest` checks accidental corruption
   and pairs with `--expected-digest`, but anyone who can replace both the packet and the
   digest can forge a capture. Retain packets and digests in operator-controlled storage
@@ -181,6 +203,10 @@ invalid CLI arguments.
   small and quiescent (no symlinks inside the root or vault walk, up to 1,000 files /
   32 MiB total / 8 MiB per file, notes fitting within 20 pages of 400 lines), and a
   serialized dispatch packet is capped at 2 MiB on both `capture` and `compare`.
+  Every note a packet names must be a Markdown path inside the vault: relative, with no
+  empty, `.` or `..` part and no directory that starts with a dot. `compare` checks this
+  when it reads the packet, again when it takes the preserved notes from it, and the
+  scratch server checks every file it is given before it makes a directory or a file.
   Packet reads and writes enforce `O_NOFOLLOW` on the final pathname component (parent
   directories are trusted by the caller, except that `--out` must never resolve inside
   `--root`, verified by both lexical containment and `(st_dev, st_ino)` identity checks

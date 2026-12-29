@@ -42,13 +42,26 @@ def valid_vault(value):
     return isinstance(value, str) and bool(VAULT_RE.fullmatch(value))
 
 
-def valid_note_path(value):
-    if not isinstance(value, str) or not value.endswith(".md"):
+def contained_path(value):
+    """True for a `/`-separated relative path that cannot leave the directory it is joined to:
+    not absolute, and with no empty, `.` or `..` part, backslash or NUL."""
+    if not isinstance(value, str) or not value:
         return False
     if "\\" in value or "\0" in value or value.startswith("/"):
         return False
-    parts = value.split("/")
-    if any(not part or part in (".", "..") or part.startswith(".") for part in parts):
+    return not any(part in ("", ".", "..") for part in value.split("/"))
+
+
+def contained_note_path(value):
+    """True for a path that can name a note or a source file of a vault: contained, Markdown,
+    and in no directory whose name starts with a dot, so never under `.exograph/`."""
+    if not contained_path(value) or not value.endswith(".md"):
+        return False
+    return not any(part.startswith(".") for part in value.split("/")[:-1])
+
+
+def valid_note_path(value):
+    if not contained_note_path(value) or value.rsplit("/", 1)[-1].startswith("."):
         return False
     return not value.startswith(("sources/", ".exograph/"))
 
@@ -186,14 +199,23 @@ class Client:
 @contextmanager
 def serve_scratch(binary, scratch_root: Path, actor, chain, vault, settings, files):
     """Run an offline Exograph server in a private scratch root and verify caller scope."""
+    # Every path is checked before the first mkdir or write: a file name can come from a packet.
+    if not valid_vault(vault) or not all(map(contained_path, files)):
+        raise Incomplete
     scratch_root.mkdir()
     (scratch_root / "exograph.toml").write_text(settings, encoding="utf-8")
+    vault_root = scratch_root.resolve(strict=True) / "vaults" / vault
     for rel, text in files.items():
         if rel.startswith(".exograph/writes/"):
             continue
-        target = scratch_root / "vaults" / vault / rel
+        target = vault_root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
+        # The directory that takes the file must be inside the scratch vault as it is on disk.
+        if not target.parent.resolve(strict=True).is_relative_to(vault_root):
+            raise Incomplete
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
 
     caller = ["--as", actor]
     for identity in chain:

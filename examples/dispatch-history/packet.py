@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import stat
 
-from sandbox import valid_note_path, valid_vault
+from sandbox import contained_note_path, valid_note_path, valid_vault
 import mcp
 
 PACKET_VERSION = 1
@@ -331,6 +331,9 @@ def _validate_response(row, expected_vault, expected_effective):
     for loc in mcp.note_locs(body):
         if loc.get("vault") != expected_vault:
             raise PacketError("invalid_packet", "response cites another vault")
+        # A note is a Markdown file inside its vault. No other path is ever read or written.
+        if not contained_note_path(loc.get("note")):
+            raise PacketError("invalid_packet", "response names a note outside its vault")
 
 
 def validate_packet_data(data, expected_scope, expected_digest=None):

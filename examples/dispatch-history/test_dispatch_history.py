@@ -1,6 +1,8 @@
 """Integration and unit tests for dispatch-history against the portable server and eval/time_axes."""
 
+from contextlib import contextmanager
 import copy
+import errno
 import hashlib
 import io
 import json
@@ -30,6 +32,7 @@ SCRIPT = HERE / "dispatch_history.py"
 sys.path.insert(0, str(HERE))
 import dispatch_history as dh  # noqa: E402
 import packet as pkt  # noqa: E402
+import sandbox  # noqa: E402
 
 
 def tree_snapshot(root: Path):
@@ -44,6 +47,52 @@ def _rehash(packet_dict):
     body = {k: v for k, v in packet_dict.items() if k != "digest"}
     digest = pkt.compute_digest(body)
     return {**body, "digest": digest}, digest
+
+
+@contextmanager
+def refuse_writes_outside(allowed: Path):
+    """Refuse, and list, every directory or file that this process makes outside `allowed`."""
+    allowed = Path(os.path.realpath(allowed))
+    refused = []
+    real_mkdir, real_os_open, real_io_open = os.mkdir, os.open, io.open
+
+    def check(path, dir_fd=None):
+        if isinstance(path, int) or dir_fd is not None:
+            return
+        where = Path(os.path.realpath(os.fsdecode(os.fspath(path))))
+        if where != Path(os.devnull) and not where.is_relative_to(allowed):
+            refused.append(str(where))
+            raise PermissionError(errno.EACCES, "write outside the scratch folder", str(where))
+
+    def mkdir(path, mode=0o777, *, dir_fd=None):
+        check(path, dir_fd)
+        return real_mkdir(path, mode, dir_fd=dir_fd)
+
+    def os_open(path, flags, mode=0o777, *, dir_fd=None):
+        if flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND):
+            check(path, dir_fd)
+        return real_os_open(path, flags, mode, dir_fd=dir_fd)
+
+    def io_open(file, mode="r", *args, **kwargs):
+        if set(mode) & set("wax+"):
+            check(file)
+        return real_io_open(file, mode, *args, **kwargs)
+
+    with patch.object(os, "mkdir", mkdir), patch.object(os, "open", os_open), \
+            patch.object(io, "open", io_open), patch("builtins.open", io_open):
+        yield refused
+
+
+def _each_dict(value):
+    """Every object anywhere in a JSON value."""
+    todo = [value]
+    while todo:
+        current = todo.pop()
+        if isinstance(current, dict):
+            yield current
+            todo.extend(current.values())
+        elif isinstance(current, list):
+            todo.extend(current)
 
 
 class DispatchHistoryTest(unittest.TestCase):
@@ -899,18 +948,25 @@ class DispatchHistoryTest(unittest.TestCase):
         }
 
         class MockClient:
-            def __init__(self, search_body):
+            def __init__(self, search_body, text=note_text):
                 self.search_body = search_body
+                self.text = text
+                # The one observation, as the server would give it for this text.
+                self.checksum = "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+                row = text.splitlines()[first_row_num - 1]
+                self.obs = copy.deepcopy(obs_entry)
+                self.obs["loc"]["checksum"] = self.checksum
+                self.obs["loc"]["line_id"] = dh.resolver.line_id(row)
 
             def call(self, tool, args):
                 if tool == "read":
                     return True, {
-                        "loc": {"vault": CASE["vault"], "note": CASE["note"], "checksum": checksum,
-                                "lines": [1, len(note_text.splitlines())]},
-                        "text": note_text,
+                        "loc": {"vault": CASE["vault"], "note": CASE["note"], "checksum": self.checksum,
+                                "lines": [1, len(self.text.splitlines())]},
+                        "text": self.text,
                         "truncated": False,
                         "vaults": [CASE["vault"]],
-                        "lines": [obs_entry],
+                        "lines": [self.obs],
                     }
                 if tool == "search":
                     return True, copy.deepcopy(self.search_body)
@@ -926,6 +982,46 @@ class DispatchHistoryTest(unittest.TestCase):
                 MockClient({"hits": [], "more": False, "vaults": [CASE["vault"]]}),
                 CASE["vault"], CASE["note"], DAY, "refund limit",
             )
+
+        # The words are compared as the resolver compares the words of a hit: folded, and anywhere
+        # in the text. A live service that gives no hit must not turn any of these into a negative.
+        empty = {"hits": [], "more": False, "vaults": [CASE["vault"]]}
+        plural_text = note_text.replace("refund limit", "refund limits")
+        self.assertNotEqual(plural_text, note_text)
+        upper_text = note_text.replace("refund limit", "REFUND LIMITS")
+        for label, text, query in (
+            ("plural in the line", plural_text, "refund limit"),
+            ("plural in another case", upper_text, "Refund Limit"),
+            # `refunds` is in the title `Harbor refunds` alone, `limit` in the line alone.
+            ("title and line", note_text, "refunds limit"),
+            ("title and plural line", plural_text, "refunds limit"),
+            ("title in another case and line", note_text, "HARBOR REFUNDS limit"),
+        ):
+            with self.subTest(label), self.assertRaises(dh.Incomplete):
+                dh._resolve_scoped(MockClient(empty, text), CASE["vault"], CASE["note"], DAY, query)
+
+        # A title that the text does not settle may hold the word that the line lacks: the same
+        # words are a negative below, where the title is settled and does not hold `tariff`.
+        unsettled = note_text.replace("title: Harbor refunds", "title: [Harbor, refunds]")
+        self.assertNotEqual(unsettled, note_text)
+        with self.assertRaises(dh.Incomplete):
+            dh._resolve_scoped(
+                MockClient(empty, unsettled), CASE["vault"], CASE["note"], DAY, "limit tariff"
+            )
+
+        # Controls, with the same empty hits. A word that only the title holds asks for no line,
+        # nor does a word that neither holds, nor a line with one word when no title has the other.
+        for label, text, query in (
+            ("title only", note_text, "refunds"),
+            ("no word", note_text, "customs tariff"),
+            ("one word, and the other nowhere", note_text, "limit tariff"),
+            ("no word, unsettled title", unsettled, "customs tariff"),
+        ):
+            with self.subTest(label):
+                raw, _ = dh._resolve_scoped(
+                    MockClient(empty, text), CASE["vault"], CASE["note"], DAY, query
+                )
+                self.assertEqual((raw["state"], raw["reason"]), ("unknown", "no_evidence"))
 
     def test_capture_refuses_out_inside_root_including_via_symlink_and_enforces_size_limit(self):
         # Direct path inside dispatch_root is refused (exit 2) and leaves dispatch_root unchanged.
@@ -1145,6 +1241,342 @@ class DispatchHistoryTest(unittest.TestCase):
         res = self.compare_with(self.current_root, pkt_path, digest)
         self.assertEqual(res["status"], "unchanged")
         self.assertEqual(connections, [], f"unexpected network connections: {connections}")
+
+    def add_endorsed_inference(self, root: Path, kind="human"):
+        """Make the 50 euro line an inference, endorsed from another note by alice, whose kind
+        the configuration of `root` gives."""
+        with (root / "exograph.toml").open("a", encoding="utf-8") as handle:
+            handle.write(f'\n[legacy]\nalice = "{kind}"\n')
+        note = root / "vaults" / CASE["vault"] / CASE["note"]
+        updated = note.read_text(encoding="utf-8").replace("#stated", "#inferred", 1)
+        note.write_text(updated, encoding="utf-8")
+        inferred_line = next(row for row in updated.splitlines() if "50 euros" in row)
+        inferred_id = hashlib.sha256(inferred_line[2:].encode("utf-8")).hexdigest()[:12]
+        reviews = root / "vaults" / CASE["vault"] / "decisions/reviews.md"
+        reviews.write_text(
+            "# Reviews\n\n"
+            f"- [endorsed] Confirmed [[Harbor refunds#^{inferred_id}]] #stated "
+            "(by:alice 2026-02-02) src:[[Harbor sync 2026-02-02]] @m1 (2026-02-02)\n",
+            encoding="utf-8",
+        )
+
+    def write_rehashed(self, packet_dict, name):
+        packet_dict, digest = _rehash(packet_dict)
+        path = self.home / name
+        path.write_text(json.dumps(packet_dict), encoding="utf-8")
+        return path, digest
+
+    def test_scratch_server_takes_no_file_that_leaves_its_vault(self):
+        # Whoever names the file, and before the scratch server makes even its own folder.
+        base = self.home / "scratch-base"
+        base.mkdir()
+        outside = self.home / "outside"   # the sentinel: nothing may ever be made here
+        settings = (self.current_root / "exograph.toml").read_text(encoding="utf-8")
+        for at, rel in enumerate((
+            str(outside / "reviews.md"),
+            # From the scratch vault, five directories up is the folder that holds the base.
+            "../" * 5 + "outside/reviews.md",
+            "decisions/../../../../../../outside/reviews.md",
+            "decisions//reviews.md", "decisions/./reviews.md", "decisions\\reviews.md", "",
+        )):
+            scratch = base / f"direct-{at}"
+            with self.subTest(rel=rel), refuse_writes_outside(base) as refused:
+                with self.assertRaises(sandbox.Incomplete):
+                    with sandbox.serve_scratch(
+                        str(BINARY), scratch, "person:alice", [], CASE["vault"], settings,
+                        {"decisions/kept.md": "# Kept\n", rel: "# Escaped\n"},
+                    ):
+                        self.fail("the scratch server started")
+                self.assertEqual(refused, [])
+                self.assertFalse(scratch.exists())
+                self.assertFalse(outside.exists())
+        scratch = base / "direct-vault"
+        with refuse_writes_outside(base) as refused, self.assertRaises(sandbox.Incomplete):
+            with sandbox.serve_scratch(
+                str(BINARY), scratch, "person:alice", [], "team/../../../outside", settings,
+                {"decisions/kept.md": "# Kept\n"},
+            ):
+                self.fail("the scratch server started")
+        self.assertEqual(refused, [])
+        self.assertFalse(scratch.exists())
+        self.assertFalse(outside.exists())
+
+        # Control: the files of a vault are written and served as before, and the path of an
+        # author record, which only the current root ever gives, is one the scratch takes.
+        files = sandbox.snapshot_vault(self.current_root, CASE["vault"])
+        with refuse_writes_outside(base) as refused:
+            with sandbox.serve_scratch(
+                str(BINARY), base / "control", "person:alice", [], CASE["vault"], settings, files
+            ) as (client, _, _):
+                ok, body = client.call("read", {"vault": CASE["vault"], "note": CASE["note"]})
+        self.assertEqual(refused, [])
+        self.assertTrue(ok)
+        self.assertEqual(body["text"], files[CASE["note"]])
+        written = base / "control" / "vaults" / CASE["vault"]
+        self.assertEqual(
+            {str(f.relative_to(written)): f.read_text(encoding="utf-8")
+             for f in written.rglob("*.md")},
+            files,
+        )
+        self.assertTrue(sandbox.contained_path(".exograph/authors/0123abcd.md"))
+        self.assertFalse(outside.exists())
+
+    def test_packet_note_paths_never_leave_the_scratch_folder(self):
+        base = self.home / "scratch-base"
+        base.mkdir()
+        outside = self.home / "outside"   # the sentinel: nothing may ever be made here
+        absolute = str(outside / "reviews.md")
+        # From the scratch vault, six directories up is the folder that holds the scratch base.
+        parent_relative = "../" * 6 + "outside/reviews.md"
+
+        # 2. A packet whose cross-note reference names a path outside the vault, the same in
+        #    every response and with a digest that fits, is unknown history and writes nothing
+        #    outside the scratch folder: not when the packet is read, not when its notes are
+        #    taken from it, and not when the scratch server is given them.
+        for root in (self.dispatch_root, self.current_root):
+            self.add_endorsed_inference(root)
+        pkt_path, digest = self.capture(self.dispatch_root, out_name="endorsed.json")
+        genuine = pkt_path.read_text(encoding="utf-8")
+        self.assertIn("decisions/reviews.md", genuine)
+        before = tree_snapshot(self.current_root)
+
+        def compare(path, expected):
+            with patch.object(dh, "safe_tmp_base", return_value=base), \
+                    refuse_writes_outside(base) as refused:
+                report = dh.compare_history(
+                    str(BINARY), self.current_root, "person:alice", [], CASE["vault"], CASE["note"],
+                    DAY, "refund limit", packet_path=path, expected_digest=expected,
+                )
+            return report, refused
+
+        # The guard itself lets the genuine packet through, and the scratch is used and removed.
+        report, refused = compare(pkt_path, digest)
+        self.assertEqual(refused, [])
+        self.assertEqual(report["dispatch"]["state"], "current")
+        self.assertEqual(list(base.iterdir()), [])
+
+        def accept_any(value):
+            return True
+
+        for label, evil in (("absolute", absolute), ("parent-relative", parent_relative)):
+            forged_path, forged_digest = self.write_rehashed(
+                json.loads(genuine.replace("decisions/reviews.md", evil)), f"escape-{label}.json"
+            )
+            for without in ((), ("packet",), ("packet", "notes")):
+                with self.subTest(label, without=without):
+                    # Each check is taken away in turn, to see that the next one holds alone.
+                    checks = {
+                        name: accept_any if name in without else sandbox.contained_note_path
+                        for name in ("packet", "notes")
+                    }
+                    with patch.object(pkt, "contained_note_path", checks["packet"]), \
+                            patch.object(dh, "contained_note_path", checks["notes"]):
+                        report, refused = compare(forged_path, forged_digest)
+                    self.assertEqual(refused, [], "a write outside the scratch folder was tried")
+                    self.assertFalse(outside.exists())
+                    self.assertEqual(list(base.iterdir()), [])
+                    self.assertEqual(report["status"], "unknown")
+                    self.assertEqual(report["dispatch"]["state"], "unknown")
+                    self.assertEqual(report["dispatch"]["reason"], "invalid_packet")
+                    self.assertEqual(report["dispatch"]["choices"], [])
+                    self.assertFalse(report["supportable_claims"]["dispatch_evidence_known"])
+                    self.assertNotIn("outside", json.dumps(report))
+        self.assertEqual(tree_snapshot(self.current_root), before)
+
+        # 3. Nor can a packet put a file of its own among the author records of the scratch.
+        for name in (".exograph/authors/alice.md", "decisions/.hidden/reviews.md", "decisions/reviews.txt"):
+            self.assertFalse(sandbox.contained_note_path(name), name)
+            forged_path, forged_digest = self.write_rehashed(
+                json.loads(genuine.replace("decisions/reviews.md", name)), "hidden.json"
+            )
+            report, refused = compare(forged_path, forged_digest)
+            self.assertEqual(refused, [])
+            self.assertEqual(report["dispatch"]["reason"], "invalid_packet")
+            self.assertEqual(report["dispatch"]["choices"], [])
+            forged_path.unlink()
+        for name in ("decisions/reviews.md", "sources/meetings/harbor-sync-2026-02-02.md", "a b/.draft.md"):
+            self.assertTrue(sandbox.contained_note_path(name), name)
+
+    def test_recorded_author_kind_must_be_what_the_server_says(self):
+        # The dispatch root names alice a human, so her endorsement confirms the inference.
+        self.add_endorsed_inference(self.dispatch_root, kind="human")
+        human_pkt, human_digest = self.capture(self.dispatch_root, out_name="human.json")
+        ai_root = shutil.copytree(self.dispatch_root, self.home / "ai-root")
+        config = ai_root / "exograph.toml"
+        config.write_text(
+            config.read_text(encoding="utf-8").replace('alice = "human"', 'alice = "ai"'), encoding="utf-8"
+        )
+
+        # Control: where the server still says human, the recorded endorsement counts.
+        control = self.compare_with(self.dispatch_root, human_pkt, human_digest)
+        self.assertEqual(control["dispatch"]["state"], "current")
+        self.assertEqual(control["status"], "unchanged")
+
+        def unknown_history(report, also_absent=()):
+            self.assertEqual(report["status"], "unknown")
+            self.assertEqual(report["dispatch"]["state"], "unknown")
+            self.assertEqual(report["dispatch"]["reason"], "invalid_packet")
+            self.assertEqual(report["dispatch"]["choices"], [])
+            self.assertFalse(report["supportable_claims"]["dispatch_evidence_known"])
+            self.assertFalse(report["supportable_claims"]["dispatch_choice_supported"])
+            for text in ("50 euros", *also_absent):
+                self.assertNotIn(text, json.dumps(report["dispatch"]))
+
+        # 1. A packet that records the endorser as human, the same in every response, while the
+        #    server reads the same notes as written by an AI.
+        ai_pkt, ai_digest = self.capture(ai_root, out_name="ai.json")
+        honest = self.compare_with(ai_root, ai_pkt, ai_digest)
+        self.assertEqual(honest["dispatch"]["state"], "unknown")
+        self.assertEqual(honest["dispatch"]["reason"], "unconfirmed")
+        forged = json.loads(ai_pkt.read_text(encoding="utf-8"))
+        changed = 0
+        for part in _each_dict(forged["responses"]):
+            if part.get("actor") == "person:alice" and part.get("kind") == "ai":
+                part["kind"] = "human"
+                changed += 1
+        self.assertGreater(changed, 0)
+        self.assertNotIn('"kind": "ai"', json.dumps(forged))
+        forged_path, forged_digest = self.write_rehashed(forged, "forged-human.json")
+        unknown_history(self.compare_with(ai_root, forged_path, forged_digest))
+
+        # 2. The genuine packet of the human endorsement, reviewed on a root that now names the
+        #    same author an AI: the server no longer confirms what the packet records.
+        unknown_history(self.compare_with(ai_root, human_pkt, human_digest))
+
+        # 3. Attribution that cannot be verified: the root no longer says of which kind she is.
+        config.write_text(
+            config.read_text(encoding="utf-8").replace('\n[legacy]\nalice = "ai"\n', "\n"), encoding="utf-8"
+        )
+        self.assertNotIn("legacy", config.read_text(encoding="utf-8"))
+        unknown_history(self.compare_with(ai_root, human_pkt, human_digest))
+
+        # 4. Nor a packet whose lines say nothing of their author's kind or chain.
+        packet = json.loads(human_pkt.read_text(encoding="utf-8"))
+        obs = next(
+            o for row in packet["responses"] if row["tool"] == "read" for o in row["body"].get("lines") or []
+        )
+        self.assertNotEqual(
+            dh._obs_core_tuple(obs),
+            dh._obs_core_tuple({**obs, "author": {**obs["author"], "chain": ["agent:other", "person:alice"]}}),
+        )
+        for missing in ("kind", "actor", "chain"):
+            author = {k: v for k, v in obs["author"].items() if k != missing}
+            with self.assertRaises(KeyError):
+                dh._obs_core_tuple({**obs, "author": author})
+        with self.assertRaises(KeyError):
+            dh._obs_core_tuple({k: v for k, v in obs.items() if k != "author"})
+
+    def test_structured_citation_must_be_what_the_preserved_markdown_says(self):
+        pkt_path, digest = self.capture(self.dispatch_root)
+        raw = json.loads(pkt_path.read_text(encoding="utf-8"))
+        control = self.compare_with(self.current_root, pkt_path, digest)
+        self.assertEqual(control["dispatch"]["choices"][0]["sources"][0]["at"], "m1")
+
+        def cited(packet_dict):
+            """The structured citations of the 50 euro line, wherever a response gives the line."""
+            for part in _each_dict(packet_dict["responses"]):
+                if part.get("loc", {}).get("line_id") == FIRST_ID and "sources" in part:
+                    yield from part["sources"]
+
+        # The position, changed the same way in every response, beside a quote that says `@m1`.
+        moved = copy.deepcopy(raw)
+        sources = list(cited(moved))
+        self.assertGreater(len(sources), 1)
+        for source in sources:
+            self.assertEqual(source["at"], "m1")
+            source["at"] = "m99"
+        moved_path, moved_digest = self.write_rehashed(moved, "moved-citation.json")
+        report = self.compare_with(self.current_root, moved_path, moved_digest)
+        self.assertEqual(report["status"], "unknown")
+        self.assertEqual(report["dispatch"]["state"], "unknown")
+        self.assertEqual(report["dispatch"]["reason"], "invalid_packet")
+        self.assertEqual(report["dispatch"]["choices"], [])
+        self.assertFalse(report["supportable_claims"]["dispatch_evidence_known"])
+        self.assertNotIn("m99", json.dumps(report))
+        self.assertEqual(report["current"]["choices"][0]["sources"][0]["at"], "m1")
+
+        # A position taken away, and one given to a citation that has none in the Markdown.
+        dropped = copy.deepcopy(raw)
+        for source in cited(dropped):
+            del source["at"]
+        dropped_path, dropped_digest = self.write_rehashed(dropped, "dropped-citation.json")
+        report = self.compare_with(self.current_root, dropped_path, dropped_digest)
+        self.assertEqual(report["dispatch"]["reason"], "invalid_packet")
+
+        # The file a citation names is compared as well as the place in it.
+        obs = next(
+            o for row in raw["responses"] if row["tool"] == "read" for o in row["body"].get("lines") or []
+            if o["loc"]["line_id"] == FIRST_ID
+        )
+        renamed = {**obs, "sources": [{**obs["sources"][0], "target": "Harbor call 2026-02-13"}]}
+        self.assertNotEqual(dh._obs_core_tuple(obs), dh._obs_core_tuple(renamed))
+        self.assertNotEqual(dh._obs_core_tuple(obs), dh._obs_core_tuple({**obs, "sources": []}))
+        # Whether the cited file is at hand is not compared: the scratch does not hold it.
+        unresolved = {**obs, "sources": [{**obs["sources"][0], "resolved": False}]}
+        self.assertEqual(dh._obs_core_tuple(obs), dh._obs_core_tuple(unresolved))
+
+    def test_capture_of_a_search_wider_than_its_note_is_refused_or_compares(self):
+        # A note whose path is longer than the 1,024 characters a search takes as `path` is
+        # searched by a directory above it, and the hits of its siblings come with its own.
+        long_root = shutil.copytree(AXES / "root", self.home / "long-root")
+        vault_dir = long_root / "vaults" / CASE["vault"]
+        parts = [f"d{at}".ljust(180, "x") for at in range(6)]
+        long_dir = vault_dir.joinpath(*parts)
+        long_dir.mkdir(parents=True)
+        long_note = "/".join(parts) + "/harbor-refunds.md"
+        (vault_dir / CASE["note"]).rename(vault_dir / long_note)
+        self.assertGreater(len(long_note), 1024)
+        scoped = dh.resolver.within({"note": long_note})
+        self.assertTrue(long_note.startswith(scoped + "/") and "/" in long_note[len(scoped) + 1:])
+        sibling = long_dir / "sibling.md"
+        matching = (
+            "# Sibling\n\n- [decision] The Harbor refund limit is 70 euros #stated "
+            "(by:alice 2026-02-03) src:[[Harbor sync 2026-02-02]] @m1 (2026-02-03)\n"
+        )
+
+        # 1. With a sibling that matches, the packet would hold hits that its own notes cannot
+        #    give again, so `compare` could never verify it: capture says so and writes nothing.
+        sibling.write_text(matching, encoding="utf-8")
+        before = tree_snapshot(long_root)
+        refused_out = self.home / "long-refused.json"
+        err = self.run_cli(
+            "capture", long_root, note=long_note, extra=["--out", str(refused_out)], expect_code=1
+        )
+        self.assertIn("capture failed: unverifiable_capture", err)
+        self.assertFalse(refused_out.exists())
+        self.assertNotIn("70 euros", err)
+        done = subprocess.run(
+            [sys.executable, "-B", str(SCRIPT), "capture", "--binary", str(BINARY), "--root", str(long_root),
+             "--as", "person:alice", "--vault", CASE["vault"], "--note", long_note, "--effective", DAY,
+             "refund limit"],
+            env={"HOME": str(self.home), "PATH": os.defpath}, cwd=self.home, capture_output=True, timeout=60,
+        )
+        self.assertEqual((done.returncode, done.stdout), (1, b""))
+        self.assertEqual(tree_snapshot(long_root), before)
+
+        # 2. With no sibling that matches, the same note is captured, and the capture compares.
+        sibling.write_text("# Sibling\n\n- [decision] The parking rule stays #stated (by:alice 2026-02-03)\n", encoding="utf-8")
+        before = tree_snapshot(long_root)
+        pkt_path, digest = self.capture(long_root, out_name="long.json", note=long_note)
+        same = self.compare_with(long_root, pkt_path, digest, note=long_note)
+        self.assertEqual(same["status"], "unchanged")
+        self.assertEqual(same["dispatch"]["state"], "current")
+        self.assertIn("50 euros", same["dispatch"]["choices"][0]["quote"])
+        self.assertTrue(same["supportable_claims"]["comparison_supported"])
+
+        # 3. A sibling that matches only later bears on neither side: the packet is checked
+        #    against its own notes, and the current reading is of the one note.
+        sibling.write_text(matching, encoding="utf-8")
+        later = self.compare_with(long_root, pkt_path, digest, note=long_note)
+        self.assertEqual(later["status"], "unchanged")
+        self.assertEqual(later["dispatch"]["state"], "current")
+        self.assertEqual(later["current"]["state"], "current")
+        self.assertNotIn("70 euros", json.dumps(later))
+        sibling.write_text("# Sibling\n", encoding="utf-8")
+        self.assertEqual(
+            {k: v[1] for k, v in tree_snapshot(long_root).items() if k.name != "sibling.md"},
+            {k: v[1] for k, v in before.items() if k.name != "sibling.md"},
+        )
 
     def test_reordered_disputed_choices_are_unchanged(self):
         def receipt(ident, quote):

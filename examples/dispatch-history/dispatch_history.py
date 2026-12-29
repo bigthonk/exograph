@@ -31,6 +31,7 @@ from sandbox import (  # noqa: E402
     Incomplete,
     ServerUnavailable,
     Unavailable,
+    contained_note_path,
     read_config,
     safe_tmp_base,
     serve_scratch,
@@ -180,21 +181,32 @@ def _materialize_referenced_notes(answer):
 
 
 def _check_direct_observation_search_agreement(answer, vault, note, query):
-    """Verify live or replayed searches did not drop an observation whose own words match all query words."""
-    note_key = resolver.note_of({"vault": vault, "note": note})
+    """Verify live or replayed searches dropped no observation that the resolver counts as a
+    match. Words are compared as `Reader.matches` compares them: folded, and anywhere in the
+    text, so `limit` is found in `limits`. A line matches if it holds a query word and the
+    note's title holds every word that the line lacks."""
+    loc = {"vault": vault, "note": note}
+    note_key = resolver.note_of(loc)
     whole = answer.reader.notes.get(note_key)
     if whole is None:
         raise Incomplete
     rows, found = whole
     seed_keys = {seed.key for seed in answer.seeds}
     query_words = [resolver.fold(w) for w in resolver.words_of(query)]
+    # The note was read whole, so its title is taken from that text and nothing more is asked.
+    title = answer.reader.written_title({**loc, "checksum": answer.reader.checksums[note_key]})
     for num, obs in found.items():
-        # Check ONLY the observation line's own tokens (never title words) so title-only
-        # matches never trigger false rejections.
-        row_words = {resolver.fold(w) for w in resolver.words_of(rows.get(num, ""))}
-        if all(word in row_words for word in query_words):
-            if resolver.key_of(obs["loc"]) not in seed_keys:
-                raise Incomplete
+        if resolver.key_of(obs["loc"]) in seed_keys:
+            continue
+        row = resolver.fold(rows.get(num, ""))
+        missing = [word for word in query_words if word not in row]
+        if len(missing) == len(query_words):
+            # Only the title can hold the words: the server gives the note for that and not
+            # this line, so a title-only match is never refused here.
+            continue
+        # A title that the text does not settle may hold the missing words.
+        if not missing or title is None or all(word in resolver.fold(title) for word in missing):
+            raise Incomplete
 
 
 def _resolve_scoped(client, vault, note, effective, query, note_checksum=None):
@@ -257,6 +269,10 @@ def _extract_preserved_note_texts(packet, dispatch_answer, vault):
         if not note_key.startswith(prefix):
             raise PacketError("invalid_packet", "referenced note outside vault")
         note_rel = note_key[len(prefix):]
+        # This path names a file in the verification scratch: it must stay inside the vault
+        # there, and out of `.exograph/`, where the author records of the current root go.
+        if not contained_note_path(note_rel):
+            raise PacketError("invalid_packet", "referenced note path outside vault")
         checksum = dispatch_answer.reader.checksums.get(note_key)
         if not checksum:
             raise PacketError("invalid_packet", "missing note checksum")
@@ -300,13 +316,20 @@ def _verify_packet_consistency(packet):
 
 def _obs_core_tuple(obs, *, include_closure=False):
     valid = obs.get("valid")
-    author = obs.get("author") or {}
+    # Who wrote a line, and of which kind, decides whether an endorsement counts. It is read
+    # with [] so that a line without an attribution cannot be verified at all.
+    author = obs["author"]
     base = (
         obs["loc"]["lines"][0],
         obs["loc"]["line_id"],
         obs.get("category"),
         obs.get("provenance"),
-        author.get("actor"),
+        author["actor"],
+        author["kind"],
+        tuple(author["chain"]),
+        # What a citation names and where in it, as the line's own Markdown gives them.
+        # `resolved` is left out: the cited files are not in the verification scratch.
+        tuple((s["target"], s.get("at")) for s in obs["sources"]),
         obs.get("date"),
         obs.get("written"),
         obs.get("unsourced"),
@@ -410,6 +433,7 @@ def _replay_verified_packet(packet, scope):
 def capture_packet(binary, root: Path, actor, chain, vault, note, effective, query):
     """Capture a verified, self-contained read packet without mutating root."""
     tmp_base = safe_tmp_base(root)
+    scope = {"vault": vault, "note": note, "effective": effective, "query": query}
     with tempfile.TemporaryDirectory(dir=tmp_base) as tmp:
         scratch = Path(tmp)
         original_config, settings, caller, files = _open_verified_vault(
@@ -426,11 +450,21 @@ def capture_packet(binary, root: Path, actor, chain, vault, note, effective, que
             if server.violations:
                 raise Incomplete
         _verify_root_unchanged(root, vault, original_config, files)
-    scope = {"vault": vault, "note": note, "effective": effective, "query": query}
-    packet = build_packet(scope, caller, recorder.rows())
-    # Run the exact replay validation and 2 MiB size check before reporting capture success.
-    serialize_packet(packet)
-    _replay_verified_packet(packet, scope)
+        packet = build_packet(scope, caller, recorder.rows())
+        # Run the exact replay validation and 2 MiB size check before reporting capture success.
+        serialize_packet(packet)
+        _, dispatch_answer = _replay_verified_packet(packet, scope)
+        # And the check that `compare` will make of it, over the packet's own notes alone. A
+        # search that gave hits of notes the packet does not hold fails here and not later: a
+        # note with a path too long for the `path` of a search is searched with its siblings.
+        try:
+            _verify_packet_against_server(
+                binary, scratch, actor, chain, vault, settings, files, packet, dispatch_answer
+            )
+        except PacketError as error:
+            raise PacketError(
+                "unverifiable_capture", "the packet's own notes do not give the same reading"
+            ) from error
     return packet
 
 
