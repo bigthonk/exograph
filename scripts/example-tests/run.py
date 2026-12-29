@@ -25,12 +25,12 @@ EXCEPTIONS = Path(__file__).with_name("exceptions.json")
 NAME = re.compile(r"test_.*\.py|.*_test\.py")
 # The names by which the test files look for the build.
 BINARY = ("EXOGRAPH", "EXOGRAPH_BIN", "EXOGRAPH_BINARY")
-# The end of a unittest report: the count, an empty line and the verdict.
-SUMMARY = re.compile(r"^Ran (\d+) tests? in [0-9.]+s\n\n(OK|FAILED|NO TESTS RAN)(?: \((.*)\))?$", re.M)
+# Starts one test file and records the result of its unittest runs.
+ONE = Path(__file__).with_name("one.py")
+# What the record counts in each run. The last three fail the file.
+COUNTS = ("ran", "skipped", "failures", "errors", "unexpected")
 SHOWN = 60000
-# The test files that have started and whose exit has not been taken yet.
-RUNNING = set()
-LOCK = threading.Lock()
+# Set when the run is interrupted. Each running file is then ended and none starts.
 HALTED = threading.Event()
 
 
@@ -38,10 +38,14 @@ class Refused(Exception):
     """The run cannot start. Nothing was tested."""
 
 
+def unread(error):
+    raise Refused(f"{error.filename}: {error.strerror}. Its test files would go unseen")
+
+
 def test_files(repo):
     found = []
     for root in ROOTS:
-        for folder, _, names in os.walk(repo / root):
+        for folder, _, names in os.walk(repo / root, onerror=unread):
             found.extend(Path(folder, name).relative_to(repo).as_posix()
                          for name in names if NAME.fullmatch(name))
     return sorted(found)
@@ -84,80 +88,89 @@ def exceptions(path, files):
     return listed
 
 
-def command(name, entry, binary):
-    """One file by its own tests. Every other file is found by unittest."""
-    if "args" in entry:
-        return [sys.executable, "-B", name,
-                *(binary if arg == "{binary}" else arg for arg in entry["args"])]
-    folder, _, file = name.rpartition("/")
-    return [sys.executable, "-B", "-m", "unittest", "discover", "-v", "-s", folder, "-p", file]
+def command(name, entry, binary, record):
+    """One file by its own tests, with the build put into the arguments it takes."""
+    return [sys.executable, "-B", str(ONE), str(record), name,
+            *(binary if arg == "{binary}" else arg for arg in entry.get("args", []))]
 
 
-def judge(code, report, listed):
-    """Why this file did not pass, or None. Only a whole unittest report counts."""
-    found = SUMMARY.findall(report)
-    if not found:
-        return f"exit {code} without a unittest summary"
-    ran, verdict, detail = found[-1]
-    if code != 0 or verdict != "OK":
-        return f"exit {code}: {verdict} {detail}".rstrip()
-    if int(ran) == 0:
+def results(record):
+    """What one.py wrote: a line for each unittest run of the file. None if unreadable."""
+    try:
+        found = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
+        return [{key: int(run[key]) for key in COUNTS} | {"ok": run["ok"] is True} for run in found]
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def judge(code, runs, listed):
+    """Why this file did not pass, or None. What it printed is never asked."""
+    if not runs:
+        return f"exit {code} without a unittest result" if runs == [] else "an unreadable result"
+    ran, skipped, *faults = (sum(run[key] for run in runs) for key in COUNTS)
+    if code != 0 or not all(run["ok"] for run in runs):
+        detail = "".join(f" {key}={count}" for key, count in zip(COUNTS[2:], faults) if count)
+        return f"exit {code}: ran={ran}{detail}"
+    if ran == 0:
         return "no test ran"
-    skipped = sum(int(count) for count in re.findall(r"\bskipped=(\d+)", detail))
     if skipped != listed:
         return f"{skipped} of {ran} tests skipped, {listed} listed in {EXCEPTIONS.name}"
     return None
+
+
+def exited(pid, until):
+    """Wait for the file to end without collecting it. False: out of time, or halted."""
+    while os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+        if time.monotonic() >= until or HALTED.is_set():
+            return False
+        time.sleep(0.02)
+    return True
+
+
+def end_group(pid):
+    """Kill what is left of the process group that a started test file leads.
+
+    Only a real process number above 1 names such a group. To killpg, 0 is the runner's
+    own group and 1 is every process the user may signal, and a stand-in for a process
+    can convert to either. Anything else is refused before a signal is sent.
+    """
+    if type(pid) is not int or pid <= 1:
+        raise ValueError(f"not the process group of a test file: {pid!r}")
+    os.killpg(pid, signal.SIGKILL)
 
 
 def run(repo, name, entry, binary, limit):
     """Give the file an empty home and the build, and nothing else of the caller's."""
     started = time.monotonic()
     with (tempfile.TemporaryDirectory(prefix="example-tests-", ignore_cleanup_errors=True) as home,
+          tempfile.TemporaryDirectory(prefix="example-tests-") as kept,
           tempfile.TemporaryFile() as output):
         env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": home, "LANG": "C.UTF-8",
                **dict.fromkeys(BINARY, binary)}
         if "TMPDIR" in os.environ:
             env["TMPDIR"] = os.environ["TMPDIR"]
-        with LOCK:
-            if HALTED.is_set():
-                raise Refused("interrupted")
-            process = subprocess.Popen(command(name, entry, binary), cwd=repo, env=env,
-                                       stdin=subprocess.DEVNULL, stdout=output,
-                                       stderr=subprocess.STDOUT, start_new_session=True)
-            RUNNING.add(process)
+        if HALTED.is_set():
+            raise Refused("interrupted")
+        record = Path(kept, "result")
+        process = subprocess.Popen(command(name, entry, binary, record), cwd=repo, env=env,
+                                   stdin=subprocess.DEVNULL, stdout=output,
+                                   stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            code = process.wait(limit)
-        except subprocess.TimeoutExpired:
-            code = None
+            ended = exited(process.pid, started + limit)
         finally:
-            stop([process])
-            process.wait()
-            with LOCK:
-                RUNNING.discard(process)
+            # Its exit is not collected yet, so the process group of its number is still
+            # its own. What the file started in that group and left running ends here.
+            end_group(process.pid)
+            code = process.wait()
         output.seek(0)
         report = output.read().decode("utf-8", "replace")
-    if code is None:
-        problem = f"no result within {limit:g} seconds"
-    else:
-        problem = judge(code, report, entry.get("skipped", 0))
+        if HALTED.is_set():
+            raise Refused("interrupted")
+        problem = judge(code, results(record), entry.get("skipped", 0)) if ended else (
+            f"no result within {limit:g} seconds")
     return name, problem, report, time.monotonic() - started
-
-
-def stop(processes):
-    """End each file that is still running, with what it started in its session."""
-    with LOCK:
-        for process in processes:
-            # Its exit has not been taken, so the group of that number is still its own.
-            if process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
-
-
-def halt():
-    """Start no further file and end those that run."""
-    with LOCK:
-        HALTED.set()
-        running = list(RUNNING)
-    stop(running)
 
 
 def chosen(files, only):
@@ -212,9 +225,9 @@ def main(argv=None, repo=REPO, listed=EXCEPTIONS):
                 if done.result()[1]:
                     first.append(done.result())
         except BaseException:
-            # Interrupted. Leave nothing running behind.
-            pool.shutdown(wait=False, cancel_futures=True)
-            halt()
+            # Interrupted. Each running file sees this and ends its process group.
+            HALTED.set()
+            pool.shutdown(cancel_futures=True)
             raise
     # Some tests depend on timing and fail on busy processors. A file that failed
     # gets one more run with nothing beside it, and both runs are shown.

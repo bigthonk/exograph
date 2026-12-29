@@ -10,9 +10,9 @@ cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 python3 scripts/example-tests/run.py --binary rattle/rust/target/debug/exograph
 ```
 
-Use Linux with Git. The runs recorded here used Python 3.12. No account,
-model or credential is used. To run less, name folders or test files after
-the options.
+Use Linux with Git. The runs recorded here used Python 3.12. The tests are
+written to need no account, model or credential. To run less, name folders
+or test files after the options.
 
 ```sh
 python3 scripts/example-tests/run.py --binary "$EXOGRAPH_BIN" examples/investigations eval/register_decision
@@ -21,34 +21,52 @@ python3 scripts/example-tests/run.py --binary "$EXOGRAPH_BIN" examples/investiga
 ## What runs
 
 Every file named `test_*.py` or `*_test.py` under `examples/` and `eval/`,
-each in its own process, started in the repository root:
+each in its own process, started in the repository root. A folder that
+cannot be read stops the run.
 
 ```sh
-python3 -B -m unittest discover -v -s <folder> -p <file>
+python3 -B scripts/example-tests/one.py <record> <file>
 ```
+
+[one.py](one.py) loads that one file as a module and runs the tests in it
+with `-v`. The import path starts with the file's folder and the repository
+root, as it does under `python3 -m unittest discover -s <folder>`. No other
+file is searched for tests, also not one of the same name in a package
+below. It writes the counts of each unittest run of the file to `<record>`,
+which is outside the checkout and the test's home.
 
 - Each file gets an empty temporary `HOME`, which is removed afterwards.
 - `EXOGRAPH`, `EXOGRAPH_BIN` and `EXOGRAPH_BINARY` hold the full path of the
   build. The test files look for it under these three names.
 - Only `PATH` and `TMPDIR` are passed on, and `LANG` is `C.UTF-8`. A token,
-  a live root or a model key of yours does not reach a test, so the optional
-  parts that need one do not start. Nothing blocks the network.
+  a live root or a model key in your environment or home does not reach a
+  test, so the optional parts that need one do not start.
+- This is not a sandbox. Nothing blocks the network or the files of the
+  machine, and the hosted evaluations talk to servers they start on local
+  addresses. A test could still read a credential kept in the checkout or
+  at a fixed path.
 - `--jobs` files run at a time (8, or the number of processors if lower).
-  A file with no result after `--timeout` seconds (1200) is stopped with its
-  process group, and fails.
+  A file with no result after `--timeout` seconds (1200) fails.
+- When a file ends or runs out of time, what is left of its process group is
+  killed, so a server that a test started and forgot does not stay. A
+  process that moved to a session of its own is not found.
 
-A file passes when it exits 0 and its unittest report ends in `OK`, at
+A file passes when it exits 0, every unittest run it recorded passed, at
 least one test ran, and the number of skipped tests is the number
 [listed](exceptions.json) for it, which is 0 for most. A test that skips
-for want of the build would otherwise pass unseen.
+for want of the build would otherwise pass unseen. What a file prints is
+shown when it fails and never read for the verdict: a report that a test
+prints for a child of its own counts for nothing. A unittest run that a
+test starts inside the file's process is not counted either.
 
 A file that fails is run once more after all the others, with nothing
 beside it. Some tests depend on timing and fail when the processors are
-busy: with four files at a time on four processors, `examples/dev-memory`
-failed in two of four runs here and `eval/hosted_restart` in one, and
-both passed in the other runs and alone. A file that passes its second run
-counts as passed and is named at the end. This can hide a fault that
-shows only now and then, so read those lines.
+busy: with four files at a time on four processors, `eval/hosted_restart`
+failed in one of four runs here and passed in the others and alone. A file
+that passes its second run counts as passed and is named at the end. This
+can hide a fault that shows only now and then, so read those lines. It hid
+one in `examples/dev-memory` until the first CI run, where the file failed
+alone too: a test committed to a repository that the later tests index.
 
 ## The result
 
@@ -74,7 +92,7 @@ the runner does not know, stops the run with exit 2.
 
 | Field | Effect |
 | --- | --- |
-| `"args": [...]` | Run `python3 -B <file> <args>` instead, for a file that takes the build as an argument. `{binary}` stands for its path |
+| `"args": [...]` | Run the file as the script `python3 -B <file> <args>` is, for a file that takes the build as an argument. `{binary}` stands for its path. Its unittest runs are recorded in the same way |
 | `"skipped": n` | Exactly `n` tests of the file skip, for the reason given. Any other number fails |
 | `"run": false` | The file is not run. The reason is printed on every run |
 
@@ -95,8 +113,8 @@ make the test take the build from `EXOGRAPH` and run without the missing part.
   ([eval/compare](../../eval/compare/README.md)). They cost money.
 - Commands a README shows that no test repeats.
 
-One test of `examples/dev-memory` fails when the checkout itself lies under
-the system's temporary folder. Use a checkout elsewhere.
+One test of `examples/dev-memory` needs the checkout to be a Git
+repository, so a plain copy of the files fails it.
 
 ## In CI
 
@@ -124,3 +142,10 @@ python3 scripts/example-tests/test_run.py
 The tests build small trees of passing, failing, skipping and hanging test
 files and run them through the same command. They need no build. They also
 hold the list to this checkout's files and the CI job to its steps.
+
+To run one file as the runner does and see its record:
+
+```sh
+EXOGRAPH_BIN="$PWD/rattle/rust/target/debug/exograph" \
+  python3 -B scripts/example-tests/one.py /dev/stdout examples/gap-priority/test_export.py
+```

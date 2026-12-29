@@ -368,9 +368,11 @@ jobs:
         run: python3 demo/viz/check.py --exograph target/release/exograph --require-chrome
 
   # The test files of examples/ and eval/, each in an empty home with the portable build
-  # of this checkout. No model, account or network. The examples import one another's
-  # helpers, so a change to one of them runs them all. scripts/example-tests/README.md
-  # says how each file is run and names the few that are not.
+  # of this checkout. They are written to need no model or account and only local
+  # addresses. The runner passes no credential on and blocks nothing. The examples
+  # import one another's helpers, so a change to one of them runs them all.
+  # scripts/example-tests/README.md says how each file is run and names the few that
+  # are not.
   examples:
     name: examples and evaluations (their own tests)
     needs: scope

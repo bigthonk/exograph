@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
+from enum import IntEnum
 import io
 import json
 import os
@@ -14,7 +15,7 @@ import tempfile
 import textwrap
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import run
 
@@ -80,6 +81,19 @@ class Tree(unittest.TestCase):
                       f"second run alone, {waived} not run by exceptions.json.\n", out)
         return out
 
+    def gone(self, count):
+        """So many children were started, and each is gone or waits to be collected."""
+        children = [int(pid) for pid in (self.repo / "children.txt").read_text().split()]
+        self.assertEqual(len(children), count)
+        for child in children:
+            for _ in range(100):
+                stat = Path(f"/proc/{child}/stat")
+                if not stat.exists() or stat.read_text().rpartition(")")[2].split()[0] == "Z":
+                    break
+                time.sleep(0.1)
+            else:
+                self.fail("a child of the test file is still running")
+
     def fails(self, name, reason, *argv, first=None):
         """Exit 1 for this file, after two runs of it and nothing printed as an error."""
         code, out, err = self.go(*argv)
@@ -102,6 +116,28 @@ class Finding(Tree):
         self.assertEqual(run.test_files(self.repo), wanted)
         self.passes(*wanted)
 
+    def test_a_folder_that_cannot_be_read_stops_the_run(self):
+        self.write("examples/a/test_ok.py", PASS)
+        self.write("examples/closed/test_bad.py", FAIL)
+        closed = str(self.repo / "examples/closed")
+        scandir = os.scandir
+
+        def refuse(path):
+            if str(path) == closed:
+                raise PermissionError(13, "Permission denied", closed)
+            return scandir(path)
+
+        with patch("os.scandir", refuse):
+            code, out, err = self.go()
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(err, f"example-tests: {closed}: Permission denied. "
+                              "Its test files would go unseen\n")
+        # Nor is a root that is missing an empty one.
+        (self.repo / "eval").rmdir()
+        code, out, err = self.go()
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn(f"{self.repo / 'eval'}: No such file or directory", err)
+
     def test_only_the_chosen_folders_or_files(self):
         first = self.write("examples/a/test_ok.py", PASS)
         self.write("examples/ab/test_near.py", FAIL)
@@ -109,7 +145,7 @@ class Finding(Tree):
         for chosen in ("examples/a", "examples/a/", first):
             code, out, _ = self.go(chosen)
             self.assertEqual((code, self.runs(out)), (0, [(first, True)]))
-        out = self.fails(other, "exit 1: FAILED failures=1", "examples/a", other)
+        out = self.fails(other, "exit 1: ran=1 failures=1", "examples/a", other)
         self.assertEqual(sorted(self.runs(out)), [(other, False), (other, False), (first, True)])
         for nowhere in ("examples/missing", "examples/a/test_o", "scripts", "examples/a/helper.py"):
             code, out, err = self.go("examples/a", nowhere)
@@ -121,7 +157,7 @@ class Judging(Tree):
     def test_a_failure_is_shown_and_the_other_files_still_run(self):
         good = [self.write("examples/a/test_ok.py", PASS), self.write("eval/z/last_test.py", PASS)]
         bad = self.write("examples/b/test_bad.py", FAIL)
-        out = self.fails(bad, "exit 1: FAILED failures=1")
+        out = self.fails(bad, "exit 1: ran=1 failures=1")
         self.assertEqual(sorted(self.runs(out)), [(good[1], True), (good[0], True),
                                                   (bad, False), (bad, False)])
         self.assertEqual(out.count("AssertionError: planted"), 2)
@@ -130,12 +166,56 @@ class Judging(Tree):
 
     def test_a_file_that_cannot_be_loaded_or_holds_no_test(self):
         broken = self.write("examples/a/test_broken.py", "import no_such_module\n")
-        self.fails(broken, "exit 1: FAILED errors=1")
+        out = self.fails(broken, "exit 1 without a unittest result")
+        self.assertEqual(out.count("ModuleNotFoundError: No module named 'no_such_module'"), 2)
         (self.repo / broken).unlink()
         empty = self.write("examples/a/test_empty.py", "import unittest\n")
         code, out, _ = self.go()
         self.assertEqual(code, 1)
-        self.assertRegex(out, r"\nFAIL examples/a/test_empty\.py: (no test ran|exit 5: NO TESTS RAN)\n")
+        self.assertRegex(out, r"\nFAIL examples/a/test_empty\.py: (no test ran|exit 5: ran=0)\n")
+
+    def test_only_the_tests_of_the_file_itself(self):
+        # unittest discovery would look into the package below for the same name.
+        outer = self.write("examples/a/test_case.py", "import unittest\n")
+        self.write("examples/a/sub/__init__.py", "")
+        inner = self.write("examples/a/sub/test_case.py", """
+            import unittest
+            class T(unittest.TestCase):
+                def test_one(self):
+                    with open(__file__ + ".runs", "a") as log:
+                        log.write("x")
+        """)
+        code, out, _ = self.go()
+        self.assertEqual(code, 1, out)
+        self.assertEqual(sorted(self.runs(out)), [(inner, True), (outer, False), (outer, False)])
+        self.assertEqual((self.repo / (inner + ".runs")).read_text(), "x")
+        (self.repo / outer).write_text(textwrap.dedent(SKIP))
+        out = self.fails(outer, "1 of 2 tests skipped, 0 listed in exceptions.json")
+        self.assertEqual((self.repo / (inner + ".runs")).read_text(), "xx")
+
+    def test_a_file_is_loaded_as_discovery_loads_it(self):
+        # Its folder comes first, before the runner's own, which also holds a run.py.
+        self.write("examples/a/run.py", "MINE = 'the example'\n")
+        self.write("examples/top.py", "")
+        name = self.write("examples/a/test_place.py", """
+            import os, sys, unittest
+            import run
+            class T(unittest.TestCase):
+                def test_one(self):
+                    here = os.path.dirname(os.path.abspath(__file__))
+                    self.assertEqual(run.MINE, "the example")
+                    self.assertEqual(sys.path[:2], [here, os.getcwd()])
+                    self.assertFalse(any("example-tests" in path for path in sys.path), sys.path)
+                    self.assertEqual((__name__, sys.modules[__name__].T), ("test_place", T))
+                    self.assertEqual(__file__, os.path.join(here, "test_place.py"))
+                    self.assertTrue(sys.dont_write_bytecode)
+                    self.assertEqual(sys.argv[1:], ["-v"])
+            def load_tests(loader, tests, pattern):
+                assert pattern is None
+                return tests
+        """)
+        out = self.passes(name)
+        self.assertNotIn("__pycache__", [path.name for path in self.repo.rglob("*")])
 
     def test_every_skip_is_listed_with_its_exact_count(self):
         name = self.write("examples/a/test_skip.py", SKIP)
@@ -152,7 +232,14 @@ class Judging(Tree):
     def test_arguments_run_the_file_itself_with_the_build(self):
         body = PASS + """
     def test_build(self):
+        import os, sys
         self.assertEqual(BUILD, WANTED)
+        self.assertEqual(sys.path[0], os.path.dirname(os.path.abspath(__file__)))
+        self.assertNotIn(os.getcwd(), sys.path)
+        self.assertFalse(any("example-tests" in path for path in sys.path), sys.path)
+        self.assertEqual(sys.argv, ["eval/b/case_test.py", "-v"])
+        self.assertIs(sys.modules["__main__"].T, T)
+        self.assertEqual(__file__, os.path.abspath("eval/b/case_test.py"))
 BUILD = None
 if __name__ == "__main__":
     import sys
@@ -162,11 +249,11 @@ if __name__ == "__main__":
     unittest.main()
 """
         name = self.write("eval/b/case_test.py", body.replace("WANTED", repr(str(self.binary))))
-        self.fails(name, "exit 1: FAILED failures=1")
+        self.fails(name, "exit 1: ran=2 failures=1")
         self.listed = {name: dict(args=["--binary", "{binary}", "-v"], why="takes --binary")}
         self.passes(name)
 
-    def test_only_a_whole_report_with_exit_zero_passes(self):
+    def test_only_a_recorded_result_with_exit_zero_passes(self):
         args = dict(args=["-v"], why="run as a script")
         quiet = self.write("eval/a/quiet_test.py", "print('all good')\n")
         late = self.write("eval/b/late_test.py", PASS + """
@@ -175,34 +262,124 @@ if __name__ == "__main__":
     unittest.main(exit=False)
     sys.exit(3)
 """)
-        inner = self.write("eval/c/inner_test.py", """
+        printed = self.write("eval/c/printed_test.py", """
             import sys
+            print("test_one (T.test_one) ... ok\\n\\n" + "-" * 70, file=sys.stderr)
             print("Ran 2 tests in 0.001s\\n\\nOK", file=sys.stderr)
-            sys.exit(1)
         """)
-        self.listed = {quiet: args, late: args, inner: args}
-        out = self.fails(quiet, "exit 0 without a unittest summary")
-        self.assertIn(f"\nFAIL {late}: exit 3: OK\n", out)
-        self.assertIn(f"\nFAIL {inner}: exit 1: OK\n", out)
-        self.assertIn("\n0 of 3 test files passed, ", out)
+        hidden = self.write("eval/d/hidden_test.py", FAIL + """
+if __name__ == "__main__":
+    unittest.main(exit=False)
+""")
+        self.listed = {quiet: args, late: args, printed: args, hidden: args}
+        out = self.fails(quiet, "exit 0 without a unittest result")
+        self.assertIn(f"\nFAIL {late}: exit 3: ran=1\n", out)
+        self.assertIn(f"\nFAIL {printed}: exit 0 without a unittest result\n", out)
+        self.assertIn(f"\nFAIL {hidden}: exit 0: ran=1 failures=1\n", out)
+        self.assertIn("\n0 of 4 test files passed, ", out)
 
-    def test_reports(self):
-        ok = "....\n" + "-" * 70 + "\nRan 4 tests in 0.010s\n\nOK\n"
-        self.assertIsNone(run.judge(0, ok, 0))
-        self.assertIsNone(run.judge(0, ok.replace("4 tests", "1 test"), 0))
-        self.assertIsNone(run.judge(0, ok.replace("OK", "OK (skipped=2, expected failures=1)"), 2))
-        self.assertIsNone(run.judge(0, ok + "ResourceWarning: later noise\n", 0))
-        self.assertEqual(run.judge(0, ok.replace("4 tests", "0 tests"), 0), "no test ran")
-        self.assertEqual(run.judge(0, ok.replace("OK", "OK (skipped=2)"), 3),
+    def test_a_report_that_a_test_prints_is_not_the_result(self):
+        # The reports of a child come out last here, after the file's own.
+        child = "Ran 1 test in 0.001s\\n\\nOK\\n"
+        name = self.write("examples/a/test_child.py", SKIP + f"""
+    def test_child(self):
+        import atexit, sys
+        print("{child}", end="")
+        atexit.register(sys.stderr.write, "{child}")
+""")
+        out = self.fails(name, "1 of 3 tests skipped, 0 listed in exceptions.json")
+        self.assertTrue(out.split("=== end of")[0].rstrip().endswith("Ran 1 test in 0.001s\n\nOK"), out)
+        self.assertNotIn("result", "".join(path.name for path in self.repo.rglob("*")))
+
+    def test_a_run_inside_a_test_is_not_counted_and_each_other_run_is(self):
+        inside = """
+    def test_inner(self):
+        import io
+        class Inner(unittest.TestCase):
+            def test_bad(self):
+                self.fail("meant to")
+            @unittest.skip("inner")
+            def test_skipped(self):
+                pass
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(Inner)
+        result = unittest.TextTestRunner(stream=io.StringIO()).run(suite)
+        self.assertEqual((result.testsRun, len(result.failures), len(result.skipped)), (2, 1, 1))
+"""
+        name = self.write("examples/a/test_nested.py", PASS + inside)
+        self.passes(name)
+        twice = self.write("eval/b/twice_test.py", SKIP + inside + """
+if __name__ == "__main__":
+    unittest.main(exit=False)
+    unittest.main(exit=False)
+""")
+        self.listed = {twice: dict(args=["-v"], skipped=1, why="run as a script")}
+        self.fails(twice, "2 of 6 tests skipped, 1 listed in exceptions.json")
+        self.listed[twice]["skipped"] = 2
+        self.passes(name, twice)
+        # A failure in the first of two runs is not forgotten at the second.
+        first = self.write("eval/c/first_test.py", FAIL + """
+class Good(unittest.TestCase):
+    def test_one(self):
+        pass
+if __name__ == "__main__":
+    unittest.main(exit=False, argv=["x", "T"])
+    unittest.main(exit=False, argv=["x", "Good"])
+""")
+        self.listed[first] = dict(args=["-v"], why="run as a script")
+        self.fails(first, "exit 0: ran=2 failures=1")
+
+    def test_results(self):
+        ok = dict(ran=4, skipped=0, failures=0, errors=0, unexpected=0, ok=True)
+        self.assertIsNone(run.judge(0, [ok], 0))
+        self.assertIsNone(run.judge(0, [dict(ok, skipped=2)], 2))
+        self.assertIsNone(run.judge(0, [dict(ok, skipped=2), dict(ok, skipped=1)], 3))
+        self.assertEqual(run.judge(0, [dict(ok, ran=0)], 0), "no test ran")
+        self.assertEqual(run.judge(0, [dict(ok, skipped=2)], 3),
                          "2 of 4 tests skipped, 3 listed in exceptions.json")
-        # The last report is the file's own. An earlier one came from a test's child.
-        bad = ok.replace("OK", "FAILED (errors=1, skipped=1)")
-        self.assertEqual(run.judge(1, ok + bad, 1), "exit 1: FAILED errors=1, skipped=1")
-        self.assertEqual(run.judge(0, ok + bad, 1), "exit 0: FAILED errors=1, skipped=1")
-        self.assertIsNone(run.judge(0, bad + ok, 0))
-        for cut in ("Ran 4 tests in 0.010s\nOK\n", "Ran 4 tests\n\nOK\n", "OK\n", "",
-                    " Ran 4 tests in 0.010s\n\nOK\n", "Ran 4 tests in 0.010s\n\nOKAY\n"):
-            self.assertEqual(run.judge(0, cut, 0), "exit 0 without a unittest summary", cut)
+        self.assertEqual(run.judge(0, [dict(ok, skipped=2), ok], 1),
+                         "2 of 8 tests skipped, 1 listed in exceptions.json")
+        bad = dict(ok, errors=1, skipped=1, ok=False)
+        for runs in ([ok, bad], [bad, ok]):
+            self.assertEqual(run.judge(1, runs, 1), "exit 1: ran=8 errors=1")
+            self.assertEqual(run.judge(0, runs, 1), "exit 0: ran=8 errors=1")
+        self.assertEqual(run.judge(0, [dict(ok, failures=2, unexpected=1, ok=False)], 0),
+                         "exit 0: ran=4 failures=2 unexpected=1")
+        self.assertEqual(run.judge(0, [dict(ok, ok=False)], 0), "exit 0: ran=4")
+        self.assertEqual(run.judge(2, [ok], 0), "exit 2: ran=4")
+        self.assertEqual(run.judge(-9, [], 0), "exit -9 without a unittest result")
+        self.assertEqual(run.judge(0, None, 0), "an unreadable result")
+
+    def test_a_record_is_read_whole_or_not_at_all(self):
+        record = self.repo / "record"
+        self.assertEqual(run.results(record), [])
+        line = dict(ran=4, skipped=1, failures=0, errors=0, unexpected=0, ok=True)
+        record.write_text(json.dumps(line) + "\n" + json.dumps(dict(line, ok=False)) + "\n")
+        self.assertEqual(run.results(record), [line, dict(line, ok=False)])
+        for text in ("{", "[]\n", "4\n", json.dumps(dict(line, ran="many")), "\xff",
+                     json.dumps({key: value for key, value in line.items() if key != "skipped"}),
+                     json.dumps({key: value for key, value in line.items() if key != "ok"})):
+            record.write_text(json.dumps(line) + "\n" + text, encoding="latin-1")
+            self.assertIsNone(run.results(record), text)
+        # Only true is a pass.
+        record.write_text(json.dumps(dict(line, ok="yes")))
+        self.assertEqual(run.results(record), [dict(line, ok=False)])
+
+    def test_what_a_file_leaves_running_ends_with_it(self):
+        name = self.write("examples/a/test_leaves.py", """
+            import subprocess, sys, unittest
+            class T(unittest.TestCase):
+                def test_one(self):
+                    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
+                    with open("children.txt", "a") as log:
+                        print(child.pid, file=log)
+                    self.assertTrue(open("children.txt").read().count("\\n") > LIMIT)
+        """.replace("LIMIT", "2"))
+        self.fails(name, "exit 1: ran=1 failures=1")
+        self.gone(2)
+        (self.repo / "children.txt").unlink()
+        (self.repo / name).write_text((self.repo / name).read_text().replace("> 2", "> 0"))
+        self.passes(name)
+        self.gone(1)
 
     def test_a_file_past_its_time_is_stopped_with_its_children(self):
         ok = self.write("examples/a/test_ok.py", PASS)
@@ -219,17 +396,7 @@ if __name__ == "__main__":
         out = self.fails(name, "no result within 3 seconds", "--timeout", "3")
         self.assertLess(time.monotonic() - started, 60)
         self.assertIn((ok, True), self.runs(out))
-        children = [int(pid) for pid in (self.repo / "children.txt").read_text().split()]
-        self.assertEqual(len(children), 2)
-        for child in children:
-            for _ in range(100):
-                # Gone, or waiting for its new parent to collect it.
-                stat = Path(f"/proc/{child}/stat")
-                if not stat.exists() or stat.read_text().rpartition(")")[2].split()[0] == "Z":
-                    break
-                time.sleep(0.1)
-            else:
-                self.fail("the test's child is still running")
+        self.gone(2)
 
 
 class Again(Tree):
@@ -273,13 +440,13 @@ class Again(Tree):
         self.assertTrue(out.endswith(
             "\n3 of 3 test files passed, 2 of them only on a second run alone, "
             "0 not run by exceptions.json.\n"
-            f"ok only alone: {a}: first exit 1: FAILED failures=1\n"
-            f"ok only alone: {b}: first exit 1: FAILED failures=1\n"), out)
+            f"ok only alone: {a}: first exit 1: ran=1 failures=1\n"
+            f"ok only alone: {b}: first exit 1: ran=1 failures=1\n"), out)
 
     def test_a_file_that_fails_twice_fails_and_gets_no_third_run(self):
         ok = self.write("examples/a/test_ok.py", PASS)
         name = self.write("examples/a/test_bad.py", self.FLAKY.replace("LIMIT", "2"))
-        out = self.fails(name, "exit 1: FAILED failures=1")
+        out = self.fails(name, "exit 1: ran=1 failures=1")
         self.assertEqual(sorted(self.runs(out)), [(name, False), (name, False), (ok, True)])
         self.assertEqual((self.repo / (name + ".runs")).read_text(), "xx")
         self.assertEqual(out.count("AssertionError: 1 == 1 : first run"), 1)
@@ -287,7 +454,7 @@ class Again(Tree):
         self.assertTrue(out.endswith(
             "\n1 of 2 test files passed, 0 of them only on a second run alone, "
             "0 not run by exceptions.json.\n"
-            f"FAIL {name}: exit 1: FAILED failures=1\n"), out)
+            f"FAIL {name}: exit 1: ran=1 failures=1\n"), out)
 
     def test_a_file_that_passed_is_not_run_again(self):
         names = [self.write(f"examples/a/test_{n}.py", """
@@ -356,14 +523,33 @@ class Interrupted(Tree):
             while not (self.repo / "slow.txt").exists():
                 self.assertLess(time.monotonic(), until, "never started")
                 time.sleep(0.05)
-            run.halt()
-            name, problem, _, seconds = first.result(30)
-        self.assertEqual((name, problem), (slow, "exit -9 without a unittest summary"))
-        self.assertLess(seconds, 60)
-        with self.assertRaises(run.Refused):
+            started = time.monotonic()
+            run.HALTED.set()
+            with self.assertRaises(run.Refused):
+                first.result(30)
+            self.assertLess(time.monotonic() - started, 20)
+        # Nothing stands in for a process here: a file that is started fails the test at
+        # once, before the runner has a process number to wait for or to signal.
+        with (patch.object(run.subprocess, "Popen", side_effect=AssertionError("a file was started")),
+              patch.object(run.os, "waitid", side_effect=AssertionError("waited for a process")),
+              patch.object(run.os, "killpg", side_effect=AssertionError("sent a signal")),
+              self.assertRaises(run.Refused)):
             run.run(self.repo, later, {}, str(self.binary), 200)
         self.assertFalse((self.repo / "later.txt").exists())
-        self.assertEqual(run.RUNNING, set())
+
+    def test_only_a_real_process_number_above_one_is_signalled(self):
+        # To killpg, 0 is the runner's own group and 1 is every process of the user. A
+        # stand-in for a process converts to 1. os.killpg is replaced for all of this test.
+        sent = []
+        with patch.object(run.os, "killpg", lambda *args: sent.append(args)):
+            self.assertEqual(int(MagicMock().pid), 1)
+            for pid in (MagicMock().pid, MagicMock(), True, False, 1, 0, -1, -4321, 1.0, 4321.0,
+                        "4321", b"4321", None, [4321], IntEnum("Pid", "one two").two):
+                with self.subTest(pid=pid), self.assertRaises(ValueError):
+                    run.end_group(pid)
+            self.assertEqual(sent, [])
+            run.end_group(4321)
+            self.assertEqual(sent, [(4321, signal.SIGKILL)])
 
 
 class Surroundings(Tree):
