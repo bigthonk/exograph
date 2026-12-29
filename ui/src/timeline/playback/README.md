@@ -15,7 +15,9 @@ cd ui && npm test -- src/timeline/playback
 with [`../history`](../history/README.md), plays them on the clock and the painter of
 [`../../recap/player`](../../recap/player/README.md), and opens the evidence of a note as the
 cards of [`../reflections`](../reflections/README.md). This folder is the adapter between the
-three. It keeps no copy of their rules.
+three. To classify historical availability without editing the shared reflection cards,
+`evidence.ts` mirrors their cut-replacement normalization and prediction-ancestry rules
+locally.
 
 | File                              | Holds                                                                      |
 | --------------------------------- | -------------------------------------------------------------------------- |

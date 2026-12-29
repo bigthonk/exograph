@@ -681,6 +681,62 @@ describe('the evidence', () => {
     const jan = evidenceAvailability(evidence, cards, 'team/yard', '2026-01-31');
     expect(jan.after.map((item) => item.loc.line_id)).toEqual(['cccccccccccc', B]);
     expect(jan.unknown.map((item) => item.loc.line_id)).toEqual([A]);
+
+    // Inclusive final-day boundaries for a non-leap month, leap-year February, and a year stamp.
+    expect(
+      evidenceAvailability(evidence, cards, 'team/yard', '2026-02-27').unknown.map(
+        (item) => item.loc.line_id,
+      ),
+    ).toEqual([A, B]);
+    expect(
+      evidenceAvailability(evidence, cards, 'team/yard', '2026-02-28').by.map(
+        (item) => item.loc.line_id,
+      ),
+    ).toEqual(['cccccccccccc', B]);
+
+    const coarseBoundaries = made({
+      'coarse.md': [
+        { id: A, text: `[fact] ${text('Leap month', '2024-02-10', '#stated', '2024-02')}` },
+        { id: B, text: `[fact] ${text('Whole year', '2026-06-10', '#stated', '2026')}` },
+      ],
+    });
+    const coarseEv = {
+      reads: coarseBoundaries,
+      path: 'coarse.md',
+      skipped: 0,
+      failed: 0,
+      unsure: false,
+    };
+    const coarseCards = about(
+      reflect({ reads: coarseBoundaries, today: '2026-12-31' }),
+      'team/yard',
+      'coarse.md',
+    );
+    expect(
+      evidenceAvailability(coarseEv, coarseCards, 'team/yard', '2024-02-28').unknown.map(
+        (item) => item.loc.line_id,
+      ),
+    ).toEqual([A]);
+    expect(
+      evidenceAvailability(coarseEv, coarseCards, 'team/yard', '2024-02-29').by.map(
+        (item) => item.loc.line_id,
+      ),
+    ).toEqual([A]);
+    expect(
+      evidenceAvailability(coarseEv, coarseCards, 'team/yard', '2025-12-31').after.map(
+        (item) => item.loc.line_id,
+      ),
+    ).toEqual([B]);
+    expect(
+      evidenceAvailability(coarseEv, coarseCards, 'team/yard', '2026-12-30').unknown.map(
+        (item) => item.loc.line_id,
+      ),
+    ).toEqual([B]);
+    expect(
+      evidenceAvailability(coarseEv, coarseCards, 'team/yard', '2026-12-31').by.map(
+        (item) => item.loc.line_id,
+      ),
+    ).toEqual([A, B]);
   });
 
   it('includes cross-note replacements and standalone lines of the note without pulling unrelated linked lines', async () => {
@@ -841,6 +897,142 @@ describe('the evidence', () => {
     expect(info.hasUnread).toBe(true);
     expect(info.incomplete).toBe(true);
     expect(availabilitySummary(info)).toMatch(/some evidence was not read whole/);
+
+    // When all downstream replacements ARE read (A -> B -> C where C is stamped later),
+    // C is included in `after` rather than silently dropped by `about()`.
+    const readChain = made({
+      'a.md': [{ id: A, text: `[decision] ${text('First limit 50', '2026-02-01')}` }],
+      'b.md': [
+        {
+          id: B,
+          text: `[supersedes] ${text(`[[a#^${A}]] Second limit 70`, '2026-02-10')}`,
+        },
+        {
+          id: C,
+          text: `[supersedes] ${text(`[[b#^${B}]] Third limit 80`, '2026-03-10')}`,
+        },
+      ],
+    });
+    const readCards = about(
+      reflect({ reads: readChain, today: '2026-06-01' }),
+      'team/yard',
+      'a.md',
+    );
+    const readInfo = evidenceAvailability(
+      { reads: readChain, path: 'a.md', skipped: 0, failed: 0, unsure: false },
+      readCards,
+      'team/yard',
+      '2026-02-20',
+    );
+    expect(readInfo.incomplete).toBe(false);
+    expect(readInfo.after.map((item) => item.loc.line_id)).toEqual([C]);
+    expect(readInfo.by.map((item) => item.loc.line_id)).toEqual([A, B]);
+    expect(availabilitySummary(readInfo)).toBe(
+      '1 item stamped after 2026-02-20; 2 items stamped on or before 2026-02-20.',
+    );
+  });
+
+  it('preserves prediction ancestry from a prediction without line_id and across long chains without stack overflow', () => {
+    const noIdPred = made({
+      'forecast.md': [
+        {
+          id: A,
+          text: `[prediction] @effective[2026-03-01,2026-05-01) ${text('Forty crates arrive', '2026-02-01')}`,
+        },
+        {
+          id: B,
+          text: `[supersedes] @effective[2026-03-01,2026-05-01) ${text(`[[forecast#^${A}]] Fifty crates arrive`, '2026-03-10', '#stated', '2026-04-01')}`,
+        },
+      ],
+    });
+    const first = noIdPred[0]?.lines?.[0];
+    if (!first) throw new Error('expected prediction line');
+    delete first.loc.line_id;
+    const noIdInfo = evidenceAvailability(
+      { reads: noIdPred, path: 'forecast.md', skipped: 0, failed: 0, unsure: false },
+      about(reflect({ reads: noIdPred, today: '2026-06-01' }), 'team/yard', 'forecast.md'),
+      'team/yard',
+      '2026-03-15',
+    );
+    expect(noIdInfo.after.find((item) => item.loc.line_id === B)).toMatchObject({
+      isPrediction: true,
+      backdatedOnDay: false,
+    });
+
+    // Long chain of 2,500 replacements starting from a prediction completes iteratively.
+    const chainLen = 2500;
+    const checksum = `sha256:${'a'.repeat(64)}`;
+    const idOf = (i: number) => i.toString(16).padStart(12, '0');
+    const longLines = Array.from({ length: chainLen }, (_, i) => {
+      const id = idOf(i);
+      const nextId = i + 1 < chainLen ? idOf(i + 1) : undefined;
+      return {
+        loc: {
+          vault: 'team/yard',
+          note: 'long.md',
+          checksum,
+          lines: [i + 3, i + 3] as [number, number],
+          line_id: id,
+        },
+        category: i === 0 ? 'prediction' : 'supersedes',
+        provenance: 'stated' as const,
+        author: {
+          id: '00000000',
+          kind: 'human' as const,
+          actor: 'person:ada',
+          chain: ['person:ada'],
+          owners: {},
+          identity_trust: 'local' as const,
+          origin: 'record' as const,
+        },
+        written: i === chainLen - 1 ? '2026-04-01' : '2026-02-01',
+        date: '2026-02-01',
+        valid: { from: '2026-03-01', to: '2026-05-01' },
+        sources: [],
+        pointers: [],
+        anchors: [],
+        ...(nextId
+          ? {
+              superseded_by: [
+                {
+                  vault: 'team/yard',
+                  note: 'long.md',
+                  checksum,
+                  lines: [i + 4, i + 4] as [number, number],
+                  line_id: nextId,
+                },
+              ],
+            }
+          : {}),
+      };
+    });
+    const longRead = {
+      loc: { vault: 'team/yard', note: 'long.md', checksum },
+      text: `# long\n\n${longLines.map((_, i) => `- [${i === 0 ? 'prediction' : 'supersedes'}] @effective[2026-03-01,2026-05-01) step ${String(i)}`).join('\n')}\n`,
+      truncated: false,
+      lines: longLines,
+    };
+    const emptyCards = {
+      today: '2026-06-01',
+      changes: [],
+      predictions: [],
+      open: [],
+      withheld: [],
+      unlinked: [],
+      incomplete: [],
+    };
+    const longInfo = evidenceAvailability(
+      { reads: [longRead], path: 'long.md', skipped: 0, failed: 0, unsure: false },
+      emptyCards,
+      'team/yard',
+      '2026-03-15',
+    );
+    expect(longInfo.after).toHaveLength(1);
+    expect(longInfo.after[0]).toMatchObject({
+      loc: { line_id: idOf(chainLen - 1) },
+      isPrediction: true,
+      backdatedOnDay: false,
+    });
   });
 
   it('distinguishes missing or incomplete data from a negative result', () => {

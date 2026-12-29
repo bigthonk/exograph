@@ -267,98 +267,162 @@ export function evidenceAvailability(
     addEntry(entry, 'Unlinked outcome');
   }
 
-  // Track all read lines (with cut replacement lists restored from `read.superseded`, as
-  // `reflections/model.ts` does) and their replacement graph across `evidence.reads`,
-  // independent of `about()` card filtering, so prediction replacements and transitive unread
-  // replacements are classified consistently from any starting note.
+  // Normalize every read note once (restoring cut replacement lists from `read.superseded`,
+  // matching `reflections/model.ts`) so standalone items, transitive downstream replacements,
+  // and iterative prediction ancestry all share one consistent representation.
+  const groups = new Map<string, ReadResult[]>();
   const starts = new Map<string, string | undefined>();
-  const readByKey = new Map<string, ObsLine>();
-  const replacedBy = new Map<string, ObsLine[]>();
   for (const read of evidence.reads) {
-    const completeBy = new Map(
-      (read.superseded ?? []).filter((s) => !s.cut).map((s) => [s.line, s.by]),
-    );
-    for (const rawLine of read.lines ?? []) {
-      const lineNum = rawLine.loc.lines?.[0];
-      const restored = rawLine.cut && lineNum !== undefined ? completeBy.get(lineNum) : undefined;
-      const line = restored ? { ...rawLine, superseded_by: restored } : rawLine;
-      if (line.loc.line_id === undefined) continue;
-      const key = lineKey(line.loc);
-      if (readByKey.has(key)) continue;
-      readByKey.set(key, line);
-      starts.set(key, line.valid?.from);
+    if (!('note' in read.loc)) continue;
+    const gkey = `${read.loc.vault}\n${read.loc.note}`;
+    groups.set(gkey, [...(groups.get(gkey) ?? []), read]);
+    for (const line of read.lines ?? []) {
+      if (line.loc.line_id !== undefined && !starts.has(lineKey(line.loc))) {
+        starts.set(lineKey(line.loc), line.valid?.from);
+      }
     }
   }
-  for (const before of readByKey.values()) {
-    for (const loc of before.superseded_by ?? []) {
-      if (loc.vault !== before.loc.vault || loc.line_id === undefined) continue;
-      const byKey = lineKey(loc);
-      const list = replacedBy.get(byKey) ?? [];
-      if (!list.includes(before)) replacedBy.set(byKey, [...list, before]);
-    }
-  }
-  const isPredictionLine = (line: ObsLine, seen = new Set<string>()): boolean => {
-    if (line.category === 'prediction') return true;
-    if (line.category !== 'supersedes' || line.loc.line_id === undefined) return false;
-    const key = lineKey(line.loc);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return (replacedBy.get(key) ?? []).some((earlier) => isPredictionLine(earlier, seen));
-  };
-  const mainReads = evidence.reads.filter(
-    (read) => 'note' in read.loc && read.loc.vault === vault && read.loc.note === evidence.path,
-  );
   const startOrNull = (loc: NoteLoc) =>
     starts.has(lineKey(loc)) ? (starts.get(lineKey(loc)) ?? null) : undefined;
 
-  const view = buildNote(mainReads);
-  const cutAt = new Set(
-    mainReads.filter((r) => r.cut).map((r) => Math.max(0, ...textByLine(r).keys())),
-  );
-  const complete = new Map(
-    mainReads.flatMap((r) => (r.superseded ?? []).filter((s) => !s.cut).map((s) => [s.line, s.by])),
-  );
-  const title = view?.text.has(1) ? view.title : evidence.path;
-  const addStandalone = (
-    rawLine: ObsLine,
-    raw: string | undefined,
-    number: number,
-    fallbackIndex: number,
-  ) => {
-    if (rawLine.loc.vault !== vault || rawLine.loc.note !== evidence.path) return;
-    const key =
-      rawLine.loc.line_id !== undefined
-        ? lineKey(rawLine.loc)
-        : number < Number.MAX_SAFE_INTEGER
-          ? `${vault}\n${evidence.path}\n#${String(number)}`
-          : `${vault}\n${evidence.path}\nunnumbered:#${String(fallbackIndex)}`;
-    if (drafts.has(key)) return;
-    const by = rawLine.cut && number < Number.MAX_SAFE_INTEGER ? complete.get(number) : undefined;
-    const line = by ? { ...rawLine, superseded_by: by } : rawLine;
-    drafts.set(key, {
-      key,
-      loc: line.loc,
-      title,
-      roles: [line.category],
-      line,
-      raw,
-      dates: { ...line, raw, startOf: startOrNull },
-      shortened: line.cut === true || cutAt.has(number),
-      lineNumber: number,
-    });
-  };
-  if (view) {
-    for (const row of view.rows) {
-      if (row.kind !== 'observation') continue;
-      addStandalone(row.line, row.raw, row.number, row.number);
+  const readDraftByKey = new Map<string, Draft>();
+  const allNormalizedLines: ObsLine[] = [];
+  const mainKey = `${vault}\n${evidence.path}`;
+  let mainViewFound = false;
+
+  for (const [gkey, group] of groups) {
+    const view = buildNote(group);
+    const isMain = gkey === mainKey;
+    if (isMain && view) mainViewFound = true;
+    const cutAt = new Set(
+      group.filter((r) => r.cut).map((r) => Math.max(0, ...textByLine(r).keys())),
+    );
+    const completeBy = new Map(
+      group.flatMap((r) => (r.superseded ?? []).filter((s) => !s.cut).map((s) => [s.line, s.by])),
+    );
+    const noteTitle = view
+      ? view.text.has(1)
+        ? view.title
+        : view.path
+      : isMain
+        ? evidence.path
+        : '';
+
+    const registerLine = (
+      rawLine: ObsLine,
+      raw: string | undefined,
+      number: number,
+      fallbackIndex: number,
+    ) => {
+      const restored =
+        rawLine.cut && number < Number.MAX_SAFE_INTEGER ? completeBy.get(number) : undefined;
+      const line = restored ? { ...rawLine, superseded_by: restored } : rawLine;
+      allNormalizedLines.push(line);
+      const id = line.loc.line_id;
+      const key =
+        id !== undefined
+          ? lineKey(line.loc)
+          : number < Number.MAX_SAFE_INTEGER
+            ? `${line.loc.vault}\n${line.loc.note}\n#${String(number)}`
+            : `${line.loc.vault}\n${line.loc.note}\nunnumbered:#${String(fallbackIndex)}`;
+      const draft: Draft = {
+        key,
+        loc: line.loc,
+        title: noteTitle || line.loc.note,
+        roles: [line.category],
+        line,
+        raw,
+        dates: { ...line, raw, startOf: startOrNull },
+        shortened: line.cut === true || cutAt.has(number),
+        lineNumber: number,
+      };
+      if (id !== undefined && !readDraftByKey.has(key)) readDraftByKey.set(key, draft);
+      // Standalone observations of the selected note itself are included even without cards.
+      if (
+        isMain &&
+        line.loc.vault === vault &&
+        line.loc.note === evidence.path &&
+        !drafts.has(key)
+      ) {
+        drafts.set(key, draft);
+      }
+    };
+
+    if (view) {
+      for (const row of view.rows) {
+        if (row.kind !== 'observation') continue;
+        registerLine(row.line, row.raw, row.number, row.number);
+      }
+    }
+    let unnumbered = 0;
+    for (const read of group) {
+      for (const line of read.lines ?? []) {
+        if (line.loc.lines?.[0] === undefined) {
+          unnumbered += 1;
+          registerLine(line, undefined, Number.MAX_SAFE_INTEGER, unnumbered);
+        }
+      }
     }
   }
-  let unnumbered = 0;
-  for (const read of mainReads) {
-    for (const line of read.lines ?? []) {
-      if (line.loc.lines?.[0] === undefined) {
-        unnumbered += 1;
-        addStandalone(line, undefined, Number.MAX_SAFE_INTEGER, unnumbered);
+
+  // Walk all transitively reachable same-vault replacements from every displayed item:
+  // add any read downstream replacements (even if `about()` dropped their own card) so a
+  // later-recorded replacement is never omitted from availability, and flag any unread hop.
+  let hasUnreadDownstream = false;
+  const walked = new Set<string>();
+  const reachQueue: ObsLine[] = [...drafts.values()].map(({ line }) =>
+    line.loc.line_id !== undefined ? (readDraftByKey.get(lineKey(line.loc))?.line ?? line) : line,
+  );
+  for (const current of reachQueue) {
+    const currentKey = current.loc.line_id !== undefined ? lineKey(current.loc) : undefined;
+    if (currentKey !== undefined) {
+      if (walked.has(currentKey)) continue;
+      walked.add(currentKey);
+    }
+    for (const loc of current.superseded_by ?? []) {
+      if (loc.vault !== current.loc.vault) continue;
+      if (loc.line_id === undefined) {
+        hasUnreadDownstream = true;
+        continue;
+      }
+      const nextKey = lineKey(loc);
+      const nextDraft = readDraftByKey.get(nextKey);
+      if (!nextDraft) {
+        hasUnreadDownstream = true;
+        continue;
+      }
+      if (!drafts.has(nextKey)) {
+        drafts.set(nextKey, { ...nextDraft, roles: ['Replacement'] });
+      }
+      if (!walked.has(nextKey)) reachQueue.push(nextDraft.line);
+    }
+  }
+
+  // Compute prediction ancestry once via iterative BFS from every known prediction (including
+  // predictions without a `line_id` and cut predictions whose replacements were restored above),
+  // avoiding recursion depth limits on long supersession chains.
+  const predictionKeys = new Set<string>();
+  const predVisited = new Set<ObsLine>();
+  const predQueue: ObsLine[] = [];
+  for (const line of allNormalizedLines) {
+    if (line.category === 'prediction') predQueue.push(line);
+  }
+  for (const card of [...cards.predictions, ...cards.open]) {
+    const normalized =
+      card.prediction.line.loc.line_id !== undefined
+        ? (readDraftByKey.get(lineKey(card.prediction.line.loc))?.line ?? card.prediction.line)
+        : card.prediction.line;
+    predQueue.push(normalized);
+  }
+  for (const current of predQueue) {
+    if (predVisited.has(current)) continue;
+    predVisited.add(current);
+    if (current.loc.line_id !== undefined) predictionKeys.add(lineKey(current.loc));
+    for (const loc of current.superseded_by ?? []) {
+      if (loc.vault !== current.loc.vault || loc.line_id === undefined) continue;
+      const next = readDraftByKey.get(lineKey(loc))?.line;
+      if (next && next.category === 'supersedes' && !predVisited.has(next)) {
+        predQueue.push(next);
       }
     }
   }
@@ -366,7 +430,10 @@ export function evidenceAvailability(
   const validDay = isDay(day);
   const items: EvidenceItem[] = [...drafts.values()].map((draft) => {
     const status: RecordingAvailability = validDay ? stampedBy(draft.line, day) : 'unclear';
-    const isPrediction = isPredictionLine(draft.line) || draft.roles.includes('Prediction');
+    const isPrediction =
+      draft.line.category === 'prediction' ||
+      (draft.line.loc.line_id !== undefined && predictionKeys.has(lineKey(draft.line.loc))) ||
+      draft.roles.includes('Prediction');
     const daysAfter =
       status === 'after' && validDay && isDay(draft.line.written)
         ? daysBetween(day, draft.line.written)
@@ -417,31 +484,7 @@ export function evidenceAvailability(
     .sort(placeOrder);
   const by = items.filter((item) => item.status === 'by').sort(byStampThenPlace);
 
-  // Walk all transitively reachable same-vault replacements from every displayed item,
-  // using the normalized `readByKey` entries, so an unread replacement two or more hops away
-  // still marks the evidence incomplete.
-  const hasUnreadDownstream = (() => {
-    const seen = new Set<string>();
-    const queue: ObsLine[] = [...drafts.values()].map(({ line }) =>
-      line.loc.line_id !== undefined ? (readByKey.get(lineKey(line.loc)) ?? line) : line,
-    );
-    for (const current of queue) {
-      const currentKey = current.loc.line_id !== undefined ? lineKey(current.loc) : undefined;
-      if (currentKey !== undefined) {
-        if (seen.has(currentKey)) continue;
-        seen.add(currentKey);
-      }
-      for (const loc of current.superseded_by ?? []) {
-        if (loc.vault !== current.loc.vault) continue;
-        if (loc.line_id === undefined) return true;
-        const nextKey = lineKey(loc);
-        const next = readByKey.get(nextKey);
-        if (!next) return true;
-        if (!seen.has(nextKey)) queue.push(next);
-      }
-    }
-    return false;
-  })();
+  const mainReads = groups.get(mainKey) ?? [];
   const hasUnread =
     hasUnreadDownstream ||
     cards.withheld.some((item) => item.why === 'unread') ||
@@ -449,7 +492,7 @@ export function evidenceAvailability(
     cards.open.some((item) => item.unread);
   const mainIncomplete =
     mainReads.length === 0 ||
-    view === undefined ||
+    !mainViewFound ||
     mainReads.some(
       (read) => !read.lines || read.cut === true || read.lines.some((line) => line.cut === true),
     ) ||
