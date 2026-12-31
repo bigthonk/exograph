@@ -293,14 +293,51 @@ test.describe('browser font size setting (issue 1552)', () => {
     const sizes = await target.evaluate(() => {
       const main = document.getElementById('main');
       return {
+        hasMain: main !== null,
         docScroll: document.documentElement.scrollWidth,
         docClient: window.innerWidth,
         mainScroll: main?.scrollWidth ?? 0,
         mainClient: main?.clientWidth ?? 0,
       };
     });
+    expect(sizes.hasMain, `${label} has #main`).toBe(true);
     expect(sizes.docScroll, `${label} document scrollWidth`).toBeLessThanOrEqual(sizes.docClient);
     expect(sizes.mainScroll, `${label} #main scrollWidth`).toBeLessThanOrEqual(sizes.mainClient);
+  }
+
+  /** Dialog fits inside the viewport, its text scales, and no internal scroller spills sideways. */
+  async function expectOverlayScalesAndFits(dialog: Locator, label: string, minPx: number) {
+    const check = await dialog.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const scrollers = [el, ...el.querySelectorAll('*')].filter((node) => {
+        const s = getComputedStyle(node);
+        return s.overflowX === 'auto' || s.overflowX === 'scroll' || s.overflowY === 'auto';
+      });
+      const spilling = scrollers
+        .filter((node) => node.scrollWidth > node.clientWidth + 1)
+        .map(
+          (node) =>
+            `${node.tagName.toLowerCase()}(${String(node.scrollWidth)}>${String(node.clientWidth)})`,
+        );
+      const textSizes: number[] = [];
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent?.trim() || !node.parentElement) continue;
+        const rect = node.parentElement.getBoundingClientRect();
+        if (rect.width <= 1 || rect.height <= 1) continue;
+        textSizes.push(Number.parseFloat(getComputedStyle(node.parentElement).fontSize));
+      }
+      textSizes.sort((a, b) => a - b);
+      const median = textSizes[Math.floor(textSizes.length / 2)] ?? 0;
+      return {
+        fitsViewport: box.left >= -1 && box.right <= window.innerWidth + 1,
+        spilling,
+        median,
+      };
+    });
+    expect(check.fitsViewport, `${label} fits viewport`).toBe(true);
+    expect(check.spilling, `${label} internal scrollers`).toEqual([]);
+    expect(check.median, `${label} median font size`).toBeGreaterThanOrEqual(minPx);
   }
 
   test('text grows proportionally at defaultFontSize=24 without clipping or sideways scroll', async ({
@@ -329,13 +366,73 @@ test.describe('browser font size setting (issue 1552)', () => {
       await expect(target.getByRole('status', { name: 'Loading' })).toHaveCount(0);
     };
 
-    // Baseline at the default 16px browser font size.
-    await page.setViewportSize({ width: 1280, height: 800 });
+    const viewports = [
+      { width: 1280, height: 800 },
+      { width: 390, height: 844 },
+    ] as const;
+
+    // Baseline at the default 16px browser font size for every view at both widths.
     const baseline = new Map<string, number>();
-    for (const [path, heading] of views) {
-      await openReady(page, path, heading);
-      baseline.set(path, await medianVisibleFontSize(page));
+    for (const vp of viewports) {
+      await page.setViewportSize(vp);
+      for (const [path, heading] of views) {
+        await openReady(page, path, heading);
+        baseline.set(`${String(vp.width)}:${path}`, await medianVisibleFontSize(page));
+      }
     }
+
+    // Live stylesheet root font-size change updates a mounted Atlas canvas without touching html[style].
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.addInitScript(() => {
+      const drawn: string[] = [];
+      (window as unknown as { __drawnCanvasFonts?: string[] }).__drawnCanvasFonts = drawn;
+      const descriptor = Object.getOwnPropertyDescriptor(
+        CanvasRenderingContext2D.prototype,
+        'fillText',
+      );
+      const orig = descriptor?.value as
+        ((text: string, x: number, y: number, maxWidth?: number) => void) | undefined;
+      if (!orig) return;
+      CanvasRenderingContext2D.prototype.fillText = function (
+        this: CanvasRenderingContext2D,
+        ...args: Parameters<CanvasRenderingContext2D['fillText']>
+      ) {
+        drawn.push(this.font);
+        Reflect.apply(orig, this, args);
+      };
+    });
+    await openReady(page, '/atlas', 'Atlas');
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          ((window as unknown as { __drawnCanvasFonts?: string[] }).__drawnCanvasFonts ?? []).some(
+            (f) => /\b15px\b/.test(f),
+          ),
+        ),
+      )
+      .toBe(true);
+    const styleBefore = await page.evaluate(() => document.documentElement.getAttribute('style'));
+    await page.evaluate(() => {
+      const list = (window as unknown as { __drawnCanvasFonts?: string[] }).__drawnCanvasFonts;
+      if (list) list.length = 0;
+      const sheet = document.styleSheets[0];
+      sheet?.insertRule(':root { font-size: 24px; }', sheet.cssRules.length);
+    });
+    expect(
+      await page.evaluate(() => ({
+        attr: document.documentElement.getAttribute('style'),
+        fontSize: document.documentElement.style.fontSize,
+      })),
+    ).toEqual({ attr: styleBefore, fontSize: '' });
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          ((window as unknown as { __drawnCanvasFonts?: string[] }).__drawnCanvasFonts ?? []).some(
+            (f) => /\b22\.5px\b/.test(f),
+          ),
+        ),
+      )
+      .toBe(true);
 
     // Real Chromium started with the browser's "Very large" (24px) default font size.
     const largeBrowser = await chromium.launch({
@@ -344,47 +441,75 @@ test.describe('browser font size setting (issue 1552)', () => {
     try {
       const context = await newContext(largeBrowser, { viewport: { width: 1280, height: 800 } });
       const largePage = await context.newPage();
-      for (const [path, heading] of views) {
-        await openReady(largePage, path, heading);
-        const rootPx = await largePage.evaluate(() =>
-          Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
-        );
-        expect(rootPx, `${path} root font size`).toBe(24);
-        const median = await medianVisibleFontSize(largePage);
-        const base = baseline.get(path) ?? 13;
-        expect(
-          median,
-          `${path} median font size at 24px (base ${String(base)}px)`,
-        ).toBeGreaterThanOrEqual(base * 1.4);
-        await expectNoHorizontalOverflow(largePage, `${path} at 1280x800`);
-        // Header grows to fit its text instead of clipping at 56px.
-        const headerFits = await largePage.getByRole('banner').evaluate((el) => {
-          const box = el.getBoundingClientRect();
-          return (
-            el.scrollHeight <= el.clientHeight + 1 &&
-            [...el.querySelectorAll('p, button')].every((child) => {
-              const r = child.getBoundingClientRect();
-              return r.width === 0 || (r.top >= box.top - 1 && r.bottom <= box.bottom + 1);
-            })
+
+      for (const vp of viewports) {
+        await largePage.setViewportSize(vp);
+        for (const [path, heading] of views) {
+          await openReady(largePage, path, heading);
+          const rootPx = await largePage.evaluate(() =>
+            Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
           );
-        });
-        expect(headerFits, `${path} header fits its text at 24px`).toBe(true);
+          expect(rootPx, `${path} at ${String(vp.width)}px root font size`).toBe(24);
+          const median = await medianVisibleFontSize(largePage);
+          const base = baseline.get(`${String(vp.width)}:${path}`) ?? 13;
+          expect(
+            median,
+            `${path} at ${String(vp.width)}px median font size at 24px (base ${String(base)}px)`,
+          ).toBeGreaterThanOrEqual(base * 1.4);
+          await expectNoHorizontalOverflow(
+            largePage,
+            `${path} at ${String(vp.width)}x${String(vp.height)}`,
+          );
+          // Header grows to fit its text instead of clipping at 56px.
+          const headerFits = await largePage.getByRole('banner').evaluate((el) => {
+            const box = el.getBoundingClientRect();
+            return (
+              el.scrollHeight <= el.clientHeight + 1 &&
+              el.scrollWidth <= el.clientWidth + 1 &&
+              [...el.querySelectorAll('p, button')].every((child) => {
+                const r = child.getBoundingClientRect();
+                return r.width === 0 || (r.top >= box.top - 1 && r.bottom <= box.bottom + 1);
+              })
+            );
+          });
+          expect(headerFits, `${path} header fits its text at 24px (${String(vp.width)}px)`).toBe(
+            true,
+          );
+        }
+
+        // Overlays (command palette and keyboard map) scale, fit, and pass axe at both widths.
+        await openReady(largePage, '/atlas', 'Atlas');
+        await largePage.keyboard.press('ControlOrMeta+k');
+        const palette = largePage.getByRole('dialog', { name: 'Command palette' });
+        await expect(palette).toBeVisible();
+        await expectOverlayScalesAndFits(palette, `command palette at ${String(vp.width)}px`, 18);
+        await expectAccessible(largePage, `command palette at 24px (${String(vp.width)}px)`);
+        await largePage.keyboard.press('Escape');
+
+        await largePage.getByRole('heading', { level: 1 }).focus();
+        await largePage.keyboard.press('?');
+        const map = largePage.getByRole('dialog', { name: 'Keyboard map' });
+        await expect(map).toBeVisible();
+        await expectOverlayScalesAndFits(map, `keyboard map at ${String(vp.width)}px`, 18);
+        await expectAccessible(largePage, `keyboard map at 24px (${String(vp.width)}px)`);
+        await largePage.keyboard.press('Escape');
       }
 
-      // Overlays (command palette and keyboard map) scale and remain accessible at 24px root.
-      await open(largePage, world.alice, '/atlas');
-      await largePage.keyboard.press('ControlOrMeta+k');
-      const palette = largePage.getByRole('dialog', { name: 'Command palette' });
-      await expect(palette).toBeVisible();
-      await expectAccessible(largePage, 'command palette at 24px default font');
-      await largePage.keyboard.press('Escape');
-      await largePage.getByRole('heading', { level: 1 }).focus();
-      await largePage.keyboard.press('?');
-      await expect(largePage.getByRole('dialog', { name: 'Keyboard map' })).toBeVisible();
-      await expectAccessible(largePage, 'keyboard map at 24px default font');
-      await largePage.keyboard.press('Escape');
+      // A long actor name in the header stays contained within a 390px viewport at 24px root.
+      await largePage.setViewportSize({ width: 390, height: 844 });
+      await openReady(largePage, '/status', 'Status');
+      const longActorFits = await largePage.getByRole('banner').evaluate((el) => {
+        const name = el.querySelector('p');
+        if (name) name.textContent = 'w'.repeat(16);
+        return (
+          el.scrollWidth <= window.innerWidth &&
+          document.documentElement.scrollWidth <= window.innerWidth
+        );
+      });
+      expect(longActorFits, 'long actor name fits in 390px header at 24px root').toBe(true);
 
       // Atlas subgraph CSS scales too (18px at 24px root instead of fixed 12px).
+      await largePage.setViewportSize({ width: 1280, height: 800 });
       await open(largePage, world.alice, `/atlas?vault=${HANDBOOK.vault}&note=${HANDBOOK.path}`);
       await largePage.getByRole('button', { name: 'Subgraph', exact: true }).click();
       const graph = largePage.getByRole('region', { name: 'Selected note connections' });
@@ -395,7 +520,7 @@ test.describe('browser font size setting (issue 1552)', () => {
         .evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
       expect(subgraphPx).toBeCloseTo(18, 1);
 
-      // Narrow mobile viewport at 24px default font size stays free of sideways scroll and passes axe.
+      // Key views pass axe-core at 390x844 and 24px default font size.
       await largePage.setViewportSize({ width: 390, height: 844 });
       for (const [path, heading] of [
         ['/briefing', 'Briefing'],
@@ -404,7 +529,6 @@ test.describe('browser font size setting (issue 1552)', () => {
         ['/setup', 'Setup'],
       ] as const) {
         await openReady(largePage, path, heading);
-        await expectNoHorizontalOverflow(largePage, `${path} at 390x844`);
         await expectAccessible(largePage, `${path} at 24px default font (390x844)`);
       }
       await context.close();

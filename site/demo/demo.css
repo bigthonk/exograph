@@ -103,19 +103,23 @@ summary:hover { text-decoration: underline; }
 #evidence p { margin: 4px 0 12px; }
 footer { font-size: 0.875rem; text-align: center; }
 
-@media (max-width: 1000px) {
-  h1 { font-size: 2.75rem; }
+@media (max-width: 999px) {
+  h1 { font-size: 3rem; }
 }
 
 @media (max-width: 740px) {
   .band { max-width: 540px; }
   .top { padding-block: 8px; }
   main.band { padding-top: 24px; }
-  h1 { font-size: 2.25rem; }
+  h1 { font-size: 2.75rem; }
   .replay { grid-template-columns: 1fr; margin-top: 20px; }
   #answer { padding: 20px 0; }
   .reason { padding-top: 12px; margin-top: 16px; }
   .reader .button { padding-inline: 12px; font-size: 0.9375rem; }
   ol { margin-top: 16px; }
   li { padding-bottom: 16px; }
+}
+
+@media (max-width: 500px) {
+  h1 { font-size: 2.125rem; }
 }

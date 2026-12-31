@@ -604,6 +604,7 @@ export class AtlasEngine {
         asOf: p.asOf,
         extraEdges: p.extraEdges,
         openGroup: p.openGroup ?? null,
+        counts: p.counts,
         textScale: pal.textScale ?? 1,
       });
       this.drawn = p.scene.world.groups ? new Set(plan.discs.map((n) => n.key)) : null;

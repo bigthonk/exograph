@@ -789,19 +789,23 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  for (const { island, label, muted } of plan.islands) {
+  for (const { island, label, pill, muted } of plan.islands) {
     if (!label) continue;
     // A vault the filter hides keeps a name that can be read, without its colour.
     const ink = muted ? p.fgMuted : p.vault[island.kind];
     drawLabel(ctx, label, `600 ${px(plan.lod === 0 ? 15 : 14)} ${sans}`, ink, p.land, scale);
     if (plan.lod === 0) {
       const count = input.counts.get(island.id) ?? island.count;
-      const text = `${count.toLocaleString()} ${count === 1 ? 'note' : 'notes'}`;
+      const text = pill?.text ?? `${count.toLocaleString()} ${count === 1 ? 'note' : 'notes'}`;
       ctx.font = `500 ${px(12)} ${sans}`;
-      const pillH = Math.round(20 * scale);
-      const width = ctx.measureText(text).width + Math.round(16 * scale);
-      const x = label.x - width / 2;
-      const y = label.y + Math.round(16 * scale);
+      const padX = Math.round(16 * scale);
+      const pillH = pill?.height ?? Math.round(20 * scale);
+      const measured = ctx.measureText(text).width + padX;
+      const width = pill ? Math.min(pill.width, measured) : measured;
+      const cx = pill ? pill.x : label.x;
+      const cy = pill ? pill.y : label.y + Math.round(16 * scale) + pillH / 2;
+      const x = cx - width / 2;
+      const y = cy - pillH / 2;
       ctx.fillStyle = p.surface;
       ctx.strokeStyle = p.line;
       ctx.lineWidth = 1;
@@ -810,7 +814,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = p.fgMuted;
-      ctx.fillText(text, label.x, y + pillH / 2 + 0.5);
+      ctx.fillText(text, cx, cy + 0.5, Math.max(1, width - padX + Math.round(4 * scale)));
     }
   }
   for (const { name, count, muted } of plan.groups) {

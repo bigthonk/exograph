@@ -45,7 +45,9 @@ describe('textScale', () => {
       seen.push(readTextScale());
     });
     const observer = observers[0];
-    expect(observer?.observed).not.toBeNull();
+    expect(observer?.observed).toBeInstanceOf(HTMLElement);
+    // The probe must be sized in rem so browser default font changes trigger ResizeObserver.
+    expect((observer?.observed as HTMLElement | null)?.style.width).toBe('10rem');
     expect(document.documentElement.getAttribute('style')).toBeNull();
 
     // Browser default font size changes from 16px to 24px without touching html[style].

@@ -107,7 +107,7 @@ export function Scrubber(props: ScrubberProps) {
       ) : null}
       {/* The before and after of one change, on the day shown: a sheet above this bar. */}
       <ComparisonPanel asOf={asOf} resolved={resolved} onChange={jump} resting={timelapse.open} />
-      {/* 48px tall; below 1024px the controls take a second row, so none is cut off. */}
+      {/* At least 48px tall; wraps cleanly when narrow or when text grows. */}
       <div
         inert={timelapse.open}
         className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-1"

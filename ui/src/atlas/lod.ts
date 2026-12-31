@@ -52,6 +52,8 @@ export interface FrameState {
   extraEdges?: readonly SceneEdge[];
   /** The group whose notes are shown at any zoom: the folder in view. */
   openGroup?: string | null;
+  /** Live vault note counts, so LOD 0 pill reservations match what render.ts paints. */
+  counts?: ReadonlyMap<string, number>;
   /** Root font size relative to 16px, so label boxes scale with drawn text. */
   textScale?: number;
 }
@@ -69,6 +71,8 @@ export interface IslandPlan {
   island: Island;
   /** Null when the name gives way to one placed before it (spec 8.1). */
   label: Label | null;
+  /** Planned LOD 0 count pill, shared with render.ts so painted pills match reservations. */
+  pill?: Label | null;
   /** Hidden by the vault filter: drawn faint, no discs. */
   muted: boolean;
 }
@@ -166,11 +170,43 @@ function partOfSelection(scene: Scene, state: FrameState): Set<string> {
   return part;
 }
 
-/** `text` cut to `width`, or null when not even a few letters of it fit. */
+const segmenter =
+  typeof Intl !== 'undefined' && 'Segmenter' in Intl
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : null;
+
+function graphemes(text: string): string[] {
+  return segmenter ? [...segmenter.segment(text)].map((s) => s.segment) : Array.from(text);
+}
+
+function glyphWeight(grapheme: string): number {
+  if (grapheme.length > 1 || (grapheme.codePointAt(0) ?? 0) > 0x7f) return 1.35;
+  if (/^[ilI1.,|:;'! ]$/.test(grapheme)) return 0.5;
+  if (/^[MWmw@#%]$/.test(grapheme)) return 1.35;
+  return 1;
+}
+
+function measureWidth(text: string, char: number): number {
+  let total = 0;
+  for (const g of graphemes(text)) total += glyphWeight(g) * char;
+  return total;
+}
+
+/** `text` cut to `width` at a grapheme boundary, or null when not even a few fit. */
 function cutTo(text: string, width: number, char: number): string | null {
-  const room = Math.floor((width - 8) / char);
-  if (text.length <= room) return text;
-  return room >= 5 ? `${text.slice(0, room - 1)}…` : null;
+  const units = graphemes(text);
+  const max = width - 8;
+  if (max <= 0) return null;
+  if (measureWidth(text, char) <= max) return text;
+  let acc = char;
+  let kept = 0;
+  for (const g of units) {
+    const w = glyphWeight(g) * char;
+    if (acc + w > max) break;
+    acc += w;
+    kept += 1;
+  }
+  return kept >= 4 ? `${units.slice(0, kept).join('')}…` : null;
 }
 
 /** A text of a group and the room its own land gives it. */
@@ -306,39 +342,50 @@ export function planFrame(
       island.cx,
       atTop ? island.cy - island.r * 0.9 : island.cy,
     );
-    const width = island.id.length * char.vault + 8;
+    const maxVaultW = Math.max(0, viewport.width - EDGE * 2);
+    const rawVaultW = measureWidth(island.id, char.vault) + 8;
+    const vaultText =
+      rawVaultW > maxVaultW ? (cutTo(island.id, maxVaultW, char.vault) ?? island.id) : island.id;
+    const width = Math.min(maxVaultW, Math.ceil(measureWidth(vaultText, char.vault)) + 8);
     const label: Label = {
-      text: island.id,
+      text: vaultText,
       x: keptInside(anchor.x, width, viewport.width),
       y: atTop ? anchor.y + Math.round(14 * scale) : anchor.y - Math.round(10 * scale),
       width,
       height: headingH,
     };
-    islands.push({ island, label, muted: state.filters.hiddenVaults.has(island.id) });
+    islands.push({ island, label, pill: null, muted: state.filters.hiddenVaults.has(island.id) });
   }
   // A stable sort: within a rank the order stays the vault-id order of the islands.
+  const maxPillW = Math.max(0, viewport.width - EDGE * 2);
   for (const planned of [...islands].sort((a, b) => rank(a.island.id) - rank(b.island.id))) {
     if (!planned.label) continue;
     const pill: Label | null =
       lod === 0
         ? (() => {
-            const count = planned.island.count;
+            const count = state.counts?.get(planned.island.id) ?? planned.island.count;
             const text = `${count.toLocaleString()} ${count === 1 ? 'note' : 'notes'}`;
             const pillH = Math.round(20 * scale);
+            const padX = Math.round(16 * scale);
+            const pillW = Math.min(maxPillW, Math.ceil(measureWidth(text, char.title)) + padX);
             return {
               text,
-              x: planned.label.x,
+              x: keptInside(planned.label.x, pillW, viewport.width),
               y: planned.label.y + Math.round(16 * scale) + pillH / 2,
-              width: text.length * char.title + Math.round(16 * scale),
+              width: pillW,
               height: pillH,
             };
           })()
         : null;
     if (free(planned.label, taken) && (!pill || free(pill, taken))) {
       taken.push(planned.label);
-      if (pill) taken.push(pill);
+      if (pill) {
+        taken.push(pill);
+        planned.pill = pill;
+      }
     } else {
       planned.label = null;
+      planned.pill = null;
     }
   }
 
@@ -580,6 +627,11 @@ export function planFrame(
     }
     return true;
   };
+  const outside = plan.outside ? outsideBounds(viewport.width, scale) : null;
+  const hitsOutside = (label: Label) =>
+    outside !== null &&
+    label.y - label.height / 2 < outside.y + outside.height + 8 &&
+    label.x - label.width / 2 < outside.x + outside.width + 8;
   const titled = new Set<string>();
   const addTitle = (note: PlacedNote, force: boolean, endpoint = false) => {
     if (titled.has(note.key)) return;
@@ -591,7 +643,7 @@ export function planFrame(
     );
     const titleYOff = Math.round(10 * scale);
     const maxTitleW = Math.max(0, Math.min(Math.round(220 * scale), viewport.width - EDGE * 2));
-    const rawTitleW = note.note.title.length * char.title + 6;
+    const rawTitleW = measureWidth(note.note.title, char.title) + 6;
     const titleText =
       rawTitleW > maxTitleW
         ? (cutTo(note.note.title, maxTitleW, char.title) ?? note.note.title)
@@ -600,17 +652,17 @@ export function planFrame(
       text: titleText,
       x: at.x,
       y: at.y + titleYOff,
-      width: Math.min(maxTitleW, titleText.length * char.title + 6),
+      width: Math.min(maxTitleW, Math.ceil(measureWidth(titleText, char.title)) + 6),
       height: labelH,
     };
+    const halfH = Math.ceil(label.height / 2) + 2;
     if (state.repoName && plan.groups.length) {
       const center = worldToScreen(camera, viewport, note.x, note.y);
       const offset =
         (plan.discs.find((d) => d.key === note.key)?.r ?? note.r) * camera.zoom +
         Math.round(12 * scale);
       const dx = label.width / 2 + offset;
-      const edgeY = Math.round(11 * scale);
-      const outside = plan.outside ? outsideBounds(viewport.width, scale) : null;
+      const edgeY = Math.max(halfH, Math.round(11 * scale));
       const choices: [number, number][] = [
         [0, offset],
         [0, -offset],
@@ -622,12 +674,7 @@ export function planFrame(
       for (const [x, y] of choices) {
         const alt = { ...label, x: center.x + x, y: center.y + y };
         if (alt.x + alt.width / 2 > viewport.width - 160 && alt.y > viewport.height - 56) continue;
-        if (
-          outside &&
-          alt.y - alt.height / 2 < outside.y + outside.height + 8 &&
-          alt.x - alt.width / 2 < outside.x + outside.width + 8
-        )
-          continue;
+        if (hitsOutside(alt)) continue;
         if (
           alt.x - alt.width / 2 < 3 ||
           alt.x + alt.width / 2 > viewport.width - 3 ||
@@ -644,11 +691,22 @@ export function planFrame(
       }
       if (!force) return;
       label.x = keptInside(center.x, label.width, viewport.width);
-      label.y = Math.max(edgeY, Math.min(viewport.height - Math.round(12 * scale), label.y));
+      label.y = Math.max(edgeY, Math.min(viewport.height - edgeY, label.y));
     }
-    if (force) label.x = keptInside(label.x, label.width, viewport.width);
+    if (force) {
+      label.x = keptInside(label.x, label.width, viewport.width);
+      label.y = Math.max(halfH, Math.min(viewport.height - halfH, label.y));
+      if (outside && hitsOutside(label)) {
+        label.y = Math.min(viewport.height - halfH, outside.y + outside.height + 8 + halfH);
+      }
+    }
     if (endpoint && !free(label, titleTaken)) label.y -= 2 * (note.r * camera.zoom + titleYOff);
-    if (force || (free(label, titleTaken) && (endpoint || clearOfDiscs(label, note.key)))) {
+    if (
+      force ||
+      (!hitsOutside(label) &&
+        free(label, titleTaken) &&
+        (endpoint || clearOfDiscs(label, note.key)))
+    ) {
       titled.add(note.key);
       titleTaken.push(label);
       plan.titles.push({ note, label });
@@ -659,15 +717,17 @@ export function planFrame(
   // The sources with an edge, and the notes citing the chosen one.
   for (const cell of new Set(plan.edges.flatMap((e) => (e.toShelf ? [e.toShelf] : [])))) {
     const at = worldToScreen(camera, viewport, cell.x + cell.w / 2, cell.y + cell.h);
-    const text = cutTo(cell.title, Math.round(220 * scale), char.title) ?? cell.title;
+    const maxSourceW = Math.max(0, Math.min(Math.round(220 * scale), viewport.width - EDGE * 2));
+    const text = cutTo(cell.title, maxSourceW, char.title) ?? cell.title;
+    const width = Math.min(maxSourceW, Math.ceil(measureWidth(text, char.title)) + 8);
     const label = {
       text,
-      x: at.x,
+      x: keptInside(at.x, width, viewport.width),
       y: at.y + Math.round(12 * scale),
-      width: text.length * char.title + 8,
+      width,
       height: labelH,
     };
-    const clear = free(label, titleTaken);
+    const clear = !hitsOutside(label) && free(label, titleTaken);
     if (clear) titleTaken.push(label);
     plan.sources.push({ cell, label: clear ? label : null });
   }
@@ -738,7 +798,8 @@ export function planFrame(
           at.x < label.width / 2 ||
           at.x > viewport.width - label.width / 2 ||
           label.y < Math.round(8 * scale) ||
-          label.y > viewport.height - Math.round(8 * scale)
+          label.y > viewport.height - Math.round(8 * scale) ||
+          hitsOutside(label)
         )
           continue;
         if (!free(label, titleTaken)) continue;

@@ -652,7 +652,7 @@ describe('a painted frame', () => {
     }
   });
 
-  it('reserves scaled LOD 0 vault count pills so they do not cover neighboring vault names', () => {
+  it('reserves scaled LOD 0 vault count pills with live counts so they do not cover neighboring vault names', () => {
     const world = buildWorld(
       [
         { id: 'org', notes: 20 },
@@ -662,94 +662,235 @@ describe('a painted frame', () => {
     );
     const [first, second] = world.islands;
     if (!first || !second) throw new Error('two islands');
-    // Place centers at the same screen x, 48px apart vertically at zoom 0.25.
-    const spaced = {
-      ...world,
-      islands: [
-        { ...first, cx: 0, cy: 0, r: 40 },
-        { ...second, cx: 0, cy: 192, r: 40 },
-      ],
-    };
-    const scene = buildScene(spaced, []);
-    const plan = planFrame(scene, { x: 0, y: 96, zoom: 0.25 }, viewport, state({ textScale: 1.5 }));
-    expect(plan.lod).toBe(0);
-    // The first vault's scaled count pill reaches into the second vault's name box, so the
-    // second vault name gives way instead of being painted under the pill.
-    expect(plan.islands.map((i) => i.label !== null)).toEqual([true, false]);
+    // Vertical case: centers 48px apart vertically at zoom 0.25.
+    const vertical = buildScene(
+      {
+        ...world,
+        islands: [
+          { ...first, cx: 0, cy: 0, r: 40 },
+          { ...second, cx: 0, cy: 192, r: 40 },
+        ],
+      },
+      [],
+    );
+    const vPlan = planFrame(
+      vertical,
+      { x: 0, y: 96, zoom: 0.25 },
+      viewport,
+      state({ textScale: 1.5 }),
+    );
+    expect(vPlan.lod).toBe(0);
+    expect(vPlan.islands.map((i) => i.label !== null)).toEqual([true, false]);
+
+    // Horizontal case with differing overview (1) vs live renderer count (1,234,567).
+    const horizontal = buildScene(
+      {
+        ...world,
+        islands: [
+          { ...first, cx: 0, cy: 0, r: 40, count: 1 },
+          { ...second, cx: 368, cy: 0, r: 40, count: 1 },
+        ],
+      },
+      [],
+    );
+    const counts = new Map([
+      ['org', 1_234_567],
+      ['team/a', 1],
+    ]);
+    const hPlan = planFrame(
+      horizontal,
+      { x: 184, y: 0, zoom: 0.25 },
+      viewport,
+      state({ counts, textScale: 1.5 }),
+    );
+    expect(hPlan.lod).toBe(0);
+    expect(hPlan.islands.map((i) => i.label !== null)).toEqual([true, false]);
+    const pill = hPlan.islands[0]?.pill;
+    expect(pill).not.toBeNull();
+    withPath2D();
+    const recorded = recordingContext();
+    drawFrame(recorded.ctx, {
+      plan: hPlan,
+      camera: { x: 184, y: 0, zoom: 0.25 },
+      viewport,
+      dpr: 1,
+      palette: { ...PALETTE, textScale: 1.5 },
+      selected: null,
+      hovered: null,
+      treeFocus: null,
+      neighbourhood: null,
+      asOf: null,
+      lineMarks: null,
+      pulses: [],
+      counts,
+      kinds: new Map(horizontal.world.islands.map((i) => [i.id, i.kind])),
+    });
+    const rectCall = recorded.calls.find((c) => c.name === 'roundRect');
+    expect(rectCall).toBeDefined();
+    expect(Number(rectCall?.args[2])).toBeLessThanOrEqual(pill?.width ?? 0);
   });
 
-  it('caps forced selected and hovered note titles within narrow viewports at 24px root', () => {
+  it('bounds long scaled vault names inside a narrow canvas at 24px root', () => {
+    const world = buildWorld([{ id: 'team/a-very-long-vault-name', notes: 10 }], []);
+    const [island] = world.islands;
+    if (!island) throw new Error('one island');
+    const narrow = { width: 320, height: 480 };
+    // Place island center 10px from the left edge at zoom 0.25.
+    const scene = buildScene({ ...world, islands: [{ ...island, cx: 0, cy: 0, r: 40 }] }, []);
+    const plan = planFrame(scene, { x: 600, y: 0, zoom: 0.25 }, narrow, state({ textScale: 1.5 }));
+    const label = plan.islands[0]?.label;
+    expect(label).not.toBeNull();
+    if (!label) return;
+    expect(label.width).toBeLessThanOrEqual(narrow.width - 8);
+    expect(label.x - label.width / 2).toBeGreaterThanOrEqual(0);
+    expect(label.x + label.width / 2).toBeLessThanOrEqual(narrow.width);
+    const pill = plan.islands[0]?.pill;
+    expect(pill).not.toBeNull();
+    if (pill) {
+      expect(pill.x - pill.width / 2).toBeGreaterThanOrEqual(0);
+      expect(pill.x + pill.width / 2).toBeLessThanOrEqual(narrow.width);
+    }
+  });
+
+  it('caps forced selected/hovered titles across narrow, Unicode, and all four edges at 24px root', () => {
     const [org] = loadedFrom(makeFixtureWorld(['org'], 40));
     if (!org) throw new Error('no vault');
     const folder = org.folders[0];
     const target = folder?.notes[0];
     if (!folder || !target) throw new Error('no note');
-    const longTitle = 'W'.repeat(32);
+    const cases = [
+      { title: 'W'.repeat(32), expectTruncated: true },
+      { title: 'W'.repeat(20) + '🚀abc', expectTruncated: true },
+      { title: 'i'.repeat(27) + '🚀abc', expectTruncated: false },
+    ] as const;
+    const narrow = { width: 320, height: 480 };
+    for (const { title, expectTruncated } of cases) {
+      const modified: LoadedVault = {
+        ...org,
+        folders: org.folders.map((f, fi) =>
+          fi === 0 ? { ...f, notes: f.notes.map((n, ni) => (ni === 0 ? { ...n, title } : n)) } : f,
+        ),
+      };
+      const folders = modified.folders.map((f) => ({ path: f.path, notes: f.notes.length }));
+      const scene = buildScene(layoutGroups([{ id: 'org', notes: 40 }], 'org', folders, []), [
+        modified,
+      ]);
+      const key = noteKey('org', target.path);
+      const placed = scene.notes.get(key);
+      if (!placed) throw new Error('missing placed note');
+      for (const patch of [{ selected: key }, { hovered: key }] as const) {
+        const plan = planFrame(
+          scene,
+          { x: placed.x, y: placed.y, zoom: 1 },
+          narrow,
+          state({ ...patch, repoName: (id) => id, textScale: 1.5 }),
+        );
+        const entry = plan.titles.find((t) => t.note.key === key);
+        expect(entry).toBeDefined();
+        if (!entry) continue;
+        expect(entry.label.width).toBeLessThanOrEqual(narrow.width - 8);
+        expect(entry.label.x - entry.label.width / 2).toBeGreaterThanOrEqual(0);
+        expect(entry.label.x + entry.label.width / 2).toBeLessThanOrEqual(narrow.width);
+        // Never split a surrogate pair (encodeURIComponent throws URIError on lone surrogates).
+        expect(() => encodeURIComponent(entry.label.text)).not.toThrow();
+        expect(entry.label.text.endsWith('…')).toBe(expectTruncated);
+      }
+    }
+
+    // Ungrouped multi-vault map: forced selected title stays inside all four viewport edges.
+    const { scene: multi } = sceneOf(200);
+    const sample = [...multi.notes.values()].find((n) => n.note.vault === 'org');
+    if (!sample) throw new Error('no org note');
+    const edgeCameras = [
+      // Bottom edge (note near y=453 on 320x480 at zoom 1).
+      { x: sample.x, y: sample.y - 213, zoom: 1 },
+      // Top edge.
+      { x: sample.x, y: sample.y + 230, zoom: 1 },
+      // Left edge.
+      { x: sample.x + 150, y: sample.y, zoom: 1 },
+      // Right edge.
+      { x: sample.x - 150, y: sample.y, zoom: 1 },
+    ];
+    for (const camera of edgeCameras) {
+      const plan = planFrame(
+        multi,
+        camera,
+        narrow,
+        state({ selected: sample.key, textScale: 1.5 }),
+      );
+      const entry = plan.titles.find((t) => t.note.key === sample.key);
+      expect(entry).toBeDefined();
+      if (!entry) continue;
+      expect(entry.label.x - entry.label.width / 2).toBeGreaterThanOrEqual(0);
+      expect(entry.label.x + entry.label.width / 2).toBeLessThanOrEqual(narrow.width);
+      expect(entry.label.y - entry.label.height / 2).toBeGreaterThanOrEqual(0);
+      expect(entry.label.y + entry.label.height / 2).toBeLessThanOrEqual(narrow.height);
+    }
+  });
+
+  it('keeps forced selected titles and painted outside-view pills clear of each other at 24px root', () => {
+    const [org] = loadedFrom(makeFixtureWorld(['org'], 40));
+    if (!org) throw new Error('no vault');
+    const folder = org.folders[0];
+    const target = folder?.notes[0];
+    if (!folder || !target) throw new Error('no note');
+    const sourceTitle = 'S'.repeat(60);
     const modified: LoadedVault = {
       ...org,
       folders: org.folders.map((f, fi) =>
         fi === 0
           ? {
               ...f,
-              notes: f.notes.map((n, ni) => (ni === 0 ? { ...n, title: longTitle } : n)),
+              notes: f.notes.map((n, ni) => (ni === 0 ? { ...n, title: 'Plan' } : n)),
             }
           : f,
       ),
+      sources: [...org.sources, { path: 'sources/far.md', title: sourceTitle }],
+      edges: [
+        ...org.edges,
+        {
+          from: { vault: 'org', note: target.path },
+          to: { vault: 'org', note: 'sources/far.md' },
+          kind: 'citation',
+        },
+      ],
     };
     const folders = modified.folders.map((f) => ({ path: f.path, notes: f.notes.length }));
     const scene = buildScene(layoutGroups([{ id: 'org', notes: 40 }], 'org', folders, []), [
       modified,
     ]);
     const key = noteKey('org', target.path);
-    const placed = scene.notes.get(key);
-    if (!placed) throw new Error('missing placed note');
+    const note = scene.notes.get(key);
+    if (!note) throw new Error('missing note');
+    // Place the selected note at screen (80, 12) on 320x480 so its source shelf is offscreen.
     const narrow = { width: 320, height: 480 };
-    for (const patch of [{ selected: key }, { hovered: key }] as const) {
-      const plan = planFrame(
-        scene,
-        { x: placed.x, y: placed.y, zoom: 1 },
-        narrow,
-        state({ ...patch, repoName: (id) => id, textScale: 1.5 }),
-      );
-      const entry = plan.titles.find((t) => t.note.key === key);
-      expect(entry).toBeDefined();
-      if (!entry) continue;
-      expect(entry.label.width).toBeLessThanOrEqual(narrow.width - 8);
-      expect(entry.label.x - entry.label.width / 2).toBeGreaterThanOrEqual(0);
-      expect(entry.label.x + entry.label.width / 2).toBeLessThanOrEqual(narrow.width);
-      expect(entry.label.text.endsWith('…')).toBe(true);
-    }
-  });
-
-  it('keeps the outside-view pill within its planned reservation at 24px root', () => {
-    const [org] = loadedFrom(makeFixtureWorld(['org'], 40));
-    if (!org) throw new Error('no vault');
-    const folders = org.folders.map((f) => ({ path: f.path, notes: f.notes.length }));
-    const scene = buildScene(layoutGroups([{ id: 'org', notes: 40 }], 'org', folders, []), [org]);
-    const note = [...scene.notes.values()][0];
-    if (!note) throw new Error('no note');
-    const narrow = { width: 600, height: 480 };
-    const box = outsideBounds(narrow.width, 1.5);
+    const camera = { x: note.x + 80 / 1.5, y: note.y + 228 / 1.5, zoom: 1.5 };
     const plan = planFrame(
       scene,
-      { x: note.x, y: note.y, zoom: 1 },
+      camera,
       narrow,
-      state({ selected: note.key, repoName: (id) => id, textScale: 1.5 }),
+      state({ selected: key, repoName: (id) => id, textScale: 1.5 }),
     );
-    const longSource = 'S'.repeat(60);
-    const planWithOutside = {
-      ...plan,
-      outside: { sources: 1, links: 0, title: longSource },
-    };
+    expect(plan.outside).toBeDefined();
+    expect(plan.outside?.sources).toBeGreaterThanOrEqual(1);
+    const box = outsideBounds(narrow.width, 1.5);
+    const entry = plan.titles.find((t) => t.note.key === key);
+    expect(entry).toBeDefined();
+    if (entry) {
+      const overlapsOutside =
+        entry.label.y - entry.label.height / 2 < box.y + box.height &&
+        entry.label.x - entry.label.width / 2 < box.x + box.width;
+      expect(overlapsOutside).toBe(false);
+    }
     withPath2D();
     const recorded = recordingContext();
     drawFrame(recorded.ctx, {
-      plan: planWithOutside,
-      camera: { x: note.x, y: note.y, zoom: 1 },
+      plan,
+      camera,
       viewport: narrow,
       dpr: 1,
       palette: { ...PALETTE, textScale: 1.5 },
-      selected: note.key,
+      selected: key,
       hovered: null,
       treeFocus: null,
       neighbourhood: null,
