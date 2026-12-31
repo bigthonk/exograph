@@ -21,6 +21,7 @@ import sys
 import time
 import unicodedata
 
+from endorsement import is_endorsement
 from question_words import words_of, written
 from tool_client import Replay, Session
 
@@ -405,6 +406,11 @@ class Line:
             and {(p["type"], p["line_id"]) for p in obs["pointers"] if p["resolved"]}
             == {(name, x["line_id"]) for name, ends in out.items() for x in ends}
             and (self.cites_line or any(x["resolved"] for x in obs["sources"]) == bool(self.source_notes)))
+
+    def human_endorsement(self):
+        return (self.obs["category"] == "endorsed" and self.obs["provenance"] == "stated"
+                and self.obs["author"]["kind"] == "human"
+                and is_endorsement(self.quote, self.obs["loc"]["line_id"]))
 
     def started(self, on):
         return self.start is not None and self.start <= on
@@ -1024,8 +1030,7 @@ class Answer:
     @once
     def endorsers(self, line):
         return [e for e in self.reader.read_all(line.endorsed_by)
-                if self.holds(e) and e.obs["provenance"] == "stated"
-                and e.obs["author"]["kind"] == "human"]
+                if e.human_endorsement() and self.holds(e)]
 
     def confirmed(self, line):
         return line.obs["provenance"] == "stated" or bool(self.endorsers(line))

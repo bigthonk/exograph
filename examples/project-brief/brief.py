@@ -12,10 +12,14 @@ import argparse
 import calendar
 import datetime
 import json
+from pathlib import Path
 import re
 import sys
 
 from client import Session, ToolError, Unavailable
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "current-answer"))
+from endorsement import is_endorsement
 
 # Line categories. Every other category is counted, never read.
 GOALS = ("goal", "mission", "rule", "policy")
@@ -173,7 +177,9 @@ class Record:
         self.scan()
         self.endorsements = {}                 # by a person, for each line
         for line in list(self.lines.values()):
-            if line.category == "endorsed" and line.actor.startswith("person:") and line.obs["provenance"] == "stated":
+            if (line.category == "endorsed" and line.actor.startswith("person:")
+                    and line.obs["provenance"] == "stated" and line.obs["author"]["kind"] == "human"
+                    and is_endorsement(line.quote, line.obs["loc"]["line_id"])):
                 for one in self.targets(line, "endorses"):
                     self.endorsements.setdefault(one.key, []).append(line)
         self.days = {}
@@ -198,6 +204,8 @@ class Record:
         else:
             raise Refused("The project kept changing while it was read. Ask again.")
         for hit in hits:
+            if hit["line"]["category"] == "endorsed" and was_cut(hit):
+                continue
             line = Line(hit["line"], (hit.get("text") or [""])[0])
             if line.key in self.lines:
                 continue                       # the same line twice in one note

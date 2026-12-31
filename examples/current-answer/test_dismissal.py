@@ -1,0 +1,138 @@
+"""Exercise the companions with the actual Review writer, including the 0.2.0 form."""
+
+import contextlib
+import datetime
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+from urllib.request import Request, urlopen
+
+EXAMPLES = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(EXAMPLES.parent / "eval"), *(str(EXAMPLES / name) for name in
+                ("resolve-mcp", "ask-mcp", "project-brief"))]
+from fixture_root import FIXTURE, id_of
+import brief
+import investigate
+import mcp
+import server as resolve
+
+BINARY = os.environ.get("EXOGRAPH", EXAMPLES.parent / "rattle/rust/target/debug/exograph")
+WHO = ["--as", "person:alice"]
+NOTE = dict(vault="org", note="falcon.md")
+QUERY = "Falcon ships"
+
+
+def call(root, caller, tool, **args):
+    client = mcp.Server(BINARY, root, caller)
+    with client.proc.stdout, contextlib.closing(client):
+        client.handshake()
+        ok, body, _ = client.call(tool, dict(NOTE, **args))
+        if not ok:
+            raise AssertionError(body)
+        return body
+
+
+def review(root, action, **more):
+    before = call(root, WHO, "read", verbosity="detailed")
+    data = dict(NOTE, expected_checksum=before["loc"]["checksum"],
+                line_id=before["lines"][0]["loc"]["line_id"], unsourced="review by hand", **more)
+    with subprocess.Popen([BINARY, "ui", "--root", root, *WHO, "--port", "0"],
+                          stderr=subprocess.PIPE, text=True) as ui:
+        try:
+            for row in ui.stderr:
+                link = re.search(r"(http://\S+/)#token=(\S+)", row)
+                if link:
+                    request = Request(link[1] + "api/review/" + action, json.dumps(data).encode(),
+                                      {"Content-Type": "application/json", "Authorization": "Bearer " + link[2]})
+                    with urlopen(request, timeout=10) as response:
+                        response.read()
+                    return
+            raise AssertionError("UI did not start")
+        finally:
+            ui.terminate()
+
+
+class Dismissal(unittest.TestCase):
+    def test_only_surviving_approvals_count_in_either_order(self):
+        guess = "- [decision] Falcon ships #inferred (by:scout 2026-10-01) (2026-10-01)"
+        pointer = f"[[Falcon#^{id_of(guess)}]]"
+
+        def review_line(actor, text, day):
+            return f"- [endorsed] {text} {pointer} #stated (by:{actor} {day}) ({day})"
+
+        first, last = "2026-10-02", "2026-10-03"
+        dismissal = review_line("alice", "Dismissed", first)
+        withdrawn = (f"- [supersedes] Withdrawn [[Falcon#^{id_of(dismissal)}]] "
+                     f"#stated (by:alice {last}) ({last})")
+        for reviews, expected in [
+            ([dismissal, review_line("alice", "Accepted", last)], ["person:alice"]),
+            ([review_line("alice", "Accepted", first), review_line("alice", "Dismissed", last)], ["person:alice"]),
+            ([dismissal, review_line("bob", "Accepted", last)], ["person:bob"]),
+            ([review_line("bob", "Dismissed earlier", first)], []),
+            ([review_line("alice", "@effective:2026-10-02 Dismissed", first)], []),
+            ([dismissal, withdrawn], []),
+        ]:
+            with self.subTest(reviews=reviews), tempfile.TemporaryDirectory() as root:
+                path = Path(root)
+                (path / "exograph.toml").write_bytes((Path(FIXTURE) / "exograph.toml").read_bytes())
+                vault = path / "vaults/org"
+                vault.mkdir(parents=True)
+                (vault / NOTE["note"]).write_text("---\ntitle: Falcon\ntype: project\n---\n## Observations\n"
+                                                 + "\n".join([guess, *reviews]) + "\n")
+                with resolve.Session(BINARY, root, WHO) as client:
+                    answer = resolve.current_answer(client, QUERY, last, settle=0)
+                self.assertEqual(answer["state"], "current" if expected else "unknown")
+                claim, = answer["current" if expected else "unconfirmed"]
+                self.assertEqual([e["actor"] for e in claim["endorsed_by"]], expected)
+
+    def test_review(self):
+        for action, approved in [("dismiss", False), ("accept", True)]:
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as home:
+                root = Path(home) / "root"
+                subprocess.run([BINARY, "init", "--root", root, "--name", "alice", "--no-clients"],
+                               env=dict(os.environ, HOME=home), check=True, capture_output=True)
+                call(root, ["--as", "agent:claude-code", "--for", "person:alice"], "note_append",
+                     title="Falcon", observations=[dict(category="decision", provenance="inferred",
+                                                       text="Dismissed objections. Falcon ships on Thursday.",
+                                                       unsourced="guess")])
+                review(root, action)
+                note = call(root, WHO, "read", verbosity="detailed")
+                if not approved:
+                    self.assertIn("- [endorsed] Dismissed [[", note["text"])
+                launch = BINARY, root, WHO
+                day = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+                with self.subTest(reader="resolve"):
+                    answer = resolve.resolve(launch, dict(query=QUERY, day=day))["structuredContent"]
+                    self.assertEqual(answer["state"], "current" if approved else "unknown")
+                with self.subTest(reader="ask"):
+                    answer = investigate.investigate(launch, dict(question=QUERY), day, threading.Event())
+                    self.assertEqual(answer["status"], "current" if approved else "unsettled")
+                with self.subTest(reader="ask evidence"), resolve.Session(*launch) as client:
+                    review_line = investigate.Record(note["lines"][1], note["text"].splitlines()[-1])
+                    state, _ = investigate.standing(client, review_line, day)
+                    self.assertEqual(state, "holds" if approved else "unconfirmed")
+                with self.subTest(reader="project-brief"), brief.Session(*launch) as client:
+                    record = brief.Record(client, NOTE["vault"], day, day)
+                    decision = record.lines[NOTE["note"], note["lines"][0]["loc"]["line_id"]]
+                    self.assertEqual(record.now.basis(decision), "human" if approved else "inference")
+                    if approved:
+                        for text in ([], [""], ["- [endorsed] \ufffd"], ["- [endorsed] Accepted"]):
+                            with self.subTest(text=text):
+                                hits = record.pages()
+                                for hit in hits:
+                                    if hit["line"]["category"] == "endorsed":
+                                        hit["text"] = text
+                                with patch.object(brief.Record, "pages", return_value=hits):
+                                    partial = brief.Record(client, NOTE["vault"], day, day)
+                                self.assertEqual(partial.now.basis(partial.lines[decision.key]), "inference")
+
+
+if __name__ == "__main__":
+    unittest.main()

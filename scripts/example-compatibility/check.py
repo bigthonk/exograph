@@ -23,6 +23,7 @@ REPO = Path(__file__).resolve().parents[2]
 PROBE_SECONDS = 5
 RESOLVER = (
     "examples/current-answer/current_answer.py",
+    "examples/current-answer/endorsement.py",
     "examples/current-answer/question_words.py",
     "examples/current-answer/tool_client.py",
 )
