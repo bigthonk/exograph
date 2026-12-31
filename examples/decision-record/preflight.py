@@ -9,6 +9,7 @@ import re
 import sys
 
 import record
+from endorsement import endorsement_in
 
 
 def reference(value):
@@ -138,7 +139,8 @@ class Reader:
     def check(self, decision, endorsement):
         rule, review = self.line(*decision), self.line(*endorsement)
         self.decision(rule)
-        if review["category"] != "endorsed" or review["provenance"] != "stated":
+        if (review["category"] != "endorsed" or review["provenance"] != "stated"
+                or not endorsement_in(self.notes[endorsement[0]], review)):
             raise record.Stop("no stated endorsement")
         target = self.target(review, "endorses")
         submitted = self.current(review)

@@ -18,6 +18,7 @@ import datetime
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import stat
@@ -27,6 +28,9 @@ import unicodedata
 
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "current-answer"))
+from endorsement import is_endorsement
 
 PACKET_VERSION = 1
 DEFAULT_MD_BUDGET = 8192
@@ -830,7 +834,8 @@ def evaluate_all_states(all_records, records_by_id, edge_set, day):
     """Evaluate endorsement validity BEFORE using endorsements to confirm replacements (fixed point)."""
     endorse_edges = {}  # target_key -> list[endorser_key]
     for fk, rel, tk in sorted(edge_set):
-        if rel == "endorses" and fk in all_records and tk in all_records:
+        if (rel == "endorses" and fk in all_records and tk in all_records
+                and is_endorsement(all_records[fk].raw_line, all_records[fk].line_id)):
             endorse_edges.setdefault(tk, []).append(fk)
 
     # Start with no confirmed human endorsements; iteratively compute active endorsements

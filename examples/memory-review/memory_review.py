@@ -14,6 +14,9 @@ import subprocess
 import sys
 from urllib.parse import unquote
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "current-answer"))
+from endorsement import is_endorsement
+
 BINARY = Path(__file__).resolve().parents[2] / "rattle/rust/target/debug/exograph"
 
 # The kinds of finding, the most pressing first. The order of the queue is this order.
@@ -157,6 +160,7 @@ class Claim:
         self.vault, self.note, self.id = self.key
         self.numbers = {line["loc"]["lines"][0]}
         self.text = (hit.get("text") or [""])[0]
+        self.cut = was_cut(hit)
         self.category, self.provenance = line["category"], line["provenance"]
         self.author = line["author"]
         self.pointers = line["pointers"]
@@ -303,6 +307,7 @@ def settle(claims, on):
 def endorses(line, on):
     """A person stated this endorsement, and it holds on the day."""
     return (line.provenance == "stated" and line.author["kind"] == "human"
+            and not line.cut and not line.unread and is_endorsement(line.text, line.id)
             and line.start is not None and line.start <= on
             and not (line.end and line.end <= on) and not line.replaced_on(on))
 

@@ -119,6 +119,11 @@ class Preflight(unittest.TestCase):
         shutil.rmtree(self.root / "index")
         self.check(second, new, USABLE)
 
+    def test_dismissal_is_not_usable(self):
+        rule = self.add("Rule", "decision", "Alder uses gate one.")
+        review = self.add("Review", "endorsed", f"Dismissed [[{rule}]]")
+        self.check(rule, review, MISSING)
+
     def test_same_title_date_and_id_in_another_note_are_not_the_target(self):
         first = self.add("Rule", "decision", "Alder uses gate one.")
         approval = self.add("Review", "endorsed", f"Alder approved. [[{first}]]")

@@ -1838,6 +1838,14 @@ class LiveExographTests(unittest.TestCase):
         inf_compact_json.write_text(built_inf_compact["json_text"], encoding="utf-8")
         self.assertEqual(dp.check_freshness(client, str(inf_compact_json), check_day="2026-12-03")["status"], "fresh")
 
+        self.append({
+            "vault": sc["vault"], "note": "reviews/set-aside.md", "title": "Set Aside",
+            "observations": [dict(category="endorsed", text=f"Dismissed [[Cooling Limit#^{inf_id}]]",
+                                  provenance="stated", unsourced="review", date="2026-12-03")],
+        }, actor="person:maya")
+        dismissed = dp.build_bounded_packet(client, sc["note"], vault=sc["vault"], day="2026-12-03")
+        self.assertEqual(dismissed["json_obj"]["dispute_status"], "unresolved")
+
         # 2. Human endorses the inferred replacement in a SEPARATE note (original note checksum unchanged!)
         #    -> freshness check MUST return stale (Finding #8), and rebuild MUST be resolved_by_supersession!
         res2 = self.append({

@@ -404,6 +404,19 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         self.assertEqual(unreviewed, {"status": "ineligible", "reason": "unreviewed"})
 
+        _, self.origin_cs, _ = append_obs(
+            self.origin, ["--as", "person:ben"], "team/pub", "public/results.md",
+            dict(category="endorsed", text=f"Dismissed [[Public Results#^{l2_id}]]",
+                 provenance="stated", date="2026-02-21", unsourced="review by hand"),
+            expected_checksum=self.origin_cs,
+        )
+        self.sync(self.origin)
+        self.assertEqual(self.run_cli(
+            "publish", "--root", str(self.origin), "--as", "person:clara",
+            "--origin-id", ORIGIN_ID, "--stable-ref", STABLE_REF, "--line", l2_ref,
+            "--explanation", "Thermal limit lowered from 50 C to 35 C after audit.", code=1,
+        ), unreviewed)
+
         # Human endorsement makes the correction eligible.
         _, self.origin_cs, _ = append_obs(
             self.origin,

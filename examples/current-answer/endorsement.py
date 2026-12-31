@@ -37,3 +37,15 @@ def is_endorsement(raw, line_id):
         else:
             return not text.startswith("Dismissed", start)
     return False
+
+
+def endorsement_in(note, line):
+    """Check a review against its location in a whole detailed read."""
+    loc = line.get("loc") or {}
+    span, text = loc.get("lines"), note.get("text")
+    if (not isinstance(text, str) or not isinstance(span, list) or len(span) != 2
+            or type(span[0]) is not int or span[0] != span[1]
+            or note.get("truncated") or note.get("cut") or line.get("cut") or loc.get("cut")):
+        return False
+    rows = text.split("\n")
+    return 1 <= span[0] <= len(rows) and is_endorsement(rows[span[0] - 1], loc.get("line_id"))

@@ -1,6 +1,7 @@
 """Offline decision controls and an optional end-to-end recovery test."""
 
 from copy import deepcopy
+from hashlib import sha256
 import os
 from pathlib import Path
 import subprocess
@@ -21,6 +22,23 @@ class Decision(unittest.TestCase):
                         pointers=[run.pointer("endorses", self.correction)])
         self.reference = dict(shared=dict(lines=[self.original, self.correction]),
                               review=dict(lines=[self.approval, self.new]))
+
+        self.reviews("Approved")
+
+    def reviews(self, latest):
+        rows = []
+        for n, (review, words) in enumerate([(self.approval, "Approved"), (self.new, latest)], 1):
+            target = review["pointers"][0]["line_id"]
+            raw = f"- [endorsed] {words} [[Timing#^{target}]] #stated (by:bob 2026-12-01)"
+            review["loc"] = dict(lines=[n, n], line_id=sha256(raw[2:].encode()).hexdigest()[:12])
+            rows.append(raw)
+        self.reference["review"]["text"] = "\n".join(rows)
+
+    def test_matching_copies_of_a_dismissal_do_not_approve(self):
+        self.reviews("Dismissed")
+        self.assertEqual(run.action(deepcopy(self.reference), self.reference), "HOLD (old endorsement)")
+        del self.reference["review"]["text"]
+        self.assertEqual(run.action(deepcopy(self.reference), self.reference), "HOLD (old endorsement)")
 
     def test_complete_history_needs_approval_of_the_current_line(self):
         self.assertEqual(run.action(deepcopy(self.reference), self.reference), "15 minutes")

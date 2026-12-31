@@ -1,5 +1,6 @@
 """Controls for mixed versions, plus a release replay when EXOGRAPH is set."""
 
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -18,8 +19,25 @@ class Controls(unittest.TestCase):
                        for tool, title in QUESTIONS]
         self.old = dict(category="decision", loc=dict(line_id="old"))
         self.new = dict(category="supersedes", loc=dict(line_id="new"))
-        self.approval = dict(category="endorsed", pointers=[dict(line_id="old")])
-        self.reads = {RULE: dict(lines=[self.old]), REVIEW: dict(lines=[self.approval])}
+        self.reads = {RULE: dict(lines=[self.old]), REVIEW: dict(lines=[], text="")}
+        self.approval = self.review("old")
+
+    def review(self, target, words="Approved"):
+        note = self.reads[REVIEW]
+        number = len(note["lines"]) + 1
+        raw = f"- [endorsed] {words} [[Rule#^{target}]] #stated (by:ben 2026-12-01)"
+        note["text"] += raw + "\n"
+        loc = dict(lines=[number, number], line_id=sha256(raw[2:].encode()).hexdigest()[:12])
+        row = dict(category="endorsed", loc=loc, pointers=[dict(line_id=target)])
+        note["lines"].append(row)
+        return row
+
+    def test_dismissal_or_missing_text_never_authorizes_action(self):
+        self.approval["superseded_by"] = [dict(line_id="withdrawal")]
+        self.review("old", "Dismissed")
+        self.assertEqual(verdict(self.reads, self.checks)[0], "inconclusive")
+        del self.reads[REVIEW]["text"]
+        self.assertEqual(verdict(self.reads, self.checks)[0], "inconclusive")
 
     def test_agreement_does_not_transfer_an_endorsement(self):
         def choose():
@@ -31,7 +49,7 @@ class Controls(unittest.TestCase):
         self.assertEqual(choose(), "inconclusive")
         self.approval["superseded_by"] = [dict(line_id="withdrawal")]
         self.assertEqual(choose(), "inconclusive")
-        self.reads[REVIEW]["lines"].append(dict(category="endorsed", pointers=[dict(line_id="new")]))
+        self.review("new")
         self.assertEqual(choose(), "gate two")
 
     def test_incomplete_or_disagreeing_replies_never_authorize_action(self):
