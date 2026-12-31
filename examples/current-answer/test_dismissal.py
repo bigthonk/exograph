@@ -22,6 +22,7 @@ import brief
 import investigate
 import mcp
 import server as resolve
+from endorsement import is_endorsement
 
 BINARY = os.environ.get("EXOGRAPH", EXAMPLES.parent / "rattle/rust/target/debug/exograph")
 WHO = ["--as", "person:alice"]
@@ -60,6 +61,11 @@ def review(root, action, **more):
 
 
 class Dismissal(unittest.TestCase):
+    def test_metadata_does_not_hide_a_dismissal(self):
+        raw = ("- [endorsed] (unsourced - owner fiat, see [[Notes (old)]]) Dismissed "
+               "[[Launch#^abcdefabcdef]] #stated (by:alice 2026-10-02) (2026-10-02)")
+        self.assertFalse(is_endorsement(raw, id_of(raw)))
+
     def test_only_surviving_approvals_count_in_either_order(self):
         guess = "- [decision] Falcon ships #inferred (by:scout 2026-10-01) (2026-10-01)"
         pointer = f"[[Falcon#^{id_of(guess)}]]"
@@ -78,6 +84,7 @@ class Dismissal(unittest.TestCase):
             ([review_line("bob", "Dismissed earlier", first)], []),
             ([review_line("alice", "@effective:2026-10-02 Dismissed", first)], []),
             ([dismissal, withdrawn], []),
+            ([review_line("bob", "Accepted", first), dismissal, withdrawn], ["person:bob"]),
         ]:
             with self.subTest(reviews=reviews), tempfile.TemporaryDirectory() as root:
                 path = Path(root)
@@ -91,6 +98,11 @@ class Dismissal(unittest.TestCase):
                 self.assertEqual(answer["state"], "current" if expected else "unknown")
                 claim, = answer["current" if expected else "unconfirmed"]
                 self.assertEqual([e["actor"] for e in claim["endorsed_by"]], expected)
+                if expected and dismissal in reviews and withdrawn not in reviews:
+                    with self.subTest(query="Dismissed"), resolve.Session(BINARY, root, WHO) as client:
+                        # No word of the decision or of the independent approval matched.
+                        self.assertEqual(resolve.current_answer(client, "Dismissed", last, settle=0)["state"],
+                                         "unknown")
 
     def test_review(self):
         for action, approved in [("dismiss", False), ("accept", True)]:
@@ -122,6 +134,11 @@ class Dismissal(unittest.TestCase):
                     record = brief.Record(client, NOTE["vault"], day, day)
                     decision = record.lines[NOTE["note"], note["lines"][0]["loc"]["line_id"]]
                     self.assertEqual(record.now.basis(decision), "human" if approved else "inference")
+                    if not approved:
+                        review_id = note["lines"][1]["loc"]["line_id"]
+                        expanded = brief.project_brief(client, NOTE["vault"], day, day,
+                                                       expand=NOTE["note"] + "#^" + review_id)
+                        self.assertEqual(expanded["item"]["basis"], "review")
                     if approved:
                         for text in ([], [""], ["- [endorsed] \ufffd"], ["- [endorsed] Accepted"]):
                             with self.subTest(text=text):

@@ -366,6 +366,7 @@ class Line:
         self.obs = obs
         self.quote = quote
         self.key = key_of(obs["loc"])
+        self.review_only = obs["category"] == "endorsed" and not is_endorsement(quote, obs["loc"]["line_id"])
         self.source_notes = []
         # The links leave out a citation of a line (`#^`) that its file does not hold.
         self.cites_line = any(at and cites for _, at, cites, _ in links_of(quote))
@@ -409,8 +410,7 @@ class Line:
 
     def human_endorsement(self):
         return (self.obs["category"] == "endorsed" and self.obs["provenance"] == "stated"
-                and self.obs["author"]["kind"] == "human"
-                and is_endorsement(self.quote, self.obs["loc"]["line_id"]))
+                and self.obs["author"]["kind"] == "human" and not self.review_only)
 
     def started(self, on):
         return self.start is not None and self.start <= on
@@ -1033,7 +1033,7 @@ class Answer:
                 if e.human_endorsement() and self.holds(e)]
 
     def confirmed(self, line):
-        return line.obs["provenance"] == "stated" or bool(self.endorsers(line))
+        return not line.review_only and (line.obs["provenance"] == "stated" or bool(self.endorsers(line)))
 
     @once
     def settled(self, line):
@@ -1061,7 +1061,8 @@ class Answer:
         todo = [(line, True) for line in seeds]
         while todo:
             line, back = todo.pop()
-            if (line.key, back) in seen:
+            # A withdrawal of a dismissal is not a competing answer to the decision.
+            if line.review_only or (line.key, back) in seen:
                 continue
             seen.add((line.key, back))
             out[line.key] = line
@@ -1083,6 +1084,7 @@ class Answer:
         """The keys of the lines that can answer alone: the matches, the one line that a
         match endorses or that one of these replaced, and every replacement of any of them.
         Any other line can keep an answer back, and cannot be one."""
+        seeds = [x for x in seeds if not x.review_only]
         endorsed = [x for line in seeds if self.holds(line)
                     for x in self.reader.read_all(self.sole(line, line.endorses))]
         back = self.closure(seeds + endorsed, lambda x: self.sole(x, x.replaces))

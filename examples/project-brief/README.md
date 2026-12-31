@@ -93,6 +93,7 @@ but a next step is progress, counted under `steps`. Somebody's guess that a step
 
 | `basis` | A line gets it when |
 | --- | --- |
+| `review` | The expanded `[endorsed]` line begins with Dismissed or its words cannot be verified. It confirms nothing |
 | `human` | It is `#stated` and written by a person, or by an agent that cites a source under `sources/` or marks it unsourced (the owner said so). Or a person endorsed an inference |
 | `inference` | It is `#inferred`, `#hunch` or has no tag |
 | `check` | Its category is `check`, `test`, `ci`, `build` or `benchmark`, or an agent wrote it and every source it cites was written by a machine |

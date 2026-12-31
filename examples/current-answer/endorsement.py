@@ -28,6 +28,8 @@ def is_endorsement(raw, line_id):
     text = raw.strip().removeprefix("- ")
     if not text.startswith("[endorsed] ") or hashlib.sha256(text.encode()).hexdigest()[:12] != line_id:
         return False
+    # Parentheses in a wiki title cannot end the surrounding unsourced marker.
+    text = re.sub(r"\[\[[^\[\]]+\]\]", "[[link]]", text)
     start = len("[endorsed] ")
     while start < len(text):
         if text[start].isspace():

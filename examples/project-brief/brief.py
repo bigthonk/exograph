@@ -38,6 +38,7 @@ SPEAKER = re.compile(r"(?:m\d+\s+)?(?:commit [0-9a-f]{7,64}\b|(?:%s)\s*:)" % "|"
 
 BASIS = {
     "human": "Human decision, as recorded",
+    "review": "Review entry. No confirmation established",
     "inference": "Inference. No person confirmed it",
     "check": "Automated check. Not an approval",
     "unverified": "Said to be stated, but its source could not be checked",
@@ -137,6 +138,7 @@ class Line:
         self.key = (loc["note"], loc["line_id"])
         self.id = "%s#^%s" % self.key
         self.category = obs["category"]
+        self.review_only = self.category == "endorsed" and not is_endorsement(quote, loc["line_id"])
         self.actor = obs["author"]["actor"]
         self.written = obs.get("written")
         valid = obs.get("valid") or {}
@@ -178,8 +180,7 @@ class Record:
         self.endorsements = {}                 # by a person, for each line
         for line in list(self.lines.values()):
             if (line.category == "endorsed" and line.actor.startswith("person:")
-                    and line.obs["provenance"] == "stated"
-                    and is_endorsement(line.quote, line.obs["loc"]["line_id"])):
+                    and line.obs["provenance"] == "stated" and not line.review_only):
                 for one in self.targets(line, "endorses"):
                     self.endorsements.setdefault(one.key, []).append(line)
         self.days = {}
@@ -385,6 +386,8 @@ class Record:
         return self.bases[line.key]
 
     def basis_of(self, line):
+        if line.review_only:
+            return "review"
         if line.category in CHECKS:
             return "check"
         person = line.actor.startswith("person:")
