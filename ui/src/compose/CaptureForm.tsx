@@ -122,7 +122,7 @@ function startWith(request: ComposeRequest, words: string, restored?: CaptureDra
 
 export function CaptureForm({
   request,
-  restored,
+  initialDraft: restored,
   words: carried,
   onWords,
   active = true,
@@ -135,7 +135,7 @@ export function CaptureForm({
   onCancel,
 }: {
   request: ComposeRequest;
-  restored?: CaptureDraft | undefined;
+  initialDraft?: CaptureDraft | undefined;
   /** Words typed in an earlier step; else a correction starts from the line's own. */
   words: string;
   onWords: (words: string) => void;
@@ -199,7 +199,7 @@ export function CaptureForm({
       activeCaptureRef.current = null;
     };
   }, [activeCaptureRef, isNew, phase, session, draft, words, topic]);
-  const found = useTopic(draft.vault, topic, isNew, restored);
+  const found = useTopic(draft.vault, topic, isNew);
   const [picked, setPicked] = useState<{ topic: string; vault: string; note: string } | null>(null);
   const listing = useVaultListing(draft.vault);
   const [attempted, setAttempted] = useState(false);

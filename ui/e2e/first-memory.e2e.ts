@@ -117,6 +117,17 @@ for (const same of [false, true]) {
           await expect(topic).toHaveValue('Privatetopic');
           await expect(add.getByRole('button', { name: 'Save' })).toBeEnabled();
           expect(requests).toContain('/api/read');
+          await add.getByText('Correct a memory', { exact: true }).click();
+          const query = page.getByLabel('Which memory is wrong?');
+          await expect(query).toHaveValue('Privatewords');
+          await page.getByRole('dialog').getByText('Add a memory', { exact: true }).click();
+          await expect(topic).toHaveValue('Privatetopic');
+          await add.getByRole('button', { name: 'Save' }).click();
+          await page.getByRole('button', { name: 'Add another' }).click();
+          await expect(words).toHaveValue('');
+          await expect(topic).toHaveValue('');
+          await add.getByText('Correct a memory', { exact: true }).click();
+          await expect(query).toHaveValue('', { timeout: 1500 });
         } else {
           await expect(heading(page, 'Status')).toBeVisible();
           await expect.soft(add).toHaveCount(0, { timeout: 1500 });
@@ -134,6 +145,53 @@ for (const same of [false, true]) {
     });
   });
 }
+
+test('the hidden Add form never sends its restored topic after another root takes over', async ({
+  page,
+}) => {
+  await withFreshRoot(async (root, ui) => {
+    await open(page, ui, '/status');
+    await page.getByRole('button', { name: 'Add a memory' }).click();
+    const add = page.getByRole('dialog', { name: 'Add a memory' });
+    const preview = add.getByRole('region', { name: 'Preview' });
+    await add.getByLabel('Topic').fill('Privatetopic');
+    await expect(preview).toContainText('New topic: Privatetopic');
+    const port = new URL(ui.origin).port;
+    await ui.stop();
+    const other = tempRoot('takeover');
+    let next: UiServer | undefined;
+    try {
+      next = await startUi(root, 'person:alice', port);
+      await page.goto(next.link('/status'));
+      await expect(add.getByText(/Draft restored/)).toBeVisible();
+      await expect(preview).toContainText('New topic: Privatetopic');
+      // Hold off live sign-out so switching modes always wins the race.
+      await page.route('**/api/events**', (route) => route.abort());
+      await next.stop();
+      run(['init', '--root', other, '--name', 'alice', '--no-clients']);
+      next = await startUi(other, 'person:alice', port);
+      expect(next.origin).toBe(ui.origin);
+      const leaks: string[] = [];
+      page.on('request', (request) => {
+        if (/privatetopic/i.test(request.url() + (request.postData() ?? ''))) {
+          leaks.push(new URL(request.url()).pathname);
+        }
+      });
+      await add.getByText('Correct a memory', { exact: true }).click();
+      await expect(page.getByLabel('Which memory is wrong?')).toBeVisible();
+      // A lookup scheduled by the hidden form would run after 250 ms.
+      await page.waitForTimeout(600);
+      expect(leaks).toEqual([]);
+      await page.getByRole('dialog').getByText('Add a memory', { exact: true }).click();
+      await add.getByLabel('Topic').fill('Privatetopic edited');
+      await expect(heading(page, 'Sign in to the inspector')).toBeVisible();
+      expect(leaks).toEqual([]);
+    } finally {
+      await next?.stop();
+      removeRoot(other);
+    }
+  });
+});
 
 /** Fills the open Add dialog and saves it, by keyboard. */
 async function addLaunchDate(page: Page) {

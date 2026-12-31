@@ -322,6 +322,11 @@
     },
     {
       "file": "first-memory.e2e.ts",
+      "title": "the hidden Add form never sends its restored topic after another root takes over",
+      "areas": ["editing", "sign-in", "access"]
+    },
+    {
+      "file": "first-memory.e2e.ts",
       "title": "a first-time user goes from an empty root to a decision, why it holds and what it replaced",
       "mode": "local",
       "areas": ["editing", "attribution", "graph"]

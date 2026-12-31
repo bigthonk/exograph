@@ -2,12 +2,10 @@
 // at a path made from it. A browse read, outside the write session: the composer reads
 // the note it settles on in its own session, for the checksum it writes with.
 
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { ApiError, type ApiClient } from '../api/client';
-import { useSession } from '../app/session-context';
-import { canRestore } from './access';
-import type { CaptureDraft } from './capture-request';
+import { useApi } from '../app/session-context';
 import type { Lines } from '../api/generated';
 import { noteTitle } from '../provenance';
 import { titleIn } from './note-change';
@@ -85,10 +83,8 @@ export function useTopic(
   vault: string,
   topic: string,
   enabled: boolean,
-  restored?: CaptureDraft,
 ): Topic & { retry: () => void } {
-  const { api, signOut } = useSession();
-  const discard = useEffectEvent(() => signOut());
+  const api = useApi();
   const [tries, setTries] = useState(0);
   const [settled, setSettled] = useState<{ key: string; topic: Topic } | null>(null);
   const name = topic.trim();
@@ -98,36 +94,18 @@ export function useTopic(
   useEffect(() => {
     if (!wanted) return;
     const controller = new AbortController();
-    const { signal } = controller;
-    const lookup = async () => {
-      // The server may have changed during the debounce. Never send the
-      // recovered topic to find out whether the token still works there.
-      if (restored) {
-        const fresh = await api.session({ signal }).catch(() => null);
-        if (signal.aborted) return;
-        if (!fresh) {
-          setSettled({
-            key,
-            topic: { state: 'failed', message: 'Could not verify access to this memory.' },
-          });
-          return;
-        }
-        if (!canRestore(fresh, restored)) {
-          discard();
-          return;
-        }
-      }
-      const found = await lookUp(api, vault, name, signal);
-      if (!signal.aborted) setSettled({ key, topic: found });
-    };
-    const timer = window.setTimeout(() => void lookup(), TOPIC_DEBOUNCE_MS);
+    const timer = window.setTimeout(() => {
+      void lookUp(api, vault, name, controller.signal).then((found) => {
+        if (!controller.signal.aborted) setSettled({ key, topic: found });
+      });
+    }, TOPIC_DEBOUNCE_MS);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
       // Left, and perhaps come back to: what it named may have changed by then.
       setSettled(null);
     };
-  }, [api, vault, name, key, wanted, restored]);
+  }, [api, vault, name, key, wanted]);
 
   const retry = () => {
     setTries((n) => n + 1);

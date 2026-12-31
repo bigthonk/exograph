@@ -493,6 +493,63 @@ describe('quick capture', () => {
     expect(JSON.stringify(client.calls)).not.toContain('Privatetopic');
   });
 
+  it('discards recovery without signing out when the marker becomes unavailable', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ status: STATUS }, original);
+    renderApp(client, '/status');
+    await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+    await user.type(await screen.findByLabelText('Topic'), 'Privatetopic');
+    openLink('replacement');
+    expect(await screen.findByLabelText('Topic')).toHaveValue('Privatetopic');
+    client.calls.length = 0;
+    vi.spyOn(client, 'session').mockResolvedValue(SESSION);
+    await waitFor(() => expect(screen.queryByLabelText('Topic')).toBeNull());
+    expect(window.sessionStorage.getItem('exograph.token')).toBe('replacement');
+    expect(JSON.stringify(client.calls)).not.toContain('Privatetopic');
+    await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+    expect(await screen.findByLabelText('Topic')).toHaveValue('');
+  });
+
+  it.each(['correction search', 'vault change', 'topic edit', 'retry'])(
+    'checks the recovered draft before a %s',
+    async (action) => {
+      const user = userEvent.setup();
+      const session = {
+        ...original,
+        vaults: { read: ['eng', 'shared'], write: ['eng', 'shared'] },
+      };
+      const client = fakeClient({ status: STATUS }, session);
+      renderApp(client, '/status');
+      await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+      if (action === 'correction search') {
+        await user.type(await screen.findByLabelText('What should be remembered?'), 'Privatewords');
+      } else {
+        await user.type(await screen.findByLabelText('Topic'), 'Privatetopic');
+      }
+      openLink('replacement');
+      await screen.findByText(/Draft restored/);
+      if (action !== 'correction search') {
+        // The fake refuses the first lookup. Return to the same form behind the search.
+        await screen.findByRole('button', { name: 'Look it up again' });
+        await user.click(screen.getByRole('radio', { name: 'Correct a memory' }));
+        await user.click(screen.getByRole('radio', { name: 'Add a memory' }));
+      }
+      client.calls.length = 0;
+      vi.spyOn(client, 'session').mockResolvedValue(other);
+      if (action === 'correction search') {
+        await user.click(screen.getByRole('radio', { name: 'Correct a memory' }));
+      } else if (action === 'vault change') {
+        await user.selectOptions(screen.getByLabelText('Who can see it'), 'shared');
+      } else if (action === 'topic edit') {
+        await user.type(screen.getByLabelText('Topic'), ' edited');
+      } else {
+        await user.click(await screen.findByRole('button', { name: 'Look it up again' }));
+      }
+      await screen.findByLabelText('Token');
+      expect(JSON.stringify(client.calls)).not.toMatch(/private(words|topic)/i);
+    },
+  );
+
   it('opens from the top bar on any view, and gives focus back', async () => {
     const user = userEvent.setup();
     renderApp(fakeClient({ status: STATUS }), '/status');

@@ -3,12 +3,18 @@
 // dialog. Every write is the composer's: CaptureForm runs `useComposer`, and a step left
 // without saving ends its write session with nothing written.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { ApiError } from '../api/client';
 import type { AppendResult, Session } from '../api/generated';
-import { useApi, useReadySession } from '../app/session-context';
+import {
+  SessionContext,
+  useApi,
+  useReadySession,
+  useSession,
+  type SessionValue,
+} from '../app/session-context';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { ServerError } from '../components/RetryLater';
@@ -17,6 +23,7 @@ import { REASON_NOT_A_PERSON, writeGate } from '../inspector/gate';
 import { newNoteBlocked } from '../inspector/new-note';
 import { useAsOf } from '../inspector/useAsOf';
 import { inspectHref, type ComposeRequest } from '../provenance';
+import { canRestore, draftOwner } from './access';
 import { CaptureForm, type FormHandle } from './CaptureForm';
 import type { CaptureDraft, CaptureRequest } from './capture-request';
 import { Choice } from './Choice';
@@ -53,6 +60,34 @@ const MODES = [
   ['correct', 'Correct a memory'],
 ] as const;
 
+// A restored draft can also feed a correction search or a retry in the write
+// session. Check every tool call from this dialog, even while Add is hidden.
+function guardDraft(context: SessionValue, draft: CaptureDraft): SessionValue {
+  const { api, signOut, retry } = context;
+  return {
+    ...context,
+    api: {
+      ...api,
+      async call(tool, args, options) {
+        const signal = options?.signal;
+        const fresh = await api.session(signal ? { signal } : {}).catch(() => null);
+        signal?.throwIfAborted();
+        if (fresh && canRestore(fresh, draft)) return api.call(tool, args, options);
+        if (fresh) {
+          const changedRoot = fresh.rootId && fresh.rootId !== draft.rootId;
+          const changedCaller =
+            !fresh.cut && !fresh.caller.cut && draftOwner(fresh) !== draft.owner;
+          // Refreshing drops the form and its stale access but keeps the token.
+          if (changedRoot || changedCaller) signOut();
+          else retry();
+        }
+        // Even for Save, this is a refusal before sending anything.
+        throw new ApiError(503, 'refused', 'Could not verify access to this memory.');
+      },
+    },
+  };
+}
+
 export default function QuickCapture({
   request,
   onClose,
@@ -70,7 +105,12 @@ export default function QuickCapture({
     asOf,
     request.mode === 'correct' ? request.line?.vault : undefined,
   );
-  const restored = request.mode === 'add' ? request.draft : undefined;
+  const [restored, setRestored] = useState(request.mode === 'add' ? request.draft : undefined);
+  const context = useSession();
+  const guarded = useMemo(
+    () => (restored ? guardDraft(context, restored) : context),
+    [context, restored],
+  );
   const [shut, setShut] = useState(blocked !== undefined && !restored);
   if (shut && blocked === undefined) setShut(false);
   const [step, setStep] = useState<Step>(() => firstStep(request));
@@ -107,6 +147,11 @@ export default function QuickCapture({
   };
   const saved = (result: AppendResult, from: ComposeRequest, title: string) => {
     if (reopen.shows(result)) wrote.current = result;
+    // Add another starts a fresh form. Leave no carried search to run under it.
+    if (restored) {
+      setRestored(undefined);
+      setQuery('');
+    }
     setStep({ at: 'saved', result, from, title });
   };
 
@@ -128,7 +173,7 @@ export default function QuickCapture({
           </div>
         </div>
       ) : (
-        <>
+        <SessionContext.Provider value={guarded}>
           {step.at === 'add' || step.at === 'find' ? (
             <div className="px-6 pt-3">
               <Choice
@@ -151,7 +196,7 @@ export default function QuickCapture({
               className={step.at === 'add' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
             >
               <CaptureForm
-                restored={step.at === 'add' ? step.draft : undefined}
+                initialDraft={step.at === 'add' ? step.draft : undefined}
                 request={{
                   kind: 'new',
                   vault: session.vaults.write[0] ?? '',
@@ -231,7 +276,7 @@ export default function QuickCapture({
               }}
             />
           ) : null}
-        </>
+        </SessionContext.Provider>
       )}
     </Dialog>
   );
