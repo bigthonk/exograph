@@ -96,8 +96,9 @@ The draft stays in the open form for this signed-in person. Closing the
 form, switching callers, signing out or reloading the page discards it.
 
 If the server rejects the tab’s token while **Add a memory**,
-**Correct a memory**, or an Inspector composer (**Correct** / **Supersede**,
-**Endorse**, or **New observation**) is open with unsaved edits,
+**Correct a memory**, an Inspector composer (**Correct** / **Supersede**,
+**Endorse**, or **New observation**), or a Review dialog (**Endorse**,
+**Correct** / **Supersede**, or **Dismiss**) is open with unsaved edits,
 paste the new link or credential into the sign-in form in that tab.
 The tab keeps the person’s inputs (text, topic or note path, kind or
 category, vault, evidence choice, where it was said, optional dates,
@@ -122,6 +123,11 @@ and validate again before writing, while original line sources stay
 unchecked so you confirm each one again. Repeat any comparisons. If you
 already tried to save, check the note before saving again. Recovery never
 submits a write.
+
+Review opens the same action and asks for a fresh draft of the line.
+It keeps both the source title and where the owner stated it, even if
+you switched evidence choices. Confirm any original sources again.
+If the line cannot be read, you can copy your text or try again.
 
 ## Limits
 

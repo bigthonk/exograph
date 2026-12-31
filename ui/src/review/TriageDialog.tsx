@@ -6,19 +6,23 @@
 // ended (five minutes idle, or a write whose answer was lost) is opened again and the
 // line drafted again in it before the write, as the composer does.
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import { ApiError } from '../api/client';
-import type { AppendResult, CorrectionDraft, ReviewItem } from '../api/generated';
-import { useApi, useReadySession } from '../app/session-context';
+import type { AppendResult, CorrectionDraft } from '../api/generated';
+import { useApi, useReadySession, useSession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { ErrorState, LoadingState } from '../components/states';
+import { destinationVisible, draftOwner } from '../compose/access';
+import type { TriageDraft } from '../compose/capture-request';
 import { useWriteTransport } from '../compose/transport';
 import { SESSION_REFRESH_MS } from '../compose/useComposer';
 import { useOverlay } from '../keyboard/useOverlay';
+import { pointerText } from '../provenance';
 
-export type TriageKind = 'endorse' | 'replace' | 'dismiss';
+export type TriageKind = TriageDraft['action'];
+type ReviewItem = TriageDraft['item'];
 
 const ROUTE = {
   endorse: 'review_accept',
@@ -45,6 +49,12 @@ function startingText(kind: TriageKind, item: ReviewItem, draft: CorrectionDraft
 
 const MAX_TEXT = 2000;
 
+const EVIDENCE = {
+  unsourced: 'Unsourced',
+  source: 'Source',
+  anchor: 'Anchor in the text',
+} as const;
+
 const STALE = 'The note changed since this draft. Your text is kept; submit again.';
 
 function asApiError(error: unknown): ApiError {
@@ -62,30 +72,42 @@ function hasEvidence(
   return unsourced.trim() !== '';
 }
 
-export function TriageDialog({
-  item,
-  kind,
-  label,
-  onCancel,
-  onDone,
-}: {
+interface TriageProps {
+  restored?: TriageDraft;
   item: ReviewItem;
   kind: TriageKind;
   label: string;
   onCancel: () => void;
   onDone: (result: AppendResult, title: string) => void;
-}) {
+}
+
+export function TriageDialog(props: TriageProps) {
+  const [attempt, setAttempt] = useState(0);
+  return <TriageForm key={attempt} {...props} retry={() => setAttempt((n) => n + 1)} />;
+}
+
+function TriageForm({
+  item,
+  kind,
+  label,
+  onCancel,
+  onDone,
+  restored,
+  retry,
+}: TriageProps & { retry: () => void }) {
   const api = useApi();
   const signed = useReadySession();
+  const { activeCaptureRef } = useSession();
+  const recoveryRoot = destinationVisible(signed, item.vault) && signed.rootId;
   const transport = useWriteTransport();
   const id = useId();
   const [draft, setDraft] = useState<CorrectionDraft | null>(null);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [text, setText] = useState('');
-  const [mode, setMode] = useState<'source' | 'unsourced' | 'anchor'>('unsourced');
-  const [source, setSource] = useState('');
+  const [mode, setMode] = useState<TriageDraft['mode']>(restored?.mode ?? 'unsourced');
+  const [source, setSource] = useState(restored?.source ?? '');
   const [picked, setPicked] = useState<string[]>([]);
-  const [unsourced, setUnsourced] = useState('');
+  const [unsourced, setUnsourced] = useState(restored?.unsourced ?? '');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<ApiError | null>(null);
   const [focusSaveError, setFocusSaveError] = useState(0);
@@ -101,8 +123,75 @@ export function TriageDialog({
   const epoch = useRef(0);
   useOverlay(true);
 
+  // Keep the previous inputs even during a second interruption while redrafting.
+  useLayoutEffect(() => {
+    if (!activeCaptureRef) return;
+    let kept: TriageDraft | 'unavailable' | undefined = restored;
+    if (draft) {
+      const initialMode = item.kind === 'drift' || draft.anchors.length ? 'anchor' : 'unsourced';
+      if (
+        !restored &&
+        !saving &&
+        !saveError &&
+        !source &&
+        !unsourced &&
+        !picked.length &&
+        mode === initialMode &&
+        text === startingText(kind, item, draft)
+      )
+        return;
+      const { vault, note, line_id, provenance } = item;
+      kept = recoveryRoot
+        ? {
+            kind: 'triage',
+            action: kind,
+            owner: draftOwner(signed),
+            rootId: recoveryRoot,
+            vault,
+            item: { kind: item.kind, vault, note, line_id, provenance },
+            noteTitle: draft.title,
+            text,
+            mode,
+            source,
+            unsourced,
+            picked: [...new Set([...(restored?.picked ?? []), ...picked])],
+          }
+        : 'unavailable';
+    }
+    if (!kept) return;
+    activeCaptureRef.current = kept;
+    return () => {
+      if (activeCaptureRef.current === kept) activeCaptureRef.current = null;
+    };
+  }, [
+    activeCaptureRef,
+    recoveryRoot,
+    signed,
+    item,
+    kind,
+    draft,
+    restored,
+    saving,
+    saveError,
+    text,
+    mode,
+    source,
+    unsourced,
+    picked,
+  ]);
+
   const showSaveError = (error: ApiError) => {
-    setSaveError(error);
+    setSaveError(
+      error.code === 'network'
+        ? new ApiError(
+            0,
+            'network',
+            activeCaptureRef && recoveryRoot
+              ? 'Your draft is kept in this tab. Check the note before appending again.'
+              : 'Copy your text now. Signing in again will discard this draft. Check the note before appending again.',
+          )
+        : error,
+    );
     setFocusSaveError((n) => n + 1);
   };
 
@@ -165,8 +254,13 @@ export function TriageDialog({
           if (controller.signal.aborted) return;
           usedAt.current = Date.now();
           setDraft(next);
-          setText(startingText(kind, item, next));
-          if (item.kind === 'drift' || next.anchors.length > 0) setMode('anchor');
+          if (restored) {
+            const pointer = pointerText(restored.noteTitle, item.line_id);
+            setText(restored.text.replaceAll(pointer, () => pointerText(next.title, item.line_id)));
+          } else {
+            setText(startingText(kind, item, next));
+            if (item.kind === 'drift' || next.anchors.length > 0) setMode('anchor');
+          }
         },
         (error: unknown) => {
           if (!controller.signal.aborted) setLoadError(error as ApiError);
@@ -175,7 +269,7 @@ export function TriageDialog({
     return () => {
       controller.abort();
     };
-  }, [api, item, kind, sessionReady, loadError]);
+  }, [api, item, kind, sessionReady, loadError, restored]);
 
   const sourceReady = mode !== 'source' || picked.length > 0 || source.trim() !== '';
   const ready =
@@ -358,6 +452,15 @@ export function TriageDialog({
         >
           <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-2 pb-4 [@media(max-height:360px)]:flex-none [@media(max-height:360px)]:overflow-visible">
             {identity}
+            {restored ? (
+              <p role="status" className="text-md break-words text-fg">
+                Draft restored. Check the line and evidence again. If you tried to append, check
+                whether the line was written before appending again.
+                {restored.picked.length
+                  ? ` Confirm original sources again: ${restored.picked.join(', ')}.`
+                  : ''}
+              </p>
+            ) : null}
             {item.kind === 'drift' ? (
               <p className="text-sm text-fg-muted">
                 This line has a drifted anchor. Confirm the current code:// anchors in the text
@@ -403,13 +506,7 @@ export function TriageDialog({
                   {entry.title}
                 </label>
               ))}
-              {(
-                [
-                  ['unsourced', 'Unsourced'],
-                  ['source', 'Source'],
-                  ['anchor', 'Anchor in the text'],
-                ] as const
-              ).map(([value, name]) => (
+              {(['unsourced', 'source', 'anchor'] as const).map((value) => (
                 <label key={value} className="flex items-center gap-2 text-md text-fg">
                   <input
                     type="radio"
@@ -419,7 +516,7 @@ export function TriageDialog({
                       setMode(value);
                     }}
                   />
-                  {name}
+                  {EVIDENCE[value]}
                 </label>
               ))}
               {mode === 'unsourced' ? (
@@ -497,7 +594,21 @@ export function TriageDialog({
             className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-2 pb-4 [@media(max-height:360px)]:flex-none [@media(max-height:360px)]:overflow-visible"
           >
             {identity}
-            {loadError ? (
+            {loadError && restored ? (
+              <>
+                <ErrorState error={loadError} onRetry={retry} />
+                <section aria-label="Recovered draft" className="break-words whitespace-pre-wrap">
+                  <p>Your unsaved draft</p>
+                  <p>{restored.text}</p>
+                  <p>Evidence: {EVIDENCE[restored.mode]}</p>
+                  {restored.unsourced ? <p>Where stated: {restored.unsourced}</p> : null}
+                  {restored.source ? <p>Source title: {restored.source}</p> : null}
+                  {restored.picked.length ? (
+                    <p>Original sources: {restored.picked.join(', ')}</p>
+                  ) : null}
+                </section>
+              </>
+            ) : loadError ? (
               <ErrorState error={loadError} />
             ) : (
               <LoadingState label="Drafting the review" lines={4} />

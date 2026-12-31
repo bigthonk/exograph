@@ -3,17 +3,20 @@ import { createRef, useCallback, useEffect, useMemo, useState, type ReactNode } 
 import { ApiError, createClient, type ApiClient } from '../api/client';
 import { captureTokenFromLocation, clearToken, readToken, storeToken } from '../api/token';
 import { canRestore, draftOwner } from '../compose/access';
-import { requestCapture, type CaptureDraft } from '../compose/capture-request';
+import { requestCapture, type TriageSaved } from '../compose/capture-request';
 import {
   SessionContext,
+  type ActiveCapture,
   type ActiveReview,
+  type DraftNotice,
   type SessionState,
   type SessionValue,
 } from './session-context';
 
 function createTabClient(setState: (state: SessionState) => void, onDropCompose: () => void) {
   const activeReviewRef = createRef<ActiveReview>();
-  const activeCaptureRef = createRef<CaptureDraft>();
+  const activeCaptureRef = createRef<ActiveCapture>();
+  const triageSavedRef = createRef<TriageSaved>();
   const activeUrlComposerRef = createRef<boolean>();
   // End the previous sign-in synchronously, even when the next link reuses
   // its token. React may not have unmounted the old shell yet.
@@ -22,7 +25,11 @@ function createTabClient(setState: (state: SessionState) => void, onDropCompose:
     signInRef.current?.controller.abort();
     signInRef.current = null;
   };
-  const interruptedRef = createRef<CaptureDraft>();
+  const interruptedRef = createRef<ActiveCapture>();
+  const draftNotice = (): DraftNotice | undefined => {
+    if (!interruptedRef.current) return undefined;
+    return interruptedRef.current === 'unavailable' ? 'lost' : 'pending';
+  };
   const clearUrlComposer = () => {
     if (activeUrlComposerRef.current || activeCaptureRef.current) onDropCompose();
   };
@@ -41,7 +48,7 @@ function createTabClient(setState: (state: SessionState) => void, onDropCompose:
     setState({
       status: 'signed-out',
       reason: reason ?? 'none',
-      hasDraft: !!interruptedRef.current,
+      draft: draftNotice(),
       review: active ? (active.outcome ?? (write === 'review' ? 'refused' : 'unknown')) : undefined,
     });
   };
@@ -53,8 +60,10 @@ function createTabClient(setState: (state: SessionState) => void, onDropCompose:
   return {
     activeReviewRef,
     activeCaptureRef,
+    triageSavedRef,
     activeUrlComposerRef,
     interruptedRef,
+    draftNotice,
     signInRef,
     invalidate,
     clearUrlComposer,
@@ -85,8 +94,10 @@ export function SessionProvider({
     {
       activeReviewRef,
       activeCaptureRef,
+      triageSavedRef,
       activeUrlComposerRef,
       interruptedRef,
+      draftNotice,
       signInRef,
       invalidate,
       clearUrlComposer,
@@ -113,7 +124,7 @@ export function SessionProvider({
       const draft = interruptedRef.current;
       // A second restart can overtake the answer to sign-in. Confirm a
       // matching answer before mounting anything that can use the draft.
-      if (current() && draft && canRestore(session, draft)) {
+      if (current() && draft && draft !== 'unavailable' && canRestore(session, draft)) {
         return api.session({ signal: controller.signal });
       }
       return session;
@@ -122,15 +133,18 @@ export function SessionProvider({
       (session) => {
         // An answer for a token the tab has moved on from is dropped.
         if (!current()) return;
-        if (interruptedRef.current) {
-          if (!canRestore(session, interruptedRef.current)) {
+        const draft = interruptedRef.current;
+        let draftLost = false;
+        if (draft) {
+          if (draft === 'unavailable' || !canRestore(session, draft)) {
+            draftLost = draft === 'unavailable' || draft.kind === 'triage';
             interruptedRef.current = null;
           }
           // An interrupted draft (whether restored or discarded) supersedes any
           // `?compose=` query parameter left in history.
           setDropCompose((n) => n + 1);
         }
-        setState({ status: 'ready', session });
+        setState({ status: 'ready', session, draftLost });
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
@@ -138,7 +152,7 @@ export function SessionProvider({
           setState({
             status: 'signed-out',
             reason: 'rejected',
-            hasDraft: !!interruptedRef.current,
+            draft: draftNotice(),
           });
         } else {
           setState({
@@ -151,7 +165,7 @@ export function SessionProvider({
     return () => {
       controller.abort();
     };
-  }, [api, client, attempt, interruptedRef, signInRef]);
+  }, [api, client, attempt, interruptedRef, signInRef, draftNotice]);
 
   const retry = useCallback(() => {
     invalidate();
@@ -169,6 +183,7 @@ export function SessionProvider({
     const active = signInRef.current;
     if (
       !draft ||
+      draft === 'unavailable' ||
       !active?.token ||
       active.controller.signal.aborted ||
       active.token !== readToken() ||
@@ -182,13 +197,17 @@ export function SessionProvider({
       signal: AbortSignal.any([controller.signal, dialogController.signal]),
       cleanupSignal: controller.signal,
       accept(fresh) {
-        const currentVault = activeCaptureRef.current?.vault ?? draft.vault;
+        const capture = activeCaptureRef.current;
+        const currentVault = capture && capture !== 'unavailable' ? capture.vault : draft.vault;
         if (canRestore(fresh, { ...draft, vault: currentVault })) return true;
         const changedRoot = fresh.rootId && fresh.rootId !== draft.rootId;
         const changedCaller = !fresh.cut && !fresh.caller.cut && draftOwner(fresh) !== draft.owner;
         // A missing marker disables recovery without clearing a valid token.
         if (changedRoot || changedCaller) signOut();
-        else retry();
+        else {
+          if (draft.kind === 'triage') interruptedRef.current = 'unavailable';
+          retry();
+        }
         return false;
       },
     });
@@ -266,12 +285,14 @@ export function SessionProvider({
       retry,
       activeReviewRef,
       activeCaptureRef,
+      triageSavedRef,
       activeUrlComposerRef,
       dropCompose,
     }),
     [
       activeReviewRef,
       activeCaptureRef,
+      triageSavedRef,
       activeUrlComposerRef,
       dropCompose,
       state,
