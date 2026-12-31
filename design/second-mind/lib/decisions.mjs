@@ -142,25 +142,44 @@ export function standingOf(line, day, lines) {
  * @param {readonly ObsLine[]} lines
  * @param {string} title The title of the line's note: a pointer names a note by its title
  *   or its path, and a line id is only unique within a note.
+ * @param {(review: ObsLine) => string | undefined} raw The review as written in the note.
  * @returns {Support}
  */
-export function supportOf(line, day, lines, title) {
+export function supportOf(line, day, lines, title, raw) {
   if (line.provenance === null) return 'untagged';
   if (line.provenance === 'stated') return 'stated';
   const endorsed = lines.some(
     (other) =>
+      other.category === 'endorsed' &&
       other.author.kind === 'human' &&
+      other.provenance === 'stated' &&
+      !other.cut &&
+      !other.loc.cut &&
+      !other.valid?.cut &&
+      !other.author.cut &&
+      isEndorsement(raw(other)) &&
       standingOf(other, day, lines) === 'current' &&
       other.loc.vault === line.loc.vault &&
       other.pointers.some(
         (p) =>
           p.type === 'endorses' &&
           p.resolved &&
+          !p.cut &&
           p.line_id === idOf(line) &&
           (p.target === title || p.target === line.loc.note),
       ),
   );
   return endorsed ? 'confirmed' : 'unconfirmed';
+}
+
+/** Review also writes a dismissal as [endorsed]. @param {string | undefined} raw */
+function isEndorsement(raw) {
+  if (!raw || raw.includes('\uFFFD') || !/^\s*- \[endorsed\]\s+/.test(raw)) return false;
+  const words = raw
+    .replace(/^\s*- \[endorsed\]\s+/, '')
+    .replace(/@effective(?::\S+|\[[^)]*\))|#(?:stated|inferred|hunch)\b|\((?:by:|unsourced - )[^)]*\)|src:\[\[[^\]]+\]\](?: (?:@\S+|p\.\d+))?/g, '')
+    .trim();
+  return words !== '' && !words.startsWith('Dismissed');
 }
 
 /**

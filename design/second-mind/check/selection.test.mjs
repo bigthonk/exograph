@@ -345,7 +345,7 @@ test('two lines that both replace one are both current', () => {
 });
 
 test('the inferred reason is unconfirmed, and is not a decision or part of this one', () => {
-  assert.equal(supportOf(reason, NOW, lines, 'Launch'), 'unconfirmed');
+  assert.equal(supportOf(reason, NOW, lines, 'Launch', () => ''), 'unconfirmed');
   assert.ok(!data.decisions.some((d) => d.lines.includes(reason)));
 });
 
@@ -360,8 +360,12 @@ test('only a person’s endorsement of that line in that note confirms an infere
       },
       'e'.repeat(12),
     );
-  /** @param {ObsLine} extra @param {string} [day] */
-  const support = (extra, day = NOW) => supportOf(reason, day, [...lines, extra], 'Launch');
+  /** @param {ObsLine} extra @param {string} [day] @param {string} [raw] */
+  const support = (extra, day = NOW, raw = `- [endorsed] Accepted [[Launch#^${idOf(reason)}]]`) =>
+    supportOf(reason, day, [...lines, extra], 'Launch', () => raw);
+  for (const raw of ['', '- [endorsed] Dismissed [[Launch#^abc]]', '- [endorsed] Dismissed earlier']) {
+    assert.equal(support(endorsement(friday, 'Launch'), NOW, raw), 'unconfirmed');
+  }
   assert.equal(support(endorsement(friday, 'Launch')), 'confirmed');
   assert.equal(support(endorsement(friday, NOTE)), 'confirmed');
   assert.equal(support(endorsement(reason, 'Launch')), 'unconfirmed');
@@ -616,10 +620,10 @@ test('the day and live stay through a return to the overview; folder goes with i
 test('addresses without the new parameters read and write as the Atlas’s own code does', async () => {
   // ui/src/atlas/url.ts itself, without its import of the Inspector's link builder.
   const url = new URL('../../../ui/src/atlas/url.ts', import.meta.url);
-  const code = stripTypeScriptTypes(readFileSync(url, 'utf8')).replace(
-    /^import .*'\.\.\/provenance';$/m,
-    'const inspectHref = () => "";',
-  );
+  // Relative imports need an absolute address inside the data URL below.
+  const code = stripTypeScriptTypes(readFileSync(url, 'utf8'))
+    .replace(/^import .*'\.\.\/provenance';$/m, 'const inspectHref = () => "";')
+    .replace("'./code/place'", JSON.stringify(new URL('./code/place.ts', url).href));
   const atlas = await import(`data:text/javascript,${encodeURIComponent(code)}`);
   for (const text of [
     '',

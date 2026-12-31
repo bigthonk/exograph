@@ -10,6 +10,7 @@
 
 import type { ObsLine } from '../../api/generated';
 import { lineKinds, parseLine } from '../../provenance';
+import { plainDismissal, readableEndorsement, startsDismissed } from '../dismissal';
 import { daysOf, isDay } from '../time';
 import {
   fateOf,
@@ -128,6 +129,7 @@ interface Reading {
   known: Map<string, ObsLine>;
   /** The paths of the notes a pointer's target can mean, by title or path in lower case. */
   named: Map<string, Set<string>>;
+  titles: Map<string, string>;
   /** The notes that may hold a line whose id the reading cannot tell, or does not have. */
   opaque: Set<string>;
   /** The reading is of one folder: the notes outside it, and their titles, are not in it. */
@@ -209,6 +211,7 @@ function readingOf({ project, asOf, recorded = asOf }: Omit<RefreshInput, 'kept'
   return {
     entries,
     known: knownLines(project),
+    titles: new Map(project.notes.map(({ path, title }) => [path, title])),
     named,
     opaque,
     folder: project.scope.folder !== null,
@@ -273,8 +276,23 @@ function endorsements(reading: Reading, target: Entry, kept: readonly Reference[
     // Without its text it cannot be shown, and with a part left out, a pointer in doubt or
     // no exact day it cannot be judged.
     const entry = entries.get(key);
-    if (!entry || !aimed.includes('yes') || when !== 'visible' || !whole) {
+    if (
+      !entry ||
+      !readableEndorsement(entry.raw) ||
+      !aimed.includes('yes') ||
+      when !== 'visible' ||
+      !whole
+    ) {
       unknown = true;
+      continue;
+    }
+    if (startsDismissed(entry.raw)) {
+      const title = reading.titles.get(target.ref.note);
+      if (title && plainDismissal(entry.raw, { title, line: target.ref.line, raw: target.raw })) {
+        judged.add(key);
+      } else {
+        unknown = true;
+      }
       continue;
     }
     const fate = fateOf(entries, entry, asOf, reading);

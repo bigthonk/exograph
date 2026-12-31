@@ -1,5 +1,5 @@
 import type { ObsLine } from '../../api/generated';
-import { lineBody, pointerText, textParts } from '../../provenance';
+import { plainDismissal, readableEndorsement, startsDismissed } from '../dismissal';
 import type { Change } from '../effective-changes/compare';
 import type { Loaded } from '../load';
 import { inScope, topFolder } from '../scope';
@@ -39,26 +39,6 @@ function dated({ record }: Entry) {
 const missingSource = ({ record }: Entry) =>
   record.sources.some((s) => !s.resolved || s.cut) ||
   (record.sources.length === 0 && record.anchors.length === 0 && record.unsourced === undefined);
-
-// `review/dismiss` appends an `[endorsed]` line whose text starts with Dismissed: a
-// person set a review finding about the line aside. That settles the finding. It does
-// not approve the decision. The service puts the word in front of every dismissal, and
-// `review/accept` takes any text, also one that starts with that word. So the word alone
-// does not say which of the two a line is: it is no approval and no lack of one.
-const startsDismissed = (raw: string) =>
-  /^\s*- \[[^\]]*\]\s+Dismissed/.test(raw) || lineBody(raw).startsWith('Dismissed');
-
-/**
- * Whether `raw` is the line `review/dismiss` writes for `decision` when the person gives
- * no text: Dismissed, a pointer by the note's title, then each `code://` anchor of the
- * line as written, and after that the marks the service adds. That line is a dismissal.
- */
-function plainDismissal(raw: string, decision: Entry) {
-  const anchors = textParts(decision.raw).flatMap((p) => (p.kind === 'anchor' ? [p.text] : []));
-  const text = ['Dismissed', pointerText(decision.title, decision.line), ...anchors].join(' ');
-  const line = `- [endorsed] ${text}`;
-  return raw.startsWith(line + ' #stated (by:') && lineBody(raw) === lineBody(line);
-}
 
 /** Path order as the server keeps it: by code point. */
 function before(a: string, b: string) {
@@ -242,6 +222,10 @@ export function approvalChecks(project: Loaded, changes: Change[], today: string
   // Pointer targets are vault-local. An id alone can also occur in a copy, and so can a
   // name: a pointer counts for a start only when the name is verified to mean its note.
   for (const approval of approvals) {
+    if (!readableEndorsement(approval.raw)) {
+      incomplete = true;
+      continue;
+    }
     const dismissed = startsDismissed(approval.raw);
     for (const p of approval.record.pointers) {
       if (p.type !== 'endorses') continue;

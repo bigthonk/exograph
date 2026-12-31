@@ -189,6 +189,29 @@ it('takes no proposal for an answer, whoever stated it', async () => {
   expect(now([{ ...KEPT, answer: ref('dddddddddddd'), approvals: [] }])).toBe('answered/stated');
 });
 
+it('unreadable approval text leaves confirmation open', async () => {
+  const { entrance, at, now } = await reading(BEFORE);
+  const number = at(lines.approval).loc.lines?.[0] ?? 0;
+  for (const text of [' ', 'unreadable', '- [endorsed] \uFFFD']) {
+    entrance.text.set(number, text);
+    expect(now()).toBe('inaccessible/approval');
+  }
+});
+
+it('a dismissal cannot confirm an inferred answer or displace another approval', async () => {
+  const { entrance, at, add, now, input } = await reading(BEFORE);
+  const approval = at(lines.approval);
+  const number = approval.loc.lines?.[0] ?? 0;
+  const pointer = `[[Entrance#^${lines.report}]]`;
+  entrance.text.set(number, `- [endorsed] Dismissed ${pointer} #stated (by:nora 2026-01-12)`);
+  expect(now()).toBe('unresolved/no-approval');
+  entrance.text.set(number, `- [endorsed] @effective:2026-01-12 Dismissed once ${pointer}`);
+  expect(now()).toBe('inaccessible/approval');
+  add('bbbbbbbbbbbb', `- [endorsed] Accepted ${pointer}`, approval, {});
+  expect(now()).toBe('answered/endorsed');
+  expect(refreshFollowups(input())[0]?.approvals).toHaveLength(1);
+});
+
 it('reopens when the only endorsement is taken back or runs out', async () => {
   const { at, add, replace, now, input, entrance } = await reading(BEFORE);
   const approval = at(lines.approval);

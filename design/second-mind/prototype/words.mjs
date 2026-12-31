@@ -48,7 +48,10 @@ export function stateOf(line, day, memory) {
   if (standing === 'replaced') return { state: 'replaced', word: 'Replaced' };
   if (standing === 'ended') return { state: 'ended', word: 'Ended' };
   if (standing === 'later') return { state: 'later', word: 'Not yet' };
-  return supportOf(line, day, memory.lines, memory.title(line.loc.note)) === 'unconfirmed'
+  const support = supportOf(line, day, memory.lines, memory.title(line.loc.note), (review) =>
+    memory.raw.get(memory.key(review)),
+  );
+  return support === 'unconfirmed'
     ? { state: 'unconfirmed', word: 'Not confirmed' }
     : { state: 'current', word: 'Current' };
 }
