@@ -225,6 +225,11 @@
     },
     {
       "file": "decision-review.e2e.ts",
+      "title": "Decision review from Correction Impact › judges a decision in the corrected note and amends it after an unrelated append",
+      "areas": ["review", "attribution"]
+    },
+    {
+      "file": "decision-review.e2e.ts",
       "title": "Decision review from Correction Impact › preserves a confirmed judgment through write contention and a failed cursor restart",
       "areas": ["review", "access"]
     },

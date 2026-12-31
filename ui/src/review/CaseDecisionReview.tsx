@@ -50,6 +50,7 @@ import { inspectHref, inspectLineHref } from '../provenance';
 import {
   candidateDependentKey,
   caseGapMessages,
+  checkCandidateFreshness,
   checkRevisionFreshness,
   evidenceOptionsForCandidate,
   formatHopKind,
@@ -173,6 +174,17 @@ function revisionInspectHref(rev: {
   });
 }
 
+// Read a short span around each occurrence. Nearby lines share a request,
+// and decisions beyond the first page of a long note are still verifiable.
+const SPAN_LINES = 32;
+function spanStart(rev: CaseLineRevision) {
+  return rev.line - ((rev.line - 1) % SPAN_LINES);
+}
+
+function spanKey(rev: CaseLineRevision) {
+  return JSON.stringify([rev.vault, rev.note, spanStart(rev)]);
+}
+
 function candidateAccessibleName(rev: CaseLineRevision): string {
   if (rev.line_id) return `${rev.note}, line ${rev.line_id} (L${String(rev.line)})`;
   return `${rev.note}, line ${String(rev.line)}`;
@@ -247,7 +259,7 @@ function JudgmentEditor({
   submissionBusy: boolean;
   disabledReason: string | null;
   onSubmitReview: (payload: CaseReviewRequest, isRetry: boolean) => Promise<CaseReview>;
-  onConflict: (note: string) => Promise<void>;
+  onConflict: () => Promise<void>;
   onSubmissionNotFound: () => void;
   onExpired: () => void;
   onClose: () => void;
@@ -444,7 +456,9 @@ function JudgmentEditor({
     return `${ref.vault}/${ref.note} (${shortId(ref.checksum, 12)})`;
   }, [confirmedPayload?.evidence, evidenceRef, options]);
 
+  const decisionUnavailable = freshness.status !== 'fresh';
   const validationReason = useMemo(() => {
+    if (decisionUnavailable) return 'This decision is unavailable for a new judgment.';
     if (disabledReason) return disabledReason;
     if (evidenceMode === 'note' && lookupBusy) {
       return 'Waiting for the note revision lookup to finish.';
@@ -460,7 +474,7 @@ function JudgmentEditor({
       return 'Choose an explicit evidence reference.';
     }
     return null;
-  }, [disabledReason, evidenceMode, evidenceRef, lookupBusy, verdict]);
+  }, [decisionUnavailable, disabledReason, evidenceMode, evidenceRef, lookupBusy, verdict]);
 
   const lookupNoteRevision = async () => {
     const clean = notePath.trim();
@@ -553,6 +567,7 @@ function JudgmentEditor({
     }
     const payload = confirmedPayload;
     const isRetry = forceRetry || attemptedIdsRef.current.has(payload.request_id);
+    if (decisionUnavailable && !isRetry) return;
     attemptedIdsRef.current.add(payload.request_id);
     setSubmitting(true);
     setFailure(null);
@@ -578,7 +593,7 @@ function JudgmentEditor({
           // and discard the confirmed payload so any new attempt requires fresh confirmation.
           setConfirmedPayload(null);
           setStage('draft');
-          await onConflict(rev.note);
+          await onConflict();
           if (!isMounted()) return;
           setFailure({
             code: err.code,
@@ -631,18 +646,6 @@ function JudgmentEditor({
           Cancel
         </Button>
       </div>
-
-      {freshness.status === 'stale' ? (
-        <p
-          role="status"
-          className="rounded-sm border border-warning bg-warning-soft px-3 py-2 text-warning"
-        >
-          This candidate note changed since the correction was captured (pinned{' '}
-          <span className="font-mono">{shortId(rev.checksum, 8)}</span>, current{' '}
-          <span className="font-mono">{shortId(freshness.currentChecksum ?? '', 8)}</span>). The
-          server rejects new judgments on stale candidates with a conflict.
-        </p>
-      ) : null}
 
       {targetDrifted ? (
         <p
@@ -980,7 +983,7 @@ function JudgmentEditor({
               ref={confirmButtonRef}
               variant="primary"
               onClick={() => void submit(false)}
-              disabled={busy || disabledReason !== null}
+              disabled={busy || disabledReason !== null || decisionUnavailable}
             >
               {submitting ? 'Saving judgment…' : 'Confirm and save judgment'}
             </Button>
@@ -1055,7 +1058,7 @@ function CandidateCard({
   onOpenEditor: () => void;
   onCloseEditor: () => void;
   onSubmitReview: (payload: CaseReviewRequest, isRetry: boolean) => Promise<CaseReview>;
-  onConflict: (note: string) => Promise<void>;
+  onConflict: () => Promise<void>;
   onSubmissionNotFound: () => void;
   onExpired: () => void;
   cardRef: (el: HTMLLIElement | null) => void;
@@ -1073,7 +1076,9 @@ function CandidateCard({
     : myCurrent
       ? 'Amend judgment'
       : 'Record judgment';
-  const actionBlocked = submissionBusy || (!editorOpen && historyStatus !== 'ready');
+  const available = freshness.status === 'fresh';
+  const actionBlocked =
+    submissionBusy || (!editorOpen && (historyStatus !== 'ready' || !available));
 
   return (
     <li
@@ -1099,7 +1104,7 @@ function CandidateCard({
         <div className="flex flex-wrap items-center gap-2">
           {freshness.status === 'stale' ? (
             <span className={`${BADGE} border-warning bg-warning-soft text-warning`}>
-              Stale candidate · note changed
+              Stale candidate
             </span>
           ) : null}
           <span className={`${BADGE} ${inspectBadge.tone}`}>{inspectBadge.label}</span>
@@ -1119,10 +1124,10 @@ function CandidateCard({
             <span className={`${BADGE} ${VERDICT_TONE[myCurrent.verdict]}`}>
               Verdict: {VERDICT_LABEL[myCurrent.verdict]}
             </span>
-          ) : (
+          ) : available ? (
             <span className={`${BADGE} border-line bg-surface-2 text-fg-muted`}>Unreviewed</span>
-          )}
-          {historyStatus === 'ready' && !myCurrent && !unconfirmed && skipped ? (
+          ) : null}
+          {available && historyStatus === 'ready' && !myCurrent && !unconfirmed && skipped ? (
             <span className={`${BADGE} border-line-control bg-surface-2 text-fg-muted`}>
               Skipped
             </span>
@@ -1140,15 +1145,13 @@ function CandidateCard({
           <p className="text-fg">{freshness.lineText}</p>
         ) : freshness.status === 'stale' ? (
           <p className="text-sm text-warning">
-            This note has changed since capture (pinned{' '}
-            <span className="font-mono text-xs">{shortId(rev.checksum, 12)}</span>). Pre-change line
-            text is withheld rather than substituting the newer file.
+            This decision was superseded or no longer matches the captured line. New judgments and
+            amendments are unavailable.
           </p>
         ) : (
           <p className="text-sm text-fg-muted">
-            Pinned decision revision{' '}
-            <span className="font-mono text-xs">{shortId(rev.checksum, 12)}</span> (open in
-            Inspector to read the note).
+            Cannot verify this decision yet. Refresh the case or open in Inspector to check revision{' '}
+            <span className="font-mono text-xs">{shortId(rev.checksum, 12)}</span>.
           </p>
         )}
         <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-fg-muted">
@@ -1330,7 +1333,7 @@ function CandidateCard({
           >
             {actionLabel}
           </Button>
-          {historyStatus === 'ready' && !myCurrent && !unconfirmed ? (
+          {available && historyStatus === 'ready' && !myCurrent && !unconfirmed ? (
             <Button
               variant="ghost"
               aria-label={`${skipped ? 'Unskip' : 'Skip'}: ${label}`}
@@ -1828,13 +1831,15 @@ export function CaseDecisionReview({
     };
   }, [caseLoading, caseScope, orderedHandlesKey, recordShown, revalidatingAccess]);
 
-  // Read authorized note contents with per-note sequencing/cancellation shared across
+  // Read authorized note contents with per-span sequencing/cancellation shared across
   // initial loads, 409 conflict refreshes, and external memory edits so older reads
   // never overwrite newer freshness checks.
   const refreshNote = useCallback(
-    async (vault: string, note: string, externalSignal?: AbortSignal) => {
+    async (rev: CaseLineRevision, externalSignal?: AbortSignal) => {
+      const { vault, note } = rev;
       if (!session.vaults.read.includes(vault)) return;
-      const key = `${vault}\n${note}`;
+      const key = spanKey(rev);
+      const start = spanStart(rev);
       noteAbortRef.current.get(key)?.abort();
       const controller = new AbortController();
       noteAbortRef.current.set(key, controller);
@@ -1844,7 +1849,17 @@ export function CaseDecisionReview({
       noteSeqRef.current.set(key, seq);
       try {
         const result = await bounded(controller.signal, (signal) =>
-          api.call('read', { vault, note, verbosity: 'detailed', max_lines: 2000 }, { signal }),
+          api.call(
+            'read',
+            {
+              vault,
+              note,
+              verbosity: 'detailed',
+              lines: [start, start + SPAN_LINES - 1],
+              max_lines: SPAN_LINES,
+            },
+            { signal },
+          ),
         );
         if (
           controller.signal.aborted ||
@@ -1875,70 +1890,31 @@ export function CaseDecisionReview({
     [api, session.vaults.read],
   );
 
-  const noteTargetsKey = useMemo(() => {
-    if (!firstPage) return '';
-    const unique = new Set<string>([
-      `${firstPage.before.prior.vault}\n${firstPage.before.prior.note}`,
-      `${firstPage.correction.revision.vault}\n${firstPage.correction.revision.note}`,
-      ...allLoadedItems.map(
-        (item) => `${item.candidate.revision.vault}\n${item.candidate.revision.note}`,
-      ),
-    ]);
-    return [...unique].sort().join('\0');
+  const noteTargets = useMemo(() => {
+    const targets = new Map<string, CaseLineRevision>();
+    if (firstPage) {
+      for (const rev of [
+        firstPage.before.prior,
+        firstPage.correction.revision,
+        ...allLoadedItems.map((item) => item.candidate.revision),
+      ]) {
+        targets.set(spanKey(rev), rev);
+      }
+    }
+    return targets;
   }, [allLoadedItems, firstPage]);
 
   useEffect(() => {
-    if (!noteTargetsKey) return;
     const controller = new AbortController();
-    const noteSeq = noteSeqRef.current;
-    const noteAborts = noteAbortRef.current;
-    for (const key of noteTargetsKey.split('\0')) {
-      if (fetchedNotesRef.current.has(key)) continue;
-      const [vault = '', note = ''] = key.split('\n');
-      if (!vault || !note || !session.vaults.read.includes(vault)) continue;
-      noteAborts.get(key)?.abort();
-      const reqController = new AbortController();
-      noteAborts.set(key, reqController);
-      const onOuterAbort = () => reqController.abort();
-      controller.signal.addEventListener('abort', onOuterAbort);
-      const seq = (noteSeq.get(key) ?? 0) + 1;
-      noteSeq.set(key, seq);
-      void bounded(reqController.signal, (signal) =>
-        api.call('read', { vault, note, verbosity: 'detailed', max_lines: 2000 }, { signal }),
-      )
-        .then(
-          (result) => {
-            if (reqController.signal.aborted || !mountedRef.current || noteSeq.get(key) !== seq) {
-              return;
-            }
-            fetchedNotesRef.current.add(key);
-            setNoteReads((prev) => ({ ...prev, [key]: result }));
-          },
-          () => {
-            if (reqController.signal.aborted || !mountedRef.current || noteSeq.get(key) !== seq) {
-              return;
-            }
-            fetchedNotesRef.current.add(key);
-            setNoteReads((prev) => ({ ...prev, [key]: null }));
-          },
-        )
-        .finally(() => {
-          controller.signal.removeEventListener('abort', onOuterAbort);
-          if (noteAborts.get(key) === reqController) noteAborts.delete(key);
-        });
+    for (const [key, rev] of noteTargets) {
+      if (!fetchedNotesRef.current.has(key)) void refreshNote(rev, controller.signal);
     }
-    return () => {
-      controller.abort();
-    };
-  }, [api, generation, noteTargetsKey, session.vaults.read]);
+    return () => controller.abort();
+  }, [generation, noteTargets, refreshNote]);
 
-  // On external memory edits, refresh all loaded and pending note targets without clobbering an open draft.
+  // Refresh all loaded and pending spans without clobbering an open draft.
   useMemoryRefresh(() => {
-    if (!firstPage || !noteTargetsKey) return;
-    for (const key of noteTargetsKey.split('\0')) {
-      const [vault = '', note = ''] = key.split('\n');
-      if (vault && note) void refreshNote(vault, note);
-    }
+    for (const rev of noteTargets.values()) void refreshNote(rev);
   });
 
   const cancelLoadMore = useCallback(() => {
@@ -2188,9 +2164,8 @@ export function CaseDecisionReview({
   const skippedSet = new Set(caseSession.skipped);
   const shownSet = new Set(caseSession.shown);
 
-  const priorRead = noteReads[`${firstPage.before.prior.vault}\n${firstPage.before.prior.note}`];
-  const corrRead =
-    noteReads[`${firstPage.correction.revision.vault}\n${firstPage.correction.revision.note}`];
+  const priorRead = noteReads[spanKey(firstPage.before.prior)];
+  const corrRead = noteReads[spanKey(firstPage.correction.revision)];
   const priorFresh = checkRevisionFreshness(
     firstPage.before.prior,
     priorRead ?? undefined,
@@ -2241,12 +2216,18 @@ export function CaseDecisionReview({
     ),
   );
 
+  const candidates = orderedItems.map((item) => {
+    const rev = item.candidate.revision;
+    const freshness = checkCandidateFreshness(rev, noteReads[spanKey(rev)]);
+    return { item, freshness };
+  });
   const summaries = new Map<string, CandidateReviewSummary>();
+  let unavailableCount = 0;
   let judgedCount = 0;
   let unconfirmedCount = 0;
   let skippedUnreviewedCount = 0;
   if (historyStatus === 'ready' && reviews !== null) {
-    for (const item of orderedItems) {
+    for (const { item, freshness } of candidates) {
       const handle = item.candidate.revision.handle;
       const summary = summarizeCandidateReviews(reviews, handle, session.caller);
       summaries.set(handle, summary);
@@ -2254,13 +2235,15 @@ export function CaseDecisionReview({
         unconfirmedCount += 1;
       } else if (summary.myCurrent) {
         judgedCount += 1;
+      } else if (freshness.status !== 'fresh') {
+        unavailableCount += 1;
       } else if (skippedSet.has(handle)) {
         skippedUnreviewedCount += 1;
       }
     }
   }
 
-  const unreviewedCount = orderedItems.length - judgedCount - unconfirmedCount;
+  const unreviewedCount = orderedItems.length - judgedCount - unconfirmedCount - unavailableCount;
   const shownLoadedCount = orderedItems.filter((item) =>
     shownSet.has(item.candidate.revision.handle),
   ).length;
@@ -2488,6 +2471,7 @@ export function CaseDecisionReview({
               ) : (
                 <>
                   {String(judgedCount)} judged · {String(unreviewedCount)} unreviewed
+                  {unavailableCount > 0 ? ` · ${String(unavailableCount)} unavailable` : ''}
                   {unconfirmedCount > 0 ? ` · ${String(unconfirmedCount)} unconfirmed` : ''}
                   {skippedUnreviewedCount > 0 ? ` (${String(skippedUnreviewedCount)} skipped)` : ''}
                   .
@@ -2532,7 +2516,7 @@ export function CaseDecisionReview({
 
       {orderedItems.length > 0 ? (
         <ol aria-label="Eligible pre-change decisions" className="flex flex-col gap-3">
-          {orderedItems.map((item, idx) => {
+          {candidates.map(({ item, freshness }, idx) => {
             const rev = item.candidate.revision;
             const handle = rev.handle;
             const depKey = candidateDependentKey(rev);
@@ -2543,8 +2527,6 @@ export function CaseDecisionReview({
                 ? summarizeCandidateReviews(lastKnownReviews, handle, session.caller)
                 : EMPTY_SUMMARY);
             const unconfirmed = unconfirmedSubmissions[handle] ?? null;
-            const noteRead = noteReads[`${rev.vault}\n${rev.note}`];
-            const freshness = checkRevisionFreshness(rev, noteRead ?? undefined);
             const inspStatus = dependentStatus(inspected, depKey, rev.checksum);
 
             return (
@@ -2628,7 +2610,7 @@ export function CaseDecisionReview({
                           setSubmissionNotice(
                             'Conflict (409): this candidate changed since capture, or your latest judgment changed elsewhere. Reloaded saved judgments.',
                           );
-                          void Promise.all([fetchReviews(), refreshNote(rev.vault, rev.note)]);
+                          void Promise.all([fetchReviews(), refreshNote(rev)]);
                         } else if (!isAmbiguousSubmissionError(err)) {
                           setSubmissionNotice(`Judgment not saved: ${err.message}`);
                         }
@@ -2657,8 +2639,8 @@ export function CaseDecisionReview({
                 onSubmitReview={(payload, isRetry) =>
                   submitCandidateReview(handle, rev, payload, isRetry)
                 }
-                onConflict={async (note) => {
-                  await Promise.all([fetchReviews(), refreshNote(rev.vault, note)]);
+                onConflict={async () => {
+                  await Promise.all([fetchReviews(), refreshNote(rev)]);
                 }}
                 onSubmissionNotFound={() => {
                   void revalidateAfterSubmissionNotFound();

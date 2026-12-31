@@ -257,6 +257,44 @@ export function checkRevisionFreshness(
   return { status: 'fresh', lineText: text };
 }
 
+/**
+ * A decision can survive appends to its note, including the correction itself.
+ * Require the exact occurrence from a detailed read. A supersession can come
+ * from a different note, even when this note still has its captured checksum.
+ */
+export function checkCandidateFreshness(
+  rev: CaseLineRevision,
+  read: ReadResult | null | undefined,
+): RevisionFreshness {
+  const unknown: RevisionFreshness = { status: 'unknown', lineText: undefined };
+  if (
+    !read ||
+    read.cut ||
+    read.loc.cut ||
+    !('note' in read.loc) ||
+    read.loc.vault !== rev.vault ||
+    read.loc.note !== rev.note ||
+    !rev.line_id
+  )
+    return unknown;
+  const line = read.lines?.find((l) => l.loc.lines?.[0] === rev.line);
+  if ((!line && read.truncated) || line?.cut || line?.loc.cut) return unknown;
+  if (
+    !line ||
+    line.loc.line_id !== rev.line_id ||
+    line.category !== 'decision' ||
+    line.loc.vault !== rev.vault ||
+    line.loc.note !== rev.note ||
+    line.loc.checksum !== read.loc.checksum ||
+    line.superseded_by?.length ||
+    read.superseded?.some((s) => s.line === rev.line)
+  ) {
+    return { status: 'stale', lineText: undefined };
+  }
+  const raw = rawLine(read, line);
+  return raw ? { status: 'fresh', lineText: lineBody(raw) || raw } : unknown;
+}
+
 /** Compact prefix of a sha256 checksum or 64-hex handle for readable badges/labels. */
 export function shortId(value: string, length = 10): string {
   const bare = value.startsWith('sha256:') ? value.slice('sha256:'.length) : value;

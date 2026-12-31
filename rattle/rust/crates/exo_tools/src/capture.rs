@@ -3,6 +3,8 @@
 //! pins. next.json is a prospective head, never an answer to a reader.
 mod graph;
 
+pub(crate) use graph::current_decision;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -208,18 +210,12 @@ fn notes(root: &Root<'_>) -> Result<Notes> {
     Ok(notes)
 }
 
-// Review access checks the same bounded version chain as maintenance, even on
-// a server without the indexer lease. Keep current checksums separate for writes.
-pub(crate) fn review_versions(
-    root: &Root<'_>,
-) -> Result<(BTreeMap<String, String>, graph::Versions)> {
+// Keep the bounded scan that established the version chain. A judgment
+// checks its target against those same bytes, even without the indexer lease.
+pub(crate) fn review_versions(root: &Root<'_>) -> Result<(Notes, graph::Versions)> {
     let files = notes(root)?;
     let versions = graph::versions(root, &files)?;
-    let mut current = BTreeMap::new();
-    for (path, bytes) in files {
-        current.insert(path, note_checksum(&bytes));
-    }
-    Ok((current, versions))
+    Ok((files, versions))
 }
 
 // Detect a missing commit or unsupported edit, including deletion of a note
