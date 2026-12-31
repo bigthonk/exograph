@@ -20,6 +20,7 @@ import {
   step,
 } from '../lib/selection.mjs';
 import { comparable } from '../fixture/comparable.mjs';
+import { lineId, Memory } from '../lib/memory.mjs';
 
 /** @import { Graph, ObsLine, ReadResult } from '../../../ui/src/api/generated.ts' */
 /** @import { Loaded, Selection } from '../lib/selection.mjs' */
@@ -28,6 +29,7 @@ import { comparable } from '../fixture/comparable.mjs';
 const story = JSON.parse(readFileSync(new URL('../fixture/story.json', import.meta.url), 'utf8'));
 const VAULT = 'person/alice';
 const NOTE = 'projects/launch.md';
+const launchNotes = [{ path: NOTE, title: 'Launch' }];
 /** The day the story was captured: the "now" of these tests. */
 const NOW = '2026-12-23';
 
@@ -345,8 +347,51 @@ test('two lines that both replace one are both current', () => {
 });
 
 test('the inferred reason is unconfirmed, and is not a decision or part of this one', () => {
-  assert.equal(supportOf(reason, NOW, lines, 'Launch'), 'unconfirmed');
+  assert.equal(supportOf(reason, NOW, lines, launchNotes, () => ''), 'unconfirmed');
   assert.ok(!data.decisions.some((d) => d.lines.includes(reason)));
+});
+
+const reviewCases = new URL('../../../examples/current-answer/review_cases.json', import.meta.url);
+for (const c of JSON.parse(readFileSync(reviewCases, 'utf8'))) {
+  test(`shared review: ${c.name}`, async () => {
+    const answers = structuredClone(/** @type {any} */ (story.states['after']));
+    const read = answers.reads[NOTE];
+    const raw = c.raw.replaceAll('{id}', idOf(reason));
+    const id = await lineId(raw.slice(2) + (c.badDigest ? ' changed' : ''));
+    const review = like(friday, {
+      category: 'endorsed',
+      pointers: [{ type: 'endorses', target: c.target, line_id: idOf(reason), resolved: true }],
+    }, id);
+    if (c.extraTarget) review.pointers.push({
+      type: 'endorses', target: c.extraTarget, line_id: idOf(reason), resolved: true,
+    });
+    read.lines.push(review);
+    read.text = read.text.trimEnd() + '\n' + raw + '\n';
+    const n = read.text.trimEnd().split('\n').length;
+    review.loc.lines = [n, n];
+    const memory = new Memory(answers, []);
+    await memory.verifyReviews();
+    const path = c.target.endsWith('.md') ? c.target : NOTE;
+    const claim = like(reason, { loc: { ...reason.loc, note: path } });
+    const support = supportOf(claim, NOW, memory.lines, [{ path, title: 'Harbor shipping' }],
+      (line) => memory.raw.get(memory.key(line)));
+    assert.equal(support, c.result === 'approved' ? 'confirmed' : 'unconfirmed');
+  });
+}
+
+test('a review must carry the id of its own words', async () => {
+  const answers = structuredClone(/** @type {any} */ (story.states['after']));
+  const read = answers.reads[NOTE];
+  const raw = `[endorsed] Accepted [[Launch#^${idOf(reason)}]]`;
+  const id = await lineId(raw.replace('Accepted', 'Dismissed'));
+  const review = like(friday, { category: 'endorsed' }, id);
+  read.lines.push(review);
+  read.text = read.text.trimEnd() + '\n- ' + raw + '\n';
+  const n = read.text.trimEnd().split('\n').length;
+  review.loc.lines = [n, n];
+  const memory = new Memory(answers, []);
+  await memory.verifyReviews();
+  assert.equal(memory.raw.get(memory.key(review)), undefined);
 });
 
 test('only a person’s endorsement of that line in that note confirms an inference', () => {
@@ -360,8 +405,27 @@ test('only a person’s endorsement of that line in that note confirms an infere
       },
       'e'.repeat(12),
     );
-  /** @param {ObsLine} extra @param {string} [day] */
-  const support = (extra, day = NOW) => supportOf(reason, day, [...lines, extra], 'Launch');
+  /** @param {ObsLine} extra @param {string} [day] @param {string} [raw] */
+  const support = (extra, day = NOW, raw = `- [endorsed] Accepted [[${extra.pointers[0]?.target}#^${idOf(reason)}]]`) =>
+    supportOf(reason, day, [...lines, extra], launchNotes, () => raw);
+  const copy = { ...reason, loc: { ...reason.loc, note: 'Launch.md' } };
+  const reviews = [...lines, copy, endorsement(friday, 'Launch')];
+  const notes = [...launchNotes, { path: copy.loc.note, title: 'Launch' }];
+  const raw = () => `- [endorsed] Accepted [[Launch#^${idOf(reason)}]]`;
+  assert.equal(supportOf(reason, NOW, reviews, notes, raw), 'unconfirmed');
+  assert.equal(supportOf(copy, NOW, reviews, notes, raw), 'confirmed');
+  for (const raw of [
+    '', '- [endorsed] Dismissed [[Launch#^abc]]', '- [endorsed] Dismissed earlier',
+    '- [endorsed] Dis',
+    `- [endorsed] @effective:2026-10-01(unsourced - owner fiat, review) Dismissed [[Launch#^${idOf(reason)}]]`,
+    `- [endorsed] Dis(by:alice 2026-10-02)missed [[Launch#^${idOf(reason)}]]`,
+    `- [endorsed] Accepted [[Other#^${idOf(reason)}]]`,
+    `- [endorsed] (unsourced - owner fiat, see code://demo/src/foo(old).rs@0123456789abcdef) Dismissed [[Launch#^${idOf(reason)}]]`,
+    `- [endorsed] src:[[Minutes]] @effective[2026-10-01, 2027-01-01) Dismissed [[Launch#^${idOf(reason)}]] #stated`,
+    `- [endorsed] (unsourced - owner fiat, see [[Notes (old)]]) Dismissed [[Launch#^${idOf(reason)}]]`,
+  ]) {
+    assert.equal(support(endorsement(friday, 'Launch'), NOW, raw), 'unconfirmed');
+  }
   assert.equal(support(endorsement(friday, 'Launch')), 'confirmed');
   assert.equal(support(endorsement(friday, NOTE)), 'confirmed');
   assert.equal(support(endorsement(reason, 'Launch')), 'unconfirmed');
@@ -616,10 +680,10 @@ test('the day and live stay through a return to the overview; folder goes with i
 test('addresses without the new parameters read and write as the Atlas’s own code does', async () => {
   // ui/src/atlas/url.ts itself, without its import of the Inspector's link builder.
   const url = new URL('../../../ui/src/atlas/url.ts', import.meta.url);
-  const code = stripTypeScriptTypes(readFileSync(url, 'utf8')).replace(
-    /^import .*'\.\.\/provenance';$/m,
-    'const inspectHref = () => "";',
-  );
+  // Relative imports need an absolute address inside the data URL below.
+  const code = stripTypeScriptTypes(readFileSync(url, 'utf8'))
+    .replace(/^import .*'\.\.\/provenance';$/m, 'const inspectHref = () => "";')
+    .replace("'./code/place'", JSON.stringify(new URL('./code/place.ts', url).href));
   const atlas = await import(`data:text/javascript,${encodeURIComponent(code)}`);
   for (const text of [
     '',

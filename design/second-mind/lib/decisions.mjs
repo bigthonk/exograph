@@ -140,27 +140,105 @@ export function standingOf(line, day, lines) {
  * @param {ObsLine} line
  * @param {string} day
  * @param {readonly ObsLine[]} lines
- * @param {string} title The title of the line's note: a pointer names a note by its title
- *   or its path, and a line id is only unique within a note.
+ * @param {readonly {path: string, title: string}[]} notes The vault's notes, for resolving names.
+ * @param {(review: ObsLine) => string | undefined} raw The review as written in the note.
  * @returns {Support}
  */
-export function supportOf(line, day, lines, title) {
+export function supportOf(line, day, lines, notes, raw) {
   if (line.provenance === null) return 'untagged';
   if (line.provenance === 'stated') return 'stated';
+  // A path takes precedence over a title, even when both notes contain the same line.
+  /** @param {string} target */
+  function pointsHere(target) {
+    const name = target.trim().replace(/^\.\//, '').replace(/^\//, '');
+    const path = notes.find((n) => n.path === name) ?? notes.find((n) => n.path === name + '.md');
+    if (path) return path.path === line.loc.note;
+    const titled = notes.filter((n) => n.title === name);
+    return titled.length === 1 && titled[0]?.path === line.loc.note;
+  }
   const endorsed = lines.some(
     (other) =>
+      other.category === 'endorsed' &&
       other.author.kind === 'human' &&
+      other.provenance === 'stated' &&
+      !other.cut &&
+      !other.loc.cut &&
+      !other.valid?.cut &&
+      !other.author.cut &&
       standingOf(other, day, lines) === 'current' &&
       other.loc.vault === line.loc.vault &&
       other.pointers.some(
         (p) =>
           p.type === 'endorses' &&
           p.resolved &&
+          !p.cut &&
           p.line_id === idOf(line) &&
-          (p.target === title || p.target === line.loc.note),
-      ),
+          pointsHere(p.target),
+      ) &&
+      isEndorsement(raw(other), other.pointers),
   );
   return endorsed ? 'confirmed' : 'unconfirmed';
+}
+
+/** @param {RegExpExecArray} match */
+function realDates(match) {
+  return match.slice(1).every((date) => {
+    if (!date) return true;
+    const day = (date + '-01-01').slice(0, 10);
+    const time = Date.parse(day);
+    return Number.isFinite(time) && new Date(time).toISOString().startsWith(day);
+  });
+}
+
+/** Review also writes a dismissal as [endorsed]. As in parseLine and endorsement.py,
+ * find the tokens on a mask and remove them only after all boundaries are known.
+ * @param {string | undefined} raw @param {ObsLine['pointers']} pointers */
+function isEndorsement(raw, pointers) {
+  if (!raw || raw.includes('\uFFFD') || !/^\s*- \[endorsed\] /.test(raw)) return false;
+  const text = raw.replace(/^\s*- \[endorsed\] /, '');
+  // String offsets in matchAll refer to UTF-16 code units.
+  const mask = text.split('');
+  const words = text.split('');
+  /** @type {{ start: number, end: number, title: string, line: string }[]} */
+  const targets = [];
+  for (const m of text.matchAll(/(?<![\p{L}\p{N}])code:\/\/(\S+)@[0-9a-f]{7,64}(?![0-9a-f])/gu)) {
+    if (m[1].split('#')[0].split('/').every(Boolean)) mask.fill(' ', m.index, m.index + m[0].length);
+  }
+  for (const m of text.matchAll(/\[\[([^\[\]]+)\]\]/g)) {
+    let start = m.index;
+    let end = start + m[0].length;
+    const target = m[1].split('|')[0].trim();
+    if (!target || mask.slice(start, end).join('') !== m[0]) continue;
+    if (/(?<![\p{L}\p{N}_])src:$/u.test(text.slice(0, start))) {
+      start -= 4;
+      const at = /^ (?:@m\d+\b|@(\d{4}(?:-\d{2}){0,2})\b|p\.\d+\b)/.exec(text.slice(end));
+      if (at && realDates(at)) end += at[0].length;
+      words.fill('', start, end);
+    } else {
+      const hash = target.lastIndexOf('#^');
+      if (hash >= 0 && /^[0-9a-f]{12}$/.test(target.slice(hash + 2))) {
+        targets.push({ start, end, title: target.slice(0, hash).trim(), line: target.slice(hash + 2) });
+      }
+    }
+    mask.fill(' ', start, end);
+  }
+
+  const masked = mask.join('');
+  for (const pattern of [
+    /@effective(?::(\d{4}(?:-\d{2}){0,2})\b|\[(\d{4}(?:-\d{2}){0,2}),[ \t]*(\d{4}(?:-\d{2}){0,2})?\))/g,
+    /\(by:[a-z0-9][A-Za-z0-9-]*(?:@[0-9a-f]{8})? (\d{4}(?:-\d{2}){0,2})\)/g,
+    /(?<!\S)#(?:stated|inferred|hunch)(?![\p{L}\p{N}_-])/gu,
+    /\(unsourced - owner fiat, (?=[^)]*[^\s)])[^)]*\)/g,
+    /\((\d{4}(?:-\d{2}){0,2})\)(?=\s*$)/g,
+  ]) {
+    for (const m of masked.matchAll(pattern)) {
+      if (realDates(m)) words.fill('', m.index, m.index + m[0].length);
+    }
+  }
+  if (words.join('').trimStart().startsWith('Dismissed')) return false;
+  const links = targets.filter(({ start, end }) => !words.slice(start, end).includes(''));
+  return pointers.every((p) => p.type !== 'endorses' ||
+    links.some(({ title, line }) => title === p.target && line === p.line_id));
 }
 
 /**

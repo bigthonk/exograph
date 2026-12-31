@@ -2,9 +2,14 @@
 
 from datetime import date, datetime, timezone
 import hashlib
+from pathlib import Path
 import re
+import sys
 
 from mcp_http import Failure, dig, wrong
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "current-answer"))
+from endorsement import is_endorsement
 
 LINE_ID, CHECKSUM = re.compile(r"[0-9a-f]{12}"), re.compile(r"sha256:[0-9a-f]{64}")
 
@@ -44,6 +49,9 @@ def selected(body, line_id, role, today):
     categories = ("decision", "supersedes") if role == "decision" else ("endorsed",)
     if category not in categories:
         raise Failure("decision", "wrong_category", "a selected line has the wrong category for its role")
+
+    if role == "endorsement":
+        require(is_endorsement(text, line_id, row.get("pointers", [])))
 
     replaced = row.get("superseded_by", [])
     summary = body.get("superseded", [])

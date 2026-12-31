@@ -16,6 +16,9 @@ from unittest.mock import patch
 from decision import Note, PROBES, seed
 from run import Client, OPERATION_TIMEOUT, Run
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples/current-answer"))
+from endorsement import endorsement_in  # noqa: E402
+
 RULE, REVIEW = "Rule", "Review"
 WRITER = {RULE: "ana", REVIEW: "ben"}
 # Title, category, statement, pointer target (title and observation index).
@@ -140,7 +143,8 @@ def verdict(reads, checks):
         return "inconclusive", "missing or incomplete evidence"
     rule, = [line for line in reads[RULE]["lines"] if not line.get("superseded_by")]
     endorsements = [line for line in reads[REVIEW]["lines"]
-                    if line["category"] == "endorsed" and not line.get("superseded_by")]
+                    if line["category"] == "endorsed" and not line.get("superseded_by")
+                    and endorsement_in(reads[REVIEW], line)]
     if not endorsements:
         return "inconclusive", "withdrawn"
     endorsement, = endorsements

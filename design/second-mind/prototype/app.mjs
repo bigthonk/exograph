@@ -58,6 +58,7 @@ const { states } = /** @type {{ states: Record<string, Answers> }} */ (await fil
 const answers = /** @type {Answers} */ (states[story]);
 
 let memory = new Memory(answers, corrections);
+await memory.verifyReviews();
 /** A date, or an RFC 3339 time (docs/ui/DESIGN.md, section 3). */
 const WHEN =
   /^\d{4}-\d{2}-\d{2}(T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d))?$/i;
@@ -672,7 +673,9 @@ async function append() {
   corrections.push({ ...c, id });
   sessionStorage.setItem(KEPT, JSON.stringify(corrections));
   drafts.delete(idOf(old));
-  memory = new Memory(answers, corrections);
+  const updated = new Memory(answers, corrections);
+  await updated.verifyReviews();
+  memory = updated;
   fresh.clear();
   fresh.add(id);
   pending = id;

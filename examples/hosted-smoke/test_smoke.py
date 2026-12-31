@@ -550,6 +550,12 @@ class Remote(Case):
         self.assertEqual(code, 0 if outcome == "pass" else 19)
         return verdict
 
+    def test_decision_rejects_a_dismissal(self):
+        rule = self.observation("rota.md", "decision", "Alder uses gate one.")
+        review = self.observation("review.md", "endorsed", "Dismissed [[Rota#^%s]]" % rule["id"])
+        self.assertFailed(self.decision(rule, review, "unknown"), "read", "wrong_answer",
+                          "decision_unverified", "B")
+
     def test_decision_requires_the_selected_current_endorsement(self):
         old = self.observation("rota.md", "decision", "Alder uses gate one.")
         approval = self.observation("review.md", "endorsed", "Alder approved [[Rota#^%s]]" % old["id"])

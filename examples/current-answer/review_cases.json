@@ -1,0 +1,155 @@
+[
+  {
+    "name": "prepared dismissal",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] Dismissed [[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "dismissal"
+  },
+  {
+    "name": "edited dismissal",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] Dismissed concerns, approved [[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "ambiguous"
+  },
+  {
+    "name": "adjacent citation @m2",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] (by:alice 2026-10-02)src:[[Minutes]] @m2#hunch Dismissed [[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "ambiguous"
+  },
+  {
+    "name": "adjacent citation @2026-01-02",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] (by:alice 2026-10-02)src:[[Minutes]] @2026-01-02#hunch Dismissed [[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "ambiguous"
+  },
+  {
+    "name": "adjacent citation p.41",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] (by:alice 2026-10-02)src:[[Minutes]] p.41#hunch Dismissed [[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "ambiguous"
+  },
+  {
+    "name": "adjacent citation",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] (by:alice 2026-10-02)src:[[Minutes]]#hunch Dismissed [[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "ambiguous"
+  },
+  {
+    "name": "leading byte order mark",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] \ufeffDismissed [[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "ambiguous"
+  },
+  {
+    "name": "byte order mark before provenance",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] \ufeff#hunch Dismissed [[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "ambiguous"
+  },
+  {
+    "name": "effective date",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] @effective:2026-01-02 Dismissed [[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "ambiguous"
+  },
+  {
+    "name": "effective range",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] @effective[2026-01, 2027) Dismissed [[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "ambiguous"
+  },
+  {
+    "name": "stamp within word",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] Dis(by:alice 2026-01-02)missed [[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "ambiguous"
+  },
+  {
+    "name": "nested title",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] (unsourced - owner fiat, see [[Notes (old)]]) Dismissed [[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "ambiguous"
+  },
+  {
+    "name": "nested anchor",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] (unsourced - owner fiat, see code://demo/foo(old).rs@01234567) Dismissed [[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "ambiguous"
+  },
+  {
+    "name": "ordinary endorsement",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] Accepted [[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "approved"
+  },
+  {
+    "name": "later word",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] @effective:2026-01-02 Not Dismissed [[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "approved"
+  },
+  {
+    "name": "exact path",
+    "target": "decisions/harbor  shipping.md",
+    "raw": "- [endorsed] Accepted [[decisions/harbor  shipping.md#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "approved"
+  },
+  {
+    "name": "different spacing",
+    "target": "decisions/harbor  shipping.md",
+    "raw": "- [endorsed] Accepted [[decisions/harbor shipping.md#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "invalid"
+  },
+  {
+    "name": "different note",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] Accepted [[Other#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "invalid"
+  },
+  {
+    "name": "different line",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] Accepted [[Harbor shipping#^0123456789ab]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "invalid"
+  },
+  {
+    "name": "citation only",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] Accepted src:[[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "invalid"
+  },
+  {
+    "name": "different digest",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] Accepted [[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "invalid",
+    "badDigest": true
+  },
+  {
+    "name": "pointer formed by removing a stamp",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] Accepted [(by:alice 2026-01-02)[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (2026-03-10)",
+    "result": "invalid"
+  },
+  {
+    "name": "pointer in metadata",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] Accepted (unsourced - owner fiat, see [[Harbor shipping#^{id}]]) #stated (by:alice 2026-03-10) (2026-03-10)",
+    "result": "invalid"
+  },
+  {
+    "name": "second pointer disagrees",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] Accepted [[Harbor shipping#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "invalid",
+    "extraTarget": "Other"
+  },
+  {
+    "name": "both pointers match",
+    "target": "Harbor shipping",
+    "raw": "- [endorsed] Accepted [[Harbor shipping#^{id}]] [[Other#^{id}]] #stated (by:alice 2026-03-10) (unsourced - owner fiat, review) (2026-03-10)",
+    "result": "approved",
+    "extraTarget": "Other"
+  }
+]

@@ -1,6 +1,7 @@
 """Exercise the installed client commands with disposable homes and invented notes."""
 
 import contextlib
+import hashlib
 import http.client
 import io
 import json
@@ -109,6 +110,21 @@ class Installed(unittest.TestCase):
         text = body["content"][0]["text"]
         self.assertEqual(json.loads(text), body["structuredContent"])
         return body["structuredContent"], (len(text.encode()), len(reply))
+
+    def test_legacy_receipt_is_only_for_verified_removal(self):
+        app = self.home / "old.pyz"
+        entry = {"args": ["-I", "-S", str(app)]}
+        # Exercise the original four-file layout offline with local stand-in contents.
+        files = {name: name.encode() for name in install.LEGACY_FILES}
+        self.assertEqual(set(files), set(install.FILES) - {"current-answer/endorsement.py"})
+        digests = {name: hashlib.sha256(content).hexdigest() for name, content in files.items()}
+        with patch.dict(install.LEGACY_FILES, digests):
+            old = install.bundle(entry, files.__getitem__, digests)
+            self.assertEqual(install.receipt(app, old, removing=True), entry)
+            with self.assertRaisesRegex(ValueError, "older resolver"):
+                install.receipt(app, old, removing=False)
+            with self.assertRaisesRegex(ValueError, "modified"):
+                install.receipt(app, old + b"changed", removing=True)
 
     def test_lifecycle(self):
         other = {"command": "keep", "args": ["one", "two"]}
@@ -242,6 +258,17 @@ class Installed(unittest.TestCase):
         self.binary.unlink()
         failed, _ = self.ask("codex", "pager", "2026-03-01")
         self.assertEqual((failed["state"], failed["reason"]), ("unknown", "incomplete"))
+
+    def test_a_dismissal_does_not_renew_an_expired_approval(self):
+        with (self.root / "vaults/org/projects/machines.md").open("a") as note:
+            note.write("- [endorsed] Dismissed [[Machines#^0b3ad41b7f05]] #stated (by:nora 2026-07-01) "
+                       "(unsourced - owner fiat, review) (2026-07-01)\n")
+        subprocess.run([self.binary, "sync", "--root", self.root, "--no-fetch"],
+                       env=self.env, cwd=self.home, check=True, stdout=subprocess.DEVNULL)
+        self.setup_client("codex", "--apply")
+        answer, _ = self.ask("codex", "press hums", "2026-07-02")
+        self.assertEqual(answer["state"], "unknown")
+        self.assertEqual(answer["unconfirmed"][0]["endorsed_by"], [])
 
     def test_frozen_cases(self):
         judge = oracle.Oracle()

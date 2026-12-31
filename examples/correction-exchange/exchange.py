@@ -35,6 +35,8 @@ import time
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "eval"))
 import mcp  # noqa: E402
+sys.path.insert(0, str(REPO / "examples/current-answer"))
+from endorsement import is_endorsement  # noqa: E402
 
 NOTICE_SCHEMA = "exograph-correction-notice/1"
 REF_SCHEMA = "exograph-correction-ref/1"
@@ -941,10 +943,11 @@ def verify_review_and_disputes(client, obs, endorser_keys, dispute_keys, cache, 
 
     endorsement_dates = []
     for ekey in sorted(endorser_keys):
-        e_matches, _ = read_observation(client, ekey, cache, revisions)
-        for e_obs in e_matches:
+        e_matches, texts = read_observation(client, ekey, cache, revisions)
+        for e_obs, text in zip(e_matches, texts):
             collect_obs_identifiers(ekey, e_obs, cache, forbidden_substrings, forbidden_words, raw_ids)
             if (e_obs.get("category") == "endorsed"
+                    and is_endorsement(text, ekey[2], e_obs.get("pointers", []))
                     and e_obs.get("provenance") == "stated"
                     and is_direct_human_author(e_obs)
                     and not e_obs.get("superseded_by")

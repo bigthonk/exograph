@@ -398,6 +398,17 @@ function blankSpans(text: string, spans: ReadonlyArray<readonly [number, number]
  * pointers (spec 8.4).
  */
 export function parseLine(raw: string): ParsedLine {
+  return parseObservation(raw);
+}
+
+/** Original wiki targets outside metadata, before the display body collapses whitespace. */
+export function lineLinks(raw: string) {
+  const links: string[] = [];
+  parseObservation(raw, links);
+  return links;
+}
+
+function parseObservation(raw: string, targets?: string[]): ParsedLine {
   const head = observationHead(raw);
   const rest = (head ? raw.slice(head.start) : raw.replace(/^\s*-\s+/, '')).trimEnd();
 
@@ -463,6 +474,14 @@ export function parseLine(raw: string): ParsedLine {
       : undefined;
 
   remove.sort((x, y) => x[0] - y[0]);
+  if (targets) {
+    // Both lists are in source order. Exclude citations and links inside removed marks.
+    let i = 0;
+    for (const [start, end] of links) {
+      while ((remove[i]?.[1] ?? Infinity) <= start) i++;
+      if (!overlaps(start, end, remove[i])) targets.push(rest.slice(start + 2, end - 2));
+    }
+  }
   let body = '';
   let at = 0;
   for (const [start, end] of remove) {

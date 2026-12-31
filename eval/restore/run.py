@@ -16,6 +16,8 @@ import tempfile
 EVAL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(EVAL))
 import mcp  # noqa: E402
+sys.path.insert(0, str(EVAL.parent / "examples/current-answer"))
+from endorsement import endorsement_in  # noqa: E402
 
 REPO = "example.test/kitchen/timer"
 PRIVATE = {"vault": "person/alice", "note": "trial.md"}
@@ -311,6 +313,7 @@ def action(answers, reference):
     rule, = current
     if not any(line["category"] == "endorsed" and not line.get("superseded_by")
                and line["author"]["actor"] == "person:bob"
+               and endorsement_in(answers["review"], line)
                and line["pointers"] == [pointer("endorses", rule)]
                for line in answers["review"]["lines"]):
         return "HOLD (old endorsement)"

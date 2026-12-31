@@ -23,6 +23,7 @@ import type {
   ReviewKind,
 } from '../api/generated';
 import { textByLine } from '../provenance';
+import { verifiedReview } from './dismissal';
 import { inScope, type Scope } from './scope';
 
 /** The line categories a note must be read for: what the briefing's groups are made of. */
@@ -216,6 +217,14 @@ async function readNote(
     }
     next = read.next;
   }
+  await Promise.all(
+    [...lines].map(async ([number, line]) => {
+      if (line.category === 'endorsed' && !(await verifiedReview(line, text.get(number)))) {
+        lines.set(number, { ...line, cut: true });
+        cut = true;
+      }
+    }),
+  );
   if (cut) gaps.push({ kind: 'cut', what: 'note', note: note.path });
   return {
     note: {

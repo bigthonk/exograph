@@ -16,13 +16,18 @@ import urllib.request
 import zipfile
 
 NAME = "exograph-resolve"
-# The four runtime files from v0.2.0. No checkout, package manager or run-time download.
-REV = "8f98e09245db7552a2be5c3d8576f72434e62238"
-FILES = {
+# Keep the original v0.2.0 manifest for verified removal of existing installs.
+LEGACY_FILES = {
     "resolve-mcp/server.py": "f017e5d8e5941d4e22b64dc59c4553ef679a55eb71be370801e7183586939d43",
     "current-answer/current_answer.py": "ccfa7c9daaa880c8d701ee716cb50e9da8b06d9bdacfddaaa69fb09a2ff1ca53",
     "current-answer/question_words.py": "c12056e82b43baf5ab21bd2ce21b59e1e21a4001c6032f6e3813dce7dddffcc6",
     "current-answer/tool_client.py": "56bf69300db0a384265e8e9a09aca2e441ac1e40b1364e090097f46ecb28066b",
+}
+REV = "31b247e11ef873b99a4f90993c4e75318c10c31b"
+FILES = {
+    **LEGACY_FILES,
+    "current-answer/current_answer.py": "92b54bb3c283ca522f4a0eecdd0872626337e1fe4477d8d43a1ec6b05f6bb7db",
+    "current-answer/endorsement.py": "9d71760aaedd618aba2a16545d3cfcde8fedd75e3ed1132b316a565e252925be",
 }
 MAIN = b"""import sys
 sys.path.insert(0, sys.argv[0] + '/resolve-mcp')
@@ -31,13 +36,13 @@ main()
 """
 
 
-def bundle(entry, read):
+def bundle(entry, read, files=FILES):
     """Reproducible bytes, including the exact entry we own for safe removal."""
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as out:
         out.writestr(zipfile.ZipInfo("__main__.py"), MAIN)
         out.writestr(zipfile.ZipInfo("entry.json"), json.dumps(entry, sort_keys=True))
-        for name, digest in FILES.items():
+        for name, digest in files.items():
             content = read(name)
             if hashlib.sha256(content).hexdigest() != digest:
                 raise ValueError(f"checksum mismatch for {name}")
@@ -135,15 +140,18 @@ def write_file(path, before, after):
             temp.unlink(missing_ok=True)
 
 
-def receipt(app, installed):
+def receipt(app, installed, *, removing):
     if installed is None:
         return None
     with zipfile.ZipFile(io.BytesIO(installed)) as archive:
         entry = json.loads(archive.read("entry.json"))
+        legacy = "current-answer/endorsement.py" not in archive.namelist()
         if (not isinstance(entry, dict) or not isinstance(entry.get("args"), list)
                 or entry["args"][:3] != ["-I", "-S", str(app)]
-                or bundle(entry, archive.read) != installed):
+                or bundle(entry, archive.read, LEGACY_FILES if legacy else FILES) != installed):
             raise ValueError(f"unrecognized or modified {app}")
+        if legacy and not removing:
+            raise ValueError("older resolver installed, remove it before reinstalling")
         return entry
 
 
@@ -161,7 +169,7 @@ def setup(args):
     servers = doc.get(key, {})
     existing = servers.get(NAME)
     installed = read_file(app)
-    owned = receipt(app, installed)
+    owned = receipt(app, installed, removing=args.remove)
     if NAME in servers and (not owned or existing != owned):
         raise ValueError(f"refusing to change unrelated or modified {NAME} in {config}")
 

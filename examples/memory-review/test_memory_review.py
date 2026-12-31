@@ -1042,6 +1042,9 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(self.queue(), [(["A", "B"], ["competing"])])
         tie, = self.out["open"]["items"][0]["findings"][0]["because"]
         self.assertIn("unconfirmed", tie)
+        self.line("Dismissed", "endorsed", start="2026-10-02", to="B")
+        self.write()
+        self.assertEqual(self.queue(), [(["A", "B"], ["competing"])])
         self.line("agent", "endorsed", start="2026-10-02", by="quill", to="B")
         self.line("guess", "endorsed", start="2026-10-02", prov="inferred", to="B")
         self.line("undated", "endorsed", start="", to="B")

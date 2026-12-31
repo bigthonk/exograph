@@ -18,6 +18,7 @@ import datetime
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import stat
@@ -27,6 +28,9 @@ import unicodedata
 
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "current-answer"))
+from endorsement import is_endorsement, review_history
 
 PACKET_VERSION = 1
 DEFAULT_MD_BUDGET = 8192
@@ -464,6 +468,9 @@ class ReplayClient:
 class ObsRecord:
     """One verified observation line read from an Exograph note."""
 
+    def is_endorsement(self):
+        return is_endorsement(self.raw_line, self.line_id, self.obs.get("pointers", []))
+
     def __init__(self, vault, note, checksum, obs, raw_line, text):
         self.vault = vault
         self.note = note
@@ -830,7 +837,8 @@ def evaluate_all_states(all_records, records_by_id, edge_set, day):
     """Evaluate endorsement validity BEFORE using endorsements to confirm replacements (fixed point)."""
     endorse_edges = {}  # target_key -> list[endorser_key]
     for fk, rel, tk in sorted(edge_set):
-        if rel == "endorses" and fk in all_records and tk in all_records:
+        if (rel == "endorses" and fk in all_records and tk in all_records
+                and all_records[fk].is_endorsement()):
             endorse_edges.setdefault(tk, []).append(fk)
 
     # Start with no confirmed human endorsements; iteratively compute active endorsements
@@ -1376,6 +1384,9 @@ def build_packet_data(
     if line_id is not None:
         adj = {}
         for fk, rel, tk in edge_set:
+            # Keep the edge in the record without joining claims through a dismissal.
+            if rel == "endorses" and not all_records[fk].is_endorsement():
+                continue
             adj.setdefault(fk, set()).add(tk)
             adj.setdefault(tk, set()).add(fk)
 
@@ -1482,6 +1493,10 @@ def build_packet_data(
     recorded_questions = []
     authority_requirements = []
     related_actions = []
+    reviews = review_history(
+        (k for k, rec in all_records.items()
+         if rec.category == "endorsed" and not rec.is_endorsement()),
+        supersedes_out)
     raw_claim_pool = set()
     upcoming_count = 0
     unsafe_line_break_count = 0
@@ -1515,7 +1530,7 @@ def build_packet_data(
                 related_actions.append((rec, is_disputed_ctx))
             if not is_disputed_ctx:
                 continue
-        elif rec.category == "endorsed" and not is_disputed_ctx:
+        elif (rec.category == "endorsed" or key in reviews) and not is_disputed_ctx:
             continue
         elif rec.category in CHALLENGE_CATEGORIES and not is_disputed_ctx:
             continue

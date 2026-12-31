@@ -31,7 +31,10 @@ line would hold, not a sentence.
 | `unknown` | The record does not settle it. `reason` says why: nothing matches, no line that was stated or endorsed by a human holds, a line that counts was replaced only by one that is neither, a line starts later, such a line holds but does not match and is tied to a match by too little (such as an objection, an inference, a planned change or an endorsement that is over), a line has no date, several projects share the name, what was read has bytes that are not UTF-8, or not everything could be read and checked. |
 
 An endorsement is no answer, so these states do not speak of it. One that confirms a
-line is named with that line.
+line is named with that line. Review writes both Dismiss and Endorse as
+`[endorsed]`. The prepared dismissal confirms nothing. Other endorsements
+beginning with `Dismissed` are ambiguous and cannot confirm the line either.
+A separate endorsement still counts while it holds.
 An `unknown` answer can still list lines it found, so read `state` first. Each line comes
 with its exact text, vault, file, line number, note checksum, author and dates. A line
 written more than once in a note is listed once, with every line number, and the exact text
