@@ -10,7 +10,7 @@ at the indexed head.
 From the repository root, with Python 3.9+, Git 2.29+ and Cargo, run
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
 work=$(mktemp -d)
 python3 examples/drift-review/sample.py "$work/edit"
 python3 examples/drift-review/review.py --root "$work/edit" --as person:ines
@@ -184,7 +184,7 @@ If you agree with Theo after inspecting the change at `doubled`, read
 to the disposable sample with the existing write tool.
 
 ```sh
-bin=rattle/rust/target/debug/exograph
+bin=target/debug/exograph
 "$bin" call --root "$work/edit" --as person:theo note_append "$(cat demo/decision/correction.json)"
 "$bin" sync --root "$work/edit" --no-fetch
 python3 examples/drift-review/review.py --root "$work/edit" --as person:ines --path retries.md

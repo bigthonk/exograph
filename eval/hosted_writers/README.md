@@ -6,7 +6,7 @@ no answer comes? This evaluation runs real `exograph serve --http` processes, wi
 and an MCP session for every worker. No model, no account, and no network but loopback.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked --release -p exograph
+cargo build --manifest-path Cargo.toml --locked --release -p exograph
 python3 eval/hosted_writers/run.py                        # about a minute
 python3 eval/hosted_writers/run.py --only "a new note"    # the parts with this in their name
 python3 eval/hosted_writers/run.py --only disagreement --out disagreement.json

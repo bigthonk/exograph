@@ -24,7 +24,7 @@ after building and staging the release as [below](#reproduce-the-comparison),
 compare three client launches using two builds.
 
 ```sh
-checkout="$PWD/rattle/rust/target/debug/exograph"
+checkout="$PWD/target/debug/exograph"
 release="$PWD/target/release-check/exograph-v0.2.0-x86_64-unknown-linux-musl/exograph"
 python3 -B scripts/example-compatibility/clients.py \
   --client codex-dev "$checkout" codex-workflow,client-freshness \
@@ -242,8 +242,8 @@ history here uses a root with no repositories.
 ## Reproduce the comparison
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH="$PWD/rattle/rust/target/debug/exograph"
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH="$PWD/target/debug/exograph"
 python3 scripts/example-compatibility/test_check.py -v
 python3 scripts/example-compatibility/check.py --binary "$EXOGRAPH"
 python3 scripts/example-compatibility/check.py --binary scripts/example-compatibility/incomplete.py

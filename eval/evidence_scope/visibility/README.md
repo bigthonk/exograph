@@ -5,8 +5,8 @@ client that prepares a follow-up from a saved handoff. From the repository root
 with Python 3.11 or later, run
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 eval/evidence_scope/visibility/test_visibility.py -v
+cargo build --manifest-path Cargo.toml --locked -p exograph
+EXOGRAPH_BINARY=target/debug/exograph python3 eval/evidence_scope/visibility/test_visibility.py -v
 ```
 
 For comparison with the frozen binary from the parent evaluation, run

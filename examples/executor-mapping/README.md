@@ -18,13 +18,13 @@ before-and-after rationale.
 
 Run from the repository root on Linux with Python 3.10+ and the portable
 `exograph` binary (either on `PATH`, built at
-`rattle/rust/target/debug/exograph`, or passed via `EXOGRAPH`). Each run uses
+`target/debug/exograph`, or passed via `EXOGRAPH`). Each run uses
 only public synthetic fixtures in an isolated UTC temporary home (including
 all child `exograph` processes).
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-export EXOGRAPH=rattle/rust/target/debug/exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
+export EXOGRAPH=target/debug/exograph
 python3 -I -B examples/executor-mapping/replay.py --binary "$EXOGRAPH"
 python3 -B -Werror -m unittest discover -s examples/executor-mapping -v
 ```

@@ -17,8 +17,8 @@ import scope
 # The content job covers these integration tests on both reduced routes.
 CONTENT = {
     "tests/site.rs",
-    "rattle/rust/crates/exograph/tests/site.rs",
-    "rattle/rust/crates/exo_cli/tests/first_prompt.rs",
+    "crates/exograph/tests/site.rs",
+    "crates/exo_cli/tests/first_prompt.rs",
 }
 PROPS = "docs/audits/harness/2026-12-p1-props"
 
@@ -70,7 +70,7 @@ def consumers(files):
     for path in files:
         if path.startswith(PROPS + "/"):
             manifests[f"{PROPS}/Cargo.toml"] = "props"
-        match = re.match(r"(rattle/rust/(?:crates/[^/]+|platform|compat))/", path)
+        match = re.match(r"((?:crates/[^/]+|platform|compat))/", path)
         if match:
             manifests[match[1] + "/Cargo.toml"] = "rewrite"
     for missing in manifests.keys() - files.keys():
@@ -81,6 +81,8 @@ def consumers(files):
         package = posixpath.dirname(manifest)
         try:
             config = tomllib.loads(text)
+            if "package" not in config and "workspace" in config:
+                continue
             targets = [config.get("lib", {})]
             for kind in ("bin", "test", "bench", "example"):
                 targets.extend(config.get(kind, []))
@@ -222,7 +224,7 @@ def expand(files, source, base, path, kind):
     elif name in files:
         found = [name]
     elif name == "ui/dist/embed.rs" and source in {
-        "src/mcp/api/assets.rs", "rattle/rust/crates/exo_cli/src/api/assets.rs"
+        "src/mcp/api/assets.rs", "crates/exo_cli/src/api/assets.rs"
     }:
         # Both Web paths generate this before compiling with the UI feature.
         return []

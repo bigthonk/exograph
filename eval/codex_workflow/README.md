@@ -5,7 +5,7 @@ private project capture, see whether the policy reaches a fresh project
 prompt, and tell whether the next session recovered the exact correction?
 The prompt alone earns no credit for a tool call or a decision.
 
-Run the offline test with `cargo test --locked --manifest-path rattle/rust/Cargo.toml
+Run the offline test with `cargo test --locked --manifest-path Cargo.toml
 -p exograph --test codex_workflow`. The baseline at b8e9d38c6 registers the
 client but lacks the workflow check and policy.
 
@@ -33,8 +33,8 @@ The client script chooses the calls. Served history cannot establish use.
 With Codex CLI on PATH, in this checkout on Linux, run
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-python3 -I eval/codex_workflow/run.py rattle/rust/target/debug/exograph --real-cli
+cargo build --locked --manifest-path Cargo.toml -p exograph
+python3 -I eval/codex_workflow/run.py target/debug/exograph --real-cli
 ```
 
 This uses the installed CLI for registration, inspection and prompt rendering

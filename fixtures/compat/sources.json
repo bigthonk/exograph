@@ -624,7 +624,7 @@
    "git": true,
    "steps": [
     {"upstream":"web","at":"private/web"},
-    {"file":"home/.gitconfig","text":["[credential]","\thelper = store",""]},
+    {"file":"home/.gitconfig","text":["[credential]","\thelper =", "\thelper = store",""]},
     {"file":"home/.git-credentials","text":["http://dan:sesame@{git host}",""]},
     {
      "file": "work/r/exograph.toml",
@@ -701,7 +701,7 @@
      "expect": {
       "home/": "",
       "home/.git-credentials (private)": ["http://dan:sesame@{git host, encoded}",""],
-      "home/.gitconfig": ["[credential]","\thelper = store",""],
+      "home/.gitconfig": ["[credential]","\thelper =", "\thelper = store",""],
       "work/": "",
       "work/r/": "",
       "work/r/exograph.toml": [
@@ -819,6 +819,7 @@
    "git": true,
    "steps": [
     {"upstream":"web","at":"private/web"},
+    {"file":"home/.gitconfig","text":["[credential]","\thelper =",""]},
     {
      "file": "work/r/exograph.toml",
      "text": [
@@ -893,6 +894,7 @@
      "files": ".",
      "expect": {
       "home/": "",
+      "home/.gitconfig": ["[credential]","\thelper =",""],
       "work/": "",
       "work/r/": "",
       "work/r/exograph.toml": [

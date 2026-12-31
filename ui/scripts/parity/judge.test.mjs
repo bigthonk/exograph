@@ -514,7 +514,7 @@ describe('the report', () => {
     });
     const list = JSON.stringify({ suites, errors: [] });
     return {
-      original: false,
+      builtHere: false,
       triple: 'x86_64-unknown-linux-musl',
       revision: 'a'.repeat(40),
       head: 'b'.repeat(40),
@@ -651,7 +651,7 @@ describe('the report', () => {
     copyFileSync(join(UI, '..', '.gitignore'), join(repo, '.gitignore'));
     // The traces and the report of the browser can hold a token as the log can.
     for (const file of ['raw.log', 'results.json', 'artifacts/x/trace.zip']) {
-      const path = `target/ui-parity/original-x/${file}`;
+      const path = `target/ui-parity/rewrite-x/${file}`;
       const said = git('-c', 'core.excludesFile=/dev/null', 'check-ignore', path);
       expect(said.toString().trim()).toBe(path);
     }
@@ -819,7 +819,7 @@ describe('npm run parity', () => {
     const { repo, git, script } = checkout();
     git('config', 'status.showUntrackedFiles', 'no');
     writeFileSync(join(repo, 'ui', 'public', 'extra.svg'), '<svg/>');
-    const args = [script, '--original'];
+    const args = [script, '--build'];
     const done = spawnSync(process.execPath, args, { encoding: 'utf8', env });
     expect(done.status).toBe(1);
     expect(done.stderr).toContain('needs a checkout without uncommitted changes');
@@ -828,7 +828,7 @@ describe('npm run parity', () => {
     rmSync(join(repo, 'ui', 'public', 'extra.svg'));
     writeFileSync(
       join(repo, '.git', 'info', 'exclude'),
-      'extra.svg\nvite.config.js\nscratch*/\n.DS_Store\ndist/\nnode_modules/\n__pycache__/\n/target\n',
+      'extra.svg\nvite.config.js\nscratch*/\n.DS_Store\ndist/\nnode_modules/\n__pycache__/\n/target\n/tests/ui/target/\n/examples/import/target/\n',
     );
     for (const name of [
       join('ui', 'public', 'extra.svg'),
@@ -850,7 +850,14 @@ describe('npm run parity', () => {
       mkdirSync(join(repo, 'ui', 'public'));
     }
     // What the tools leave is no change: this gets as far as the UI's build.
-    for (const left of ['ui/dist', 'ui/node_modules/x', 'eval/handoff/__pycache__']) {
+    for (const left of [
+      'ui/dist',
+      'ui/node_modules/x',
+      'eval/handoff/__pycache__',
+      'examples/import/target/debug',
+      'tests/ui/target/debug',
+      'examples/import/exposure/__pycache__',
+    ]) {
       mkdirSync(join(repo, left), { recursive: true });
       writeFileSync(join(repo, left, 'x'), 'x');
     }
@@ -887,7 +894,7 @@ describe('npm run parity', () => {
       'ui/package.json': JSON.stringify({ scripts: { build: 'node wait.cjs' } }),
       'ui/wait.cjs': wait,
     });
-    const runner = spawn(process.execPath, [script, '--original'], { env, stdio: 'ignore' });
+    const runner = spawn(process.execPath, [script, '--build'], { env, stdio: 'ignore' });
     const end = new Promise((done) => runner.on('exit', done));
     const pid = await vi.waitFor(() => {
       const text = readFileSync(join(repo, 'target', 'pid'), 'utf8');

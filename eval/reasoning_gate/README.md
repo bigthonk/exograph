@@ -22,7 +22,7 @@ python3 eval/reasoning_gate/test_gate.py -v
 ```
 
 This runs independently of the networked root in [docs/EVAL.md](../../docs/EVAL.md).
-For a local build, pass `--binary rattle/rust/target/debug/exograph` before
+For a local build, pass `--binary target/debug/exograph` before
 `--candidate` and set `EXOGRAPH` to that path for the tests. No model, key,
 installer, or extra MCP tool is involved.
 

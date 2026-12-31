@@ -33,8 +33,8 @@ anything received or read after it stays out.
 For the recall check, build the portable rewrite first:
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-python3 eval/launch_metrics/recall_check.py --binary rattle/rust/target/debug/exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
+python3 eval/launch_metrics/recall_check.py --binary target/debug/exograph
 ```
 
 It saves an invented line in one server session and looks for it in a new one. Four `ok`

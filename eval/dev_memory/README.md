@@ -22,7 +22,7 @@ It calls a model, so it costs money. Nothing is scored by a program: read the an
 does not run it.
 
 ```sh
-cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --release --locked --manifest-path Cargo.toml -p exograph
 python3 eval/dev_memory/fresh.py setup ~/dev-memory-run --issue     # about 20 seconds
 python3 eval/dev_memory/fresh.py ask ~/dev-memory-run investigate "<prompt>" --check
 python3 eval/dev_memory/fresh.py ask ~/dev-memory-run save "save" --after investigate --save
@@ -127,7 +127,7 @@ Run this alongside the [development memory workflow](../../examples/dev-memory/R
 The same portable build works for both questions. Skip `fresh.py` for this one.
 
 ```sh
-cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --release --locked --manifest-path Cargo.toml -p exograph
 python3 -B eval/dev_memory/revert.py
 python3 -B -m unittest discover -s eval/dev_memory -v
 ```
@@ -195,7 +195,7 @@ Run this alongside the [development memory workflow](../../examples/dev-memory/R
 with the same portable build. Skip `fresh.py` for this one.
 
 ```sh
-cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --release --locked --manifest-path Cargo.toml -p exograph
 python3 -B eval/dev_memory/exception.py
 python3 -B -m unittest discover -s eval/dev_memory -v
 ```

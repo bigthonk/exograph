@@ -388,7 +388,7 @@ def run(binary, root, say=print):
 
 def main():
     parser = argparse.ArgumentParser(description="A hosted memory for a person and three agents, played and checked.")
-    parser.add_argument("--binary", default=bootstrap.BINARY, help="default: the release build in rattle/rust")
+    parser.add_argument("--binary", default=bootstrap.BINARY, help="default: the release build in .")
     parser.add_argument("--keep", metavar="FOLDER", help="make the root here, a folder that does not exist, and leave it")
     args = parser.parse_args()
     if not os.path.isfile(args.binary):

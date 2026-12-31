@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prints which crates of rattle/rust/ crates.io does not have in the version of
+"""Prints which crates of ./ crates.io does not have in the version of
 packaging/version.sh yet, as arguments for cargo: `-p exo_hash -p exo_json ...`, or nothing
 when it has them all. .github/workflows/publish.yml publishes these, so a run that stopped
 half way can be run again.
@@ -7,7 +7,7 @@ half way can be run again.
     python3 packaging/unpublished_crates.py
 
 A crate whose `publish` is false is left out, which is all of them until the owner says
-otherwise in rattle/rust/Cargo.toml. Exit 1 when the index of crates.io does not answer.
+otherwise in Cargo.toml. Exit 1 when the index of crates.io does not answer.
 Python standard library only, 3.9 or later.
 """
 import json
@@ -17,7 +17,7 @@ import sys
 import urllib.error
 import urllib.request
 
-MANIFEST = pathlib.Path(__file__).resolve().parent.parent / "rattle/rust/Cargo.toml"
+MANIFEST = pathlib.Path(__file__).resolve().parent.parent / "Cargo.toml"
 INDEX = "https://index.crates.io"
 
 

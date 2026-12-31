@@ -232,7 +232,7 @@ def evaluate(server, root, verbose):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", default=HERE.parents[1] / "rattle/rust/target/debug/exograph")
+    parser.add_argument("--binary", default=HERE.parents[1] / "target/debug/exograph")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)

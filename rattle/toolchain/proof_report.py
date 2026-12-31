@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Records what one run of the Rattle build proved, and from which sources (issue #432).
 
-On the Rattle builder, from rattle/:
+On the Rattle builder, from the repository root:
 
-    python3 toolchain/proof_report.py run --out REPORT.json      # prove, test, and record
-    python3 toolchain/proof_report.py show REPORT.json           # print a report again
-    python3 toolchain/proof_report.py cite REPORT.json LABEL...  # one target's evidence
+    python3 rattle/toolchain/proof_report.py run --out REPORT.json      # prove, test, and record
+    python3 rattle/toolchain/proof_report.py show REPORT.json           # print a report again
+    python3 rattle/toolchain/proof_report.py cite REPORT.json LABEL...  # one target's evidence
 
 `run` asks Bazel for every target of the module and its proof settings, runs the rules
-check (rt/check.py), then `bazel test` on the targets asked for (all of `//...` unless
+check (rattle/check.py), then `bazel test` on the targets asked for (all of `//...` unless
 patterns are given), and writes the report: the revisions of Exograph and Rattle, the
 compiler's digest, Bazel's version, the machine, and for every target what happened to
 it. With `--mode checker` it runs each crate's `NAME.dev` trial instead, which gives no
@@ -22,7 +22,7 @@ that passed with exceptions, 5 for a checker run, and 2 for a report that cannot
 (or, for `run`, a report file that exists already: a run never writes over a file).
 
 Startup options go in --bazel and the options of `test` in --bazel-flags, written with
-`=`, as for rt/check.py. toolchain/REPORT.md describes the format.
+`=`, as for rattle/check.py. toolchain/REPORT.md describes the format.
 """
 
 import argparse
@@ -40,7 +40,7 @@ import sys
 import tempfile
 import time
 
-MODULE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MODULE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCHEMA = "exograph-rattle-proof-report/1"
 
 FIELDS = ("schema", "id", "state", "mode", "started", "ended", "scope", "source", "tools", "host", "rules_check", "plan", "build", "verdict", "targets")
@@ -65,7 +65,7 @@ ALL = "//..."
 # of a build, so only these are taken from --bazel-flags.
 MODULE_OPTIONS = ("--override_module", "--override_repository", "--registry", "--lockfile_mode", "--repository_cache", "--distdir")
 # The Bazel options that are known to leave the build and the tests whole: those of
-# rattle/.bazelrc, and those that say where caches are, how much of the machine to use and
+# .bazelrc, and those that say where caches are, how much of the machine to use and
 # what to print. A run with any other option is not all clear, since nothing here knows
 # what the option leaves out (`--test_filter`, `--run_under`, `--deleted_packages`, ...).
 KNOWN_OPTIONS = (
@@ -878,6 +878,14 @@ def source_problems(report):
     return problems
 
 
+def rules_path(report):
+    """Keep the path printed by reports recorded before the module moved."""
+    if any(str(t.get("label")).startswith(("//rt/crates/", "//rust/crates/"))
+           for t in report.get("targets") or []):
+        return "rt/check.py"
+    return "rattle/check.py"
+
+
 def judge(report):
     """The verdict of a report, from its contents alone: {"result", "reasons"}. `all clear`
     needs a finished proved build of all of `//...` in which every target was built with
@@ -902,9 +910,9 @@ def judge(report):
 
     check = report.get("rules_check") or {}
     if not check.get("ran"):
-        incomplete.append("the rules check (rt/check.py) did not run")
+        incomplete.append(f"the rules check ({rules_path(report)}) did not run")
     elif check.get("exit") != 0:
-        failed.append(f"the rules check (rt/check.py) failed with exit code {check.get('exit')}")
+        failed.append(f"the rules check ({rules_path(report)}) failed with exit code {check.get('exit')}")
 
     plan = report.get("plan") or {}
     if not plan.get("ok"):
@@ -1262,7 +1270,7 @@ def render(report, everything=False):
         # Bazel counts an action under each runner that took part, so these overlap.
         lines.append(f"Actions:     {actions.get('executed', 0)} executed" + (f". Bazel's counts by runner, which are not parts of that number: {how}" if how else ""))
     check_words = "did not run" if not check.get("ran") else check.get("summary") or f"exit code {check.get('exit')}"
-    lines.append(f"Rules check: {check_words} (rt/check.py reads the BUILD files; it proves nothing)")
+    lines.append(f"Rules check: {check_words} ({rules_path(report)} reads the BUILD files; it proves nothing)")
     lines += [f"  - {problem}" for problem in check.get("problems") or []]
     if not (report.get("plan") or {}).get("ok"):
         lines.append(f"Plan:        Bazel could not list the targets: {(report.get('plan') or {}).get('error')}")
@@ -1518,7 +1526,7 @@ def _run(args, runner, module, out):
     report["tools"]["bazel"] = said.strip().removeprefix("bazel ") or None
     save(report, out)
 
-    check = os.path.join(module, "rt", "check.py")
+    check = os.path.join(module, "rattle", "check.py")
     if os.path.isfile(check):
         code, said, problems = runner.call([sys.executable, check], module, capture=True)
         if code is not None and not runner.cut:
@@ -1576,9 +1584,9 @@ def _run(args, runner, module, out):
             of_rattle = any(label.partition("//")[0].lstrip("@").rstrip("+~") == "rattle" for label in read_by_bazel)
             read_by_bazel += ["//:" + name for name in MODULE_FILES if os.path.lexists(os.path.join(module, name))]
             # The rules check is no Bazel target: it is a file, and it reads what is under
-            # rt/crates, through links too. Every file it can reach there is looked at.
-            reached = files_under(module, "rt/crates")
-            read_by_bazel += ["//:rt/check.py"] + ["//:" + path for path in reached or []]
+            # rattle/crates, through links too. Every file it can reach there is looked at.
+            reached = files_under(module, "rattle/crates")
+            read_by_bazel += ["//:rattle/check.py"] + ["//:" + path for path in reached or []]
             outside = inputs_not_in_git(read_by_bazel, {"": (module, []), **({"rattle": (rattle, ["build/rattle"])} if rattle else {})})
             report["source"]["exograph"]["inputs_not_in_git"] = outside[""] if whole and reached is not None else None
             report["source"]["rattle"]["inputs_not_in_git"] = outside.get("rattle") if of_rattle else None
@@ -1692,7 +1700,7 @@ def main(argv=None):
     running.add_argument("--bazel", metavar="COMMAND", default="bazel", help="the bazel command, with its startup options")
     running.add_argument("--bazel-flags", metavar="FLAGS", default="", help="options of `bazel test` (or `run`), after the verb, written with =")
     running.add_argument("--exclude", metavar="PATTERN", action="append", default=[], help="targets to leave out; the report lists them")
-    running.add_argument("--module", metavar="DIR", default=MODULE, help="the Bazel module to report on (default: the rattle/ folder this file is in)")
+    running.add_argument("--module", metavar="DIR", default=MODULE, help="the Bazel module to report on (default: the repository root)")
     running.add_argument("patterns", nargs="*", metavar="PATTERN", help=f"targets to ask for (default: {ALL})")
     showing = commands.add_parser("show", help="print a report, and exit with its verdict")
     showing.add_argument("report")

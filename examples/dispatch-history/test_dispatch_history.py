@@ -26,7 +26,7 @@ LATE = CASE["correction"]["line"]
 FIRST_ID = CASE["lines"]["first"]["line_id"]
 LATE_ID = CASE["lines"]["late"]["line_id"]
 DAY = "2026-02-20"
-BINARY = Path(os.environ.get("EXOGRAPH", REPO / "rattle/rust/target/debug/exograph")).resolve()
+BINARY = Path(os.environ.get("EXOGRAPH", REPO / "target/debug/exograph")).resolve()
 SCRIPT = HERE / "dispatch_history.py"
 
 sys.path.insert(0, str(HERE))

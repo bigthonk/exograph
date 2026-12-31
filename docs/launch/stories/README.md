@@ -55,7 +55,7 @@ From the repository root with Git, Python 3.9+ and the pinned Rust toolchain.
 After the build, these checks use only local fixtures and stored answers.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph --bin exograph --target-dir target/portable
+cargo build --locked --manifest-path Cargo.toml -p exograph --bin exograph --target-dir target/portable
 python3 docs/launch/stories/test_stories.py
 python3 eval/compare/report.py eval/compare/results/2026-12-18 --check
 python3 eval/compare/gate.py eval/compare/results/2026-12-18

@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "exo_hkdf",
+    deps = [
+        "@rattle//library/std",
+        "//crates/exo_hash",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_hkdf_test",
+    size = "small",
+    crate = ":exo_hkdf",
+)

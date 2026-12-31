@@ -3,7 +3,7 @@
 
     python3 demo/atlas-sample/test_atlas_sample.py
 
-The tests of the export need the release build in rattle/rust, or EXOGRAPH_BINARY. Without
+The tests of the export need the release build in ., or EXOGRAPH_BINARY. Without
 one they are skipped, and the last line says so.
 """
 from concurrent.futures import ThreadPoolExecutor

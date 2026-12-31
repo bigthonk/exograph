@@ -32,12 +32,12 @@ import clauses
 import fixtures
 
 REPO = Path(__file__).resolve().parents[2]
-BUILD = ["cargo", "build", "--locked", "--manifest-path", "rattle/rust/Cargo.toml", "-p", "exograph"]
+BUILD = ["cargo", "build", "--locked", "--manifest-path", "Cargo.toml", "-p", "exograph"]
 # What a build reads: the workspace, the toolchain pin and Cargo's settings, if any.
-INPUTS = ["rattle/rust", "rust-toolchain.toml", "rust-toolchain", ".cargo", "rattle/.cargo"]
+INPUTS = [".", "rust-toolchain.toml", "rust-toolchain", ".cargo", "rattle/.cargo"]
 MOST_PAGES = 50
 
-# One edit each in a copy of rattle/rust: (what it does, file, old text, new text, the kinds
+# One edit each in a copy of .: (what it does, file, old text, new text, the kinds
 # that must be among those reported).
 FAULTS = (
     ("no change", None, "", "", set()),
@@ -61,8 +61,8 @@ def output(*command, **options):
 
 
 def source_state():
-    """HEAD, the tree of rattle/rust in it, and what differs from it in the inputs."""
-    return (output("git", "rev-parse", "HEAD"), output("git", "rev-parse", "HEAD:rattle/rust"),
+    """HEAD, the tree of . in it, and what differs from it in the inputs."""
+    return (output("git", "rev-parse", "HEAD"), output("git", "rev-parse", "HEAD:."),
             output("git", "status", "--porcelain", "--untracked-files=all", "--", *INPUTS))
 
 
@@ -96,7 +96,7 @@ def build():
     revision, tree, changes = before
     return binary, {
         "Source revision": f"`{revision}`" + (", **with uncommitted changes**" if changes else ""),
-        "`rattle/rust` tree": f"`{tree}`" + (" at that revision" if changes else ""),
+        "`.` tree": f"`{tree}`" + (" at that revision" if changes else ""),
         "Built with": f"`{' '.join(BUILD)}`, "
                       f"{output('rustc', '--version', env=build_environment())}. Compiler and profile "
                       "settings in the environment were left out; those of a Cargo config file "
@@ -269,18 +269,18 @@ def run_controls(answers):
 
 
 def run_faults():
-    """Builds a copy of rattle/rust once for each fault and judges it. Each row: what was
+    """Builds a copy of . once for each fault and judges it. Each row: what was
     changed, the kinds that must be reported, those of the graph route, those of search."""
     judged = []
     # One copy, so that each build compiles only what an edit touches. A binary is judged
     # while the next is built.
     with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(max_workers=2) as pool:
         copy = Path(directory)
-        shutil.copytree(REPO / "rattle/rust", copy / "rattle/rust", ignore=shutil.ignore_patterns("target"))
+        shutil.copytree(REPO / ".", copy / ".", ignore=shutil.ignore_patterns("target"))
         shutil.copy(REPO / "rust-toolchain.toml", copy)
         for number, (_, name, old, new, _) in enumerate(FAULTS):
             if name:
-                file = copy / "rattle/rust/crates" / name
+                file = copy / "crates" / name
                 right = file.read_text(encoding="utf-8")
                 if right.count(old) != 1:
                     raise RuntimeError(f"{name}: {old!r} stands there {right.count(old)} times")
@@ -305,14 +305,14 @@ def table(head, rows):
 
 
 def proof_record():
-    sources = output("git", "rev-parse", "HEAD:rattle/rt/crates")
-    changed = output("git", "status", "--porcelain", "--untracked-files=all", "--", "rattle/rt/crates")
+    sources = output("git", "rev-parse", "HEAD:rattle/crates")
+    changed = output("git", "status", "--porcelain", "--untracked-files=all", "--", "rattle/crates")
     same = sources == clauses.PROOF["sources"] and not changed
     targets = " and ".join(f"`{t}`" for t in clauses.PROOF["targets"])
     return (f"`bazel test` of {targets} passed at Exograph `{clauses.PROOF['exograph']}` with Rattle "
             f"`{clauses.PROOF['rattle']}`. This checkout has "
-            + ("the same `rattle/rt/crates`." if same else
-               "**another `rattle/rt/crates`, for which this evaluation has no recorded proof run.**"))
+            + ("the same `rattle/crates`." if same else
+               "**another `rattle/crates`, for which this evaluation has no recorded proof run.**"))
 
 
 def shown(clause, problems, seen):
@@ -382,7 +382,7 @@ def report(record, asked, planted, faults, built=True):
         table(["Answer", "Change", "Must report", "Reported"],
               [(asked, what, words(wanted), words(got) + ("" if got == wanted else " **(wrong)**"))
                for asked, what, wanted, got in planted]),
-        "**Faulty builds.** " + ("Each row is one edit in a copy of `rattle/rust` (`FAULTS` in `run.py`), "
+        "**Faulty builds.** " + ("Each row is one edit in a copy of `.` (`FAULTS` in `run.py`), "
                                  "built and judged like the binary above." if faults else
                                  "Not run. `--faults` runs them."),
         *([table(["Edit", "Must report", "`/api/graph`", "`search`"],

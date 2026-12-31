@@ -486,8 +486,8 @@ real server answered, and `sample/tern.md` the copy made from it.
 python3 examples/context-export/test_context_export.py                                 # offline
 python3 examples/context-export/record.py --binary target/release/exograph --check     # a real server
 python3 examples/context-export/access_change.py --binary target/release/exograph      # access and corrections
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-EXOGRAPH=rattle/rust/target/debug/exograph python3 -B examples/context-export/test_compare.py
+cargo build --manifest-path Cargo.toml --locked -p exograph
+EXOGRAPH=target/debug/exograph python3 -B examples/context-export/test_compare.py
 ```
 
 Without `EXOGRAPH` the comparison tests skip the live round trip. With it, two

@@ -15,9 +15,9 @@ From the repository root, build the portable binary and run the two-client
 service fixture and test suite in isolated temporary homes:
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-python3 eval/revision_cases/replay/fixture.py --binary rattle/rust/target/debug/exograph
-python3 scripts/example-tests/run.py --binary rattle/rust/target/debug/exograph eval/revision_cases/replay
+cargo build --locked --manifest-path Cargo.toml -p exograph
+python3 eval/revision_cases/replay/fixture.py --binary target/debug/exograph
+python3 scripts/example-tests/run.py --binary target/debug/exograph eval/revision_cases/replay
 ```
 
 With `--export-dir`, the fixture saves an owner-only bundle for each project
@@ -28,7 +28,7 @@ bundles locally, run
 ```sh
 work=$(mktemp -d)
 python3 eval/revision_cases/replay/fixture.py \
-  --binary rattle/rust/target/debug/exograph --export-dir "$work/exports"
+  --binary target/debug/exograph --export-dir "$work/exports"
 python3 eval/revision_cases/replay/benchmark.py --budget 3 \
   --input "$work/exports/fair.replay.json" \
   --input "$work/exports/harbor.replay.json" \
@@ -329,7 +329,7 @@ three built-in baselines under the same inspection budget (`K = 3`):
 ```sh
 work=$(mktemp -d)
 python3 eval/revision_cases/replay/fixture.py \
-  --binary rattle/rust/target/debug/exograph --export-dir "$work/exports"
+  --binary target/debug/exograph --export-dir "$work/exports"
 
 python3 eval/revision_cases/replay/benchmark.py \
   --budget 3 \

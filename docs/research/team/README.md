@@ -84,7 +84,7 @@ A result belongs to one team, one Exograph build and one config of people. They 
 - **Exograph.** One build for the whole pilot: a published release, or one commit built
   from source. `exograph --version` cannot tell builds apart, so record the SHA-256 of
   the binary on the host. The repository holds two implementations, the original (`src/`,
-  frozen) and the rewrite (`rattle/rust/`); say which was built. If the build has to
+  frozen) and the rewrite (`./`); say which was built. If the build has to
   change, that is a new series, and counts from two series are never added together.
 - **Clients.** Each member records the name, version and model of each client they
   connect. People keep the version they have.

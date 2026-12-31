@@ -21,7 +21,7 @@ The run fails (exit 1) on any problem. An answer that differs from the contract 
 way already written down in `KNOWN` is printed and counted and does not fail the run;
 an entry of `KNOWN` that no longer happens does, so the list cannot go stale.
 
-`--replay` is the standing test on real data: after `rm -rf index/` and a sync, every
+`--replay` is the standing test on real data: after rebuilding `index/rattle-v1/`, every
 answer except those of `status` and `note_append` must come back identical, cursors
 included. Because the session's own writes change the vault, the answers compared are
 the ones given when every read call was asked again at the end of the session.

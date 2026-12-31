@@ -8,8 +8,8 @@ It runs a real binary over MCP stdio on generated notes, with no model, network 
 [context_cost](../context_cost/README.md) measures one handoff. This is about long histories.
 
 ```sh
-cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-python3 eval/resolution_cost/run.py --binary rattle/rust/target/release/exograph \
+cargo build --release --locked --manifest-path Cargo.toml -p exograph
+python3 eval/resolution_cost/run.py --binary target/release/exograph \
   --revision "$(git rev-parse --short HEAD)" --out target/resolution.json
 python3 eval/resolution_cost/report.py target/resolution.json   # prints the tables again
 python3 eval/resolution_cost/run_test.py                        # needs no binary

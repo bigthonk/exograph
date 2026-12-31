@@ -1,0 +1,94 @@
+//! exo_x509_rt: the native Rattle rewrite of `//crates/exo_x509` (issue #10). X.509
+//! certificates (RFC 5280) for the git transport's TLS client: parsing, the signature
+//! algorithms the transport accepts, and matching a host name against a certificate's
+//! subjectAltName (RFC 6125).
+//!
+//! It parses what server authentication needs and refuses what it cannot judge: an
+//! unknown critical extension, a duplicate extension, or anything that is not strict
+//! DER. A signature or key algorithm outside the supported ones (`SignatureAlgorithm`,
+//! `PublicKeyInfo`) still parses: as a `signature_algorithm` of None, so nothing can be
+//! checked against it, or as an `Unsupported` key, which `verify_signature` refuses.
+//! Chain building and the trust store are `exo_trust`'s.
+//!
+//! What is proved (NOTES.md has the details):
+//! - the crate is `#![total]`, `verify_signature` included: no function panics, loops
+//!   forever or does IO, on any input;
+//! - `parse` returns what the DER says (`specs/Cert.antt`, `CertIs`): the fields of a
+//!   returned certificate are the RFC 5280 decoding of the input under exo_der_rt's spec
+//!   of strict DER, the validity times included (all but a `signature_algorithm` of
+//!   None), and it fails closed on extensions (`specs/Extensions.antt`);
+//! - `verify_signature` answers what RSASSA-PKCS1-v1_5 and RSASSA-PSS verification
+//!   (exo_rsa_rt's specs) and FIPS 186-5 ECDSA verification (exo_ecdsa_rt's `verifies`)
+//!   answer (`specs/Sig.antt`);
+//! - `matches_dns_name` and `matches_ip` compute the byte-level RFC 6125 matching of
+//!   `specs/Name.antt`.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod cert;
+mod name;
+mod oids;
+mod sig;
+mod tag;
+
+#[cfg(test)]
+mod tests;
+
+pub use cert::{
+    BasicConstraints, Certificate, Curve, GeneralName, KEY_USAGE_DIGITAL_SIGNATURE,
+    KEY_USAGE_KEY_CERT_SIGN, PublicKeyInfo, parse,
+};
+pub use name::{matches_dns_name, matches_ip};
+pub use sig::{SignatureAlgorithm, verify_signature};
+
+/// Why a certificate or a signature was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum X509Error {
+    /// Not strict DER, or not the structure RFC 5280 gives.
+    Malformed,
+    /// An algorithm, key type or curve outside the supported list.
+    Unsupported,
+    /// An extension marked critical that this crate does not process (RFC 5280,
+    /// section 4.2: such a certificate must be refused).
+    UnknownCriticalExtension,
+    /// The same extension appears twice.
+    DuplicateExtension,
+    /// The signature does not verify under the key.
+    BadSignature,
+}
+
+impl std::fmt::Display for X509Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            X509Error::Malformed => "malformed certificate",
+            X509Error::Unsupported => "unsupported algorithm or key in certificate",
+            X509Error::UnknownCriticalExtension => "certificate has an unknown critical extension",
+            X509Error::DuplicateExtension => "certificate repeats an extension",
+            X509Error::BadSignature => "signature does not verify",
+        })
+    }
+}
+
+impl std::error::Error for X509Error {}
+
+/// Every DER error is `Malformed`, as in exo_x509.
+impl From<exo_der_rt::DerError> for X509Error {
+    fn from(_: exo_der_rt::DerError) -> X509Error {
+        X509Error::Malformed
+    }
+}
+
+/// Byte-for-byte equality.
+fn same(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ true ↔ a.now ≡ b.now }
+{
+    a == b
+}
+
+/// Byte-for-byte equality, as `specs.same_bytes` computes it.
+fn bytes_eq(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same_bytes a.now b.now }
+{
+    same(a, b)
+}

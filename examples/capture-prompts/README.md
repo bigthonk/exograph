@@ -64,8 +64,8 @@ Run from the repository root with Python 3.9+ and Git. Use invented text.
 The client is simulated. The MCP server, write and read-back are real.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH_BINARY=rattle/rust/target/debug/exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH_BINARY=target/debug/exograph
 python3 examples/capture-prompts/capture.py
 python3 examples/capture-prompts/capture.py --enable juniper --binary "$EXOGRAPH_BINARY"
 python3 examples/capture-prompts/capture.py --enable juniper --mode proposal --binary "$EXOGRAPH_BINARY"

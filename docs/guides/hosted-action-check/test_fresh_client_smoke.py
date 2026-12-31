@@ -26,7 +26,7 @@ HERE = Path(__file__).resolve().parent
 REPO = smoke.REPO
 GUIDE = smoke.GUIDE.read_text(encoding="utf-8")
 NOTES = (HERE / "README.md").read_text(encoding="utf-8")
-BINARY = Path(os.environ.get("EXOGRAPH") or REPO / "rattle/rust/target/debug/exograph").resolve()
+BINARY = Path(os.environ.get("EXOGRAPH") or REPO / "target/debug/exograph").resolve()
 FOLDERS = ("examples/action-check", "examples/hosted-smoke")
 STOP = {"status": "unavailable", "changes": [], "reason": "cannot_verify"}
 # Written out here, not taken from the smoke: what it must do, name and refuse.

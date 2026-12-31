@@ -115,12 +115,12 @@ status check. A lock file's presence doesn't identify a holder or prove
 it's still busy. The two builds tested here both reported `exograph 0.1.0`.
 The 0.1.0 release installer and Homebrew tap used the repository root build, and so does
 `cargo install exograph`. From 0.2.0, the release installer and the Homebrew tap install
-the `rattle/rust` build.
+the `.` build.
 
 | Build | Lease mentioned on refusal | Local Git repository |
 | --- | --- | --- |
 | Repository root (SQLite) | `index/lease.lock` | Uses system Git. Check that the source is an accessible full clone. |
-| `rattle/rust` | `index/rattle-v1/sync.lock` | Can accept a path in `init` but fetches only over HTTP(S). A local path, `file://` or SSH source needs an existing mirror and won't refresh from that URL. Check for a supported remote with the owner. |
+| `.` | `index/rattle-v1/sync.lock` | Can accept a path in `init` but fetches only over HTTP(S). A local path, `file://` or SSH source needs an existing mirror and won't refresh from that URL. Check for a supported remote with the owner. |
 
 Read `repos` and `behind` as repository counts. Each row in `refs` describes
 one tracked ref. Detailed status includes current refs too.
@@ -136,7 +136,7 @@ one tracked ref. Detailed status includes current refs too.
   failed. The unfiltered answer gives the reason and the time the failures
   began in that entry's `sync_error`. Read it locally, check the address and
   the credentials Git uses, and let the indexer try again. It goes once an
-  attempt works. Only the `rattle/rust` build and its native twin report it.
+  attempt works. Only the `.` build and its native twin report it.
   With the repository root build `failing` is always false, so check the
   indexer's log there.
 - **Indexed with null lag** means remote freshness is unknown. If an indexer

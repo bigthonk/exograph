@@ -61,7 +61,7 @@ and request while delivery is uncertain, including after `unchanged`.
 Remove the private files only once the attempt is settled.
 
 The workflow example handles **one observation**.
-The [CLI](../../rattle/rust/crates/exograph/cargo/reconcile.md) accepts
+The [CLI](../../crates/exograph/cargo/reconcile.md) accepts
 1–50 without relations or a per-call model. It needs an uncut read within
 2,000 lines and the tool size limit. A batch must follow the original
 revision immediately, in order under one new `write_id`. Never replay part.
@@ -157,9 +157,9 @@ simulated unsupported writer, and abstention on lost access or ambiguous
 duplicates in the hosted example.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-writer="$PWD/rattle/rust/target/debug/exograph"
-cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --test reconcile_append
+cargo build --manifest-path Cargo.toml --locked -p exograph
+writer="$PWD/target/debug/exograph"
+cargo test --manifest-path Cargo.toml --locked -p exograph --test reconcile_append
 EXOGRAPH_BINARY="$writer" python3 -B examples/memory-workflow/recovery_test.py
 EXOGRAPH_BIN="$writer" python3 -B examples/investigations/test_hosted.py
 ```

@@ -29,7 +29,7 @@ sys.path.insert(0, str(HERE.parent))
 import mcp  # noqa: E402
 
 SCHEMA_VERSION = 2
-BINARY = HERE.parents[1] / "rattle/rust/target/release/exograph"
+BINARY = HERE.parents[1] / "target/release/exograph"
 VAULT = "team/dispatch"
 CALLER = ["--as", "person:alice"]
 OUTSIDER = ["--as", "person:bob"]

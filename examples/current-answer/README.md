@@ -176,7 +176,7 @@ that line carries its own later `@effective` end date.
   new line answers it.
 - It answers from the notes the server has indexed. `exograph status` counts those it skipped,
   such as notes that are too large, and a line in one of them is not seen.
-- There are two servers: the original in `src/`, and the rewrite in `rattle/rust/`. A line in a note
+- The original is archived at `legacy-rust-final`. The root builds the rewrite. A line in a note
   with a backslash, or with bytes that are not UTF-8, in its file name is not seen. The original
   passes over it in a search without saying so, and the rewrite counts the note as skipped. The
   original also trims a name, so that a path that starts with a space is another one to it. It then

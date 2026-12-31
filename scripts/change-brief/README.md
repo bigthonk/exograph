@@ -188,7 +188,7 @@ person. The server can maintain its index as usual.
 From the Exograph source root:
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
 python3 -B scripts/change-brief/test_brief.py -v
 ```
 

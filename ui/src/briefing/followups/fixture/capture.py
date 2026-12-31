@@ -6,7 +6,7 @@ the server serves for a late correction and not a shape somebody typed. The line
 events of `eval/resolution_cases/arrivals.py`, as that file writes them, under one question
 that the follow-up is about. Each reading has the lines written down by its day:
 
-    cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+    cargo build --manifest-path Cargo.toml --locked -p exograph
     python3 ui/src/briefing/followups/fixture/capture.py            # rewrites turnstile.json
     python3 ui/src/briefing/followups/fixture/capture.py --check    # exits 1 when a new capture differs
 
@@ -89,7 +89,7 @@ def read(binary, recorded, extra):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--binary", default=os.path.join(REPO_ROOT, "rattle", "rust", "target", "debug", "exograph"))
+    parser.add_argument("--binary", default=os.path.join(REPO_ROOT, "target", "debug", "exograph"))
     parser.add_argument("--check", action="store_true", help="compare with turnstile.json and write nothing")
     args = parser.parse_args()
     binary = os.path.abspath(args.binary)

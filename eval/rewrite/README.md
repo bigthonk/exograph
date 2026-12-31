@@ -13,7 +13,7 @@ repository root. Building may download crates.
 
 ```sh
 revision=$(git rev-parse HEAD)
-CARGO_TARGET_DIR="$PWD/target" cargo build --manifest-path rattle/rust/Cargo.toml \
+CARGO_TARGET_DIR="$PWD/target" cargo build --manifest-path Cargo.toml \
   --release --locked --target x86_64-unknown-linux-gnu -p exograph
 bin=target/x86_64-unknown-linux-gnu/release/exograph
 ```

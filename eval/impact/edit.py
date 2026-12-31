@@ -16,7 +16,7 @@ from unittest.mock import patch
 import run
 
 
-BINARY = run.HERE.parents[1] / "rattle/rust/target/debug/exograph"
+BINARY = run.HERE.parents[1] / "target/debug/exograph"
 TARGET = "tickets.py"
 REVISION = ("org", "revision.md")
 

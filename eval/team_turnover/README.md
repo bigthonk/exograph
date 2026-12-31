@@ -7,8 +7,8 @@ Exograph binary. No model, key or network is needed for the evaluation.
 
 ```sh
 python3 eval/team_turnover/turnover_test.py       # check the evaluation without a binary
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-python3 eval/team_turnover/run.py --binary rattle/rust/target/debug/exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
+python3 eval/team_turnover/run.py --binary target/debug/exograph
 ```
 
 Without `--binary`, the runner uses `target/release/exograph`. A successful run

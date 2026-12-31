@@ -23,7 +23,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "examples/dev-memory"))
 from memory import PAGE, PAGES, Session, category, claim  # noqa: E402
 
-BINARY = os.environ.get("EXOGRAPH_BINARY", REPO / "rattle/rust/target/release/exograph")
+BINARY = os.environ.get("EXOGRAPH_BINARY", REPO / "target/release/exograph")
 PROJECT = "example.test/parcel/dispatch"
 VAULT = "team/platform"
 PRIVATE_VAULT = "person/mara"

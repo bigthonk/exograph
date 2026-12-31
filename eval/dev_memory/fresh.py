@@ -133,7 +133,7 @@ def main():
     made = commands.add_parser("setup")
     made.add_argument("folder", type=Path)
     made.add_argument("--issue", action="store_true")
-    made.add_argument("--binary", default=str(REPO / "rattle/rust/target/release/exograph"))
+    made.add_argument("--binary", default=str(REPO / "target/release/exograph"))
     asked = commands.add_parser("ask")
     asked.add_argument("folder", type=Path)
     asked.add_argument("name")

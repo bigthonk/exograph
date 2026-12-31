@@ -11,7 +11,7 @@ binary. The tests create disposable homes, receipts and vaults, remove the
 log, compare the two rules and put the log back.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
 python3 -I -B examples/approval-explanation/test_explain.py -v
 ```
 

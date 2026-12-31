@@ -20,7 +20,7 @@ CASE = json.loads((AXES / "case.json").read_text())
 QUESTION = next(q for q in CASE["questions"] if q["id"] == "known-feb-20")
 DAY = QUESTION["on"]
 LATE = CASE["correction"]["line"]
-BINARY = Path(os.environ.get("EXOGRAPH", "rattle/rust/target/debug/exograph")).resolve()
+BINARY = Path(os.environ.get("EXOGRAPH", "target/debug/exograph")).resolve()
 
 
 def tree(root):

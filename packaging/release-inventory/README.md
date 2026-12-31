@@ -31,7 +31,7 @@ python3 -I packaging/release-inventory/reconcile.py \
 
 Omit files you don't have. Repeat options for other clients and platforms.
 Use `--source examples/resolve-mcp/server.py` for a known checkout entry
-point, or `--source rattle/rust/target/debug/exograph` for a known local build.
+point, or `--source target/debug/exograph` for a known local build.
 With a bare command or wrapper, first establish the actual path in the
 client's launch environment. The tool never searches PATH, reads client
 configuration, opens a vault, runs programs under inspection, unpacks

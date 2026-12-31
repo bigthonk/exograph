@@ -160,20 +160,15 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install --no-self-update
-      - run: cargo test --locked --test site
-      - run: cargo test --locked --manifest-path rattle/rust/Cargo.toml -p exograph -p exo_cli --test site --test first_prompt
+      - run: cargo test --locked --manifest-path Cargo.toml -p exograph -p exo_cli --test site --test first_prompt
 
   rust:
-    name: fmt, clippy, build, test
+    name: Default product and native layout
     needs: [scope, place]
     if: needs.scope.outputs.route == 'full'
     runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.place.outputs.self_hosted, ',rust,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-latest"') }}
     # Only self-hosted jobs get the shorter limit; 360 is GitHub's default.
     timeout-minutes: ${{ contains(needs.place.outputs.self_hosted, ',rust,') && 90 || 360 }}
-    # With the audit's test files there are about 55 test binaries. Built with full debug
-    # info and incremental data, they filled the runner's disk ("No space left on
-    # device") during Build. Line tables keep file and line numbers in backtraces;
-    # incremental data only helps a later build on the same machine, which CI never has.
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -197,21 +192,17 @@ jobs:
           rustc --version
           cargo --version
 
-      - name: Format
-        run: cargo fmt --all --check
-
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: Build
-        run: cargo build --workspace --all-targets --locked
-
-      # --no-fail-fast: one run reports every failing test binary, not only the first.
-      - name: Test
-        run: cargo test --workspace --locked --no-fail-fast
+      - name: Check the default product and native crate layout
+        run: |
+          cargo build --locked
+          test "$(target/debug/exograph --version)" = "exograph $(packaging/version.sh)"
+          cargo tree --locked --workspace --all-features --target all > "$RUNNER_TEMP/dependencies"
+          if grep -i sqlite "$RUNNER_TEMP/dependencies"; then exit 1; fi
+          python3 rattle/check.py
+          python3 rattle/check_test.py
 
   rewrite:
-    name: Rattle rewrite (fmt, clippy, build, test)
+    name: Portable Rust (fmt, clippy, build, test)
     needs: [scope, place]
     if: needs.scope.outputs.route == 'full'
     runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.place.outputs.self_hosted, ',rewrite,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-24.04"') }}
@@ -247,20 +238,20 @@ jobs:
           cargo --version
 
       - name: Format
-        run: cargo fmt --manifest-path rattle/rust/Cargo.toml --all --check
+        run: cargo fmt --manifest-path Cargo.toml --all --check
 
       - name: Clippy
-        run: cargo clippy --manifest-path rattle/rust/Cargo.toml --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --manifest-path Cargo.toml --workspace --all-targets --locked -- -D warnings
 
       - name: Build
-        run: cargo build --manifest-path rattle/rust/Cargo.toml --workspace --all-targets --locked
+        run: cargo build --manifest-path Cargo.toml --workspace --all-targets --locked
 
       - name: Test
         # The conflicting merge in exo_history runs without a global Git config.
         env:
           GIT_COMMITTER_NAME: Test
           GIT_COMMITTER_EMAIL: test@example.test
-        run: cargo test --manifest-path rattle/rust/Cargo.toml --workspace --locked --no-fail-fast
+        run: cargo test --manifest-path Cargo.toml --workspace --locked --no-fail-fast
 
   # The sequence-level property tests of audit P1 (check 1.9): a reference model run side
   # by side with a real root through the real tools. The harness is a package of its own
@@ -301,7 +292,7 @@ jobs:
       # A failure is shrunk to a minimal sequence, which the log shows. The committed
       # seeds under proptest-regressions/ are replayed first. --locked reads the
       # harness's own Cargo.lock: a change to exograph's dependencies needs it updated
-      # too (`cargo update -p exograph` in that directory), or this step fails.
+      # too (`cargo update --workspace` in that directory), or this step fails.
       - name: Test (cargo test --locked --release)
         working-directory: docs/audits/harness/2026-12-p1-props
         run: cargo test --locked --release
@@ -317,14 +308,10 @@ jobs:
           persist-credentials: false
 
       # Runs `cargo deny check` against deny.toml. This release of the action ships cargo-deny 0.22.2.
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
-
       - name: Check the workspace built by release.yml
-        # Report both results even when the original fails its check.
-        if: ${{ !cancelled() }}
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
-          manifest-path: rattle/rust/Cargo.toml
+          manifest-path: Cargo.toml
           arguments: --all-features --config deny.toml
 
   scripts:
@@ -428,7 +415,7 @@ jobs:
   # addresses. The runner passes no credential on and blocks nothing. The examples
   # import one another's helpers, so a change to one of them runs them all.
   # scripts/example-tests/README.md says how each file is run and names the few that
-  # are not. The second build is the import planner of the root package
+  # are not. The second build is the standalone import planner
   # (examples/import/main.rs). Three tests of examples/import/exposure give its plans
   # to the exposure report. Without it they skip, and the runner fails their file.
   examples:
@@ -448,9 +435,10 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install --no-self-update
       - run: python3 scripts/example-tests/test_run.py
-      - run: cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-      - run: cargo build --locked --example import
-      - run: python3 scripts/example-tests/run.py --binary rattle/rust/target/debug/exograph
+      - run: cargo build --locked -p exograph
+      - run: cargo build --locked --manifest-path examples/import/Cargo.toml --examples
+      - run: cargo test --locked --manifest-path examples/import/Cargo.toml
+      - run: python3 scripts/example-tests/run.py --binary target/debug/exograph
 
   required:
     name: Required checks

@@ -869,7 +869,7 @@ def show_scorecard(o, sc):
 # ---------------------------------------------------------------------------
 
 def find_binary(given):
-    portable = os.path.join(REPO, "rattle", "rust", "target", "release", "exograph")
+    portable = os.path.join(REPO, "target", "release", "exograph")
     for cand in [given, os.environ.get("EXOGRAPH_BINARY"), portable, shutil.which("exograph")]:
         if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
             return os.path.abspath(cand)

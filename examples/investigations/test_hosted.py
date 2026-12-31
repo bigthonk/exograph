@@ -23,7 +23,7 @@ def binary():
     if supplied := os.environ.get("EXOGRAPH_BIN"):
         return Path(supplied).resolve()
     build = subprocess.run(
-        ["cargo", "build", "--manifest-path", "rattle/rust/Cargo.toml", "--locked",
+        ["cargo", "build", "--manifest-path", "Cargo.toml", "--locked",
          "-p", "exograph", "--message-format=json-render-diagnostics"],
         cwd=HERE.parents[1], stdout=subprocess.PIPE, text=True, check=True)
     for artifact in map(json.loads, build.stdout.splitlines()):

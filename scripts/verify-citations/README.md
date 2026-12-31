@@ -302,8 +302,8 @@ public fixtures. The code tests use Git 2.29+ to create a local mirror.
 No model, account or network is needed with a built binary.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH="$PWD/rattle/rust/target/debug/exograph"
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH="$PWD/target/debug/exograph"
 TZ=Pacific/Kiritimati python3 scripts/verify-citations/verify_test.py -v
 TZ=Pacific/Honolulu python3 scripts/verify-citations/verify_test.py -v
 ```

@@ -973,7 +973,7 @@ def describe(binary):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--binary", default=os.path.join("rattle", "rust", "target", "debug",
+    parser.add_argument("--binary", default=os.path.join("target", "debug",
                                                          "exograph"))
     parser.add_argument("--report", help="write what was checked to this file, as JSON")
     parser.add_argument("--keep", help="an empty or new directory to run in, kept afterwards")

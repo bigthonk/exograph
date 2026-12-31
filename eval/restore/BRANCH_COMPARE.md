@@ -32,13 +32,13 @@ same revision as the copies, write the report into a **new** private directory
 outside all roots:
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
 (
   set -eu
   umask 077
   mkdir "$PRIVATE"
   python3 -IB eval/restore/branch_compare.py \
-    --binary rattle/rust/target/debug/exograph \
+    --binary target/debug/exograph \
     --as person:alice \
     --base "$BASE" \
     --left "$LEFT" \
@@ -210,7 +210,7 @@ isolated temporary homes and checks source checksums, access boundaries,
 ancestor verification, missing-data withholding, and input reversal symmetry:
 
 ```sh
-python3 -IB eval/restore/branch_compare_test.py --binary rattle/rust/target/debug/exograph -v
+python3 -IB eval/restore/branch_compare_test.py --binary target/debug/exograph -v
 ```
 
 Omit `--binary` (and leave `EXOGRAPH` unset) to run only the pure helper tests.

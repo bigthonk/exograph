@@ -15,7 +15,7 @@ import collect
 import explore
 from test_explore import HERE, sample
 
-BINARY = os.environ.get("EXOGRAPH", HERE.parents[1] / "rattle/rust/target/debug/exograph")
+BINARY = os.environ.get("EXOGRAPH", HERE.parents[1] / "target/debug/exograph")
 INCOMPLETE = {"coverage": "incomplete", "candidates": [], "prior": []}
 
 

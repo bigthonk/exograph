@@ -5,8 +5,8 @@
                                       [--binary target/release/exograph]
 
 Python standard library only. The corpus is the eight public repositories listed in
-docs/EVAL.md, fetched over https by `exograph sync`: with system git by the reference
-binary, in process by the Rattle build of `rattle/`. When the first sync fails, or
+docs/EVAL.md, fetched over https by `exograph sync` using system Git with the
+portable Cargo build. When the first sync fails, or
 reports success without a mirror of every repository, the script stops and says so.
 
 The root is of config schema 2 (docs/CONTRACT.md, section 7): vaults per scope and a

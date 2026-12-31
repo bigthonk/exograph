@@ -9,7 +9,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[1]
-BINARY = PROJECT / "rattle/rust/target/debug/exograph"
+BINARY = PROJECT / "target/debug/exograph"
 
 sys.path.insert(0, str(PROJECT / "demo/decision"))
 from run import EXPECTED, Root

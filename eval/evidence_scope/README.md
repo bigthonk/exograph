@@ -88,8 +88,8 @@ To reuse the original build above, set `EXOGRAPH_BINARY=target/debug/exograph`
 instead. Without the variable the tests look for `exograph` on `PATH`.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-export EXOGRAPH_BINARY=rattle/rust/target/debug/exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
+export EXOGRAPH_BINARY=target/debug/exograph
 python3 -B eval/evidence_scope/run.py --binary "$EXOGRAPH_BINARY"
 python3 -B eval/evidence_scope/test_actions.py -v
 ```

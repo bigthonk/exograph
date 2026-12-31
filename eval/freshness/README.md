@@ -6,7 +6,7 @@ take to read, find and follow the new observation at the same checksum?
 Run from the repository root with Python 3.9+ and the standard library.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
 python3 eval/freshness/run.py --out freshness.json
 python3 eval/freshness/freshness_test.py
 ```

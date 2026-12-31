@@ -5,11 +5,11 @@ and wants to see what [Rattle](https://github.com/anthropics/rattle) changes:
 
 1. **The original Rust**, at the repository root (`src/`). Cargo builds it anywhere. Tests
    carry its correctness.
-2. **The Rattle-dialect rewrite**, `rattle/rust/crates/` (issue #10's "pure Rust rewrite").
+2. **The Rattle-dialect rewrite**, `crates/` (issue #10's "pure Rust rewrite").
    The files are plain `.rs`, std only. Cargo builds them, and so does Rattle through Bazel,
    which proves them free of undefined behaviour. In this dialect, overflow and bad indices
    panic as they do in Rust, and no contract can be written.
-3. **The native rewrite**, `rattle/rt/crates/` (issue #10, phases 2 and 3). The files are
+3. **The native rewrite**, `rattle/crates/` (issue #10, phases 2 and 3). The files are
    `.rt` in plain Rattle, with contracts, AnTT specs (`specs/*.antt`) and proofs
    (`proofs/*.antt`). Only Rattle builds them, and each one is checked against its dialect
    twin by differential tests.
@@ -24,7 +24,7 @@ file.
 
 ## The three at a glance
 
-| | Root Rust | Rattle dialect (`rattle/rust/`) | Native Rattle (`rattle/rt/`) |
+| | Root Rust | Rattle dialect (`./`) | Native Rattle (`rattle/`) |
 |---|---|---|---|
 | Files | `.rs` | `.rs` (or `.rt` with `#![dialect(Rust)]`) | `.rt`, plus `specs/*.antt` and `proofs/*.antt` |
 | Dependencies | crates.io (`sha2`, `rusqlite`, `tree-sitter`, ...) | std only (`rattle/CONVENTIONS.md`) | Rattle's std and the other native crates; the dialect twins only in tests |
@@ -64,7 +64,7 @@ pub fn hex_decode(hex: &str) -> Option<Vec<u8>> {
 }
 ```
 
-### 2. Rattle dialect: `rattle/rust/crates/exo_hash/src/hex.rs:6-41`
+### 2. Rattle dialect: `crates/exo_hash/src/hex.rs:6-41`
 
 ```rust
 pub fn hex_encode(bytes: &[u8]) -> String {
@@ -93,7 +93,7 @@ pub fn hex_decode(hex: &str) -> Option<Vec<u8>> {
 }
 ```
 
-### 3. Native Rattle: `rattle/rt/crates/exo_hash/src/hex.rt:3-66`
+### 3. Native Rattle: `rattle/crates/exo_hash/src/hex.rt:3-66`
 
 ```rust
 #[total]
@@ -126,7 +126,7 @@ pub fn hex_decode(hex: &str) -> Option<Vec<u8>>
 }
 ```
 
-The spec it is proved against, `rattle/rt/crates/exo_hash/specs/Hex.antt:15-35`:
+The spec it is proved against, `rattle/crates/exo_hash/specs/Hex.antt:15-35`:
 
 ```
 abbrev pub hex : List ℕ → List ℕ
@@ -139,10 +139,10 @@ unhex (_ ∷ []) = None
 unhex (high ∷ low ∷ rest) = cons_byte (val high) (val low) (unhex rest)
 ```
 
-The decoding loop's invariant, `rattle/rt/crates/exo_hash/proofs/Invariants.antt:30-37`:
+The decoding loop's invariant, `rattle/crates/exo_hash/proofs/Invariants.antt:30-37`:
 the bytes decoded so far, followed by `unhex` of the rest of the text, are `unhex` of the
 whole text, and the measure is `length h / 2 - i`. The round trip in both directions is
-proved by induction in `rattle/rt/crates/exo_hash/proofs/Hex.antt:33-53`
+proved by induction in `rattle/crates/exo_hash/proofs/Hex.antt:33-53`
 (`unhex-hex`, `hex-unhex`).
 
 ### What changed between the three
@@ -181,7 +181,7 @@ pub fn sha256(bytes: &[u8]) -> [u8; 32] {
 The root has no SHA-256 of its own. It calls the `sha2` crate (`Cargo.toml:127`), which is
 trusted, and is tested only through the digests it produces.
 
-### 2. Rattle dialect: `rattle/rust/crates/exo_hash/src/sha256.rs:61-107`
+### 2. Rattle dialect: `crates/exo_hash/src/sha256.rs:61-107`
 
 ```rust
 pub fn finalize(mut self) -> [u8; SHA256_LEN] {
@@ -211,7 +211,7 @@ pub fn sha256(bytes: &[u8]) -> [u8; SHA256_LEN] {
 }
 ```
 
-### 3. Native Rattle: `rattle/rt/crates/exo_hash/src/sha256.rt:27-135, 221-260`
+### 3. Native Rattle: `rattle/crates/exo_hash/src/sha256.rt:27-135, 221-260`
 
 ```rust
 pub struct Sha256 {
@@ -309,7 +309,7 @@ The specs and proofs behind them:
   (`is_clone = λ original copy. copy ≡ original`).
 - **What the tests still do.** The dialect and the port test the FIPS vectors (empty,
   `abc`, 448 and 896 bits, a million `a`: `sha256.rs:209-257`,
-  `rattle/rt/crates/exo_hash/src/tests/sha256.rt:14-62`). The root's one vector
+  `rattle/crates/exo_hash/src/tests/sha256.rt:14-62`). The root's one vector
   for a whole digest is the empty text's (`src/util.rs:1349-1356`), and it trusts `sha2`. In the port, the proofs show that the
   code equals the spec, and the vectors show that the spec is SHA-256.
 
@@ -334,7 +334,7 @@ CREATE INDEX edge_dst ON edge(ref_id, dst_tree, dst_sym);
 
 That forward and reverse lookups agree is SQLite's job.
 
-### 2. Rattle dialect: `rattle/rust/crates/exo_graph/src/csr.rs:387-420`
+### 2. Rattle dialect: `crates/exo_graph/src/csr.rs:387-420`
 
 The reverse rows come from a counting sort over the forward rows:
 
@@ -361,7 +361,7 @@ Each index is checked at run time. The function's comment says that the arrays a
 well formed ("the builder made them, or the decoder checked them"). The decoder does check
 them, at run time; that the builder's are is left to the tests.
 
-### 3. Native Rattle: `rattle/rt/crates/exo_graph/src/csr.rt:115-207, 256-264, 941-959`
+### 3. Native Rattle: `rattle/crates/exo_graph/src/csr.rt:115-207, 256-264, 941-959`
 
 The invariant is part of the type:
 
@@ -402,7 +402,7 @@ fn reverse_rows(fwd_off: &[u32], fwd_dst: &[u32], sym_count: usize) -> (Vec<u32>
 }
 ```
 
-The specs, `rattle/rt/crates/exo_graph/specs/Csr.antt:12-89`, define `Ascends` (the offsets
+The specs, `rattle/crates/exo_graph/specs/Csr.antt:12-89`, define `Ascends` (the offsets
 start at 0, never descend and end at the total), `InRow off vals k v` (`v` is in row `k`)
 and `Transposed`. The proof is split over these files:
 
@@ -443,7 +443,7 @@ and `Transposed`. The proof is split over these files:
 
 No codec: SQLite stores the rows.
 
-### 2. Rattle dialect: `rattle/rust/crates/exo_graph/src/codec.rs:57-59, 159-171`
+### 2. Rattle dialect: `crates/exo_graph/src/codec.rs:57-59, 159-171`
 
 ```rust
 fn put_u32(out: &mut Vec<u8>, value: u32) {
@@ -458,7 +458,7 @@ fn u32(&mut self) -> Result<u32, DecodeError> {
 }
 ```
 
-### 3. Native Rattle: `rattle/rt/crates/exo_graph/src/codec.rt:48-56, 196-213`
+### 3. Native Rattle: `rattle/crates/exo_graph/src/codec.rt:48-56, 196-213`
 
 ```rust
 #[total]
@@ -545,7 +545,7 @@ reads them back.
 - **Proofs.** `proofs/Invariants.antt` gives a loop its invariant and, where the function is
   `#[total]`, its measure, addressed by the loop's label. (A loop of a `#[partial]` function
   takes no measure, and many `for` loops need none written.) The answers to open goals go in `proofs/*.antt` modules
-  (`Hex`, `Fips`, `Transpose`). `bazel run //rt/crates/NAME:NAME_rt.dev` rechecks only what
+  (`Hex`, `Fips`, `Transpose`). `bazel run //rattle/crates/NAME:NAME_rt.dev` rechecks only what
   changed, in seconds after a one-line edit (below), and gives no verdict. The streams did not record how
   many runs each proof took. `exo_graph`'s worker kept seven full proved builds and several
   `.dev` logs; `exo_hash` landed in two commits.
@@ -693,7 +693,7 @@ BUILD file leaves its tests unproved. These numbers were not profiled further.
 
 ### Every native crate
 
-`python3 rattle/rt/check.py --table` prints this table from the tree. Tests count
+`python3 rattle/check.py --table` prints this table from the tree. Tests count
 the modules under `#[cfg(test)]` (in the file, or in their own files and folders), files under
 `src/tests/`, files whose names start with `test` or end in `_test` or `_tests`, and
 files whose names contain `differential`, `fixtures` or `vectors`. The "Rust dialect"
@@ -747,7 +747,7 @@ state of their crate; this table is counted on the current tree.
 ## What each native crate proves, and its open goals
 
 Every crate below builds proved, with no `proved = False` and no `unproved` on any rule
-(`python3 rattle/rt/check.py` checks both). Each crate's NOTES.md has the full list, and the open goals
+(`python3 rattle/check.py` checks both). Each crate's NOTES.md has the full list, and the open goals
 here are summarized from it.
 
 | Crate | Proved, in brief | Open goals (from NOTES.md) |
@@ -861,7 +861,7 @@ odd number of digits.
 The work also exposed these weak spots:
 
 - **Run-time guards that only a proof can remove.** The dialect's `push_byte` guard
-  (`rattle/rust/crates/exo_hash/src/sha256.rs:91`) and `exo_graph`'s "well formed" comment
+  (`crates/exo_hash/src/sha256.rs:91`) and `exo_graph`'s "well formed" comment
   (`csr.rs:384-386`) are both claims that a `.rs` file cannot state. The ports state them as
   ghost fields, proved wherever a value is built. `push_byte` then needs no guard. For the
   graph, `primary()` establishes the fields by checking the arrays at run time, in `build`
@@ -895,7 +895,7 @@ The work also exposed these weak spots:
   2^64 commits, and `line_counts` saturates a sum the twin adds plainly (PR #299 proved
   most of its index and arithmetic fallbacks unreachable).
 - **Calling a dialect crate costs totality.** The first streams depended on the dialect
-  crates (`//rust/crates/...`), so their callers had to be `#[unconfined]` and not total.
+  crates (`//crates/...`), so their callers had to be `#[unconfined]` and not total.
   Follow-ups moved every library to the native crates (the last, `exo_tools`, with PR
   #327), and gained totality or contracts over those crates' specs:
   - `exo_hkdf` proves HMAC and HKDF equal to their RFCs over the native `exo_hash`;

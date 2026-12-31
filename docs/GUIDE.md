@@ -47,7 +47,7 @@ yet. The `init` of 0.1.0 replaces a server named `exograph` that Codex already h
 
 ### Build from a checkout
 
-Release 0.2.0 uses the portable Rust rewrite in `rattle/rust/` with the
+Release 0.2.0 uses the portable Rust implementation with the
 [web UI](#browse-your-memory) included. To build that program
 from a checkout, you need Rust 1.100 or later, a linker (such as the one that
 comes with a C compiler) and Node 22.12 or later.
@@ -56,9 +56,9 @@ comes with a C compiler) and Node 22.12 or later.
 packaging/build-ui.sh --release
 ```
 
-The binary is `rattle/rust/target/release/exograph`, and it runs without the checkout or
+The binary is `target/release/exograph`, and it runs without the checkout or
 Node. To do without Node and the UI, run
-`cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph`
+`cargo build --release --locked --manifest-path Cargo.toml -p exograph`
 instead.
 
 ### Coming from 0.1.0
@@ -317,8 +317,8 @@ says what to add to a memory that `init` made. To build the portable CLI from
 a checkout, use the pinned Rust toolchain, a linker and Git.
 
 ```sh
-cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export PATH="$PWD/rattle/rust/target/release:$PATH"
+cargo build --release --locked --manifest-path Cargo.toml -p exograph
+export PATH="$PWD/target/release:$PATH"
 ```
 
 `demo/` and `eval/` also need Python 3.9 or later, and the optional check of the
@@ -509,13 +509,13 @@ or later (`ui/README.md`):
 
 ```sh
 packaging/build-ui.sh --release
-rattle/rust/target/release/exograph ui --root ~/exograph --open   # or the folder `init` printed
+target/release/exograph ui --root ~/exograph --open   # or the folder `init` printed
 ```
 
 It serves on `127.0.0.1` to you alone and prints a link to open (`--open` opens it). It
 shows what you may read and nothing more, through the same checks as every MCP client. A
 shared server adds the same UI, where each person signs in with their own credential:
-`rattle/rust/target/release/exograph serve --root <folder> --http <addr> --ui`.
+`target/release/exograph serve --root <folder> --http <addr> --ui`.
 
 To compare notes in the local inspector, Ctrl-click (Command-click on a Mac) or
 middle-click a note result or sidebar link. The new tab opens signed in.

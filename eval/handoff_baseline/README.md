@@ -18,8 +18,8 @@ Everything under `RUNS` is private, including reports, client streams and logs.
 Never commit it or post it as a transcript.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-BIN=rattle/rust/target/debug/exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
+BIN=target/debug/exograph
 BASE=eval/handoff_baseline/baseline.py
 RUNS=$(mktemp -d "$HOME/juniper.XXXXXXXX")
 python3 "$BASE" --work "$RUNS" preflight --binary "$BIN"

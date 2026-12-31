@@ -8,7 +8,7 @@ Python 3.9 or later and nothing else. No model takes part.
 ## Try it on a local root
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
 python3 examples/hosted-smoke/smoke.py
 ```
 

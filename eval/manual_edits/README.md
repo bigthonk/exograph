@@ -37,7 +37,7 @@ and the path of the note that contains the paste. As with `exograph call --as`, 
 is for a trusted local operator with access to the root.
 
 ```sh
-python3 eval/manual_edits/recover.py --binary rattle/rust/target/debug/exograph \
+python3 eval/manual_edits/recover.py --binary target/debug/exograph \
   --root myroot --as person:alex --vault org --note stall.md
 ```
 
@@ -48,7 +48,7 @@ line 10 cannot establish a recorded write. To review **only** that passage, repe
 the command with its `preview` value. The output now contains private text.
 
 ```sh
-python3 eval/manual_edits/recover.py --binary rattle/rust/target/debug/exograph \
+python3 eval/manual_edits/recover.py --binary target/debug/exograph \
   --root myroot --as person:alex --vault org --note stall.md --preview TOKEN
 ```
 
@@ -89,10 +89,10 @@ inclusive line numbers and checksum. Use the resulting `export` value in the
 second command. Keep both outputs private.
 
 ```sh
-python3 eval/manual_edits/recover.py --binary rattle/rust/target/debug/exograph \
+python3 eval/manual_edits/recover.py --binary target/debug/exograph \
   --root myroot --as person:alex --vault org --note stall.md \
   --preview TOKEN --source sources/excerpts.md --at m2
-python3 eval/manual_edits/recover.py --binary rattle/rust/target/debug/exograph \
+python3 eval/manual_edits/recover.py --binary target/debug/exograph \
   --root myroot --as person:alex --vault org --note stall.md \
   --export EXPORT_TOKEN --source sources/excerpts.md --at m2
 ```
@@ -120,7 +120,7 @@ Keep private text out of shell history and process listings. Never evaluate
 draft text as shell commands or replay an old command to retry a write.
 
 ```sh
-python3 examples/capture/capture.py --binary rattle/rust/target/debug/exograph \
+python3 examples/capture/capture.py --binary target/debug/exograph \
   --root myroot --as person:alex --vault org --note stall.md --category fact \
   --source sources/excerpts.md --at m2 -- 'The marigold stall opens at dawn.'
 ```
@@ -205,9 +205,9 @@ using the **current** ID of line 10, such as `[[stall.md#^<line id>]]`.
 From the repository root with Python 3.9+ and the portable Rust build, run
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-python3 eval/manual_edits/run.py --binary rattle/rust/target/debug/exograph
-python3 eval/manual_edits/recover_test.py --binary rattle/rust/target/debug/exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
+python3 eval/manual_edits/run.py --binary target/debug/exograph
+python3 eval/manual_edits/recover_test.py --binary target/debug/exograph
 ```
 
 The check uses MCP over stdio and offline sync. It verifies file bytes, exact

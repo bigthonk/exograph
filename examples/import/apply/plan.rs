@@ -3,7 +3,8 @@
 
 use std::collections::BTreeSet;
 
-use exograph::util::{is_lower_hex, unsafe_in_a_path};
+use exo_hash::is_lower_hex;
+use exo_write::chars::unsafe_in_a_path;
 use serde::Deserialize;
 
 const VERSION: u32 = 1;

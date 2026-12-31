@@ -212,7 +212,7 @@ def rehearse(binary, tmp, say):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path,
-                        default=HERE.parents[1] / "rattle/rust/target/debug/exograph")
+                        default=HERE.parents[1] / "target/debug/exograph")
     args = parser.parse_args()
     try:
         with tempfile.TemporaryDirectory() as directory:

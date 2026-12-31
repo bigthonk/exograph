@@ -43,10 +43,10 @@ Run the [portable service capture](../../docs/guides/revision-cases.md)
 part of `hall-before-v1` in an isolated home with loopback HTTP and stdio.
 
 ```sh
-cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --test revision_cases
-cargo build --manifest-path rattle/rust/Cargo.toml --locked --release -p exograph
-python3 eval/revision_cases/capture.py --binary rattle/rust/target/release/exograph --measure 30
-python3 eval/revision_cases/capture.py --binary rattle/rust/target/release/exograph --limits
+cargo test --manifest-path Cargo.toml --locked -p exograph --test revision_cases
+cargo build --manifest-path Cargo.toml --locked --release -p exograph
+python3 eval/revision_cases/capture.py --binary target/release/exograph --measure 30
+python3 eval/revision_cases/capture.py --binary target/release/exograph --limits
 ```
 
 [The check](capture.py) reads the private capture files as a test operator.
@@ -70,8 +70,8 @@ for `hall-before-v1` against a real `exograph serve --http --ui` instance
 before and after the backdated later edit, server restart and index rebuild.
 
 ```sh
-cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --test revision_cases
-python3 eval/revision_cases/read.py --binary rattle/rust/target/debug/exograph
+cargo test --manifest-path Cargo.toml --locked -p exograph --test revision_cases
+python3 eval/revision_cases/read.py --binary target/debug/exograph
 ```
 
 [The reader check](read.py) compares a fresh authorized client against the
@@ -99,8 +99,8 @@ store when the case is looked up, and the `410` is the reader's own answer.
 ## Live baseline on main
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-python3 eval/revision_cases/probe.py --binary rattle/rust/target/debug/exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
+python3 eval/revision_cases/probe.py --binary target/debug/exograph
 ```
 
 Expected **exit 1** ending in `FAIL Seating checksum after rebuild matches seats-2,

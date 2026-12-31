@@ -29,7 +29,7 @@ git worktree add --detach "$tree" "$base"
 prove() (
     cd "$tree/rattle" || exit 1
     bazel --batch --output_base="$scratch/out" build \
-        --override_module="rattle=$rattle/rattle" //rt/crates/exo_graph:exo_graph_rt
+        --override_module="rattle=$rattle/rattle" //rattle/crates/exo_graph:exo_graph_rt
 )
 
 echo '1. Prove the clean decoder'

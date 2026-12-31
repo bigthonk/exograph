@@ -41,15 +41,14 @@ else
     node --test ../site/*/*.test.mjs ../site/design/tests/*.test.mjs
 fi
 
-# Embed the bundle built above. Supplying the binary keeps the
-# journey setup from building the original Rust implementation instead.
+# Embed the bundle once, and test the same executable over HTTP and in the browser.
 root=$(cd .. && pwd)
 host=$(rustc --print host-tuple)
 # The journeys time the page beside this server, and the budgets are those of a production
 # build (docs/ui/DESIGN.md, section 12). Unoptimised, it takes three times as long to answer,
 # on the cores the browser needs to paint. The dev profile's checks stay on.
 export CARGO_PROFILE_DEV_OPT_LEVEL="${CARGO_PROFILE_DEV_OPT_LEVEL:-1}"
-cargo build --locked --manifest-path ../rattle/rust/Cargo.toml --package exograph \
+cargo build --locked --manifest-path ../Cargo.toml --package exograph \
     --bin exograph --features ui --target "$host" --target-dir "$root/target/portable"
 export EXOGRAPH_BIN="$root/target/portable/$host/debug/exograph"
 if [ ! -x "$EXOGRAPH_BIN" ]; then
@@ -57,6 +56,7 @@ if [ ! -x "$EXOGRAPH_BIN" ]; then
     exit 1
 fi
 if [ "$part" != journeys ]; then
+    EXOGRAPH_UI_TEST_BIN="$EXOGRAPH_BIN" cargo test --locked --manifest-path ../tests/ui/Cargo.toml
     # With the binary, this also compares the answers printed in the agents' guide.
     node --test ../site/agents/guide.test.mjs
 fi

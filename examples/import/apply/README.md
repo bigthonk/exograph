@@ -5,16 +5,16 @@ the plan of `examples/import/plan`, says what a copy would do, and copies when y
 It is an example, not an `exograph` command.
 
 ```sh
-cargo build --example import --example import-apply
+cargo build --locked --manifest-path examples/import/Cargo.toml --examples
 
 # 1. Plan: which files, and where they would go. `notebook` is a name you choose.
 examples/import/plan ~/notebook ~/exograph/vaults/person/alex notebook > plan.json
 
 # 2. Preview: a report, and nothing written.
-target/debug/examples/import-apply plan.json ~/notebook ~/exograph/vaults/person/alex
+examples/import/target/debug/examples/import-apply plan.json ~/notebook ~/exograph/vaults/person/alex
 
 # 3. Copy.
-target/debug/examples/import-apply plan.json ~/notebook ~/exograph/vaults/person/alex --copy
+examples/import/target/debug/examples/import-apply plan.json ~/notebook ~/exograph/vaults/person/alex --copy
 ```
 
 Then ask your assistant, in a new session, about something your notes say. Whoever can
@@ -127,9 +127,10 @@ separate one, so do not use one that shows the vault as the collection, or the r
 ## Tests
 
 ```sh
-cargo build --example import --example import-apply
-cargo test --example import-apply --test import_apply --test import_apply_steps
-cargo build --bin exograph && python3 eval/import_apply.py
+cargo build --locked --manifest-path examples/import/Cargo.toml --examples
+cargo build --locked --manifest-path Cargo.toml -p exograph
+cargo test --locked --manifest-path examples/import/Cargo.toml
+python3 eval/import_apply.py
 ```
 
 They use invented notes in temporary directories. `eval/import_apply.py` asks the question

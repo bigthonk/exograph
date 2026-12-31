@@ -27,7 +27,7 @@ the garage. Both vaults are readable.
 From the repository root, with Python 3 and no model or key required, run
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
 python3 eval/impact/run.py
 ```
 

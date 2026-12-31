@@ -9,8 +9,8 @@ and the portable Exograph binary. From the repository root, try it with invented
 notes in temporary homes.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 examples/handoff-acceptance/test_acceptance.py -v
+cargo build --manifest-path Cargo.toml --locked -p exograph
+EXOGRAPH_BINARY=target/debug/exograph python3 examples/handoff-acceptance/test_acceptance.py -v
 ```
 
 Each receipt starts its own client and server. The tests include the passing
@@ -123,7 +123,7 @@ has access. It only selects from the original manifest, which can itself
 contain sensitive references. It never substitutes a shorter copy for a
 required original or searches for an optimal set of extras.
 
-Run `EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 examples/handoff-acceptance/test_prepare.py -v`
+Run `EXOGRAPH_BINARY=target/debug/exograph python3 examples/handoff-acceptance/test_prepare.py -v`
 from the repository root to replay the [seven reports](../../eval/writers/README.md#how-many-executions-do-seven-reports-establish)
 through the receiver at several limits.
 
@@ -370,7 +370,7 @@ if it ignores a conflict. Exit 2 stops the comparison on invalid input,
 session or receipt. This command writes no receipt and produces no sender
 preview. Use the ordinary acceptance workflow above to save a new receipt.
 
-Run `EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 examples/handoff-acceptance/test_reconcile.py -v`
+Run `EXOGRAPH_BINARY=target/debug/exograph python3 examples/handoff-acceptance/test_reconcile.py -v`
 to replay the repairs and an approval expiring just before the combined check.
 
 ## Limits

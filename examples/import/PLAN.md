@@ -4,7 +4,7 @@ From a checkout, build the example once, then give it a collection directory, a
 vault directory and a name for the collection in that vault.
 
 ```sh
-cargo build --locked --example import
+cargo build --locked --manifest-path examples/import/Cargo.toml --examples
 examples/import/plan notes myroot/vaults/person/alex research
 ```
 
@@ -59,12 +59,13 @@ including when it found conflicts. On error, discard the output.
 
 ## Reproduce the sample and check it against the loader
 
-Use a new directory for the synthetic fixture. The evaluation needs Python 3
-with SQLite supporting FTS5 and `contentless_delete` (SQLite 3.43 or newer).
+Use a new directory for the synthetic fixture. The evaluation uses Python 3 and
+the server's public sync, search and read commands.
 
 ```sh
-cargo build --locked --bin exograph --example import
-cargo test --locked --example import
+cargo build --locked --manifest-path Cargo.toml -p exograph
+cargo build --locked --manifest-path examples/import/Cargo.toml --examples
+cargo test --locked --manifest-path examples/import/Cargo.toml --example import
 python3 examples/import/fixture.py target/collection-example
 examples/import/plan target/collection-example/collection target/collection-example/vault notes
 python3 eval/import_plan.py

@@ -15,8 +15,8 @@ python3 docs/guides/hosted-action-check/fresh_client_smoke.py --binary "$(comman
 ```
 
 Without `--binary` it takes `$EXOGRAPH`, or the debug build that
-`cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph` leaves in
-`rattle/rust/target/debug/`. The binary only serves the disposable root. The client
+`cargo build --manifest-path Cargo.toml --locked -p exograph` leaves in
+`target/debug/`. The binary only serves the disposable root. The client
 side runs without it: the companion is started with a PATH that holds `python3` and
 nothing else.
 
@@ -95,8 +95,8 @@ source checkout, which needs only its `examples/action-check/` and
 ## Tests
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-EXOGRAPH=rattle/rust/target/debug/exograph python3 -m unittest discover -s docs/guides/hosted-action-check -v
+cargo build --manifest-path Cargo.toml --locked -p exograph
+EXOGRAPH=target/debug/exograph python3 -m unittest discover -s docs/guides/hosted-action-check -v
 ```
 
 The tests run the smoke as a command, in a temporary folder of their own that must be

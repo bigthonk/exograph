@@ -1,0 +1,36 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native Rattle rewrite of //crates/exo_tls (issue #10). The crate is called
+# exo_tls_rt so that its differential tests can link the Rust-dialect twin beside it.
+rattle_library(
+    name = "exo_tls_rt",
+    deps = [
+        "@rattle//library/std",
+        # Native crates with contracts: ChaCha20-Poly1305 (the record layer), SHA-256
+        # (the transcript), HMAC and HKDF (the key schedule), X25519, and the chain and
+        # host checks.
+        "//rattle/crates/exo_chacha:exo_chacha_rt",
+        "//rattle/crates/exo_hash:exo_hash_rt",
+        "//rattle/crates/exo_hkdf:exo_hkdf_rt",
+        "//rattle/crates/exo_trust:exo_trust_rt",
+        "//rattle/crates/exo_x25519:exo_x25519_rt",
+        # The leaf certificate and the CertificateVerify check, with the same types as
+        # exo_trust_rt's API (TrustError::BadCertificate holds exo_x509_rt's X509Error).
+        "//rattle/crates/exo_x509:exo_x509_rt",
+    ],
+    # The differential tests in src/differential.rt run the twin on the same inputs, and
+    # check the key schedule's HMAC and HKDF against exo_hkdf.
+    test_deps = [
+        "//crates/exo_hkdf",
+        "//crates/exo_tls",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md): the twin's unit
+# tests and the differential tests against it.
+rattle_test(
+    name = "exo_tls_rt_test",
+    size = "small",
+    crate = ":exo_tls_rt",
+)

@@ -1,7 +1,7 @@
 """What is proved of a vault listing, and what of it the Cargo binary shows.
 
-The proof is about the native `Gate::notes` (rattle/rt/crates/exo_notes_gate). The Cargo
-binary is built from another implementation, rattle/rust, which has no proof. So each
+The proof is about the native `Gate::notes` (rattle/crates/exo_notes_gate). The Cargo
+binary is built from another implementation, ., which has no proof. So each
 clause below says what is proved of the first, which public operation of the second
 shows the same property on an example, and what no public operation shows.
 
@@ -12,7 +12,7 @@ these use in turn, and no proof body.
 
 from dataclasses import dataclass
 
-GATE = "rattle/rt/crates/exo_notes_gate"
+GATE = "rattle/crates/exo_notes_gate"
 INVENTORY = "rattle/assurance/README.md"
 
 # (file, text that must stand there exactly once)
@@ -106,7 +106,7 @@ CLAUSES = (
            ("listing", "search"),
            "Only `search` can show it, and it adds matching and ranking of its own. "
            "`GET /api/graph` refuses the vault's name with `404` before it asks the gate. In "
-           "`rattle/rust` the gate decides when it gives the handle, not again in `notes`"),
+           "`.` the gate decides when it gives the handle, not again in `notes`"),
     Clause("`complete`: which rows",
            "For an admitted vault, the result is exactly the rows of that vault, each once",
            ("listing", "overview", "search"),
@@ -142,12 +142,12 @@ ASSUMPTIONS = (
     ("Rattle, AnTT and the target model are right",
      "Nothing"),
     ("The code that runs is the native `Gate::notes`. **It is not, in a Cargo binary**: "
-     "`rattle/rust` finds a vault's rows by offsets and has no proof",
+     "`.` finds a vault's rows by offsets and has no proof",
      "This run, and the native crate's differential tests"),
 )
 
 # The proved build and tests of the native gate, run for this evaluation. `sources` is
-# git's id of rattle/rt/crates, so a later checkout can tell whether it holds the same.
+# git's id of rattle/crates, so a later checkout can tell whether it holds the same.
 PROOF = {
     "exograph": "188423be6488a0b1f36d14a17a066e4c5f6a0908",
     "sources": "452f55c32028c1b8bf26c1176efd7e94cb5fbd6b",

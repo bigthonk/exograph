@@ -12,7 +12,7 @@ Use the same portable binary as the walk. From the repository root, with
 Python 3 and Git installed, run
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
 python3 eval/impact/run.py
 python3 eval/impact/edit.py --editor recheck
 python3 eval/impact/edit.py --editor abstain

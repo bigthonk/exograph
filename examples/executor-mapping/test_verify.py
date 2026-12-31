@@ -199,7 +199,7 @@ class OfflineValidationTests(unittest.TestCase):
             self.assertNotIn("private-dir-token", proc.stdout)
 
 
-@unittest.skipUnless(HAS_BINARY, "build rattle/rust debug exograph or set EXOGRAPH")
+@unittest.skipUnless(HAS_BINARY, "build . debug exograph or set EXOGRAPH")
 class LiveExecutorMappingTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

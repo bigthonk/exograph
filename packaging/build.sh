@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds exograph from the Cargo workspace in rattle/rust/ for one target, with the web UI
+# Builds exograph from the Cargo workspace in ./ for one target, with the web UI
 # inside (packaging/build-ui.sh, which needs Node), and packs it as
 # <out>/exograph-<name>-<target>.tar.gz. .github/workflows/release.yml does that for each
 # target of a release.
@@ -33,7 +33,7 @@ fail() {
 EXOGRAPH_REVISION=${EXOGRAPH_REVISION:-${GITHUB_SHA:-$(git -C "$root" rev-parse HEAD)}}
 export EXOGRAPH_REVISION
 "$root/packaging/build-ui.sh" --release --target "$target"
-build="$root/rattle/rust/target"
+build="$root/target"
 bin="$build/$target/release/exograph"
 
 file "$bin"
@@ -52,7 +52,7 @@ mkdir "$tmp/$stem"
 cp "$bin" "$root/LICENSE" "$root/README.md" "$tmp/$stem/"
 licences="$tmp/$stem/THIRD-PARTY-LICENSES.txt"
 python3 "$root/packaging/third_party_licenses.py" --target "$target" \
-    --manifest-path "$root/rattle/rust/crates/exograph/Cargo.toml" --out "$licences"
+    --manifest-path "$root/crates/exograph/Cargo.toml" --out "$licences"
 # The npm packages in the web UI. The program serves the same text at /licenses.txt.
 [ -s "$root/ui/dist/licenses.txt" ] || fail "the UI's build left no ui/dist/licenses.txt"
 {

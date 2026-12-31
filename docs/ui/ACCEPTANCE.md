@@ -1,30 +1,29 @@
-# Issue 34 acceptance: each criterion and the tests that cover it
+# Brain Inspector acceptance
 
-Every acceptance criterion of issue 34 (the Embedded Brain Inspector UI), with the
-capabilities its milestones list and the quality bar `docs/ui/DESIGN.md` sets, mapped to
-the tests on `main` that check it. Keep this file current as the streams of issue 34
-merge: when a piece lands, its journeys in `ui/e2e/` start running by themselves, and its
-row here moves to **covered**.
+## Current checks
 
-**Status.** **covered**: the tests below check the whole criterion on `main`, and pass.
-**partial**: some of it is checked; the rest is named, with its owner. **missing**: not
-on `main` yet; the tests that will check it are written and wait for it.
+Run `ui/scripts/check-web.sh` after installing the locked frontend packages and Playwright
+Chromium. The `checks` part builds from the root Cargo workspace and exercises the same
+binary through the HTTP tests in [tests/ui](../../tests/ui). Running those tests independently
+requires `EXOGRAPH_UI_TEST_BIN` to name an absolute executable path. The harness has no
+default server and no access to server internals. [Parity](PARITY.md) explains how to run the
+browser journeys and the process tests against a packaged build.
 
-**Where the tests are.**
+| Criterion | Active evidence |
+|---|---|
+| Embedded UI, local and hosted sessions | `crates/exograph/tests/ui_package.rs`, `crates/exograph/tests/platform.rs`, `crates/exo_cli/src/api/tests.rs`, `ui/e2e/shell.e2e.ts` |
+| Human provenance, new writes and corrections | `tests/ui/ui_acceptance.rs`, `tests/ui/review_actions.rs`, `ui/e2e/review-compose.e2e.ts` |
+| Visible vaults and HTTP tool responses | `ui/e2e/permissions.e2e.ts`, `tests/ui/ui_acceptance.rs`, `crates/exo_cli/src/api/tests.rs` |
+| Live calls from local and hosted agents | `ui/e2e/live.e2e.ts` and `ui/e2e/permissions.e2e.ts` |
+| Index removal and rebuild | `ui/e2e/disposable-index.e2e.ts` and both process test files |
+| Changed code, stale drafts, competing writes and review pagination | `tests/ui/review_actions.rs` |
+| Frontend quality and performance | `ui/scripts/check-web.sh`, `ui/e2e/budgets.e2e.ts`, `ui/e2e/motion-a11y.e2e.ts` and `ui/e2e/parity.json` |
 
-| Kind | Where | Run with |
-|---|---|---|
-| Browser journeys: a real browser against the built binary, nothing mocked | `ui/e2e/*.e2e.ts` | `cd ui && npm run e2e` (see `ui/e2e/README.md`) |
-| The binary over HTTP and stdio, from Rust | `tests/ui_acceptance.rs`, `tests/ui_api*.rs`, `tests/live_events.rs` | `cargo test --workspace --locked` |
-| The server's modules | `src/mcp/api/*.rs` (`#[cfg(test)]`) | `cargo test --workspace --locked` |
-| The UI's components, in jsdom | `ui/src/**/*.test.ts(x)` | `cd ui && npm test` |
+## Historical acceptance map
 
-The browser journeys run in two modes, local and hosted. `docs/ui/PARITY.md` says how to
-hold an installed binary, such as a build of the rewrite, against them.
-
-The browser journeys run in CI on every pull request and push to `main`
-(`.github/workflows/web.yml`), in strict mode against the portable Rust build.
-`ui/scripts/check-web.sh` runs the same checks locally.
+The original issue 34 inventory below describes the [pre-consolidation tree](https://github.com/bigthonk/exograph/tree/f064211c4e0884f5aa300a6b6c71cb3402d2c85a).
+Its paths, coverage statements and measurements refer to that implementation. In-process tests
+of the old server stayed in Git history. Use the current checks above for release decisions.
 
 ## 1. The acceptance criteria of issue 34
 

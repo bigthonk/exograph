@@ -4,13 +4,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use exograph::util::{hex_encode, read_dir_entered, unsafe_in_a_path};
-use exograph::vault::parse_note;
+use exo_hash::hex_encode;
+use exo_vault::parse_note;
+use exo_write::{chars::unsafe_in_a_path, fsio::read_dir_entered, validate::MAX_NOTE_BYTES};
 use serde::Serialize;
 use unicode_normalization::UnicodeNormalization;
-
-// src/vault/index.rs (private). eval/import_plan.py checks both sides against sync.
-const MAX_NOTE_BYTES: u64 = 8 * 1024 * 1024;
 
 struct Note {
     size: usize,
@@ -417,7 +415,7 @@ mod tests {
         assert_eq!(decision.existing, Some("identical"));
         let changed = Note {
             size: 1,
-            sha256: exograph::util::sha256_hex(b"x"),
+            sha256: exo_hash::sha256_hex(b"x"),
             title: note.title.clone(),
         };
         let decision = classify(path, &changed, dir.path(), &tree, &Spellings::new());

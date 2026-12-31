@@ -13,8 +13,8 @@ From the repository root on Linux, with Python 3.9+ (standard library), Git
 and Cargo. Run the commands separately. The first one **should exit 1**.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-export EXOGRAPH="${CARGO_TARGET_DIR:-$PWD/rattle/rust/target}/debug/exograph"
+cargo build --manifest-path Cargo.toml --locked -p exograph
+export EXOGRAPH="${CARGO_TARGET_DIR:-$PWD/target}/debug/exograph"
 python3 eval/south_replay/run.py --binary "$EXOGRAPH"
 python3 eval/south_replay/run.py --binary "$EXOGRAPH" --reader fresh
 python3 -m unittest discover -s eval/south_replay -v

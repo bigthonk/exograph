@@ -1334,7 +1334,7 @@ def current_answer(client, query, on, project=None, vault=None, waits=RETRY_WAIT
     last indexed them. Until an edit is indexed the two differ, both times alike, and the answer can
     be old or wrong. So `settle` seconds pass between the two: if indexing takes less, an edit made
     before the question is in the index for the second. The tools do not say whether it is. The
-    rewrite (rattle/rust/) looks for changed files at each call, and does not need that. But it
+    rewrite (./) looks for changed files at each call, and does not need that. But it
     does not read a file to see whether it changed: after an edit in place that keeps its length, its
     mode and the time of its last change, while its directory stays as it is, the answer can stay the
     old one, however long one waits (README.md, Limits).

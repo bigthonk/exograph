@@ -1,0 +1,233 @@
+//! exo_hkdf_rt: HMAC-SHA256 (RFC 2104) and HKDF-SHA256 (RFC 5869), in native Rattle.
+//!
+//! Same behaviour as `crates/exo_hkdf`. SHA-256, hex and `ct_eq` come from
+//! the proved crate `exo_hash_rt`, whose `sha256` is FIPS 180-4. HMAC and HKDF are
+//! proved equal to the RFC definitions over that hash.
+//!
+//! Nothing here panics on any input: indices are bounded by loop conditions or fixed
+//! array lengths, and `hkdf_expand` refuses an output longer than RFC 5869 allows.
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem?, get_or };
+
+use exo_hash_rt::{SHA256_LEN, Sha256, ct_eq, sha256};
+use std::marker::Model;
+
+/// The block length of SHA-256, which HMAC pads its key to.
+const BLOCK: usize = 64;
+
+/// The longest output of one `hkdf_expand`: 255 blocks (RFC 5869, section 2.3).
+pub const HKDF_MAX_OUTPUT: usize = 255 * SHA256_LEN;
+
+/// An HMAC-SHA256 computation in progress: `new`, any number of `update`s, then
+/// `finalize`.
+///
+/// A contract sees `(inner, outer_pad)`: the inner SHA-256 state after the inner pad,
+/// and the outer pad.
+#[derive(Drop)]
+pub struct HmacSha256 {
+    inner: Sha256,
+    /// The key, padded to a block, xor 0x5c: the start of the outer hash.
+    outer_pad: [u8; BLOCK],
+}
+
+impl Model for HmacSha256 {
+    ghost Value = { (List ℕ × List ℕ × ℕ) × List ℕ };
+    ghost HmacSha256 = { λ inner outer_pad. (inner, outer_pad) };
+}
+
+impl Clone for HmacSha256 {
+    /// A clone is the same computation.
+    ghost is_clone = { λ original copy. copy ≡ original };
+
+    #[total]
+    fn clone(&self) -> HmacSha256 {
+        HmacSha256 { inner: self.inner.clone(), outer_pad: self.outer_pad }
+    }
+}
+
+/// The HMAC key as a SHA-256 block: hashed first when it is longer than a block,
+/// otherwise copied and padded with zeros.
+#[total]
+fn key_block(key: &[u8]) -> [u8; BLOCK]
+    ensures { result ≡ specs.hmac_key key.now }
+{
+    let mut block = [0u8; BLOCK];
+    if key.len() > BLOCK {
+        let digest = sha256(key);
+        let mut i = 0;
+        while i < SHA256_LEN {
+            block[i] = digest[i];
+            i += 1;
+        }
+    } else {
+        let mut i = 0;
+        while i < key.len() {
+            block[i] = key[i];
+            i += 1;
+        }
+    }
+    block
+}
+
+/// `block` xor `byte`, as HMAC's inner and outer pads.
+#[total]
+fn xor_block(block: &[u8; BLOCK], byte: u8) -> [u8; BLOCK]
+    ensures { result ≡ specs.xor_bytes block.now byte }
+{
+    let mut out = [0u8; BLOCK];
+    let mut i = 0;
+    while i < BLOCK {
+        out[i] = block[i] ^ byte;
+        i += 1;
+    }
+    out
+}
+
+impl HmacSha256 {
+    /// Starts a MAC under `key`. A key longer than a block is hashed first.
+    #[total]
+    pub fn new(key: &[u8]) -> HmacSha256
+        ensures { result ≡ (specs.hmac_inner_start key.now, specs.hmac_outer_pad key.now) }
+    {
+        let block = key_block(key);
+        let inner_pad = xor_block(&block, 0x36);
+        let outer_pad = xor_block(&block, 0x5c);
+        let mut inner = Sha256::new();
+        inner.update(&inner_pad);
+        HmacSha256 { inner, outer_pad }
+    }
+
+    /// Appends `data` to the message.
+    #[total]
+    pub fn update(&mut self, data: &[u8])
+        ensures { self.new ≡ (specs.hmac_update self.old.0 data.now, self.old.1) }
+        ensures streaming {
+            (rest : List ℕ) →
+                specs.hmac_update self.new.0 rest ≡ specs.hmac_update self.old.0 (data.now ++ rest)
+        }
+    {
+        self.inner.update(data);
+    }
+
+    /// The MAC of everything given to `update`.
+    #[total]
+    pub fn finalize(self) -> [u8; SHA256_LEN]
+        ensures { result ≡ specs.hmac_done self.0 self.1 }
+    {
+        let inner = self.inner.finalize();
+        let mut outer = Sha256::new();
+        outer.update(&self.outer_pad);
+        outer.update(&inner);
+        outer.finalize()
+    }
+}
+
+impl std::fmt::Debug for HmacSha256 {
+    /// Shows nothing of the key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HmacSha256 { .. }")
+    }
+}
+
+/// HMAC-SHA256 of `data` under `key`.
+#[total]
+pub fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; SHA256_LEN]
+    ensures { result ≡ specs.hmac_sha256 key.now data.now }
+{
+    let mut mac = HmacSha256::new(key);
+    mac.update(data);
+    mac.finalize()
+}
+
+/// True when `tag` is the HMAC-SHA256 of `data` under `key`. The comparison takes the
+/// same time wherever the tags differ.
+#[total]
+pub fn hmac_sha256_verify(key: &[u8], data: &[u8], tag: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ (tag.now ≡ specs.hmac_sha256 key.now data.now) }
+{
+    ct_eq(&hmac_sha256(key, data), tag)
+}
+
+/// HKDF-Extract (RFC 5869, section 2.2): a pseudorandom key from input keying material.
+/// An empty `salt` stands for 32 zero bytes, as the RFC says; HMAC pads both to the same
+/// block.
+#[total]
+pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> [u8; SHA256_LEN]
+    ensures { result ≡ specs.hkdf_extract salt.now ikm.now }
+    ensures empty_salt {
+        (length salt.now ≡ 0) → (result ≡ specs.hkdf_extract specs.zero_salt ikm.now)
+    }
+{
+    hmac_sha256(salt, ikm)
+}
+
+/// Why `hkdf_expand` refused.
+#[derive(Clone, Copy, Drop, PartialEq, Eq)]
+pub enum HkdfError {
+    /// More than [`HKDF_MAX_OUTPUT`] bytes were asked for.
+    OutputTooLong,
+}
+
+impl std::fmt::Debug for HkdfError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OutputTooLong")
+    }
+}
+
+impl std::fmt::Display for HkdfError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HKDF output longer than 255 hash lengths")
+    }
+}
+
+impl std::error::Error for HkdfError {}
+
+/// HKDF-Expand (RFC 5869, section 2.3): fills `out` from the pseudorandom key `prk` and
+/// the context `info`. Refuses (and writes nothing) when `out` is longer than
+/// [`HKDF_MAX_OUTPUT`].
+#[total]
+pub fn hkdf_expand(prk: &[u8], info: &[u8], out: &mut [u8]) -> Result<(), HkdfError>
+    ensures refused {
+        length out.old > specs.hkdf_max_output
+            → (result ≡ Err types.HkdfError.OutputTooLong) × (out.new ≡ out.old)
+    }
+    ensures accepted {
+        specs.within_hkdf_limit (length out.old)
+            → (result ≡ Ok tt)
+                × (out.new ≡ specs.hkdf_expand prk.now info.now (length out.old))
+    }
+{
+    if out.len() > HKDF_MAX_OUTPUT {
+        return Err(HkdfError::OutputTooLong);
+    }
+    let base = HmacSha256::new(prk);
+    let mut previous = [0u8; SHA256_LEN];
+    let mut have_previous = false;
+    let mut written = 0;
+    let mut counter: u8 = 1;
+    while written < out.len() {
+        let mut mac = base.clone();
+        if have_previous {
+            mac.update(&previous);
+        }
+        mac.update(info);
+        mac.update(&[counter]);
+        previous = mac.finalize();
+        have_previous = true;
+        let mut i = 0;
+        while i < SHA256_LEN && written < out.len() {
+            out[written] = previous[i];
+            written += 1;
+            i += 1;
+        }
+        // At most 255 blocks are made, so the counter reaches 255 at the last one; the
+        // wrap after it is never used.
+        counter = counter.wrapping_add(1);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,31 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The visibility gate of exo_notes in plain Rattle, with contracts (NOTES.md). It reads a
+# sealed exo_notes_rt index. Its tests decode indexes the Rust twin //crates/exo_notes
+# built and encoded, and compare the gate's answers with the twin's.
+rattle_library(
+    name = "exo_notes_gate_rt",
+    test_deps = [
+        "//crates/exo_access",
+        "//crates/exo_notes",
+        "//crates/exo_text",
+        "//crates/exo_vault",
+        "//crates/exo_write",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//rattle/crates/exo_access:exo_access_rt",
+        "//rattle/crates/exo_hash:exo_hash_rt",
+        "//rattle/crates/exo_notes:exo_notes_rt",
+        "//rattle/crates/exo_text:exo_text_rt",
+        "//rattle/crates/exo_vault:exo_vault_rt",
+        "@rattle//library/std",
+    ],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_notes_gate_rt_test",
+    size = "medium",
+    crate = ":exo_notes_gate_rt",
+)

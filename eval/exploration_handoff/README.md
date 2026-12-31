@@ -12,8 +12,8 @@ Use Linux, Git, Python 3.11+ and the portable build. No account or model
 is needed. Keep the work directory for replay.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-export EXOGRAPH_BIN="$PWD/rattle/rust/target/debug/exograph"
+cargo build --manifest-path Cargo.toml --locked -p exograph
+export EXOGRAPH_BIN="$PWD/target/debug/exograph"
 work=$(mktemp -d)
 handoff() {
     HOME="$work" python3 -IB eval/exploration_handoff/handoff.py \

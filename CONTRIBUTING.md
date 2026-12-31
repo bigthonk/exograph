@@ -24,34 +24,19 @@ you have already made, `git rebase --signoff main` and force-push your branch.
 
 ## The gates every change passes
 
-CI checks both Cargo workspaces on every pull request and push to `main`
-(`.github/workflows/ci.yml`). Run both sets of commands from the repository root.
+The repository root is the portable Cargo workspace. The default package
+is `exograph` in `crates/exograph`. The release adds the web UI. Native Rattle
+lives under `rattle/`. See [the migration guide](docs/portable-cutover.md).
 
-**Root workspace (frozen comparison)**
-
-The root package bundles SQLite. [Release CI](.github/workflows/release.yml)
-builds the portable workspace below. See the [cutover inventory](docs/portable-cutover.md)
-before removing a reference test or dependency.
-
-```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo build --workspace --all-targets --locked
-cargo test --workspace --locked --no-fail-fast
-```
-
-**Portable release (`rattle/rust/`)**
-
-The rewrite has its own workspace and lockfile. CI uses Ubuntu 24.04's Git 2.43
-because the HTTPS fixtures check how the rewrite classifies Git's error messages.
+CI uses Ubuntu 24.04's Git 2.43 for the HTTPS fixtures.
 Run these checks on Linux with Git, Python 3 and OpenSSL installed.
 
 ```sh
-cargo fmt --manifest-path rattle/rust/Cargo.toml --all --check
-cargo clippy --manifest-path rattle/rust/Cargo.toml --workspace --all-targets --locked -- -D warnings
-cargo build --manifest-path rattle/rust/Cargo.toml --workspace --all-targets --locked
+cargo fmt --manifest-path Cargo.toml --all --check
+cargo clippy --manifest-path Cargo.toml --workspace --all-targets --locked -- -D warnings
+cargo build --manifest-path Cargo.toml --workspace --all-targets --locked
 GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.test \
-  cargo test --manifest-path rattle/rust/Cargo.toml --workspace --locked --no-fail-fast
+  cargo test --manifest-path Cargo.toml --workspace --locked --no-fail-fast
 ```
 
 Use a full clone to run the repository tests. They skip linked worktrees and
@@ -61,19 +46,10 @@ The proved builds with Rattle and Bazel are a [separate check](rattle/TOOLCHAIN.
 
 **Other checks**
 
-If you have cargo-deny installed, check both workspaces against the same `deny.toml`
-from the repository root, as CI does.
+Run `cargo deny check` at the root. The policy enables all features.
 
-```sh
-cargo deny check
-cargo deny --manifest-path rattle/rust/Cargo.toml --all-features --config deny.toml check
-```
-
-CI also runs the audit's property tests with `cargo test --locked --release` in
-`docs/audits/harness/2026-12-p1-props`.
-That package and the fuzz package beside it each have their own `Cargo.lock`.
-If you change exograph's dependencies or their features, run `cargo update -p exograph`
-in each of those directories too, or the locked step fails.
+CI runs the standalone property tests with `cargo test --locked --release`
+in `docs/audits/harness/2026-12-p1-props`. Keep its lockfile current.
 
 `rust-toolchain.toml` pins the Rust release CI uses, with rustfmt and Clippy. Rustup
 installs it the first time you run `cargo` in the repository. To switch a lint off,
@@ -86,7 +62,7 @@ tests and builds the UI into `ui/dist` before Cargo embeds it.
 
 ```sh
 (cd ui && npm ci && npm run check)
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph --features ui
+cargo build --locked -p exograph --features ui
 ```
 
 CI also checks the [homepage's layout](site/README.md#layout), the
@@ -109,10 +85,9 @@ one of two shards of the journeys of one mode. On Linux, add `--with-deps` to th
 command if Chromium needs system libraries. Keep `target/ui-e2e/` private, including
 `run.log`. Failures can include sign-in links.
 
-The audit's reproducers of findings still open are `#[ignore]`d tests in
-`tests/audit_p0_*.rs` and `tests/audit_p1_*.rs`. `cargo test --locked --test
-audit_p0_<tag> -- --ignored` runs them, and they are expected to fail until their
-finding is fixed.
+The original audit reproducers are historical. Use the
+pre-cutover revision linked from [the migration guide](docs/portable-cutover.md)
+to replay them against the original implementation.
 
 The evaluation is in `eval/` (`docs/EVAL.md`). Its checks against git and the
 recomputing of the published tables cost nothing. A new comparison run
@@ -121,13 +96,14 @@ recomputing of the published tables cost nothing. A new comparison run
 The examples and evaluations import one another's helpers. CI runs the test files of
 `examples/` and `eval/` with the portable build whenever a pull request changes more
 than prose or the UI. Run them yourself after changing one
-([what runs](scripts/example-tests/README.md)). The second build is the root package's
+([what runs](scripts/example-tests/README.md)). The second build is the standalone
 import planner, which three tests of `examples/import/exposure` need:
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-cargo build --locked --example import
-python3 scripts/example-tests/run.py --binary rattle/rust/target/debug/exograph
+cargo build --locked -p exograph
+cargo build --locked --manifest-path examples/import/Cargo.toml --examples
+cargo test --locked --manifest-path examples/import/Cargo.toml
+python3 scripts/example-tests/run.py --binary target/debug/exograph
 ```
 
 - **Tests carry correctness.** Every behaviour change comes with a test that fails before
@@ -171,17 +147,18 @@ own Exograph memory and offers to save new ones.
 The owner releases; the steps are in the workflows' headers.
 
 1. Raise the version, merge, and push the tag `v<version>`. The version is
-   `[workspace.package] version` in `rattle/rust/Cargo.toml`. cargo stops at any line below
-   it that still has the old one, and `cargo test -p exo_cli --test version` in
-   `rattle/rust/` names the three copies that Bazel needs. `cargo update --workspace` there
-   brings `Cargo.lock` along. The compatibility fixtures keep the version they were
+   `[workspace.package] version` in `Cargo.toml`. cargo stops at any line below
+   it that still has the old one, and `cargo test -p exo_cli --test version` at
+   the root names the three copies that Bazel needs. `cargo update --workspace` there
+   brings `Cargo.lock` along. Also run `cargo update --workspace` in
+   `examples/import`, `tests/ui` and each standalone audit harness. The compatibility fixtures keep the version they were
    recorded with. `.github/workflows/release.yml` builds the four archives from
-   `rattle/rust/`, writes `SHA256SUMS` and the release's `install.sh`, installs them on
+   the root, writes `SHA256SUMS` and the release's `install.sh`, installs them on
    each platform, and drafts a GitHub Release. Run by hand, it does all but the draft.
 2. Check the draft and publish it. Publishing runs `.github/workflows/publish.yml`,
    which pushes the Homebrew formula to `bigthonk/homebrew-tap` (with the secret
-   `HOMEBREW_TAP_DEPLOY_KEY`) and publishes the crates of `rattle/rust/` to crates.io
-   (once `rattle/rust/Cargo.toml` says `publish = true`; the workflow's header says what
+   `HOMEBREW_TAP_DEPLOY_KEY`) and publishes the crates of the workspace to crates.io
+   (once `Cargo.toml` says `publish = true`; the workflow's header says what
    comes before that).
 
 `curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh`

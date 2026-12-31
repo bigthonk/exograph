@@ -26,9 +26,9 @@ EXPOSURE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = EXPOSURE_DIR.parents[2]
 EXPOSURE_SCRIPT = EXPOSURE_DIR / "exposure.py"
 PLAN_SCRIPT = REPO_ROOT / "examples/import/plan"
-PLAN_BINARY = REPO_ROOT / "target/debug/examples/import"
+PLAN_BINARY = REPO_ROOT / "examples/import/target/debug/examples/import"
 FIXTURE_SCRIPT = REPO_ROOT / "examples/import/fixture.py"
-RUST_BINARY = REPO_ROOT / "rattle/rust/target/debug/exograph"
+RUST_BINARY = REPO_ROOT / "target/debug/exograph"
 
 if str(EXPOSURE_DIR) not in sys.path:
     sys.path.insert(0, str(EXPOSURE_DIR))
@@ -2031,7 +2031,9 @@ class InventoryParityTests(unittest.TestCase):
 
     def test_spellings_this_python_cannot_fold_are_never_additions(self):
         # U+1C89 and U+1C8A are a case pair since Unicode 16, which Python 3.12 does not have.
-        capital, small = "\u1c89.md", "\u1c8a.md"
+        # Add dotless i / i. The planner folds the pair together, while
+        # case-insensitive APFS can still store the two names separately.
+        capital, small = "\u1c89\u0131.md", "\u1c8ai.md"
         known = unicodedata.category("\u1c89") != "Cn" and unicodedata.category("\u1c8a") != "Cn"
         (self.vault / "sources/notes").mkdir(parents=True)
         (self.vault / "sources/notes" / capital).write_bytes(b"# Stored\n")
@@ -2083,29 +2085,39 @@ class InventoryParityTests(unittest.TestCase):
         self.assertEqual(len(body["refused"]), 2)
 
     def test_characters_no_unicode_table_knows_are_uncertain_only_against_a_possible_partner(self):
-        # A noncharacter has no case in any version, and no Python can say so for the planner.
+        # APFS refuses the Unicode noncharacters used here on Linux. For
+        # that filesystem, use private-use stand-ins and give only the report
+        # reader the same unknown category (Cn). Keep the real planner.
+        mac = sys.platform == "darwin"
+        left, right = ("\ue000", "\ue001") if mac else ("\ufdd0", "\ufdd1")
         (self.vault / "sources/notes").mkdir(parents=True)
-        (self.vault / "sources/notes/x\ufdd1.md").write_bytes(b"# Stored\n")
+        (self.vault / f"sources/notes/x{right}.md").write_bytes(b"# Stored\n")
         (self.vault / "sources/notes/plain.md").write_bytes(b"# Plain\n")
-        (self.source / "x\ufdd0.md").write_bytes(b"# Unknown Pair Title\n")
-        (self.source / "solo\ufdd0note.md").write_bytes(b"# Unknown Solo Title\n")
+        (self.source / f"x{left}.md").write_bytes(b"# Unknown Pair Title\n")
+        (self.source / f"solo{left}note.md").write_bytes(b"# Unknown Solo Title\n")
         (self.source / "fresh.md").write_bytes(b"# Fresh Title\n")
         plan = make_plan_for_collection(self.source, self.vault, "notes")
         self.assertEqual({f["status"] for f in plan["files"]}, {"copy"})
 
-        res = self._report(plan, "--json")
-        self.assertEqual(res.returncode, 0, res.stderr.decode())
-        body = json.loads(res.stdout)
+        if mac:
+            category = unicodedata.category
+            with mock.patch.object(unicodedata, "category", lambda ch: "Cn" if ch in (left, right) else category(ch)):
+                body = exposure.build_report(exposure.parse_plan(json.dumps(plan)), self.source, self.vault)
+                share = exposure.build_shareable_report(body)
+        else:
+            res = self._report(plan, "--json")
+            self.assertEqual(res.returncode, 0, res.stderr.decode())
+            body = json.loads(res.stdout)
+            share = json.loads(self._report(plan, "--shareable", "--json").stdout)
         self.assertEqual(
             sorted(item["source"] for item in body["proposed_additions"]),
-            ["fresh.md", "solo\ufdd0note.md"],
+            ["fresh.md", f"solo{left}note.md"],
         )
-        self.assertEqual([item["source"] for item in body["refused"]], ["x\ufdd0.md"])
+        self.assertEqual([item["source"] for item in body["refused"]], [f"x{left}.md"])
         self.assertEqual(body["refused"][0]["status"], "blocked")
-        self.assertIn("sources/notes/x\ufdd1.md", body["refused"][0]["reason"])
+        self.assertIn(f"sources/notes/x{right}.md", body["refused"][0]["reason"])
         self.assertFalse(body["completeness"]["complete"])
         self.assertEqual(body["completeness"]["missing_data_reasons"], ["unicode_fold_uncertain", "unresolved_audience"])
-        share = json.loads(self._report(plan, "--shareable", "--json").stdout)
         self.assertIsNone(share["counts"]["proposed_additions"])
         self.assertIsNone(share["counts"]["refused"])
         self.assertIsNone(share["counts"]["newly_discoverable_filenames"])
@@ -2141,7 +2153,7 @@ class InventoryParityTests(unittest.TestCase):
 
 @unittest.skipUnless(
     PLAN_BINARY.is_file() and os.access(PLAN_BINARY, os.X_OK),
-    "build examples/import first with: cargo build --locked --example import",
+    "build examples/import first with: cargo build --locked --manifest-path examples/import/Cargo.toml --examples",
 )
 class RealPlannerIntegrationTests(unittest.TestCase):
     def test_consumes_real_examples_import_plan_output_including_backslash_filename(self):
@@ -2261,7 +2273,7 @@ class RealPlannerIntegrationTests(unittest.TestCase):
 
 @unittest.skipUnless(
     RUST_BINARY.is_file() and os.access(RUST_BINARY, os.X_OK),
-    "build portable exograph binary first with: cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph",
+    "build portable exograph binary first with: cargo build --locked --manifest-path Cargo.toml -p exograph",
 )
 class RustParityDifferentialTests(unittest.TestCase):
     """Differential parity tests comparing Python title parsing and access reach

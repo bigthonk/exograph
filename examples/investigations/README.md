@@ -13,8 +13,8 @@ following commands. The example uses the standard library and a disposable
 home. The experiment itself needs no model, account, network or running server.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-export EXOGRAPH_BIN="$PWD/rattle/rust/target/debug/exograph"
+cargo build --manifest-path Cargo.toml --locked -p exograph
+export EXOGRAPH_BIN="$PWD/target/debug/exograph"
 python3 -B -m unittest discover -v -s examples/investigations
 work=$(mktemp -d)
 investigate() {

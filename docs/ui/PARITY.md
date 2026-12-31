@@ -1,8 +1,7 @@
-# UI parity: the rewrite against the journeys of the original
+# UI parity for the portable Cargo product
 
-The rewrite (`rattle/rust/`) replaces the original only when a person can do with it what
-they do in the web UI today (issues 350 and 364). One command holds an installed
-`exograph` against the journeys in `docs/ui/ACCEPTANCE.md`. Its report counts what passed
+Check an installed `exograph` against the journeys in
+[ACCEPTANCE.md](ACCEPTANCE.md). Its report counts what passed
 in each area, names every journey of the matrix that failed or is known to be missing, and
 counts those the matrix does not list.
 
@@ -13,15 +12,16 @@ cd ui
 npm ci
 npx playwright install chromium-headless-shell      # once per machine
 npm run parity -- --binary "$(command -v exograph)"  # an installed build of the rewrite
-npm run parity -- --original                        # the original, built here from HEAD
+npm run parity -- --build                           # build a stamped binary from clean HEAD
 ```
 
 It needs Git, Node and npm, Python 3 (the Resume journey), and Cargo with the toolchain of
 `rust-toolchain.toml`, also for a binary that is already installed: the process scenarios
 are built here.
 
-The original is the reference on x86-64 Linux with glibc only; on another platform its run
-ends as an unknown target.
+The product lives in the root Cargo workspace. The eight process tests use a separate
+locked Cargo package in `tests/ui/` and require the executable under test. They never
+compile a server. The old reference reports below are historical.
 
 | Option | Does |
 |---|---|
@@ -29,9 +29,9 @@ ends as an unknown target.
 | `--accept-omissions` | Exits 0 although journeys recorded as omitted did not pass |
 | `--record` | Also writes the report to `docs/ui/parity/<target>.md`, to commit |
 
-Each run has a folder of its own, `target/ui-parity/original-*/` or `rewrite-*/`. A run
+Each run has a folder of its own, `target/ui-parity/rewrite-*/`. A run
 that gets as far as the journeys leaves `report.md` there, and the same in `report.json`.
-One that ends before them (no such binary, another commit, a UI or an original that does not build)
+One that ends before them (no such binary, another commit, a UI or a binary that does not build)
 prints why and leaves no report. Every run starts by building `ui/dist`, so do not start two at the
 same moment in one checkout.
 
@@ -73,7 +73,6 @@ set, it takes the commit checked out. To build directly with Cargo:
 
 ```sh
 (cd ui && npm ci && npm run build)   # the files the feature `ui` puts into the program
-cd rattle/rust
 EXOGRAPH_REVISION=$(git rev-parse HEAD) cargo build --release --locked -p exograph --features revision,ui
 ```
 
@@ -81,8 +80,7 @@ The
 stamp is what the builder said: a release has to be built from a clean checkout of that
 commit. The feature also writes the C library of a Linux build, `musl` or `gnu`, because
 the header of a static program does not name it: one that does not say is refused. No
-command prints either, so `exograph --version` stays what the original prints. The
-original carries no commit; `--original` builds it, from a checkout without changes. The
+command prints either. With `--build` the runner sets the revision to HEAD. The
 runner looks at the checkout before and after, so it does not see a change that was made
 and undone in between: leave the checkout alone while it runs.
 
@@ -109,11 +107,10 @@ The runner exits 0 only when every journey passed. It fails, and says why, when:
 
 `ui/e2e/parity.json` lists the targets, every journey with the areas it covers, and:
 
-- **`scenarios`**: the tests of `tests/ui_acceptance.rs`, which run the binary as a process.
+- **`scenarios`**: the tests of `tests/ui/ui_acceptance.rs` and its `review_actions` module, which run the binary as a process.
   The runner asks the built test program for its list. Each runs by
   itself, and gets in `EXOGRAPH_UI_TEST_BIN` a launcher that notes its start and becomes
-  the binary. The binary cargo builds for the tests is replaced by one that only notes its
-  start: a scenario that runs it, or never runs the given one, counts as not run.
+  the binary. A scenario that never runs the given executable counts as not run.
 - **`omissions`**: what a target is known to lack, why, and the issues that track it.
   `browser` and `process` cover every such check that could not run, never one that ran
   and failed; a list of names covers those checks however they ended. An
@@ -136,8 +133,61 @@ matrix: `npm test` compares it with Playwright's own list. The runner compares b
 | `rewrite-x86_64-unknown-linux-gnu` | [report](parity/rewrite-x86_64-unknown-linux-gnu.md) |
 | `rewrite-x86_64-unknown-linux-musl` | [report](parity/rewrite-x86_64-unknown-linux-musl.md), the [published 0.2.0](#published-release-020-2026-12-26) |
 | `rewrite-aarch64-unknown-linux-musl` | [report](parity/rewrite-aarch64-unknown-linux-musl.md), the published 0.2.0 |
-| `rewrite-aarch64-apple-darwin` | [report](parity/rewrite-aarch64-apple-darwin.md), the published 0.2.0, **not passed** |
+| `rewrite-aarch64-apple-darwin` | [Apple silicon follow-up](parity/apple-silicon-v0.2.0-2026-12-31.md) and [earlier run](parity/rewrite-aarch64-apple-darwin.md), v0.2.0 |
 | `rewrite-x86_64-apple-darwin` | [report](parity/rewrite-x86_64-apple-darwin.md), the published 0.2.0, **not passed** |
+
+## Apple silicon follow-up for [#350](https://github.com/bigthonk/exograph/issues/350), 2026-12-31
+
+**Published archive.** On macOS 15.7.9 arm64, the published v0.2.0 installer in an isolated
+prefix installed the executable named in the table below. I checked the SHA-256 of both
+installer and archive against the published manifest, then verified the installed executable
+digest and commit. The archive was the input to every release test here. It was never
+recompiled. The local installer mirrored the GitHub download layout under a temporary
+`file://` URL. Rust 1.100.1, Node 26.13.1, Playwright 1.66.1 and Chromium headless shell
+were used on this Mac.
+
+- The isolated package test passed. The archived UI, API and live tests passed **81/81**,
+  including **21/21** in `ui_api`. To reproduce, check out `v0.2.0`, build the UI bundle
+  and replace only `tests/ui_api.rs` in the Rust tests with
+  [the corrected assertions](https://github.com/bigthonk/exograph/blob/f064211c4e0884f5aa300a6b6c71cb3402d2c85a/tests/ui_api.rs#L314-L328).
+  Set `EXOGRAPH_UI_TEST_BIN` to the installed binary and run the tag's `ui_package` with
+  the UI feature, then the tag's root `tests/ui*.rs` and `tests/live_events.rs` with that
+  feature. Some of these are in-process reference tests. The corrected checks still
+  require the exact version in local status, hosted harness and author records.
+- The eight independent [process scenarios](../../tests/ui) passed against the installed
+  archive. They exercise local and hosted status, human authorship, hidden vaults, review
+  actions after a stale draft or competing write, changed code anchors, pagination and
+  index rebuild. The historical reference package is unnecessary for these checks.
+- The unmodified v0.2.0 checkout's [strict run](parity/apple-silicon-v0.2.0-2026-12-31.md)
+  passed **275/286** with zero omissions and exited nonzero. The tag's UI was built
+  with `npm ci` and `E2E_WORKERS=2 npm run parity -- --binary "$bin"` in `ui/`.
+  All three timing checks that failed on the virtual Macs passed locally and hosted.
+  Ten failures were axe contrast scans. I repeated the affected tests in a second
+  checkout of the same tag, changing only `ui/e2e/support/test.ts` in the browser
+  tests to [the helper that waits for fades](https://github.com/bigthonk/exograph/blob/701e93a9/ui/e2e/support/test.ts).
+  The quick capture, Setup keyboard, light and dark overlay and Welcome checks passed
+  (12/12 including setup), as did the first-run keyboard reset (4/4 including setup).
+  The remaining failure timed out comparing the hosted Atlas canvas with the drawing
+  before search. It passed three consecutive retries on the unchanged tag with one
+  worker. These reruns leave the original strict result intact.
+
+**Development build, checked separately.** The ARM64 Cargo build at
+[`f064211c`](https://github.com/bigthonk/exograph/commit/f064211c4e0884f5aa300a6b6c71cb3402d2c85a)
+with the UI embedded (executable SHA-256
+`a128510c2406912e9f5b1353b3657de110dc8b4eb14cf691e0b11cf427728327`) passed all eight
+process tests. Two focused Playwright runs passed 20/20 and 6/6 respectively, including
+mode setup. These exercised the Atlas frame budget, keyboard palette and drawer timings,
+first note on phone and desktop, draft retention, Setup, light and dark accessibility scans,
+welcome and restored pan/zoom. This selection supplements the full tagged run.
+
+**Cutover build.** The unstamped local root-workspace release build with SHA-256
+`17de0d17a898d53fa6714a1065629e91c846f66139786e338c2f6423f0900e8a` passed
+the eight process tests. Against its embedded UI, the same focused browser checks
+passed 24/24 together, plus 4/4 for first-run keyboard reset including setup.
+
+**Limits.** This follow-up used one physical Apple silicon Mac. There was no physical
+Intel Mac run here. The Intel timing limits in the earlier report remain unverified on
+physical hardware. These results do not certify a rebuilt release archive.
 
 ## Published release 0.2.0, 2026-12-26
 
@@ -217,9 +267,8 @@ above, run these checks from the repository root.
   set -eu
   (cd ui && npm run parity -- --binary "$bin" --revision "$tag" --record)
   export EXOGRAPH_UI_TEST_BIN="$bin"
-  cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --features ui --test ui_package
-  cargo test --locked --features ui --no-fail-fast \
-    $(for t in tests/ui*.rs tests/live_events.rs; do printf ' --test %s' "$(basename "$t" .rs)"; done)
+  cargo test --locked -p exograph --features ui --test ui_package
+  cargo test --locked --manifest-path tests/ui/Cargo.toml
 )
 ```
 

@@ -17,11 +17,33 @@ from test_system_openmemory import Adapter, Prerequisites, RealServer, Scoring, 
 from test_system_zep import ZepTest  # noqa: E402,F401
 import systems  # noqa: E402
 import retirement  # noqa: E402
+import cutover  # noqa: E402
 import seed2  # noqa: E402
 import trials  # noqa: E402
 
 
 class Retirement(unittest.TestCase):
+    def test_cutover_replays(self):
+        reports = cutover.check(retirement.DATA / "apple-silicon")
+        for report in reports:
+            for arm in retirement.BINS:
+                row = report[arm]
+                self.assertEqual((row["ids"], row["calls"], row["differences"]), (199, 423, []))
+            self.assertEqual(report["responses"], {"identical": 310, "normalized": 112, "differences": ["g103"]})
+            self.assertEqual(report["status_deltas"], [["g103", 7, ["0.2.0", "indexer"], ["0.1.0", "indexer"]]])
+
+    def test_cutover_status_diagnostics_do_not_explain_changed_access(self):
+        def status(version, vault):
+            return json.dumps({"server": {"version": version, "role": "reader", "vaults": [vault]}})
+
+        archive = [dict(id="test", calls=[dict(tool="status", error=False)])]
+        replies = {"candidate": [status("0.2.0", "org")], "original": [status("0.1.0", "org")]}
+        with patch.object(retirement, "archive", return_value=archive):
+            self.assertEqual(list(cutover.status_deltas(replies)),
+                             [["test", 1, ["0.2.0", "reader"], ["0.1.0", "reader"]]])
+            replies["candidate"] = [status("0.2.0", "team/red")]
+            self.assertEqual(list(cutover.status_deltas(replies)), [])
+
     def test_set3_historical_writers_keep_their_kind_after_departure(self):
         _, model = retirement.dataset(3)
         departed = model["people_all"].keys() - model["org"]["people"].keys()

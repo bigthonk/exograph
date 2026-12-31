@@ -25,7 +25,8 @@ test('essay sources have not changed since ' + revision, () => {
     }
   }
   function source(path, digest, start, end) {
-    assert.ok(essays.some(page => page.includes('/blob/' + revision + '/' + path)), path);
+    const cited = path.replace('rattle/crates/', 'rattle/rt/crates/');
+    assert.ok(essays.some(page => page.includes('/blob/' + revision + '/' + cited)), path);
     let text = read(path);
     if (start) {
       const from = text.indexOf(start);
@@ -46,11 +47,11 @@ test('essay sources have not changed since ' + revision, () => {
     '## Limits\n', '## Does it work?\n');
   source('README.md', '3b9e84e84742a84ff354e5c7446b50cf09831ff44b688d64bba55d99c297ed9b',
     '## The handoff\n', '## What is on your disk\n');
-  source('docs/RATTLE.md', '7229e97be13cf4b34f8af7c80368b6d2bd06c6f618b324585debc66abeadc405');
+  source('docs/RATTLE.md', 'cd8f248f4c729a9e57a63b7096394d1532d5b355f436e9e751d09972ab3f5ba4');
   source('rattle/TOOLCHAIN.md', '4126265cb5f148b8ac1e08a82888e7a53527ef0f874ff3e9c73dc2eecc7b8673',
     'Rattle runs only on', '\n**Where things are.');
-  source('rattle/assurance/README.md', 'af8c6695c74502dd51f7d4f97674b01f841f07ad2418589e73bc75cb5f156b77');
-  source('rattle/rt/crates/exo_notes_gate/src/gate.rt',
+  source('rattle/assurance/README.md', '5ea7dd603a675bd8ef606d1b5828af254f4fdffaa8fe3e5a5f9347853f03e0d3');
+  source('rattle/crates/exo_notes_gate/src/gate.rt',
     'a6b7772b4f95bacbca747d20c240033168288379b06f6cfea76f3ceed2da848e',
     '    pub fn notes(&self, vault:', '    {\n');
   source('docs/BENCHMARKS.md', '53af520ce727bb0c6a520faaddd62cc9bc040659ca7a067c1ae45e8abb4b4c37');

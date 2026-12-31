@@ -107,7 +107,7 @@ object per line on stdin and read a flushed JSON report for each. For example,
 feed a previously captured receipt file with one or more lines.
 
 ```sh
-python3 examples/client-freshness/check.py --binary rattle/rust/target/debug/exograph \
+python3 examples/client-freshness/check.py --binary target/debug/exograph \
   --root myroot --as person:ben --timeout 3 --attempts 12 < receipts.jsonl
 ```
 
@@ -225,8 +225,8 @@ negative result from missing or incomplete data:
 ## Reproduce
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-EXOGRAPH_BIN=rattle/rust/target/debug/exograph \
+cargo build --locked --manifest-path Cargo.toml -p exograph
+EXOGRAPH_BIN=target/debug/exograph \
   python3 -m unittest discover -s examples/client-freshness -v
 ```
 

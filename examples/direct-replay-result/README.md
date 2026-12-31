@@ -14,8 +14,8 @@ From the repository root on Linux with Python 3.9+, Git, and Cargo, build the
 portable binary and run the comparison demo and colocated tests:
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-export EXOGRAPH="${CARGO_TARGET_DIR:-$PWD/rattle/rust/target}/debug/exograph"
+cargo build --manifest-path Cargo.toml --locked -p exograph
+export EXOGRAPH="${CARGO_TARGET_DIR:-$PWD/target}/debug/exograph"
 python3 -IB examples/direct-replay-result/walkthrough.py --binary "$EXOGRAPH"
 python3 -B -m unittest discover -s examples/direct-replay-result -v
 ```

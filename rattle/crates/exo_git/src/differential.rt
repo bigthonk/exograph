@@ -1,0 +1,2236 @@
+//! Differential tests: this crate and its Rust twin, `//crates/exo_git`, give the same
+//! answers on the same inputs: every result, every field, and every error's kind and text.
+//! (One step has no twin of its own: the twin inflates loose objects inside `Repo`, so
+//! `check_inflate` compares the zlib step to `exo_inflate` with this crate's texts.)
+//! The twin's crate root is a `.rs` file, so it is unconfined, and so are these tests. They
+//! are in the Rust dialect and `#[partial]`: their counters check at run time.
+//!
+//! Inputs: exhaustive short strings where the rules are local (ref names, hex digits, loose
+//! headers), objects that git writes with every byte damaged and every length cut, and
+//! pseudo-random inputs from a fixed seed, biased to the bytes each parser looks for, so
+//! that a failure repeats.
+
+#![dialect(Rust)]
+
+use crate::*;
+use crate::fixtures;
+
+/// A fixed-seed xorshift64, so that every run tests the same inputs.
+struct Rng {
+    state: u64,
+}
+
+impl Rng {
+    #[partial]
+    #[unconfined]
+    fn next(&mut self) -> u64 {
+        let mut x = self.state;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.state = x;
+        x
+    }
+
+    #[partial]
+    #[unconfined]
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+
+    /// One of `alphabet` most of the time, else any byte.
+    #[partial]
+    #[unconfined]
+    fn byte(&mut self, alphabet: &[u8]) -> u8 {
+        let r = self.next();
+        if r % 5 == 0 || alphabet.is_empty() {
+            (r >> 8) as u8
+        } else {
+            alphabet[((r >> 8) % alphabet.len() as u64) as usize]
+        }
+    }
+
+    #[partial]
+    #[unconfined]
+    fn bytes(&mut self, alphabet: &[u8], max_len: u64) -> Vec<u8> {
+        let len = self.below(max_len + 1);
+        let mut out = Vec::new();
+        for _ in 0..len {
+            out.push(self.byte(alphabet));
+        }
+        out
+    }
+
+    /// `bytes` with one to three bytes changed, cut or doubled.
+    #[partial]
+    #[unconfined]
+    fn mutate(&mut self, bytes: &[u8], alphabet: &[u8]) -> Vec<u8> {
+        let mut out = bytes.to_vec();
+        let n = 1 + self.below(3);
+        for _ in 0..n {
+            if out.is_empty() {
+                out.push(self.byte(alphabet));
+                continue;
+            }
+            let at = self.below(out.len() as u64) as usize;
+            match self.below(4) {
+                0 => out[at] = self.byte(alphabet),
+                1 => {
+                    out.remove(at);
+                }
+                2 => {
+                    let b = self.byte(alphabet);
+                    out.insert(at, b);
+                }
+                _ => out.truncate(at),
+            }
+        }
+        out
+    }
+}
+
+// ---- Comparing results
+
+#[partial]
+#[unconfined]
+fn same_error(a: &Error, b: &exo_git::Error) -> bool {
+    match (a, b) {
+        (Error::Io(x), exo_git::Error::Io(y)) => x.as_str() == y.as_str(),
+        (Error::NotFound(x), exo_git::Error::NotFound(y)) => x.as_str() == y.as_str(),
+        (Error::Ambiguous(x), exo_git::Error::Ambiguous(y)) => x.as_str() == y.as_str(),
+        (Error::Corrupt(x), exo_git::Error::Corrupt(y)) => x.as_str() == y.as_str(),
+        (Error::TooLarge(x), exo_git::Error::TooLarge(y)) => x.as_str() == y.as_str(),
+        (Error::Limit(x), exo_git::Error::Limit(y)) => x.as_str() == y.as_str(),
+        (Error::Unsupported(x), exo_git::Error::Unsupported(y)) => x.as_str() == y.as_str(),
+        _ => false,
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_kind(a: Kind, b: exo_git::Kind) -> bool {
+    a.name() == b.name()
+}
+
+#[partial]
+#[unconfined]
+fn same_oid(a: &Oid, b: &exo_git::Oid) -> bool {
+    a.as_bytes() == b.as_bytes() && a.kind().name() == b.kind().name() && a.to_hex() == b.to_hex()
+}
+
+#[partial]
+#[unconfined]
+fn same_opt_oid(a: &Option<Oid>, b: &Option<exo_git::Oid>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => same_oid(x, y),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_entries(a: &[TreeEntry], b: &[exo_git::TreeEntry]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for (x, y) in a.iter().zip(b.iter()) {
+        if x.name != y.name
+            || x.mode != y.mode
+            || !same_oid(&x.oid, &y.oid)
+            || x.is_tree() != y.is_tree()
+            || x.is_gitlink() != y.is_gitlink()
+            || x.is_symlink() != y.is_symlink()
+            || x.has_sound_name() != y.has_sound_name()
+        {
+            return false;
+        }
+    }
+    true
+}
+
+#[partial]
+#[unconfined]
+fn same_signature(a: &Option<Signature>, b: &Option<exo_git::Signature>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => x.name == y.name && x.email == y.email && x.time == y.time && x.tz_minutes == y.tz_minutes,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+// ---- One input through both crates
+
+#[partial]
+#[unconfined]
+fn check_ids(input: &[u8]) {
+    let ours = Oid::from_hex_bytes(input);
+    let theirs = exo_git::Oid::from_hex_bytes(input);
+    assert!(same_opt_oid(&ours, &theirs), "from_hex_bytes {input:?}");
+    assert!(same_opt_oid(&Oid::from_bytes(input), &exo_git::Oid::from_bytes(input)), "from_bytes {input:?}");
+    if let Ok(text) = std::str::from_utf8(input) {
+        assert!(same_opt_oid(&Oid::from_hex(text), &exo_git::Oid::from_hex(text)), "from_hex {text:?}");
+        let p = Prefix::from_hex(text);
+        let q = exo_git::Prefix::from_hex(text);
+        assert_eq!(p.is_some(), q.is_some(), "Prefix::from_hex {text:?}");
+        if let (Some(p), Some(q)) = (p, q) {
+            assert_eq!(p.hex_len(), q.hex_len());
+            assert_eq!(p.to_hex(), q.to_hex());
+            assert_eq!(p.first_byte(), q.first_byte());
+            check_prefix(&p, &q, input);
+        }
+    }
+    match (Kind::from_name(input), exo_git::Kind::from_name(input)) {
+        (Some(a), Some(b)) => assert!(same_kind(a, b)),
+        (None, None) => {}
+        _ => assert!(false, "Kind::from_name {input:?}"),
+    }
+}
+
+/// An abbreviation against ids near it: each id it abbreviates, with one digit changed,
+/// and cut short.
+#[partial]
+#[unconfined]
+fn check_prefix(p: &Prefix, q: &exo_git::Prefix, seed: &[u8]) {
+    let hex = p.to_hex();
+    for width in [40usize, 64] {
+        for fill in [b'0', b'7', b'f'] {
+            let mut id = hex.as_bytes().to_vec();
+            while id.len() < width {
+                id.push(fill);
+            }
+            id.truncate(width);
+            for at in 0..=id.len().min(hex.len() + 1) {
+                let mut changed = id.clone();
+                if at < changed.len() {
+                    changed[at] = if changed[at] == b'0' { b'9' } else { b'0' };
+                }
+                for candidate in [&id, &changed] {
+                    if let (Some(a), Some(b)) = (Oid::from_hex_bytes(candidate), exo_git::Oid::from_hex_bytes(candidate)) {
+                        assert_eq!(p.matches(&a), q.matches(&b), "{seed:?} {candidate:?}");
+                        assert_eq!(p.cmp_id(a.as_bytes()), q.cmp_id(b.as_bytes()));
+                        for cut in [0usize, 1, 2, 10, 19, 20] {
+                            let raw = &a.as_bytes()[..cut.min(a.as_bytes().len())];
+                            assert_eq!(p.cmp_id(raw), q.cmp_id(raw), "{seed:?} cut {cut}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[partial]
+#[unconfined]
+fn check_loose(input: &[u8]) {
+    match (parse_loose_header(input), exo_git::parse_loose_header(input)) {
+        (Ok((k, s, h)), Ok((k2, s2, h2))) => assert!(same_kind(k, k2) && s == s2 && h == h2, "{input:?}"),
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "{input:?}: {a:?} {b:?}"),
+        _ => assert!(false, "parse_loose_header {input:?}"),
+    }
+    match (parse_loose(input), exo_git::parse_loose(input)) {
+        (Ok((k, body)), Ok((k2, body2))) => assert!(same_kind(k, k2) && body == body2, "{input:?}"),
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "{input:?}: {a:?} {b:?}"),
+        _ => assert!(false, "parse_loose {input:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn check_objects(input: &[u8]) {
+    match (parse_commit(input), exo_git::parse_commit(input)) {
+        (Ok(a), Ok(b)) => {
+            assert!(same_oid(&a.tree, &b.tree), "{input:?}");
+            assert_eq!(a.parents.len(), b.parents.len());
+            for (x, y) in a.parents.iter().zip(b.parents.iter()) {
+                assert!(same_oid(x, y));
+            }
+            assert_eq!(a.author, b.author);
+            assert_eq!(a.committer, b.committer);
+            assert_eq!(a.encoding, b.encoding);
+            assert_eq!(a.extra, b.extra);
+            assert_eq!(a.message, b.message);
+            assert!(same_signature(&a.author(), &b.author()));
+            assert!(same_signature(&a.committer(), &b.committer()));
+            assert_eq!(a.time(), b.time());
+        }
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "{input:?}: {a:?} {b:?}"),
+        _ => assert!(false, "parse_commit {input:?}"),
+    }
+    match (parse_tag(input), exo_git::parse_tag(input)) {
+        (Ok(a), Ok(b)) => {
+            assert!(same_oid(&a.target, &b.target) && same_kind(a.target_kind, b.target_kind));
+            assert_eq!(a.name, b.name);
+            assert_eq!(a.tagger, b.tagger);
+            assert_eq!(a.message, b.message);
+        }
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "{input:?}: {a:?} {b:?}"),
+        _ => assert!(false, "parse_tag {input:?}"),
+    }
+    assert!(same_signature(&parse_signature(input), &exo_git::parse_signature(input)), "parse_signature {input:?}");
+}
+
+/// The twin's private `by_name` (its `walk.rs`), over the twin's entries, line for line.
+#[partial]
+#[unconfined]
+fn twin_by_name(entries: Vec<exo_git::TreeEntry>, skip_gitlinks: bool) -> Vec<exo_git::TreeEntry> {
+    let mut kept: Vec<exo_git::TreeEntry> = Vec::new();
+    for e in entries {
+        if e.has_sound_name() && !(skip_gitlinks && e.is_gitlink()) {
+            kept.push(e);
+        }
+    }
+    kept.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut out: Vec<exo_git::TreeEntry> = Vec::new();
+    for e in kept {
+        let same = match out.last() {
+            Some(last) => last.name == e.name,
+            None => false,
+        };
+        if same {
+            out.pop();
+        }
+        out.push(e);
+    }
+    out
+}
+
+#[partial]
+#[unconfined]
+fn check_tree(input: &[u8]) {
+    for hash in [HashKind::Sha1, HashKind::Sha256] {
+        let twin_hash = if hash == HashKind::Sha1 { exo_git::HashKind::Sha1 } else { exo_git::HashKind::Sha256 };
+        match (parse_tree(input, hash), exo_git::parse_tree(input, twin_hash)) {
+            (Ok(a), Ok(b)) => {
+                assert!(same_entries(&a, &b), "parse_tree {input:?}");
+                for skip in [false, true] {
+                    let ours = by_name(a.clone(), skip);
+                    let theirs = twin_by_name(b.clone(), skip);
+                    assert!(same_entries(&ours, &theirs), "by_name {input:?}");
+                }
+            }
+            (Err(a), Err(b)) => assert!(same_error(&a, &b), "{input:?}: {a:?} {b:?}"),
+            _ => assert!(false, "parse_tree {input:?}"),
+        }
+    }
+}
+
+#[partial]
+#[unconfined]
+fn check_refs(input: &[u8]) {
+    match (parse_ref_file(input), exo_git::parse_ref_file(input)) {
+        (Ok(RefValue::Direct(a)), Ok(exo_git::RefValue::Direct(b))) => assert!(same_oid(&a, &b), "{input:?}"),
+        (Ok(RefValue::Symbolic(a)), Ok(exo_git::RefValue::Symbolic(b))) => assert_eq!(a, b, "{input:?}"),
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "{input:?}: {a:?} {b:?}"),
+        _ => assert!(false, "parse_ref_file {input:?}"),
+    }
+    match (parse_packed_refs(input), exo_git::parse_packed_refs(input)) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.len(), b.len(), "{input:?}");
+            for (x, y) in a.iter().zip(b.iter()) {
+                assert_eq!(x.name, y.name);
+                assert!(same_oid(&x.oid, &y.oid));
+                assert!(same_opt_oid(&x.peeled, &y.peeled));
+            }
+        }
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "{input:?}: {a:?} {b:?}"),
+        _ => assert!(false, "parse_packed_refs {input:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn check_ref_name(name: &str) {
+    assert_eq!(is_safe_ref_name(name), exo_git::is_safe_ref_name(name), "is_safe_ref_name {name:?}");
+    assert_eq!(ref_candidates(name), exo_git::ref_candidates(name), "ref_candidates {name:?}");
+}
+
+// ---- The tests
+
+const HEX: &[u8] = b"0123456789abcdefABCDEFg ";
+
+#[test]
+#[partial]
+#[unconfined]
+fn ids_and_abbreviations_match_the_twin() {
+    // Every string of one or two of these characters.
+    for a in HEX {
+        check_ids(&[*a]);
+        for b in HEX {
+            check_ids(&[*a, *b]);
+        }
+    }
+    // Ids, abbreviations of every length, and each digit of an id changed to each character.
+    let id = b"f045514ab88872f72b85ef3faaf8b56ac789aacb0123456789abcdef01234567";
+    for len in 0..=id.len() {
+        check_ids(&id[..len]);
+    }
+    for at in [0usize, 1, 19, 20, 38, 39, 40, 63] {
+        for c in HEX {
+            let mut v = id.to_vec();
+            v[at] = *c;
+            check_ids(&v[..40]);
+            check_ids(&v);
+        }
+    }
+    check_ids(&[0u8; 20]);
+    check_ids(&[0xffu8; 32]);
+    let mut rng = Rng { state: 0x9e37_79b9_7f4a_7c15 };
+    for _ in 0..20_000 {
+        let len = [3u64, 4, 5, 20, 32, 39, 40, 41, 63, 64, 65][rng.below(11) as usize];
+        let mut v = Vec::new();
+        for _ in 0..len {
+            v.push(rng.byte(HEX));
+        }
+        check_ids(&v);
+    }
+    for kind in ["commit", "tree", "blob", "tag", "Commit", "trees", "", "blo"] {
+        check_ids(kind.as_bytes());
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn loose_objects_match_the_twin() {
+    let alphabet = b"blobtreecommitag 0123456789\0+-";
+    // Every string of up to three of a few bytes.
+    let few = b"b 0\01";
+    check_loose(b"");
+    for a in few {
+        check_loose(&[*a]);
+        for b in few {
+            check_loose(&[*a, *b]);
+            for c in few {
+                check_loose(&[*a, *b, *c]);
+            }
+        }
+    }
+    // The first NUL at bytes 30 to 33: around the end of the 32-byte window, where the
+    // error text tells whether the NUL was seen.
+    let headers: [&[u8]; 13] = [
+        b"blob 1111111111111111111111111\0",
+        b"blob 11111111111111111111111111\0",
+        b"blob 111111111111111111111111111\0",
+        b"blob 1111111111111111111111111111\0",
+        b"blob 0\0",
+        b"blob 3\0abc",
+        b"commit 1234\0",
+        b"tree 18446744073709551615\0",
+        b"tree 18446744073709551616\0",
+        b"tag 01\0x",
+        b"blob 12345678901234567890123\0",
+        b"blob 1234567890123456789012\0",
+        b"commit 123456789012345678901\0",
+    ];
+    for h in headers {
+        for len in 0..=h.len() {
+            check_loose(&h[..len]);
+        }
+    }
+    let mut rng = Rng { state: 0x2545_f491_4f6c_dd1d };
+    for _ in 0..20_000 {
+        let base = headers[rng.below(headers.len() as u64) as usize];
+        let v = rng.mutate(base, alphabet);
+        check_loose(&v);
+        check_loose(&rng.bytes(alphabet, 40));
+    }
+    // hash_object, loose_path and inflate_loose against the twin's functions.
+    for _ in 0..300 {
+        let body = rng.bytes(alphabet, 300);
+        for (kind, twin) in [
+            (Kind::Commit, exo_git::Kind::Commit),
+            (Kind::Tree, exo_git::Kind::Tree),
+            (Kind::Blob, exo_git::Kind::Blob),
+            (Kind::Tag, exo_git::Kind::Tag),
+        ] {
+            let ours = hash_object(kind, &body);
+            let theirs = exo_git::hash_object(twin, &body);
+            assert!(same_oid(&ours, &theirs));
+            assert_eq!(loose_path(&ours), exo_git::loose_path(&theirs));
+            let mut object = format!("{} {}\0", kind.name(), body.len()).into_bytes();
+            object.extend_from_slice(&body);
+            let packed = exo_inflate_rt::compress_to_vec(&object, 6);
+            check_inflate(&packed, 1 << 20);
+            check_inflate(&packed, body.len() as u64);
+            check_inflate(&packed, 0);
+            let damaged = rng.mutate(&packed, &[]);
+            check_inflate(&damaged, 1 << 20);
+        }
+    }
+    let file = crate::fixtures::bytes(crate::fixtures::LOOSE_COMMIT);
+    for len in 0..=file.len() {
+        check_inflate(&file[..len], 1 << 20);
+    }
+}
+
+/// The twin reads a loose object file in `Odb::read_loose`, which is private: these are its
+/// steps over the twin's public functions, with the same limit.
+#[partial]
+#[unconfined]
+fn check_inflate(raw: &[u8], max: u64) {
+    // The twin reads loose objects inside `Repo`, where its texts start with the object's
+    // path (NOTES.md, "Differences"). The zlib step is compared to `exo_inflate` itself,
+    // with this crate's two texts pinned; the header step is compared to the twin's
+    // `parse_loose`, text and all.
+    let limit = usize::try_from(max.saturating_add(64)).unwrap_or(usize::MAX);
+    let theirs = match exo_inflate_rt::decompress_to_vec(raw, limit) {
+        Ok(v) => match exo_git::parse_loose(&v) {
+            Ok((k, body)) => Ok((k, body.to_vec())),
+            Err(e) => Err(e),
+        },
+        Err(exo_inflate_rt::Error::TooSmall) => {
+            Err(exo_git::Error::TooLarge(String::from("loose object: more than the limit")))
+        }
+        Err(exo_inflate_rt::Error::Invalid) => {
+            Err(exo_git::Error::Corrupt(String::from("loose object: not a zlib stream")))
+        }
+    };
+    match (inflate_loose(raw, max), theirs) {
+        (Ok((k, body)), Ok((k2, body2))) => assert!(same_kind(k, k2) && body == body2),
+        (Err(e), Err(t)) => assert!(same_error(&e, &t), "inflate_loose: {e:?} {t:?}"),
+        (a, b) => assert!(false, "inflate_loose: {:?} {:?}", a.is_ok(), b.is_ok()),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn hex_id(rng: &mut Rng) -> String {
+    hex_digits(rng, 40)
+}
+
+/// `n` random lowercase hex digits: 40 for a SHA-1 id, 64 for a SHA-256 one.
+#[partial]
+#[unconfined]
+fn hex_digits(rng: &mut Rng, n: usize) -> String {
+    let mut s = String::new();
+    for _ in 0..n {
+        s.push(b"0123456789abcdef"[rng.below(16) as usize] as char);
+    }
+    s
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn commits_tags_and_signatures_match_the_twin() {
+    let mut rng = Rng { state: 0xdead_beef_cafe_f00d };
+    let t = hex_id(&mut rng);
+    let p = hex_id(&mut rng);
+    let commit = format!(
+        "tree {t}\nparent {p}\nparent {t}\nauthor A U Thor <a@example.com> 1112911993 -0700\ncommitter C <c@x> 1112912053 +0545\nauthor again <x> 1 +0000\nencoding UTF-8\nencoding twice\ngpgsig a\n b\n \n c\nx-custom\n\nsubject\n\nbody\n"
+    );
+    let tag = format!("object {t}\ntype commit\ntag v1\ntagger T <t@x> 5 -0130\nobject {p}\n\nmessage\n");
+    // The same with SHA-256 ids (and one SHA-1 parent among them, which both accept).
+    let t2 = hex_digits(&mut rng, 64);
+    let p2 = hex_digits(&mut rng, 64);
+    let commit256 = format!(
+        "tree {t2}\nparent {p2}\nparent {t}\nauthor A <a@x> 1 +0000\ncommitter C <c@x> 2 -0100\n\nm\n"
+    );
+    let tag256 = format!("object {t2}\ntype tree\ntag v2\ntagger T <t@x> 5 -0130\n\nmessage\n");
+    let signatures: [&[u8]; 10] = [
+        b"A U Thor <author@example.com> 1112911993 -0700",
+        b"  Spaced  Out  <  me@x  >   12   +0000  ",
+        b"<> 0 +0000",
+        b"n <e> -86400 +1400",
+        b"n <a<b>c> 7 +0100",
+        b"n <e> 99999999999999999999 +0100",
+        b"n <e> -9223372036854775808 -9959",
+        b"n <e> 9223372036854775807 +9959",
+        b"n <e> 9223372036854775808 +9959",
+        b"> backwards < 1 +0000",
+    ];
+    let bases: [&[u8]; 4] = [commit.as_bytes(), tag.as_bytes(), commit256.as_bytes(), tag256.as_bytes()];
+    assert!(parse_commit(commit256.as_bytes()).is_ok() && parse_tag(tag256.as_bytes()).is_ok());
+    for base in bases {
+        for len in 0..=base.len() {
+            check_objects(&base[..len]);
+        }
+        for at in 0..base.len() {
+            for b in [b' ', b'\n', b'0', b'<', b'>', b'+', 0xff] {
+                let mut v = base.to_vec();
+                v[at] = b;
+                check_objects(&v);
+            }
+        }
+    }
+    for s in signatures {
+        for len in 0..=s.len() {
+            check_objects(&s[..len]);
+        }
+    }
+    let alphabet = b"treeparentauthorcommitterobjecttypetaggerencoding <>@+-0123456789abcdef\n";
+    for _ in 0..20_000 {
+        let base = if rng.below(3) == 0 { signatures[rng.below(10) as usize] } else { bases[rng.below(4) as usize] };
+        let v = rng.mutate(base, alphabet);
+        check_objects(&v);
+    }
+    for _ in 0..5_000 {
+        check_objects(&rng.bytes(alphabet, 120));
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn trees_and_their_sorted_views_match_the_twin() {
+    // The same entries with a SHA-1 id and with a SHA-256 id: `check_tree` reads each
+    // input with both hash kinds, so each tree is also read with the wrong one.
+    let ids = [
+        exo_git::Oid::from_hex(crate::fixtures::HEAD).unwrap(),
+        exo_git::Oid::from_hex(&format!("{}{}", crate::fixtures::HEAD, &crate::fixtures::FIRST[..24])).unwrap(),
+    ];
+    let rows: [(&str, &[u8]); 9] = [
+        ("100644", b"a.txt"),
+        ("40000", b"a"),
+        ("100755", b"run"),
+        ("120000", b"link"),
+        ("160000", b"sub"),
+        ("100644", b".."),
+        ("100644", b"x/y"),
+        ("100644", b"a"),
+        ("100644", b""),
+    ];
+    let mut rng = Rng { state: 0x0123_4567_89ab_cdef };
+    for id in &ids {
+        let mut tree = Vec::new();
+        for (mode, name) in rows {
+            tree.extend_from_slice(mode.as_bytes());
+            tree.push(b' ');
+            tree.extend_from_slice(name);
+            tree.push(0);
+            tree.extend_from_slice(id.as_bytes());
+        }
+        // The whole tree parses with its own hash kind, so the cuts below start from a
+        // success.
+        let own = if id.as_bytes().len() == 20 { HashKind::Sha1 } else { HashKind::Sha256 };
+        assert_eq!(parse_tree(&tree, own).map(|es| es.len()), Ok(9));
+        for len in 0..=tree.len() {
+            check_tree(&tree[..len]);
+        }
+        for at in 0..tree.len() {
+            for b in [b' ', 0, b'0', b'7', b'8', b'/', 0xff] {
+                let mut v = tree.clone();
+                v[at] = b;
+                check_tree(&v);
+            }
+        }
+        let alphabet = b"01234567 \0ab./";
+        for _ in 0..5_000 {
+            let v = rng.mutate(&tree, alphabet);
+            check_tree(&v);
+        }
+    }
+    // Trees of random entries, in random order, with names that repeat, with ids of both
+    // lengths.
+    for id_len in [20, 32] {
+        for _ in 0..500 {
+            let n = rng.below(40);
+            let mut t = Vec::new();
+            for _ in 0..n {
+                let mode: &[u8] = [&b"100644"[..], b"100755", b"40000", b"160000", b"120000"][rng.below(5) as usize];
+                t.extend_from_slice(mode);
+                t.push(b' ');
+                let name_len = rng.below(4);
+                for _ in 0..name_len {
+                    t.push(b"ab.c/"[rng.below(5) as usize]);
+                }
+                t.push(0);
+                for _ in 0..id_len {
+                    t.push(rng.byte(&[]));
+                }
+            }
+            check_tree(&t);
+        }
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn refs_match_the_twin() {
+    let h = crate::fixtures::HEAD;
+    let f = crate::fixtures::FIRST;
+    let s = &f[..24];
+    let bases = [
+        crate::fixtures::PACKED_REFS.to_string(),
+        format!("{h} refs/heads/a\r\n{f} refs/tags/\u{e9}\n^{h}\n{f} refs/heads/b"),
+        format!("{h}\n"),
+        format!("{h}\t\tbranch 'main' of example.com\n"),
+        "ref: refs/heads/main\n".to_string(),
+        "ref:   refs/heads/main  \nmore\n".to_string(),
+        format!("# comment\n\n^{f}\n{h} refs/x\n"),
+        // SHA-256 ids.
+        format!("{h}{s} refs/heads/a\n^{s}{h}\n{h} refs/heads/b\n"),
+        format!("{h}{s}\n"),
+        format!("{s}{h}\tbranch 'main'\n"),
+    ];
+    assert!(matches!(parse_ref_file(bases[8].as_bytes()), Ok(RefValue::Direct(_))));
+    assert_eq!(parse_packed_refs(bases[7].as_bytes()).map(|rs| rs.len()), Ok(2));
+    for base in &bases {
+        let b = base.as_bytes();
+        for len in 0..=b.len() {
+            check_refs(&b[..len]);
+        }
+        for at in 0..b.len() {
+            for c in [b' ', b'\n', b'^', b'#', b'g', 0xff, b'\t'] {
+                let mut v = b.to_vec();
+                v[at] = c;
+                check_refs(&v);
+            }
+        }
+    }
+    let mut rng = Rng { state: 0x5151_5151_abcd_0042 };
+    let alphabet = b"ref: ^#\n\r\t0123456789abcdefrefs/heads";
+    for _ in 0..10_000 {
+        let base = bases[rng.below(bases.len() as u64) as usize].as_bytes();
+        let v = rng.mutate(base, alphabet);
+        check_refs(&v);
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn packs_and_indexes_match_the_twin() {
+    let pack = crate::fixtures::bytes(crate::fixtures::PACK);
+    let idx = crate::fixtures::bytes(crate::fixtures::IDX);
+    check_pack_header(&pack);
+    for cut in 0..pack.len().min(64) {
+        check_pack_header(&pack[..cut]);
+        check_entry_header(&pack[cut..], HashKind::Sha1);
+    }
+    check_index(&idx, HashKind::Sha1);
+    check_index(&idx, HashKind::Sha256);
+    for cut in 0..idx.len() {
+        if cut % 17 == 0 || cut < 16 || cut + 8 > idx.len() {
+            check_index(&idx[..cut], HashKind::Sha1);
+        }
+    }
+    let mut rng = Rng { state: 0x0bad_f00d_1234_5678 };
+    let alphabet = b"PACK\xfftOc\x00\x02\x03\x80\x7f";
+    for _ in 0..4_000 {
+        let v = rng.mutate(&pack, alphabet);
+        check_pack_header(&v);
+    }
+    // Entry headers taken from the pack git wrote, then mutated, so the parser sees
+    // real type bytes rather than the pack signature.
+    let index = Index::parse(idx.clone(), HashKind::Sha1).unwrap();
+    let offsets = index.sorted_offsets(pack.len() as u64 - 20).unwrap();
+    for at in &offsets {
+        let start = *at as usize;
+        check_entry_header(&pack[start..], HashKind::Sha1);
+        for _ in 0..40 {
+            let v = rng.mutate(&pack[start..pack.len().min(start + 48)], alphabet);
+            if !v.is_empty() {
+                check_entry_header(&v, HashKind::Sha1);
+                check_entry_header(&v, HashKind::Sha256);
+            }
+        }
+    }
+    for code in [1u8, 2, 3, 4, 6, 7] {
+        let mut header = sample_entry_header(code, 300);
+        if code == 6 {
+            header.extend_from_slice(&[0x81, 0x00]);
+        } else if code == 7 {
+            header.extend_from_slice(&[0x11; 20]);
+        }
+        check_entry_header(&header, HashKind::Sha1);
+        for _ in 0..80 {
+            let v = rng.mutate(&header, alphabet);
+            if !v.is_empty() {
+                check_entry_header(&v, HashKind::Sha1);
+            }
+        }
+    }
+    // Deltas against a matching base, so copy and insert instructions run.
+    let base = b"the quick brown fox jumps over the lazy dog";
+    let samples = [
+        sample_delta(base.len() as u64, 9, true),
+        sample_delta(base.len() as u64, 3, false),
+        twin_delta(base.len() as u64, base.len() as u64, &[TwinOp::Copy(0, base.len() as u64)]),
+    ];
+    for sample in &samples {
+        check_delta(base, sample, 1 << 16);
+        for _ in 0..400 {
+            let v = rng.mutate(sample, alphabet);
+            check_delta(base, &v, 1 << 16);
+            check_delta(base, &v, 8);
+        }
+    }
+    for _ in 0..2_000 {
+        let v = rng.mutate(&idx, alphabet);
+        check_index(&v, HashKind::Sha1);
+    }
+    let wide = wide_index(20);
+    check_index(&wide, HashKind::Sha1);
+    let wide256 = wide_index(32);
+    check_index(&wide256, HashKind::Sha256);
+    let mut ref256 = sample_entry_header(7, 300);
+    ref256.extend_from_slice(&[0x22; 32]);
+    check_entry_header(&ref256, HashKind::Sha256);
+    let parsed = Index::parse(wide.clone(), HashKind::Sha1).unwrap();
+    assert_eq!(parsed.offset_at(0).unwrap(), 0x1_0000_0000);
+    assert_eq!(parsed.offset_at(1).unwrap(), 0x1_0000_0100);
+    assert_eq!(parsed.sorted_offsets(1 << 40).unwrap(), [0x1_0000_0000, 0x1_0000_0100]);
+    for cut in 0..wide.len() {
+        if cut % 11 == 0 || cut + 8 > wide.len() {
+            check_index(&wide[..cut], HashKind::Sha1);
+        }
+    }
+    for _ in 0..400 {
+        let v = rng.mutate(&wide, alphabet);
+        check_index(&v, HashKind::Sha1);
+    }
+    same_limits();
+    // Hand-written headers and deltas, including the twin's unit cases.
+    for bytes in [
+        &b"PACK\0\0\0\x02\0\0\x01\x02"[..],
+        b"PACK\0\0\0\x04\0\0\0\0",
+        b"KCAP\0\0\0\x02\0\0\0\0",
+        b"PACK\0\0\0\x02\0\0\0",
+        &[0x35],
+        &[0x95, 0x0a, 0xff],
+        &[0x65, 0x7f],
+        &[0x75, 1, 2, 3],
+        &[],
+        &[0x05],
+        &[0x55],
+        &[0xb5],
+        &[0xb5, 0x80, 0x80],
+        &[0xb5, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f],
+        &[0x65],
+        &[0x65, 0x00],
+        &[0x65, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f],
+    ] {
+        check_pack_header(bytes);
+        check_entry_header(bytes, HashKind::Sha1);
+    }
+    let base = b"the quick brown fox jumps over the lazy dog";
+    let good = twin_delta(
+        43,
+        22,
+        &[
+            TwinOp::Copy(4, 5),
+            TwinOp::Insert(b" red"),
+            TwinOp::Copy(15, 4),
+            TwinOp::Insert(b" and "),
+            TwinOp::Copy(40, 3),
+            TwinOp::Insert(b"!"),
+        ],
+    );
+    check_delta(base, &good, 100);
+    check_delta(base, &good, 22);
+    check_delta(base, &good, 21);
+    check_delta(base, &twin_delta(43, 0, &[]), 10);
+    check_delta(base, &twin_delta(43, 43, &[TwinOp::Copy(0, 43)]), 100);
+    let big: Vec<u8> = (0..0x2_0100u32).map(|i| (i % 251) as u8).collect();
+    let wide_copy = twin_delta(
+        big.len() as u64,
+        0x10000 + 0x10203,
+        &[TwinOp::Copy(0x100, 0x10000), TwinOp::Copy(0xfd, 0x10203)],
+    );
+    check_delta(&big, &wide_copy, 1 << 20);
+    check_delta(base, &[43, 3, 0], 100);
+    check_delta(base, &[43, 3, 0x91], 100);
+    let mut huge = vec![43];
+    huge.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x3f]);
+    check_delta(base, &huge, 1 << 30);
+    for bad in [
+        &[][..],
+        &[43],
+        &[0x80 | 43],
+        &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01, 0],
+        &[43, 3, 5, b'a', b'b'],
+        &[43, 3, 0x91, 0],
+    ] {
+        check_delta(base, bad, 1 << 20);
+    }
+}
+
+#[partial]
+#[unconfined]
+fn sample_entry_header(code: u8, size: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut first = (code << 4) | (size & 15) as u8;
+    let mut rest = size >> 4;
+    if rest != 0 {
+        first |= 0x80;
+    }
+    out.push(first);
+    while rest != 0 {
+        let mut b = (rest & 0x7f) as u8;
+        rest >>= 7;
+        if rest != 0 {
+            b |= 0x80;
+        }
+        out.push(b);
+    }
+    out
+}
+
+#[partial]
+#[unconfined]
+fn sample_delta(base_len: u64, result_len: u64, with_copy: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    push_varint(base_len, &mut out);
+    push_varint(result_len, &mut out);
+    if with_copy {
+        // Copy five bytes, then insert four, so a matching result length is 9.
+        out.push(0x91);
+        out.push(4);
+        out.push(5);
+        out.extend_from_slice(&[4, b' ', b'r', b'e', b'd']);
+    } else {
+        out.push(3);
+        out.extend_from_slice(b"abc");
+    }
+    out
+}
+
+enum TwinOp<'a> {
+    Copy(u64, u64),
+    Insert(&'a [u8]),
+}
+
+/// The twin test's delta encoder, so the successful copy cases are the same bytes.
+#[partial]
+#[unconfined]
+fn twin_delta(base_len: u64, result_len: u64, ops: &[TwinOp<'_>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    push_varint(base_len, &mut out);
+    push_varint(result_len, &mut out);
+    for op in ops {
+        match op {
+            TwinOp::Insert(bytes) => {
+                assert!(!bytes.is_empty() && bytes.len() < 128);
+                out.push(bytes.len() as u8);
+                out.extend_from_slice(bytes);
+            }
+            TwinOp::Copy(offset, size) => {
+                let at = out.len();
+                out.push(0x80);
+                for i in 0..4 {
+                    let b = (offset >> (8 * i)) as u8;
+                    if b != 0 {
+                        out[at] |= 1 << i;
+                        out.push(b);
+                    }
+                }
+                if *size != 0x10000 {
+                    for i in 0..3 {
+                        let b = (size >> (8 * i)) as u8;
+                        if b != 0 {
+                            out[at] |= 0x10 << i;
+                            out.push(b);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[partial]
+#[unconfined]
+fn push_varint(mut v: u64, out: &mut Vec<u8>) {
+    loop {
+        let b = (v & 0x7f) as u8;
+        v >>= 7;
+        if v == 0 {
+            out.push(b);
+            return;
+        }
+        out.push(b | 0x80);
+    }
+}
+
+/// A version-2 index whose two offsets live in the 64-bit table.
+#[partial]
+#[unconfined]
+fn wide_index(hl: usize) -> Vec<u8> {
+    let mut v = Vec::new();
+    v.extend_from_slice(&[0xff, b't', b'O', b'c', 0, 0, 0, 2]);
+    for i in 0..256u32 {
+        let n: u32 = if i < 0x11 { 0 } else { 2 };
+        v.extend_from_slice(&n.to_be_bytes());
+    }
+    let mut first = vec![0u8; hl];
+    first[0] = 0x11;
+    let mut second = vec![0u8; hl];
+    second[0] = 0x11;
+    second[1] = 1;
+    v.extend_from_slice(&first);
+    v.extend_from_slice(&second);
+    v.extend_from_slice(&[0; 8]);
+    v.extend_from_slice(&0x8000_0000u32.to_be_bytes());
+    v.extend_from_slice(&0x8000_0001u32.to_be_bytes());
+    v.extend_from_slice(&0x1_0000_0000u64.to_be_bytes());
+    v.extend_from_slice(&0x1_0000_0100u64.to_be_bytes());
+    v.extend_from_slice(&vec![0; 2 * hl]);
+    v
+}
+
+#[partial]
+#[unconfined]
+fn same_limits() {
+    let a = Limits::DEFAULT;
+    let b = exo_git::Limits::DEFAULT;
+    assert_eq!(a.max_object_bytes, b.max_object_bytes);
+    assert_eq!(a.max_index_bytes, b.max_index_bytes);
+    assert_eq!(a.max_packs, b.max_packs);
+    assert_eq!(a.max_delta_depth, b.max_delta_depth);
+    assert_eq!(a.max_chain_bytes, b.max_chain_bytes);
+    assert_eq!(a.cache_bytes, b.cache_bytes);
+    assert_eq!(a.cache_entries, b.cache_entries);
+    assert_eq!(a.max_packed_refs_bytes, b.max_packed_refs_bytes);
+    assert_eq!(a.max_refs, b.max_refs);
+    assert_eq!(a.max_symref_depth, b.max_symref_depth);
+    assert_eq!(a.max_alternates, b.max_alternates);
+    assert_eq!(a.max_tag_depth, b.max_tag_depth);
+    assert_eq!(a.max_tree_depth, b.max_tree_depth);
+    assert_eq!(a.max_tree_entries, b.max_tree_entries);
+    assert_eq!(a.max_tree_path_bytes, b.max_tree_path_bytes);
+    assert_eq!(a.max_rev_steps, b.max_rev_steps);
+}
+
+#[partial]
+#[unconfined]
+fn twin_hash(hash: HashKind) -> exo_git::HashKind {
+    match hash {
+        HashKind::Sha1 => exo_git::HashKind::Sha1,
+        HashKind::Sha256 => exo_git::HashKind::Sha256,
+    }
+}
+
+#[partial]
+#[unconfined]
+fn check_pack_header(buf: &[u8]) {
+    match (parse_pack_header(buf), exo_git::parse_pack_header(buf)) {
+        (Ok(a), Ok(b)) => assert_eq!(a, b, "pack header {buf:?}"),
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "pack header {buf:?}: {a:?} vs {b:?}"),
+        (a, b) => panic!("pack header {buf:?}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_entry(a: &EntryHeader, b: &exo_git::EntryHeader) -> bool {
+    if a.size != b.size || a.header_len != b.header_len {
+        return false;
+    }
+    match (a.kind, b.kind) {
+        (EntryKind::Base(x), exo_git::EntryKind::Base(y)) => same_kind(x, y),
+        (EntryKind::OfsDelta { distance: x }, exo_git::EntryKind::OfsDelta { distance: y }) => x == y,
+        (EntryKind::RefDelta { base: x }, exo_git::EntryKind::RefDelta { base: y }) => same_oid(&x, &y),
+        _ => false,
+    }
+}
+
+#[partial]
+#[unconfined]
+fn check_entry_header(buf: &[u8], hash: HashKind) {
+    match (parse_entry_header(buf, hash), exo_git::parse_entry_header(buf, twin_hash(hash))) {
+        (Ok(a), Ok(b)) => assert!(same_entry(&a, &b), "entry {buf:?}"),
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "entry {buf:?}: {a:?} vs {b:?}"),
+        (a, b) => panic!("entry {buf:?}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn check_delta(base: &[u8], delta: &[u8], max: u64) {
+    match (delta_sizes(delta), exo_git::delta_sizes(delta)) {
+        (Ok(a), Ok(b)) => assert!(
+            a.base == b.base && a.result == b.result && a.header_len == b.header_len,
+            "delta sizes {delta:?}"
+        ),
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "delta sizes {delta:?}: {a:?} vs {b:?}"),
+        (a, b) => panic!("delta sizes {delta:?}: {a:?} vs {b:?}"),
+    }
+    match (apply_delta(base, delta, max), exo_git::apply_delta(base, delta, max)) {
+        (Ok(a), Ok(b)) => assert_eq!(a, b, "apply_delta {delta:?}"),
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "apply_delta {delta:?}: {a:?} vs {b:?}"),
+        (a, b) => panic!("apply_delta {delta:?}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn check_index(bytes: &[u8], hash: HashKind) {
+    match (Index::parse(bytes.to_vec(), hash), exo_git::Index::parse(bytes.to_vec(), twin_hash(hash))) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.count(), b.count(), "index count");
+            assert_eq!(a.hash().name(), b.hash().name(), "index hash");
+            assert_eq!(a.pack_checksum(), b.pack_checksum(), "pack checksum");
+            let n = a.count();
+            for i in 0..n + 2 {
+                assert_eq!(a.oid_at(i).map(|id| id.to_hex()), b.oid_at(i).map(|id| id.to_hex()), "oid_at {i}");
+                assert_eq!(a.crc_at(i), b.crc_at(i), "crc_at {i}");
+                match (a.offset_at(i), b.offset_at(i)) {
+                    (Ok(x), Ok(y)) => assert_eq!(x, y, "offset_at {i}"),
+                    (Err(x), Err(y)) => assert!(same_error(&x, &y), "offset_at {i}: {x:?} vs {y:?}"),
+                    (x, y) => panic!("offset_at {i}: {x:?} vs {y:?}"),
+                }
+            }
+            for i in 0..n {
+                if let Some(id) = a.oid_at(i) {
+                    let twin = exo_git::Oid::from_bytes(id.as_bytes()).unwrap();
+                    assert_eq!(a.find(&id), b.find(&twin), "find {}", id.to_hex());
+                }
+            }
+            for end in [0u64, 12, 821, 849, 10_000, 1 << 40] {
+                match (a.sorted_offsets(end), b.sorted_offsets(end)) {
+                    (Ok(x), Ok(y)) => assert_eq!(x, y, "sorted_offsets {end}"),
+                    (Err(x), Err(y)) => assert!(same_error(&x, &y), "sorted_offsets {end}"),
+                    (x, y) => panic!("sorted_offsets {end}: {x:?} vs {y:?}"),
+                }
+            }
+            let absent = if hash == HashKind::Sha1 {
+                Oid::from_bytes(&[0x5a; 20]).unwrap()
+            } else {
+                Oid::from_bytes(&[0x5a; 32]).unwrap()
+            };
+            let twin_absent = exo_git::Oid::from_bytes(absent.as_bytes()).unwrap();
+            assert_eq!(a.find(&absent), b.find(&twin_absent), "find absent");
+            let other = if hash == HashKind::Sha1 {
+                Oid::from_bytes(&[0x11; 32]).unwrap()
+            } else {
+                Oid::from_bytes(&[0x11; 20]).unwrap()
+            };
+            let twin_other = exo_git::Oid::from_bytes(other.as_bytes()).unwrap();
+            assert_eq!(a.find(&other), b.find(&twin_other), "find other hash");
+            let mut prefixes = vec!["f045", "f046", "0000", "ffff", "4329d", "11", "1101"];
+            if hash == HashKind::Sha256 {
+                prefixes.push("1111");
+            }
+            for hex in prefixes {
+                if let (Some(p), Some(q)) = (Prefix::from_hex(hex), exo_git::Prefix::from_hex(hex)) {
+                    let mut left = Vec::new();
+                    let mut right = Vec::new();
+                    a.find_prefix(&p, &mut left, 8);
+                    b.find_prefix(&q, &mut right, 8);
+                    assert_eq!(left.len(), right.len(), "find_prefix {hex}");
+                    for (x, y) in left.iter().zip(right.iter()) {
+                        assert!(same_oid(x, y), "find_prefix {hex}");
+                    }
+                    let mut left = Vec::new();
+                    let mut right = Vec::new();
+                    a.find_prefix(&p, &mut left, 1);
+                    b.find_prefix(&q, &mut right, 1);
+                    assert_eq!(left.len(), right.len(), "find_prefix max {hex}");
+                    for (x, y) in left.iter().zip(right.iter()) {
+                        assert!(same_oid(x, y), "find_prefix max {hex}");
+                    }
+                    left.push(absent);
+                    right.push(twin_absent);
+                    a.find_prefix(&p, &mut left, 2);
+                    b.find_prefix(&q, &mut right, 2);
+                    assert_eq!(left.len(), right.len(), "find_prefix kept {hex}");
+                    for (x, y) in left.iter().zip(right.iter()) {
+                        assert!(same_oid(x, y), "find_prefix kept {hex}");
+                    }
+                }
+            }
+            let long = "a".repeat(hash.hex_len() + 1);
+            if let (Some(p), Some(q)) = (Prefix::from_hex(&long), exo_git::Prefix::from_hex(&long)) {
+                let mut left = Vec::new();
+                let mut right = Vec::new();
+                a.find_prefix(&p, &mut left, 8);
+                b.find_prefix(&q, &mut right, 8);
+                assert_eq!(left.len(), right.len(), "find_prefix too long");
+            }
+            // Start from an id the index holds, with room left, so the scan has to
+            // skip an id that is already in `out`.
+            if n > 0 {
+                if let Some(id) = a.oid_at(0) {
+                    let hex = id.to_hex();
+                    let short = &hex[..4];
+                    if let (Some(p), Some(q)) = (Prefix::from_hex(short), exo_git::Prefix::from_hex(short)) {
+                        let twin = exo_git::Oid::from_bytes(id.as_bytes()).unwrap();
+                        let mut left = vec![id];
+                        let mut right = vec![twin];
+                        a.find_prefix(&p, &mut left, 8);
+                        b.find_prefix(&q, &mut right, 8);
+                        assert_eq!(left.len(), right.len(), "find_prefix duplicate");
+                        for (x, y) in left.iter().zip(right.iter()) {
+                            assert!(same_oid(x, y), "find_prefix duplicate");
+                        }
+                    }
+                }
+            }
+        }
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "index parse: {a:?} vs {b:?}"),
+        (a, b) => panic!("index parse: {:?} vs {:?}", a.as_ref().err(), b.as_ref().err()),
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn ref_names_match_the_twin() {
+    // Every string of up to four of these characters (one of them two bytes long).
+    let chars = ["a", ".", "/", "@", "{", "l", "k", " ", "~", "\u{7f}", "\u{1}", "\u{e9}", "A", "_"];
+    check_ref_name("");
+    for a in chars {
+        check_ref_name(a);
+        for b in chars {
+            check_ref_name(&format!("{a}{b}"));
+            for c in chars {
+                check_ref_name(&format!("{a}{b}{c}"));
+                for d in chars {
+                    check_ref_name(&format!("{a}{b}{c}{d}"));
+                }
+            }
+        }
+    }
+    // Every bad character, alone and inside a name, at each place.
+    for bad in ["^", ":", "?", "*", "[", "\\", "~", " ", "\t", "\u{0}", "\u{1f}", "\u{7f}"] {
+        for (x, y) in [("", ""), ("a", ""), ("", "a"), ("refs/", "/x"), ("a/", ""), ("", "/a")] {
+            check_ref_name(&format!("{x}{bad}{y}"));
+        }
+    }
+    // Up to four pieces (`""` is one of them), for the rules that span several bytes
+    // (`.lock`, `..`, `@{`).
+    let pieces = ["", "a", ".", "/", ".lock", "lock", "..", "@{", "refs/", "HEAD", "x.loc"];
+    for a in pieces {
+        for b in pieces {
+            for c in pieces {
+                for d in pieces {
+                    check_ref_name(&format!("{a}{b}{c}{d}"));
+                }
+            }
+        }
+    }
+    // The length bound.
+    for n in [4095usize, 4096, 4097] {
+        check_ref_name(&"a".repeat(n));
+        check_ref_name(&format!("{}.lock", "a".repeat(n - 5)));
+    }
+    let mut rng = Rng { state: 0x7777_1234_5678_9abc };
+    for _ in 0..20_000 {
+        let len = rng.below(12);
+        let mut s = String::new();
+        for _ in 0..len {
+            s.push_str(pieces[rng.below(pieces.len() as u64) as usize]);
+            if rng.below(4) == 0 {
+                s.push_str(chars[rng.below(chars.len() as u64) as usize]);
+            }
+        }
+        check_ref_name(&s);
+    }
+}
+
+// ---- The object database
+
+#[partial]
+#[unconfined]
+fn twin_limits(limits: Limits) -> exo_git::Limits {
+    exo_git::Limits {
+        max_object_bytes: limits.max_object_bytes,
+        max_index_bytes: limits.max_index_bytes,
+        max_packs: limits.max_packs,
+        max_delta_depth: limits.max_delta_depth,
+        max_chain_bytes: limits.max_chain_bytes,
+        cache_bytes: limits.cache_bytes,
+        cache_entries: limits.cache_entries,
+        max_packed_refs_bytes: limits.max_packed_refs_bytes,
+        max_refs: limits.max_refs,
+        max_symref_depth: limits.max_symref_depth,
+        max_alternates: limits.max_alternates,
+        max_tag_depth: limits.max_tag_depth,
+        max_tree_depth: limits.max_tree_depth,
+        max_tree_entries: limits.max_tree_entries,
+        max_tree_path_bytes: limits.max_tree_path_bytes,
+        max_rev_steps: limits.max_rev_steps,
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_read(
+    a: &Result<Option<(Kind, Vec<u8>)>, Error>,
+    b: &Result<Option<(exo_git::Kind, Vec<u8>)>, exo_git::Error>,
+    what: &str,
+) {
+    match (a, b) {
+        (Ok(None), Ok(None)) => {}
+        (Ok(Some((ka, da))), Ok(Some((kb, db)))) => {
+            assert!(same_kind(*ka, *kb) && da == db, "{what}");
+        }
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_header(
+    a: &Result<Option<(Kind, u64)>, Error>,
+    b: &Result<Option<(exo_git::Kind, u64)>, exo_git::Error>,
+    what: &str,
+) {
+    match (a, b) {
+        (Ok(None), Ok(None)) => {}
+        (Ok(Some((ka, sa))), Ok(Some((kb, sb)))) => {
+            assert!(same_kind(*ka, *kb) && sa == sb, "{what}");
+        }
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn compare_odb(objects: &std::path::Path, limits: Limits, ids: &[Oid], prefixes: &[&str]) {
+    let mut ours = Odb::open(objects, HashKind::Sha1, limits).expect("native odb");
+    let mut theirs = exo_git::Odb::open(objects, exo_git::HashKind::Sha1, twin_limits(limits)).expect("twin odb");
+    assert_eq!(ours.pack_count(), theirs.pack_count(), "pack count");
+    assert_eq!(ours.hash().name(), theirs.hash().name(), "hash");
+    for id in ids {
+        let twin = exo_git::Oid::from_bytes(id.as_bytes()).unwrap();
+        assert_eq!(ours.contains(id).unwrap(), theirs.contains(&twin).unwrap(), "contains {}", id.to_hex());
+        same_read(&ours.read(id), &theirs.read(&twin), &format!("read {}", id.to_hex()));
+        same_read(
+            &ours.read_verified(id),
+            &theirs.read_verified(&twin),
+            &format!("read_verified {}", id.to_hex()),
+        );
+        same_header(&ours.header(id), &theirs.header(&twin), &format!("header {}", id.to_hex()));
+    }
+    for text in prefixes {
+        let p = Prefix::from_hex(text).unwrap();
+        let q = exo_git::Prefix::from_hex(text).unwrap();
+        let a = ours.find_prefix(&p).unwrap();
+        let b = theirs.find_prefix(&q).unwrap();
+        assert_eq!(a.len(), b.len(), "find_prefix {text}");
+        for (x, y) in a.iter().zip(b.iter()) {
+            assert!(same_oid(x, y), "find_prefix {text}");
+        }
+    }
+    assert_eq!(ours.refresh().unwrap(), theirs.refresh().unwrap(), "refresh");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn object_database_matches_the_twin() {
+    let root = std::env::temp_dir().join(format!("exo-git-rt-odb-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let objects = root.join("objects");
+    std::fs::create_dir_all(objects.join("pack")).unwrap();
+
+    // The pack git wrote, and every object in it, including the delta.
+    let stem = "pack-611cbef14281bfd9e4dbf1b744aa215e8ab91228";
+    std::fs::write(objects.join("pack").join(format!("{stem}.pack")), fixtures::bytes(fixtures::PACK)).unwrap();
+    std::fs::write(objects.join("pack").join(format!("{stem}.idx")), fixtures::bytes(fixtures::IDX)).unwrap();
+    let mut ids = Vec::new();
+    for (hex, _, _) in fixtures::OBJECTS {
+        ids.push(Oid::from_hex(hex).unwrap());
+    }
+    let missing = Oid::from_hex("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
+    ids.push(missing);
+    compare_odb(
+        &objects,
+        Limits::DEFAULT,
+        &ids,
+        &["f045", "f045514ab", "aaaa", "21505f08"],
+    );
+
+    // A loose blob beside the pack, and a loose file that is not zlib.
+    let body = b"loose blob\n";
+    let blob = hash_object(Kind::Blob, body);
+    let (sub, file) = loose_path(&blob);
+    std::fs::create_dir_all(objects.join(&sub)).unwrap();
+    let mut raw = format!("blob {}\0", body.len()).into_bytes();
+    raw.extend_from_slice(body);
+    std::fs::write(objects.join(&sub).join(&file), exo_inflate_rt::compress_to_vec(&raw, 6)).unwrap();
+    let bad = Oid::from_hex("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
+    let (bad_sub, bad_file) = loose_path(&bad);
+    std::fs::create_dir_all(objects.join(&bad_sub)).unwrap();
+    std::fs::write(objects.join(&bad_sub).join(&bad_file), b"not zlib").unwrap();
+    ids.push(blob);
+    ids.push(bad);
+    compare_odb(&objects, Limits::DEFAULT, &ids, &[&blob.to_hex()[..4]]);
+
+    // A size limit that the loose blob passes and the packed objects do not all pass.
+    let mut tight = Limits::DEFAULT;
+    tight.max_object_bytes = 8;
+    compare_odb(&objects, tight, &ids, &["f045"]);
+
+    // An index that is not an index: open fails the same way.
+    let broken = root.join("broken");
+    std::fs::create_dir_all(broken.join("pack")).unwrap();
+    std::fs::write(broken.join("pack").join(format!("{stem}.idx")), b"not an index").unwrap();
+    std::fs::write(broken.join("pack").join(format!("{stem}.pack")), fixtures::bytes(fixtures::PACK)).unwrap();
+    match (
+        Odb::open(&broken, HashKind::Sha1, Limits::DEFAULT),
+        exo_git::Odb::open(&broken, exo_git::HashKind::Sha1, exo_git::Limits::DEFAULT),
+    ) {
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "broken index: {a:?} vs {b:?}"),
+        (a, b) => panic!("broken index: {:?} vs {:?}", a.err(), b.err()),
+    }
+
+    // An alternate that holds the loose blob, named from an empty objects directory.
+    let alt_root = root.join("alt");
+    let alt_objects = alt_root.join("objects");
+    std::fs::create_dir_all(alt_objects.join(&sub)).unwrap();
+    std::fs::write(
+        alt_objects.join(&sub).join(&file),
+        exo_inflate_rt::compress_to_vec(&raw, 6),
+    )
+    .unwrap();
+    let empty = root.join("empty");
+    std::fs::create_dir_all(empty.join("info")).unwrap();
+    std::fs::write(
+        empty.join("info").join("alternates"),
+        format!("{}\n", alt_objects.display()),
+    )
+    .unwrap();
+    compare_odb(&empty, Limits::DEFAULT, &[blob, missing], &[&blob.to_hex()[..4]]);
+
+    // A pack that appears after open is found by the refresh inside a missing read.
+    let late = root.join("late");
+    std::fs::create_dir_all(late.join("pack")).unwrap();
+    let mut ours = Odb::open(&late, HashKind::Sha1, Limits::DEFAULT).unwrap();
+    let mut theirs = exo_git::Odb::open(&late, exo_git::HashKind::Sha1, exo_git::Limits::DEFAULT).unwrap();
+    let head = Oid::from_hex(fixtures::HEAD).unwrap();
+    let twin_head = exo_git::Oid::from_hex(fixtures::HEAD).unwrap();
+    assert!(ours.read(&head).unwrap().is_none());
+    assert!(theirs.read(&twin_head).unwrap().is_none());
+    std::fs::write(late.join("pack").join(format!("{stem}.pack")), fixtures::bytes(fixtures::PACK)).unwrap();
+    std::fs::write(late.join("pack").join(format!("{stem}.idx")), fixtures::bytes(fixtures::IDX)).unwrap();
+    same_read(&ours.read(&head), &theirs.read(&twin_head), "read after the pack appears");
+    assert_eq!(ours.pack_count(), theirs.pack_count());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// ---- The repository, its refs and its revisions
+
+#[partial]
+#[unconfined]
+fn same_oid_result(a: &Result<Oid, Error>, b: &Result<exo_git::Oid, exo_git::Error>, what: &str) {
+    match (a, b) {
+        (Ok(x), Ok(y)) => assert!(same_oid(x, y), "{what}"),
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_bytes_result(a: &Result<Vec<u8>, Error>, b: &Result<Vec<u8>, exo_git::Error>, what: &str) {
+    match (a, b) {
+        (Ok(x), Ok(y)) => assert!(x == y, "{what}"),
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn write_repo(git: &std::path::Path) {
+    std::fs::create_dir_all(git.join("objects").join("pack")).unwrap();
+    std::fs::create_dir_all(git.join("refs").join("heads")).unwrap();
+    std::fs::create_dir_all(git.join("refs").join("tags")).unwrap();
+    let stem = "pack-611cbef14281bfd9e4dbf1b744aa215e8ab91228";
+    std::fs::write(
+        git.join("objects").join("pack").join(format!("{stem}.pack")),
+        fixtures::bytes(fixtures::PACK),
+    )
+    .unwrap();
+    std::fs::write(
+        git.join("objects").join("pack").join(format!("{stem}.idx")),
+        fixtures::bytes(fixtures::IDX),
+    )
+    .unwrap();
+    std::fs::write(git.join("HEAD"), b"ref: refs/heads/main\n").unwrap();
+    std::fs::write(
+        git.join("refs").join("heads").join("main"),
+        format!("{}\n", fixtures::HEAD),
+    )
+    .unwrap();
+    std::fs::write(
+        git.join("refs").join("tags").join("v1"),
+        format!("{}\n", fixtures::TAG),
+    )
+    .unwrap();
+    std::fs::write(
+        git.join("refs").join("heads").join("alias"),
+        b"ref: refs/heads/main\n",
+    )
+    .unwrap();
+}
+
+#[partial]
+#[unconfined]
+fn same_listed(
+    a: &Result<Vec<(String, Oid)>, Error>,
+    b: &Result<Vec<(String, exo_git::Oid)>, exo_git::Error>,
+    what: &str,
+) {
+    match (a, b) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.len(), b.len(), "{what}");
+            for ((an, ai), (bn, bi)) in a.iter().zip(b.iter()) {
+                assert_eq!(an, bn, "{what} name");
+                assert!(same_oid(ai, bi), "{what} id");
+            }
+        }
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_ref_read(
+    a: &Result<Option<RefValue>, Error>,
+    b: &Result<Option<exo_git::RefValue>, exo_git::Error>,
+    what: &str,
+) {
+    match (a, b) {
+        (Ok(None), Ok(None)) => {}
+        (Ok(Some(RefValue::Direct(x))), Ok(Some(exo_git::RefValue::Direct(y)))) => {
+            assert!(same_oid(x, y), "{what}");
+        }
+        (Ok(Some(RefValue::Symbolic(x))), Ok(Some(exo_git::RefValue::Symbolic(y)))) => {
+            assert_eq!(x, y, "{what}");
+        }
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_found(
+    a: &Result<Option<(String, Oid)>, Error>,
+    b: &Result<Option<(String, exo_git::Oid)>, exo_git::Error>,
+    what: &str,
+) {
+    match (a, b) {
+        (Ok(None), Ok(None)) => {}
+        (Ok(Some((an, ai))), Ok(Some((bn, bi)))) => {
+            assert_eq!(an, bn, "{what} name");
+            assert!(same_oid(ai, bi), "{what} id");
+        }
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn compare_revs(ours: &mut Repo, theirs: &mut exo_git::Repo, revs: &[&str]) {
+    for rev in revs {
+        same_oid_result(
+            &ours.rev_parse(rev),
+            &theirs.rev_parse(rev),
+            &format!("rev_parse {rev}"),
+        );
+        same_oid_result(
+            &ours.resolve_rev(rev),
+            &theirs.resolve_rev(rev),
+            &format!("resolve_rev {rev}"),
+        );
+    }
+}
+
+#[partial]
+#[unconfined]
+fn compare_repo(path: &std::path::Path) {
+    let mut ours = Repo::open(path).expect("native repo");
+    let mut theirs = exo_git::Repo::open(path).expect("twin repo");
+    assert_eq!(ours.is_bare(), theirs.is_bare(), "bare");
+    assert_eq!(ours.hash_kind().name(), theirs.hash_kind().name(), "hash");
+    assert_eq!(
+        ours.git_dir().display().to_string(),
+        theirs.git_dir().display().to_string(),
+        "git dir"
+    );
+
+    let head = Oid::from_hex(fixtures::HEAD).unwrap();
+    let twin_head = exo_git::Oid::from_hex(fixtures::HEAD).unwrap();
+    let first = Oid::from_hex(fixtures::FIRST).unwrap();
+    let twin_first = exo_git::Oid::from_hex(fixtures::FIRST).unwrap();
+    let tag = Oid::from_hex(fixtures::TAG).unwrap();
+    let twin_tag = exo_git::Oid::from_hex(fixtures::TAG).unwrap();
+    let missing = Oid::from_hex("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
+    let twin_missing = exo_git::Oid::from_hex("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
+
+    assert_eq!(ours.has_commit(&head), theirs.has_commit(&twin_head), "has commit");
+    assert_eq!(ours.has_commit(&tag), theirs.has_commit(&twin_tag), "tag is not a commit");
+    assert_eq!(ours.has_commit(&missing), theirs.has_commit(&twin_missing), "missing commit");
+
+    match (ours.read_object(&head), theirs.read_object(&twin_head)) {
+        (Ok((ka, da)), Ok((kb, db))) => assert!(same_kind(ka, kb) && da == db, "read object"),
+        (a, b) => panic!("read object: {a:?} vs {b:?}"),
+    }
+    match (ours.read_object(&missing), theirs.read_object(&twin_missing)) {
+        (Err(ea), Err(eb)) => assert!(same_error(&ea, &eb), "missing object"),
+        (a, b) => panic!("missing object: {a:?} vs {b:?}"),
+    }
+    match (ours.read_object_verified(&head), theirs.read_object_verified(&twin_head)) {
+        (Ok((ka, da)), Ok((kb, db))) => assert!(same_kind(ka, kb) && da == db, "verified"),
+        (a, b) => panic!("verified: {a:?} vs {b:?}"),
+    }
+    match (ours.object_header(&head), theirs.object_header(&twin_head)) {
+        (Ok(a), Ok(b)) => assert_eq!(
+            a.map(|(k, n)| (k.name(), n)),
+            b.map(|(k, n)| (k.name(), n)),
+            "header"
+        ),
+        (a, b) => panic!("header: {a:?} vs {b:?}"),
+    }
+    match (ours.commit(&head), theirs.commit(&twin_head)) {
+        (Ok(a), Ok(b)) => {
+            assert!(same_oid(&a.tree, &b.tree), "commit tree");
+            assert_eq!(a.parents.len(), b.parents.len(), "parents");
+            for (x, y) in a.parents.iter().zip(b.parents.iter()) {
+                assert!(same_oid(x, y), "parent");
+            }
+            assert!(a.author == b.author && a.committer == b.committer, "signatures");
+            assert!(a.message == b.message, "message");
+        }
+        (a, b) => panic!("commit: {a:?} vs {b:?}"),
+    }
+    match (ours.commit(&tag), theirs.commit(&twin_tag)) {
+        (Err(ea), Err(eb)) => assert!(same_error(&ea, &eb), "tag as commit"),
+        (a, b) => panic!("tag as commit: {a:?} vs {b:?}"),
+    }
+    let tree = ours.commit(&head).unwrap().tree;
+    let twin_tree = theirs.commit(&twin_head).unwrap().tree;
+    match (ours.tree(&tree), theirs.tree(&twin_tree)) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.len(), b.len(), "tree length");
+            for (x, y) in a.iter().zip(b.iter()) {
+                assert!(x.name == y.name && x.mode == y.mode && same_oid(&x.oid, &y.oid), "tree entry");
+            }
+        }
+        (a, b) => panic!("tree: {a:?} vs {b:?}"),
+    }
+    match (ours.tag(&tag), theirs.tag(&twin_tag)) {
+        (Ok(a), Ok(b)) => {
+            assert!(same_oid(&a.target, &b.target), "tag target");
+            assert!(a.name == b.name && a.message == b.message, "tag text");
+        }
+        (a, b) => panic!("tag: {a:?} vs {b:?}"),
+    }
+    let blob = ours.tree(&tree).unwrap()[0].oid;
+    let twin_blob = theirs.tree(&twin_tree).unwrap()[0].oid;
+    same_bytes_result(&ours.blob(&blob), &theirs.blob(&twin_blob), "blob");
+    match (ours.blob_size(&head), theirs.blob_size(&twin_head)) {
+        (Ok(a), Ok(b)) => assert_eq!(a, b, "blob size"),
+        (a, b) => panic!("blob size: {a:?} vs {b:?}"),
+    }
+    match (ours.peel_tags(&tag), theirs.peel_tags(&twin_tag)) {
+        (Ok((a, ka)), Ok((b, kb))) => assert!(same_oid(&a, &b) && same_kind(ka, kb), "peel tags"),
+        (a, b) => panic!("peel tags: {a:?} vs {b:?}"),
+    }
+    same_oid_result(&ours.peel_to_commit(&tag), &theirs.peel_to_commit(&twin_tag), "peel commit");
+    same_oid_result(&ours.peel_to_tree(&head), &theirs.peel_to_tree(&twin_head), "peel tree");
+    let prefix = Prefix::from_hex("f045514").unwrap();
+    let twin_prefix = exo_git::Prefix::from_hex("f045514").unwrap();
+    same_oid_result(
+        &ours.find_prefix(&prefix),
+        &theirs.find_prefix(&twin_prefix),
+        "find prefix",
+    );
+
+    match (ours.head(), theirs.head()) {
+        (Ok(Head::Branch { name, target }), Ok(exo_git::Head::Branch { name: other, target: twin })) => {
+            assert_eq!(name, other, "head branch");
+            assert_eq!(target.map(|id| id.to_hex()), twin.map(|id| id.to_hex()), "head target");
+        }
+        (a, b) => panic!("head: {a:?} vs {b:?}"),
+    }
+    match (ours.read_ref("refs/heads/main"), theirs.read_ref("refs/heads/main")) {
+        (Ok(Some(RefValue::Direct(a))), Ok(Some(exo_git::RefValue::Direct(b)))) => {
+            assert!(same_oid(&a, &b), "read ref");
+        }
+        (a, b) => panic!("read ref: {a:?} vs {b:?}"),
+    }
+    match (ours.find_ref("main"), theirs.find_ref("main")) {
+        (Ok(Some((a, id))), Ok(Some((b, twin)))) => {
+            assert_eq!(a, b, "find ref name");
+            assert!(same_oid(&id, &twin), "find ref id");
+        }
+        (a, b) => panic!("find ref: {a:?} vs {b:?}"),
+    }
+    same_found(&ours.find_ref("alias"), &theirs.find_ref("alias"), "symbolic alias");
+    same_ref_read(
+        &ours.read_ref("refs/heads/alias"),
+        &theirs.read_ref("refs/heads/alias"),
+        "read symbolic alias",
+    );
+    match (ours.resolve_ref("HEAD"), theirs.resolve_ref("HEAD")) {
+        (Ok((a, id)), Ok((b, twin))) => {
+            assert_eq!(a, b, "resolve ref name");
+            assert!(same_oid(&id, &twin), "resolve ref id");
+        }
+        (a, b) => panic!("resolve ref: {a:?} vs {b:?}"),
+    }
+    match (ours.resolve_ref("v1"), theirs.resolve_ref("v1")) {
+        (Ok((a, id)), Ok((b, twin))) => {
+            assert_eq!(a, b, "resolve tag name");
+            assert!(same_oid(&id, &twin), "resolve tag id");
+            assert_eq!(id.to_hex(), fixtures::FIRST, "v1 leads to the first commit");
+            assert_eq!(twin.to_hex(), twin_first.to_hex(), "twin v1 leads to the first commit");
+        }
+        (a, b) => panic!("resolve tag: {a:?} vs {b:?}"),
+    }
+    same_listed(&ours.list_refs("refs/"), &theirs.list_refs("refs/"), "list refs");
+
+    // A loose ref hides the packed ref of the same name. The packed tag carries a peeled line.
+    let git = ours.git_dir().to_path_buf();
+    let packed = format!(
+        "# pack-refs with: peeled fully-peeled sorted\n{} refs/heads/main\n{} refs/heads/onlypacked\n{} refs/tags/packed\n^{}\n",
+        fixtures::FIRST,
+        fixtures::FIRST,
+        fixtures::TAG,
+        fixtures::FIRST,
+    );
+    std::fs::write(git.join("packed-refs"), packed.as_bytes()).unwrap();
+    same_ref_read(
+        &ours.read_ref("refs/heads/main"),
+        &theirs.read_ref("refs/heads/main"),
+        "loose ref hides packed",
+    );
+    same_ref_read(
+        &ours.read_ref("refs/heads/onlypacked"),
+        &theirs.read_ref("refs/heads/onlypacked"),
+        "packed only",
+    );
+    same_ref_read(
+        &ours.read_ref("refs/tags/packed"),
+        &theirs.read_ref("refs/tags/packed"),
+        "packed tag",
+    );
+    same_listed(&ours.list_refs("refs/"), &theirs.list_refs("refs/"), "list packed refs");
+    match (ours.list_refs("refs/"), theirs.list_refs("refs/")) {
+        (Ok(listed), Ok(_)) => {
+            let mut saw_main = false;
+            let mut saw_packed = false;
+            for (name, id) in listed.iter() {
+                if name == "refs/heads/main" {
+                    assert_eq!(id.to_hex(), fixtures::HEAD, "loose main wins");
+                    saw_main = true;
+                }
+                if name == "refs/heads/onlypacked" {
+                    assert_eq!(id.to_hex(), fixtures::FIRST, "packed only ref");
+                    saw_packed = true;
+                }
+            }
+            assert!(saw_main && saw_packed, "packed listing names");
+        }
+        (a, b) => panic!("packed listing: {a:?} vs {b:?}"),
+    }
+
+    // Rewriting packed-refs changes its length, so the cache must be read again.
+    let refreshed = format!(
+        "# pack-refs with: peeled fully-peeled sorted\n{} refs/heads/main\n{} refs/heads/onlypacked\n{} refs/heads/later\n{} refs/tags/packed\n^{}\n",
+        fixtures::FIRST,
+        fixtures::HEAD,
+        fixtures::HEAD,
+        fixtures::TAG,
+        fixtures::FIRST,
+    );
+    std::fs::write(git.join("packed-refs"), refreshed.as_bytes()).unwrap();
+    same_ref_read(
+        &ours.read_ref("refs/heads/onlypacked"),
+        &theirs.read_ref("refs/heads/onlypacked"),
+        "packed cache refresh",
+    );
+    same_ref_read(
+        &ours.read_ref("refs/heads/later"),
+        &theirs.read_ref("refs/heads/later"),
+        "packed ref added later",
+    );
+    same_listed(&ours.list_refs("refs/"), &theirs.list_refs("refs/"), "list refreshed refs");
+    match ours.read_ref("refs/heads/onlypacked") {
+        Ok(Some(RefValue::Direct(id))) => assert_eq!(id.to_hex(), fixtures::HEAD, "refreshed packed id"),
+        other => panic!("refreshed packed id: {other:?}"),
+    }
+
+    // The ref moves and the file keeps its length and its time, which lies ahead of the
+    // clock: the stamp is not settled however long the test takes.
+    let path = git.join("packed-refs");
+    let time = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    let line = format!("{} refs/heads/later", fixtures::HEAD);
+    let mut move_to = |digit: &str| {
+        let moved = refreshed.replace(&line, &format!("{} refs/heads/later", digit.repeat(40)));
+        assert_eq!(moved.len(), refreshed.len());
+        std::fs::write(&path, moved.as_bytes()).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(time).unwrap();
+        FileStamp::of(&std::fs::metadata(&path).unwrap())
+    };
+    let later = |ours: &mut Repo| match ours.read_ref("refs/heads/later") {
+        Ok(Some(RefValue::Direct(id))) => id.to_hex(),
+        other => panic!("later: {other:?}"),
+    };
+    let _ = move_to("1");
+    same_ref_read(&ours.read_ref("refs/heads/later"), &theirs.read_ref("refs/heads/later"), "moved ref");
+    assert_eq!(later(&mut ours), "1".repeat(40));
+    // The next write lands in the same tick, and gives the file the stamp it had.
+    let stamp = move_to("2");
+    ours.packed.as_mut().unwrap().stamp = stamp;
+    assert_eq!(later(&mut ours), "2".repeat(40));
+    // Once the stamp answers for the bytes, the file is not read again.
+    ours.packed.as_mut().unwrap().unsettled = None;
+    let stamp = move_to("3");
+    ours.packed.as_mut().unwrap().stamp = stamp;
+    assert_eq!(later(&mut ours), "2".repeat(40), "the file was read again");
+    // Another file in its place is told by its inode, whatever the times.
+    std::fs::rename(&path, git.join("aside")).unwrap();
+    let _ = move_to("4");
+    assert_eq!(later(&mut ours), "4".repeat(40));
+    same_ref_read(&ours.read_ref("refs/heads/later"), &theirs.read_ref("refs/heads/later"), "moved again");
+    // A time that lies ahead of the clock is waited for no longer than `OWN_WAIT_SECONDS`.
+    for waited in [0, OWN_WAIT_SECONDS] {
+        assert!(ours.packed.as_ref().unwrap().unsettled.is_some());
+        let since = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(waited)).unwrap();
+        ours.packed.as_mut().unwrap().since = since;
+        assert_eq!(later(&mut ours), "4".repeat(40));
+    }
+    assert!(ours.packed.as_ref().unwrap().unsettled.is_none());
+    for (modified, changed, now) in [
+        (100, 100, 103),
+        (100, 100, 104),
+        (5, 100, 103),
+        (900, 100, 200),
+        (100, 100, i64::MIN),
+        (i64::MAX, 0, i64::MAX),
+    ] {
+        let settled = FileStamp { modified: (modified, 0), changed: (changed, 0), ..stamp }.is_settled(now);
+        let twin = exo_git::FileStamp { len: 1, modified: (modified, 0), changed: (changed, 0), device: 1, inode: 1 };
+        assert_eq!(settled, now == 104, "{modified} {changed} {now}");
+        assert_eq!(twin.is_settled(now), settled, "{modified} {changed} {now}");
+    }
+
+    std::fs::write(git.join("packed-refs"), b"garbage\n").unwrap();
+    same_found(&ours.find_ref("nope"), &theirs.find_ref("nope"), "damaged packed-refs");
+    same_listed(&ours.list_refs("refs/"), &theirs.list_refs("refs/"), "list damaged packed-refs");
+    std::fs::write(git.join("packed-refs"), refreshed.as_bytes()).unwrap();
+
+    let upper = fixtures::HEAD.to_ascii_uppercase();
+    let describe = format!("v1-1-g{}", &fixtures::HEAD[..7]);
+    let blob = "ce013625030ba8dba906f756967f9e9ca394464a";
+    let revs = [
+        "HEAD",
+        "@",
+        "main",
+        "alias",
+        fixtures::HEAD,
+        upper.as_str(),
+        "f045514",
+        describe.as_str(),
+        "HEAD~1",
+        "HEAD~0",
+        "HEAD^",
+        "HEAD^0",
+        "HEAD^2",
+        "HEAD^{commit}",
+        "HEAD^{tree}",
+        "HEAD^{}",
+        "HEAD^{blob}",
+        "HEAD^{object}",
+        "v1",
+        "v1^{}",
+        "v1^{tag}",
+        "v1^{commit}",
+        blob,
+        "HEAD~18446744073709551615",
+        "HEAD~18446744073709551616",
+        "HEAD^{foo}",
+        "HEAD^{commit",
+        "no-such-rev",
+        "HEAD@{1}",
+        "HEAD:notes.txt",
+        "",
+        "abc",
+    ];
+    compare_revs(&mut ours, &mut theirs, &revs);
+    let blob_tag = format!("{blob}^{{blob}}");
+    let blob_object = format!("{blob}^{{object}}");
+    compare_revs(
+        &mut ours,
+        &mut theirs,
+        &[blob_tag.as_str(), blob_object.as_str()],
+    );
+    match (ours.rev_parse("HEAD~1"), theirs.rev_parse("HEAD~1")) {
+        (Ok(id), Ok(twin)) => {
+            assert_eq!(id.to_hex(), fixtures::FIRST, "HEAD~1 is the first commit");
+            assert_eq!(twin.to_hex(), fixtures::FIRST, "twin HEAD~1 is the first commit");
+        }
+        (a, b) => panic!("HEAD~1: {a:?} vs {b:?}"),
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn repository_matches_the_twin() {
+    let root = std::env::temp_dir().join(format!("exo-git-rt-repo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+
+    let bare = root.join("bare");
+    write_repo(&bare);
+    compare_repo(&bare);
+
+    let work = root.join("work");
+    write_repo(&work.join(".git"));
+    compare_repo(&work);
+
+    let missing = root.join("missing");
+    match (Repo::open(&missing), exo_git::Repo::open(&missing)) {
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "missing repo: {a:?} vs {b:?}"),
+        (a, b) => panic!("missing repo: {:?} vs {:?}", a.err(), b.err()),
+    }
+
+    let linked = root.join("linked");
+    std::fs::create_dir_all(&linked).unwrap();
+    std::fs::write(linked.join(".git"), b"gitdir: elsewhere\n").unwrap();
+    match (Repo::open(&linked), exo_git::Repo::open(&linked)) {
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "git file: {a:?} vs {b:?}"),
+        (a, b) => panic!("git file: {:?} vs {:?}", a.err(), b.err()),
+    }
+
+    let sha = root.join("sha");
+    write_repo(&sha);
+    std::fs::write(sha.join("config"), b"[extensions]\n\tobjectFormat = sha256\n").unwrap();
+    match (Repo::open(&sha), exo_git::Repo::open(&sha)) {
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "sha256: {a:?} vs {b:?}"),
+        (a, b) => panic!("sha256: {:?} vs {:?}", a.err(), b.err()),
+    }
+
+    let reftable = root.join("reftable");
+    write_repo(&reftable);
+    std::fs::write(reftable.join("config"), b"refstorage = reftable\n").unwrap();
+    match (Repo::open(&reftable), exo_git::Repo::open(&reftable)) {
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "reftable: {a:?} vs {b:?}"),
+        (a, b) => panic!("reftable: {:?} vs {:?}", a.err(), b.err()),
+    }
+
+    let common = root.join("common");
+    write_repo(&common);
+    std::fs::write(common.join("commondir"), b"../..\n").unwrap();
+    match (Repo::open(&common), exo_git::Repo::open(&common)) {
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "commondir: {a:?} vs {b:?}"),
+        (a, b) => panic!("commondir: {:?} vs {:?}", a.err(), b.err()),
+    }
+
+    let detached = root.join("detached");
+    write_repo(&detached);
+    std::fs::write(detached.join("HEAD"), format!("{}\n", fixtures::HEAD)).unwrap();
+    let mut ours = Repo::open(&detached).expect("native detached");
+    let mut theirs = exo_git::Repo::open(&detached).expect("twin detached");
+    match (ours.head(), theirs.head()) {
+        (Ok(Head::Detached(a)), Ok(exo_git::Head::Detached(b))) => assert!(same_oid(&a, &b), "detached"),
+        (a, b) => panic!("detached: {a:?} vs {b:?}"),
+    }
+    match (ours.resolve_ref("HEAD"), theirs.resolve_ref("HEAD")) {
+        (Err(ea), Err(eb)) => assert!(same_error(&ea, &eb), "detached resolve"),
+        (a, b) => panic!("detached resolve: {a:?} vs {b:?}"),
+    }
+    compare_revs(&mut ours, &mut theirs, &["HEAD", "@"]);
+
+    let unborn = root.join("unborn");
+    write_repo(&unborn);
+    std::fs::write(unborn.join("HEAD"), b"ref: refs/heads/none\n").unwrap();
+    let mut ours = Repo::open(&unborn).expect("native unborn");
+    let mut theirs = exo_git::Repo::open(&unborn).expect("twin unborn");
+    match (ours.head(), theirs.head()) {
+        (
+            Ok(Head::Branch { name, target }),
+            Ok(exo_git::Head::Branch { name: other, target: twin }),
+        ) => {
+            assert_eq!(name, other, "unborn branch");
+            assert_eq!(target.map(|id| id.to_hex()), twin.map(|id| id.to_hex()), "unborn target");
+        }
+        (a, b) => panic!("unborn: {a:?} vs {b:?}"),
+    }
+    match (ours.resolve_ref("HEAD"), theirs.resolve_ref("HEAD")) {
+        (Err(ea), Err(eb)) => assert!(same_error(&ea, &eb), "unborn resolve"),
+        (a, b) => panic!("unborn resolve: {a:?} vs {b:?}"),
+    }
+    compare_revs(&mut ours, &mut theirs, &["HEAD"]);
+
+    let chain = root.join("chain");
+    write_repo(&chain);
+    std::fs::write(chain.join("refs").join("heads").join("one"), b"ref: refs/heads/two\n").unwrap();
+    std::fs::write(chain.join("refs").join("heads").join("two"), b"ref: refs/heads/main\n").unwrap();
+    let mut ours = Repo::open(&chain).expect("native chain");
+    let mut theirs = exo_git::Repo::open(&chain).expect("twin chain");
+    same_found(&ours.find_ref("one"), &theirs.find_ref("one"), "symbolic chain");
+    compare_revs(&mut ours, &mut theirs, &["one"]);
+
+    let mut ours_limits = Limits::DEFAULT;
+    ours_limits.max_symref_depth = 1;
+    let mut twin_limits = exo_git::Limits::DEFAULT;
+    twin_limits.max_symref_depth = 1;
+    let mut ours = Repo::open_with(&chain, ours_limits).expect("native symref limit");
+    let mut theirs = exo_git::Repo::open_with(&chain, twin_limits).expect("twin symref limit");
+    same_found(&ours.find_ref("one"), &theirs.find_ref("one"), "symbolic depth");
+    compare_revs(&mut ours, &mut theirs, &["one"]);
+
+    let tag_depth = root.join("tag-depth");
+    write_repo(&tag_depth);
+    let mut ours_limits = Limits::DEFAULT;
+    ours_limits.max_tag_depth = 0;
+    let mut twin_limits = exo_git::Limits::DEFAULT;
+    twin_limits.max_tag_depth = 0;
+    let mut ours = Repo::open_with(&tag_depth, ours_limits).expect("native tag depth");
+    let mut theirs = exo_git::Repo::open_with(&tag_depth, twin_limits).expect("twin tag depth");
+    let tag = Oid::from_hex(fixtures::TAG).unwrap();
+    let twin_tag = exo_git::Oid::from_hex(fixtures::TAG).unwrap();
+    match (ours.peel_tags(&tag), theirs.peel_tags(&twin_tag)) {
+        (Err(ea), Err(eb)) => assert!(same_error(&ea, &eb), "tag depth"),
+        (a, b) => panic!("tag depth: {a:?} vs {b:?}"),
+    }
+    compare_revs(&mut ours, &mut theirs, &["v1"]);
+
+    let steps = root.join("steps");
+    write_repo(&steps);
+    let mut ours_limits = Limits::DEFAULT;
+    ours_limits.max_rev_steps = 1;
+    let mut twin_limits = exo_git::Limits::DEFAULT;
+    twin_limits.max_rev_steps = 1;
+    let mut ours = Repo::open_with(&steps, ours_limits).expect("native rev steps");
+    let mut theirs = exo_git::Repo::open_with(&steps, twin_limits).expect("twin rev steps");
+    compare_revs(&mut ours, &mut theirs, &["HEAD~2", "HEAD~1"]);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[partial]
+#[unconfined]
+fn same_listing(
+    a: &Result<TreeListing, Error>,
+    b: &Result<exo_git::TreeListing, exo_git::Error>,
+    what: &str,
+) {
+    match (a, b) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.skipped_malformed, b.skipped_malformed, "{what} skipped");
+            assert_eq!(a.entries.len(), b.entries.len(), "{what} length");
+            for (x, y) in a.entries.iter().zip(b.entries.iter()) {
+                assert_eq!(x.path, y.path, "{what} path");
+                assert_eq!(x.mode, y.mode, "{what} mode");
+                assert!(same_oid(&x.oid, &y.oid), "{what} id");
+            }
+        }
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_changes(
+    a: &Result<Vec<Change>, Error>,
+    b: &Result<Vec<exo_git::Change>, exo_git::Error>,
+    what: &str,
+) {
+    match (a, b) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.len(), b.len(), "{what} length");
+            for (x, y) in a.iter().zip(b.iter()) {
+                assert_eq!(x.path, y.path, "{what} path");
+                assert_eq!(x.status.letter(), y.status.letter(), "{what} status");
+                assert_eq!(x.old.map(|id| id.to_hex()), y.old.map(|id| id.to_hex()), "{what} old");
+                assert_eq!(x.new.map(|id| id.to_hex()), y.new.map(|id| id.to_hex()), "{what} new");
+                assert_eq!(x.old_mode, y.old_mode, "{what} old mode");
+                assert_eq!(x.new_mode, y.new_mode, "{what} new mode");
+            }
+        }
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_tree_entry(
+    a: &Result<Option<TreeEntry>, Error>,
+    b: &Result<Option<exo_git::TreeEntry>, exo_git::Error>,
+    what: &str,
+) {
+    match (a, b) {
+        (Ok(None), Ok(None)) => {}
+        (Ok(Some(x)), Ok(Some(y))) => {
+            assert_eq!(x.name, y.name, "{what} name");
+            assert_eq!(x.mode, y.mode, "{what} mode");
+            assert!(same_oid(&x.oid, &y.oid), "{what} id");
+        }
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn walks_match_the_twin() {
+    let root = std::env::temp_dir().join(format!("exo-git-rt-walk-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let git = root.join("repo");
+    write_repo(&git);
+    let mut ours = Repo::open(&git).expect("native walks");
+    let mut theirs = exo_git::Repo::open(&git).expect("twin walks");
+    let head = Oid::from_hex(fixtures::HEAD).unwrap();
+    let twin_head = exo_git::Oid::from_hex(fixtures::HEAD).unwrap();
+    let first = Oid::from_hex(fixtures::FIRST).unwrap();
+    let twin_first = exo_git::Oid::from_hex(fixtures::FIRST).unwrap();
+
+    same_listing(&ours.list_files(&head), &theirs.list_files(&twin_head), "list files");
+    same_listing(&ours.list_files(&first), &theirs.list_files(&twin_first), "list first");
+    let tree = ours.commit(&head).unwrap().tree;
+    let twin_tree = theirs.commit(&twin_head).unwrap().tree;
+    same_listing(&ours.list_tree(&tree), &theirs.list_tree(&twin_tree), "list tree");
+    match ours.list_files(&head) {
+        Ok(listed) => {
+            assert_eq!(listed.entries.len(), 2, "two files");
+            assert_eq!(listed.entries[0].path, b"dir/hello.txt");
+            assert_eq!(listed.entries[1].path, b"notes.txt");
+        }
+        Err(e) => panic!("list files: {e:?}"),
+    }
+
+    same_tree_entry(
+        &ours.entry_at(&head, b"notes.txt"),
+        &theirs.entry_at(&twin_head, b"notes.txt"),
+        "notes",
+    );
+    same_tree_entry(
+        &ours.entry_at(&head, b"dir//hello.txt/"),
+        &theirs.entry_at(&twin_head, b"dir//hello.txt/"),
+        "hello",
+    );
+    same_tree_entry(
+        &ours.tree_entry_at(&tree, b"missing"),
+        &theirs.tree_entry_at(&twin_tree, b"missing"),
+        "missing entry",
+    );
+    same_tree_entry(
+        &ours.entry_at(&head, b""),
+        &theirs.entry_at(&twin_head, b""),
+        "empty path",
+    );
+
+    same_changes(&ours.changes(&head, false), &theirs.changes(&twin_head, false), "head changes");
+    same_changes(&ours.changes(&first, false), &theirs.changes(&twin_first, false), "root changes");
+    same_changes(&ours.changes(&head, true), &theirs.changes(&twin_head, true), "skip gitlinks");
+    same_changes(
+        &ours.diff_commits(Some(&first), &head, false),
+        &theirs.diff_commits(Some(&twin_first), &twin_head, false),
+        "diff commits",
+    );
+    same_changes(
+        &ours.diff_commits(None, &head, false),
+        &theirs.diff_commits(None, &twin_head, false),
+        "diff from empty",
+    );
+    same_changes(
+        &ours.diff_trees(Some(&tree), Some(&tree), false),
+        &theirs.diff_trees(Some(&twin_tree), Some(&twin_tree), false),
+        "diff same tree",
+    );
+
+    match (
+        ours.first_parent_chain(&head, None, 10),
+        theirs.first_parent_chain(&twin_head, None, 10),
+    ) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.commits.len(), b.commits.len(), "chain length");
+            assert!(!a.truncated && !b.truncated && !a.reached_stop && !b.reached_stop, "chain flags");
+            for (x, y) in a.commits.iter().zip(b.commits.iter()) {
+                assert!(same_oid(x, y), "chain commit");
+            }
+            assert_eq!(a.commits[0].to_hex(), fixtures::HEAD);
+            assert_eq!(a.commits[1].to_hex(), fixtures::FIRST);
+        }
+        (a, b) => panic!("chain: {a:?} vs {b:?}"),
+    }
+    match (
+        ours.first_parent_chain(&head, Some(&first), 10),
+        theirs.first_parent_chain(&twin_head, Some(&twin_first), 10),
+    ) {
+        (Ok(a), Ok(b)) => {
+            assert!(a.reached_stop && b.reached_stop, "reached stop");
+            assert_eq!(a.commits.len(), 1, "stop leaves the older commit out");
+            assert_eq!(b.commits.len(), 1);
+        }
+        (a, b) => panic!("stopped chain: {a:?} vs {b:?}"),
+    }
+    match (
+        ours.first_parent_chain(&head, None, 1),
+        theirs.first_parent_chain(&twin_head, None, 1),
+    ) {
+        (Ok(a), Ok(b)) => assert!(a.truncated && b.truncated && a.commits.len() == 1 && b.commits.len() == 1),
+        (a, b) => panic!("truncated chain: {a:?} vs {b:?}"),
+    }
+
+    match (
+        ours.ancestry(&[head], &[first], 10),
+        theirs.ancestry(&[twin_head], &[twin_first], 10),
+    ) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.truncated, b.truncated, "ancestry truncated");
+            assert_eq!(a.commits.len(), b.commits.len(), "ancestry length");
+            for (x, y) in a.commits.iter().zip(b.commits.iter()) {
+                assert!(same_oid(x, y), "ancestry commit");
+            }
+            assert_eq!(a.commits.len(), 1);
+            assert_eq!(a.commits[0].to_hex(), fixtures::HEAD);
+        }
+        (a, b) => panic!("ancestry: {a:?} vs {b:?}"),
+    }
+    match (ours.ancestry(&[head], &[], 10), theirs.ancestry(&[twin_head], &[], 10)) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.commits.len(), b.commits.len(), "full ancestry");
+            for (x, y) in a.commits.iter().zip(b.commits.iter()) {
+                assert!(same_oid(x, y), "full ancestry commit");
+            }
+        }
+        (a, b) => panic!("full ancestry: {a:?} vs {b:?}"),
+    }
+    match (ours.ancestry(&[head], &[], 1), theirs.ancestry(&[twin_head], &[], 1)) {
+        (Ok(a), Ok(b)) => assert!(a.truncated && b.truncated, "truncated ancestry"),
+        (a, b) => panic!("truncated ancestry: {a:?} vs {b:?}"),
+    }
+
+    match (
+        ours.is_ancestor(&first, &head, 10),
+        theirs.is_ancestor(&twin_first, &twin_head, 10),
+    ) {
+        (Ok(a), Ok(b)) => assert!(a && b, "first is an ancestor"),
+        (a, b) => panic!("ancestor: {a:?} vs {b:?}"),
+    }
+    match (
+        ours.is_ancestor(&head, &first, 10),
+        theirs.is_ancestor(&twin_head, &twin_first, 10),
+    ) {
+        (Ok(a), Ok(b)) => assert!(!a && !b, "head is not an ancestor of first"),
+        (a, b) => panic!("not ancestor: {a:?} vs {b:?}"),
+    }
+    match (
+        ours.is_ancestor(&head, &head, 0),
+        theirs.is_ancestor(&twin_head, &twin_head, 0),
+    ) {
+        (Ok(a), Ok(b)) => assert!(a && b, "a commit is its own ancestor"),
+        (a, b) => panic!("self ancestor: {a:?} vs {b:?}"),
+    }
+    match (
+        ours.is_ancestor(&first, &head, 0),
+        theirs.is_ancestor(&twin_first, &twin_head, 0),
+    ) {
+        (Err(ea), Err(eb)) => assert!(same_error(&ea, &eb), "ancestor limit"),
+        (a, b) => panic!("ancestor limit: {a:?} vs {b:?}"),
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+}

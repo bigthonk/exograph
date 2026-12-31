@@ -10,8 +10,8 @@ stays on record. A reviewer can open the field report and weigh the objection.
 From the repository root with Python 3.9+ and Cargo, run
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH="${CARGO_TARGET_DIR:-$PWD/rattle/rust/target}/debug/exograph"
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH="${CARGO_TARGET_DIR:-$PWD/target}/debug/exograph"
 python3 -B examples/decision-sensitivity/demo.py --binary "$EXOGRAPH"
 python3 -B examples/decision-sensitivity/demo.py --binary "$EXOGRAPH" --joint
 python3 -B examples/decision-sensitivity/demo.py --binary "$EXOGRAPH" --discover

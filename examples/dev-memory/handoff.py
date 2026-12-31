@@ -200,7 +200,7 @@ def transcript(binary):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--binary", default=os.environ.get("EXOGRAPH_BINARY") or str(REPO / "rattle/rust/target/release/exograph"))
+    parser.add_argument("--binary", default=os.environ.get("EXOGRAPH_BINARY") or str(REPO / "target/release/exograph"))
     text = transcript(str(Path(parser.parse_args().binary).resolve()))
     print(text, end="")
     kept = (HERE / "handoff.md").read_text(encoding="utf-8") if (HERE / "handoff.md").exists() else ""

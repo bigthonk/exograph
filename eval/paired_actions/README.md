@@ -15,7 +15,7 @@ build, after the hosted decision trials for the same executable. The pairs use
 only loopback and the Python standard library.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
 python3 eval/paired_actions/pair.py --seed 1
 python3 eval/paired_actions/pair.py --seed 2
 python3 -W error eval/paired_actions/rules_test.py -v

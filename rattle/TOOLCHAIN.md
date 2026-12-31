@@ -11,14 +11,13 @@ end. The commands come from Rattle's own docs, which are cited for each step.
 Rattle runs only on x86-64 Linux with AVX2 (Rattle `README.md`, "Limitations" and
 "Getting started"). On this Mac that means a Docker container that QEMU emulates.
 
-**Where things are.** This folder is one Bazel module (`MODULE.bazel`, `.bazelrc`,
-`.bazelversion`), and every `bazel` command below runs here. The Rust-dialect crates are
-under `rust/crates/`, so their labels are `//rust/crates/NAME`. Their cargo workspace is
-`rust/Cargo.toml`. Run its checks from `rust/` with the release pinned in the repository's
+**Where things are.** The repository root is one Bazel module (`MODULE.bazel`, `.bazelrc`,
+`.bazelversion`), and run every `bazel` command below from the repository root. The Rust-dialect crates are
+under `crates/`, so their labels are `//crates/NAME`. Their cargo workspace is
+`Cargo.toml`. Run its checks from the root with the release pinned in the repository's
 `rust-toolchain.toml`, the same one CI uses for the root workspace.
 
 ```sh
-cd rattle/rust
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
@@ -29,7 +28,7 @@ Prefer plain match arms as in [the conventions](CONVENTIONS.md). When Clippy rep
 as the old branch. Check such changes with the proved build and tests in section 5.
 
 The native `.rt` crates go under
-`rt/crates/` as `//rt/crates/NAME`, built only by Bazel (`rt/crates/README.md`).
+`rattle/crates/` as `//rattle/crates/NAME`, built only by Bazel (`rattle/crates/README.md`).
 
 ## 1. How the toolchain is built here
 
@@ -70,18 +69,18 @@ To rebuild after editing Rattle's compiler, Rattle's README gives
 
 ## 2. A shell for building this workspace
 
-`MODULE.bazel` finds Rattle at `../../rattle/rattle`, relative to this folder. So the
-container needs this folder at `.../exograph/rattle`, with Rattle's checkout at
+`MODULE.bazel` finds Rattle at `../rattle/rattle`, relative to this folder. So the
+container needs this folder at `.../exograph`, with Rattle's checkout at
 `.../rattle` beside it. Untested:
 
 ```sh
 docker run -it --rm --platform linux/amd64 \
   -v rattle-src:/src \
-  -v /Users/dancarroll/Documents/github/exograph/rattle:/host/exo:ro \
+  -v "$PWD:/host/exo:ro" \
   rattle-builder bash -c '
-    mkdir -p /github/exograph/rattle && ln -s /src /github/rattle &&
-    tar -C /host/exo --exclude=./rust/target -cf - . | tar -C /github/exograph/rattle -xf - &&
-    cd /github/exograph/rattle && exec bash'
+    mkdir -p /github/exograph && ln -s /src /github/rattle &&
+    tar -C /host/exo --exclude=./target -cf - . | tar -C /github/exograph -xf - &&
+    cd /github/exograph && exec bash'
 ```
 
 This works on a copy, so Bazel's `bazel-*` links and `MODULE.bazel.lock` stay inside
@@ -89,7 +88,7 @@ the container. To bring in edits from the Mac, copy again. The first Bazel comma
 downloads Bazel 9.3.1 (`.bazelversion`, copied from Rattle as its `docs/REFERENCE.md`
 says), rules_rust and the Rust nightly, so the container needs network access.
 
-In the commands below, `$EXO` is `/github/exograph/rattle` and `$RATTLE` is
+In the commands below, `$EXO` is `/github/exograph` and `$RATTLE` is
 `/src/rattle`.
 
 ## 3. Check that Bazel can load and analyse the BUILD files
@@ -97,7 +96,7 @@ In the commands below, `$EXO` is `/github/exograph/rattle` and `$RATTLE` is
 This is what Rattle does for its own outside module (`tests/outside/MODULE.bazel`):
 
 ```sh
-cd $EXO && bazel build --nobuild //rust/crates/...
+cd $EXO && bazel build --nobuild //crates/...
 ```
 
 This catches errors in labels, attributes, `load` paths or `MODULE.bazel` without
@@ -122,7 +121,7 @@ for c in exo_hash exo_inflate exo_json exo_diff exo_graph exo_http exo_regex exo
          exo_write exo_code exo_mcp \
          exo_config exo_notes exo_history exo_search \
          exo_cli exo_tools; do
-  bazel build --output_groups=code //rust/crates/$c || break
+  bazel build --output_groups=code //crates/$c || break
 done
 ```
 
@@ -136,52 +135,52 @@ README example). Run it from Rattle's folder, as the README does:
 ```sh
 cd $RATTLE
 bazel build --output_groups=code //library/{core,os,access,heap,global,alloc,std}
-EXO=/github/exograph/rattle
+EXO=/github/exograph
 build/rattle build --unproved --crate-name exograph --output /tmp/exograph \
     --library-crates core,os,access,heap,global,alloc,std \
     $(for c in core os access heap global alloc std; do echo $c=bazel-bin/library/$c/$c.rti; done) \
-    exo_diff=$EXO/rust/crates/exo_diff/src/lib.rs,core,std \
-    exo_graph=$EXO/rust/crates/exo_graph/src/lib.rs,core,std \
-    exo_hash=$EXO/rust/crates/exo_hash/src/lib.rs,core,std \
-    exo_http=$EXO/rust/crates/exo_http/src/lib.rs,core,std \
-    exo_inflate=$EXO/rust/crates/exo_inflate/src/lib.rs,core,std \
-    exo_json=$EXO/rust/crates/exo_json/src/lib.rs,core,std \
-    exo_regex=$EXO/rust/crates/exo_regex/src/lib.rs,core,std \
-    exo_syntax=$EXO/rust/crates/exo_syntax/src/lib.rs,core,std \
-    exo_text=$EXO/rust/crates/exo_text/src/lib.rs,core,std \
-    exo_access=$EXO/rust/crates/exo_access/src/lib.rs,core,std,exo_hash \
-    exo_git=$EXO/rust/crates/exo_git/src/lib.rs,core,std,exo_hash,exo_inflate \
-    exo_vault=$EXO/rust/crates/exo_vault/src/lib.rs,core,std,exo_hash \
-    exo_sha512=$EXO/rust/crates/exo_sha512/src/lib.rs,core,std \
-    exo_x25519=$EXO/rust/crates/exo_x25519/src/lib.rs,core,std \
-    exo_hkdf=$EXO/rust/crates/exo_hkdf/src/lib.rs,core,std,exo_hash \
-    exo_chacha=$EXO/rust/crates/exo_chacha/src/lib.rs,core,std,exo_hash \
-    exo_bignum=$EXO/rust/crates/exo_bignum/src/lib.rs,core,std \
-    exo_rsa=$EXO/rust/crates/exo_rsa/src/lib.rs,core,std,exo_bignum,exo_hash,exo_sha512 \
-    exo_ecdsa=$EXO/rust/crates/exo_ecdsa/src/lib.rs,core,std,exo_bignum \
-    exo_der=$EXO/rust/crates/exo_der/src/lib.rs,core,std \
-    exo_x509=$EXO/rust/crates/exo_x509/src/lib.rs,core,std,exo_der,exo_ecdsa,exo_hash,exo_rsa,exo_sha512 \
-    exo_trust=$EXO/rust/crates/exo_trust/src/lib.rs,core,std,exo_x509 \
-    exo_tls=$EXO/rust/crates/exo_tls/src/lib.rs,core,std,exo_chacha,exo_ecdsa,exo_hash,exo_hkdf,exo_trust,exo_x25519,exo_x509 \
-    exo_smart=$EXO/rust/crates/exo_smart/src/lib.rs,core,std,exo_tls \
-    exo_pack=$EXO/rust/crates/exo_pack/src/lib.rs,core,std,exo_git,exo_hash,exo_inflate \
-    exo_fetch=$EXO/rust/crates/exo_fetch/src/lib.rs,core,std,exo_git,exo_pack,exo_smart \
-    exo_code=$EXO/rust/crates/exo_code/src/lib.rs,core,std,exo_git,exo_graph,exo_syntax \
-    exo_mcp=$EXO/rust/crates/exo_mcp/src/lib.rs,core,std,exo_access,exo_http,exo_json,exo_regex \
-    exo_write=$EXO/rust/crates/exo_write/src/lib.rs,core,std,exo_access,exo_hash,exo_json,exo_vault \
-    exo_config=$EXO/rust/crates/exo_config/src/lib.rs,core,std,exo_access,exo_write \
-    exo_history=$EXO/rust/crates/exo_history/src/lib.rs,core,std,exo_code,exo_diff,exo_git,exo_json,exo_syntax,exo_text \
-    exo_notes=$EXO/rust/crates/exo_notes/src/lib.rs,core,std,exo_access,exo_hash,exo_text,exo_vault,exo_write \
-    exo_search=$EXO/rust/crates/exo_search/src/lib.rs,core,std,exo_code,exo_git,exo_graph,exo_regex,exo_text \
-    exo_cli=$EXO/rust/crates/exo_cli/src/lib.rs,core,std,exo_access,exo_config,exo_http,exo_json,exo_mcp,exo_write \
-    exo_tools=$EXO/rust/crates/exo_tools/src/lib.rs,core,std,exo_access,exo_cli,exo_code,exo_config,exo_diff,exo_fetch,exo_git,exo_graph,exo_hash,exo_history,exo_json,exo_mcp,exo_notes,exo_regex,exo_search,exo_smart,exo_syntax,exo_text,exo_trust,exo_vault,exo_write \
-    exograph=$EXO/rust/crates/exograph/src/main.rs,core,std,exo_cli,exo_tools
+    exo_diff=$EXO/crates/exo_diff/src/lib.rs,core,std \
+    exo_graph=$EXO/crates/exo_graph/src/lib.rs,core,std \
+    exo_hash=$EXO/crates/exo_hash/src/lib.rs,core,std \
+    exo_http=$EXO/crates/exo_http/src/lib.rs,core,std \
+    exo_inflate=$EXO/crates/exo_inflate/src/lib.rs,core,std \
+    exo_json=$EXO/crates/exo_json/src/lib.rs,core,std \
+    exo_regex=$EXO/crates/exo_regex/src/lib.rs,core,std \
+    exo_syntax=$EXO/crates/exo_syntax/src/lib.rs,core,std \
+    exo_text=$EXO/crates/exo_text/src/lib.rs,core,std \
+    exo_access=$EXO/crates/exo_access/src/lib.rs,core,std,exo_hash \
+    exo_git=$EXO/crates/exo_git/src/lib.rs,core,std,exo_hash,exo_inflate \
+    exo_vault=$EXO/crates/exo_vault/src/lib.rs,core,std,exo_hash \
+    exo_sha512=$EXO/crates/exo_sha512/src/lib.rs,core,std \
+    exo_x25519=$EXO/crates/exo_x25519/src/lib.rs,core,std \
+    exo_hkdf=$EXO/crates/exo_hkdf/src/lib.rs,core,std,exo_hash \
+    exo_chacha=$EXO/crates/exo_chacha/src/lib.rs,core,std,exo_hash \
+    exo_bignum=$EXO/crates/exo_bignum/src/lib.rs,core,std \
+    exo_rsa=$EXO/crates/exo_rsa/src/lib.rs,core,std,exo_bignum,exo_hash,exo_sha512 \
+    exo_ecdsa=$EXO/crates/exo_ecdsa/src/lib.rs,core,std,exo_bignum \
+    exo_der=$EXO/crates/exo_der/src/lib.rs,core,std \
+    exo_x509=$EXO/crates/exo_x509/src/lib.rs,core,std,exo_der,exo_ecdsa,exo_hash,exo_rsa,exo_sha512 \
+    exo_trust=$EXO/crates/exo_trust/src/lib.rs,core,std,exo_x509 \
+    exo_tls=$EXO/crates/exo_tls/src/lib.rs,core,std,exo_chacha,exo_ecdsa,exo_hash,exo_hkdf,exo_trust,exo_x25519,exo_x509 \
+    exo_smart=$EXO/crates/exo_smart/src/lib.rs,core,std,exo_tls \
+    exo_pack=$EXO/crates/exo_pack/src/lib.rs,core,std,exo_git,exo_hash,exo_inflate \
+    exo_fetch=$EXO/crates/exo_fetch/src/lib.rs,core,std,exo_git,exo_pack,exo_smart \
+    exo_code=$EXO/crates/exo_code/src/lib.rs,core,std,exo_git,exo_graph,exo_syntax \
+    exo_mcp=$EXO/crates/exo_mcp/src/lib.rs,core,std,exo_access,exo_http,exo_json,exo_regex \
+    exo_write=$EXO/crates/exo_write/src/lib.rs,core,std,exo_access,exo_hash,exo_json,exo_vault \
+    exo_config=$EXO/crates/exo_config/src/lib.rs,core,std,exo_access,exo_write \
+    exo_history=$EXO/crates/exo_history/src/lib.rs,core,std,exo_code,exo_diff,exo_git,exo_json,exo_syntax,exo_text \
+    exo_notes=$EXO/crates/exo_notes/src/lib.rs,core,std,exo_access,exo_hash,exo_text,exo_vault,exo_write \
+    exo_search=$EXO/crates/exo_search/src/lib.rs,core,std,exo_code,exo_git,exo_graph,exo_regex,exo_text \
+    exo_cli=$EXO/crates/exo_cli/src/lib.rs,core,std,exo_access,exo_config,exo_http,exo_json,exo_mcp,exo_write \
+    exo_tools=$EXO/crates/exo_tools/src/lib.rs,core,std,exo_access,exo_cli,exo_code,exo_config,exo_diff,exo_fetch,exo_git,exo_graph,exo_hash,exo_history,exo_json,exo_mcp,exo_notes,exo_regex,exo_search,exo_smart,exo_syntax,exo_text,exo_trust,exo_vault,exo_write \
+    exograph=$EXO/crates/exograph/src/main.rs,core,std,exo_cli,exo_tools
 /tmp/exograph --version
 ```
 
 The skeleton is the same command with `--crate-name exograph_skeleton`, the last two
 crates left out, and
-`exograph_skeleton=$EXO/rust/crates/exo_cli/skeleton/src/main.rs,core,std,exo_cli`.
+`exograph_skeleton=$EXO/crates/exo_cli/skeleton/src/main.rs,core,std,exo_cli`.
 Add `--incremental` to rebuild each time you press Enter, or `--watch` to rebuild
 whenever a file changes. Rattle makes no guarantees for unproved builds: even safe code
 can corrupt memory.
@@ -194,13 +193,13 @@ A proved library's build also compiles and proves its `#[test]` functions (Rattl
 
 ```sh
 cd $EXO
-bazel build //rust/crates/exo_hash && bazel test //rust/crates/exo_hash:exo_hash_test
-bazel build //rust/crates/exo_inflate && bazel test //rust/crates/exo_inflate:exo_inflate_test
+bazel build //crates/exo_hash && bazel test //crates/exo_hash:exo_hash_test
+bazel build //crates/exo_inflate && bazel test //crates/exo_inflate:exo_inflate_test
 # ... then the rest in the order of section 4, and finally:
-bazel build //rust/crates/exograph && bazel test //rust/crates/...
+bazel build //crates/exograph && bazel test //crates/...
 ```
 
-While working on one crate, `bazel run //rust/crates/exo_hash:exo_hash.dev` rechecks only what
+While working on one crate, `bazel run //crates/exo_hash:exo_hash.dev` rechecks only what
 changed, and `exo_hash.tests.dev` does the same for its tests (Rattle `docs/REFERENCE.md`).
 
 If proofs block the bring-up:
@@ -216,40 +215,40 @@ If proofs block the bring-up:
 
 ## 6. The native crates, and both rewrites together
 
-The native crates in `rt/crates/` build only with Bazel. Each folder's library is
-`NAME_rt` and its tests are `NAME_rt_test` (`rt/crates/README.md`). `exograph` is a
+The native crates in `rattle/crates/` build only with Bazel. Each folder's library is
+`NAME_rt` and its tests are `NAME_rt_test` (`rattle/crates/README.md`). `exograph` is a
 program, so its `exograph_rt` is a `rattle_binary`:
 
 ```sh
 cd $EXO
-python3 rt/check.py                    # every native crate keeps the rules (below)
-bazel build //rt/crates/...            # proves every native crate, tests included
-bazel test //rt/crates/...             # runs them, differential tests against the twins included
-bazel build //rt/crates/exo_hash:exo_hash_rt && bazel test //rt/crates/exo_hash:exo_hash_rt_test
-bazel run //rt/crates/exo_hash:exo_hash_rt.dev   # rechecks what changed while editing; no verdict
+python3 rattle/check.py                    # every native crate keeps the rules (below)
+bazel build //rattle/crates/...            # proves every native crate, tests included
+bazel test //rattle/crates/...             # runs them, differential tests against the twins included
+bazel build //rattle/crates/exo_hash:exo_hash_rt && bazel test //rattle/crates/exo_hash:exo_hash_rt_test
+bazel run //rattle/crates/exo_hash:exo_hash_rt.dev   # rechecks what changed while editing; no verdict
 bazel build //... && bazel test //...  # both rewrites
-python3 rt/check.py --bazel bazel      # the rules, then a build and a test of every native crate by label
+python3 rattle/check.py --bazel bazel      # the rules, then a build and a test of every native crate by label
 ```
 
-`rt/check.py` needs only Python 3. It fails a crate that turns proving off (`unproved`,
+`rattle/check.py` needs only Python 3. It fails a crate that turns proving off (`unproved`,
 `unproved_tests`, or any `proved` but a literal `True`), lacks a `rattle_test` of its
 library (or binary) or its root file, has a root in the Rust dialect, depends on
 anything but Rattle and the native crates outside its `test_deps`, keeps anything but
 `.antt` in `proofs/` or `lemmas/`, or has a `NOTES.md` with no section on open goals (a
 heading `## Open`, `## Open goals ...` or `## Not proved ...`). It also fails a
 `BUILD.bazel` that is more than rule calls and constants, such as one that calls a
-macro, since a macro could hide a setting; a folder of `rt/crates/` with no
+macro, since a macro could hide a setting; a folder of `rattle/crates/` with no
 `BUILD.bazel`; and any `.rs` file under `rt/`. `--table` prints the size table of
 `COMPARISON.md`, and `--missing` lists the dialect crates that have no native crate yet.
-Its own tests are `python3 rt/check_test.py`. With `--bazel`, startup options go in the
+Its own tests are `python3 rattle/check_test.py`. With `--bazel`, startup options go in the
 command and the options of `build` and `test` in `--bazel-flags`, as in
-`python3 rt/check.py --bazel 'bazel --output_base=OUT' --bazel-flags=--disk_cache=CACHE`.
+`python3 rattle/check.py --bazel 'bazel --output_base=OUT' --bazel-flags=--disk_cache=CACHE`.
 
 A build of `//...` leaves more than 13 GB in Bazel's output base. Where that is too much,
 build and test the packages in parts with one `--disk_cache`, and delete the output base
 between them.
 
-A Rattle checkout that is not at `../../rattle/rattle` can be named on the command line
+A Rattle checkout that is not at `../rattle/rattle` can be named on the command line
 with `--override_module=rattle=/path/to/rattle/rattle`, after the verb.
 
 ## 7. Recording a run for a release candidate
@@ -260,8 +259,8 @@ report that does (`toolchain/REPORT.md`):
 
 ```sh
 cd $EXO
-python3 toolchain/proof_report.py run --out REPORT.json   # rt/check.py, then bazel test //...
-python3 toolchain/proof_report.py show REPORT.json
+python3 rattle/toolchain/proof_report.py run --out REPORT.json   # rattle/check.py, then bazel test //...
+python3 rattle/toolchain/proof_report.py show REPORT.json
 ```
 
 The report names the commits of Exograph and Rattle, the digest of the compiler, Bazel's
@@ -270,11 +269,11 @@ outcome, the failed ones and the ones that never ran included, and the crates an
 modules whose proving is off. It says whether the proved build ran or only the checker
 (`NAME.dev`, with `--mode checker`). A run that is interrupted or killed leaves a report
 that says so, and only a finished run that proved and passed everything, on committed
-sources, prints `ALL CLEAR`. `--bazel` and `--bazel-flags` are as for `rt/check.py`.
+sources, prints `ALL CLEAR`. `--bazel` and `--bazel-flags` are as for `rattle/check.py`.
 
 What cargo builds and tests is not in the report: ordinary CI answers for that, and a
 release candidate needs both. `toolchain/runs/` has a complete run and an interrupted one,
-and `python3 toolchain/proof_report_test.py` runs the tool's own tests.
+and `python3 rattle/toolchain/proof_report_test.py` runs the tool's own tests.
 
 ## What changed in this workspace for Rattle (2026-12-19)
 
@@ -288,7 +287,7 @@ and `python3 toolchain/proof_report_test.py` runs the tool's own tests.
   exo_tools and exo_write.
 - Every crate has a `rattle_test`. The exception is the skeleton binary, which has no
   tests.
-- `exograph_skeleton` is now its own package, `rust/crates/exo_cli/skeleton/`.
+- `exograph_skeleton` is now its own package, `crates/exo_cli/skeleton/`.
 - `proofs/.gitkeep` is removed from every crate. Rattle's `_check_proofs_folder` fails a
   package whose `proofs/` holds anything but `.antt` files, and Bazel's glob matches
   dotfiles.
@@ -297,7 +296,7 @@ and `python3 toolchain/proof_report_test.py` runs the tool's own tests.
 ## What changed for the split into `rust/` and `rt/` (2026-12-21, issue #10)
 
 - The crates, `Cargo.toml` and `Cargo.lock` moved from this folder to `rust/`, so the
-  labels are `//rust/crates/...`. The native `.rt` crates go in `rt/crates/`.
+  labels are `//crates/...`. The native `.rt` crates go in `rattle/crates/`.
 - `exo_mcp/tests/contract.rs` is a new cargo-only integration test. It fails if it cannot
   read `docs/contract/tools-v2.json`, where the unit test it replaces passed when it found
   no file. `exograph/tests/reference.rs`, added with the indexer (issue #8), is the other

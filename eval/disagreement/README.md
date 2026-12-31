@@ -9,9 +9,9 @@ From the repository root, with Python 3 (3.9+ for the staffing exercise)
 and the portable Rust build:
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph &&
+cargo build --manifest-path Cargo.toml --locked -p exograph &&
 mkdir -p target &&
-python3 eval/disagreement/run.py --binary rattle/rust/target/debug/exograph --out target/disagreement.json &&
+python3 eval/disagreement/run.py --binary target/debug/exograph --out target/disagreement.json &&
 python3 eval/disagreement/controls.py target/disagreement.json
 ```
 
@@ -71,7 +71,7 @@ exercise from the repository root with Python 3.9+ and the same portable binary.
 The last command is a negative control and should exit 1.
 
 ```sh
-binary=rattle/rust/target/debug/exograph
+binary=target/debug/exograph
 python3 eval/disagreement/test_attribution.py -v
 python3 eval/disagreement/attribution.py --binary "$binary"
 python3 eval/disagreement/attribution.py --binary "$binary" --answer-only
@@ -130,7 +130,7 @@ the repository root with Python 3.9+ and the same portable binary. The last
 four commands are negative controls and must exit 1.
 
 ```sh
-binary=rattle/rust/target/debug/exograph
+binary=target/debug/exograph
 EXOGRAPH_BINARY="$binary" python3 eval/disagreement/test_partial.py -v
 python3 eval/disagreement/partial.py --binary "$binary"
 python3 eval/disagreement/partial.py --binary "$binary" --copy-early

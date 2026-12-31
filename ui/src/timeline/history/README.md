@@ -148,8 +148,8 @@ proves nothing about when the vault first held the line
 cd ui && npm ci
 npx vitest run src/timeline/history
 # The same case against a real server. Build one first, from the repository root:
-#   cargo build --manifest-path rattle/rust/Cargo.toml --bin exograph
-EXOGRAPH_BIN=../rattle/rust/target/debug/exograph npx vitest run src/timeline/history/history.server
+#   cargo build --manifest-path Cargo.toml --bin exograph
+EXOGRAPH_BIN=../target/debug/exograph npx vitest run src/timeline/history/history.server
 ```
 
 The tests use invented vaults only (`synthetic.ts`, `testing.ts`). The second command writes

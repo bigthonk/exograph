@@ -9,9 +9,9 @@ name: Publish
 #              key that has write access to that repository and to nothing else. Without
 #              it, and for a prerelease, the formula is kept as a workflow artifact and
 #              nothing is pushed.
-#   crates-io  publishes the crates of rattle/rust/, exograph and its parts, with crates.io
+#   crates-io  publishes the crates of ./, exograph and its parts, with crates.io
 #              trusted publishing: no token is stored, crates.io trusts this workflow of
-#              this repository. It does nothing while rattle/rust/Cargo.toml says
+#              this repository. It does nothing while Cargo.toml says
 #              `publish = false`. Before that says true, the owner publishes a first version
 #              of each crate by hand and names this workflow as its trusted publisher:
 #              trusted publishing cannot create a crate. crates.io takes five new crates at
@@ -134,12 +134,12 @@ jobs:
           fi
           version=$(packaging/version.sh)
           if [ "$TAG" != "v$version" ]; then
-            echo "::error::tag $TAG does not match version $version of rattle/rust/Cargo.toml"
+            echo "::error::tag $TAG does not match version $version of Cargo.toml"
             exit 1
           fi
           crates=$(packaging/unpublished_crates.py)
           if [ -z "$crates" ]; then
-            echo "::notice::Nothing to publish: rattle/rust/Cargo.toml says publish = false, or crates.io has version $version of every crate."
+            echo "::notice::Nothing to publish: Cargo.toml says publish = false, or crates.io has version $version of every crate."
           fi
           echo "crates=$crates" >> "$GITHUB_OUTPUT"
 
@@ -159,7 +159,7 @@ jobs:
           publish() {
             # Each word of the list is an argument of its own.
             # shellcheck disable=SC2086
-            cargo publish --locked --manifest-path rattle/rust/Cargo.toml $1
+            cargo publish --locked --manifest-path Cargo.toml $1
           }
           if ! publish "$CRATES"; then
             echo "::warning::not every crate was published; trying the rest in ten minutes"

@@ -57,7 +57,7 @@ def _load_handoff_fixture():
 
 handoff_fixture = _load_handoff_fixture()
 
-BINARY = ROOT / "rattle/rust/target/debug/exograph"
+BINARY = ROOT / "target/debug/exograph"
 COMPANION = ACTION_CHECK_DIR / "server.py"
 
 WRITER_CHAIN = "person:alice > agent:claude-code"

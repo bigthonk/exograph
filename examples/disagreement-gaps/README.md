@@ -8,8 +8,8 @@ signature needs a person.
 From the repository root on Linux with Python 3.9+, Git and Cargo, run
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-export EXOGRAPH="${CARGO_TARGET_DIR:-$PWD/rattle/rust/target}/debug/exograph"
+cargo build --manifest-path Cargo.toml --locked -p exograph
+export EXOGRAPH="${CARGO_TARGET_DIR:-$PWD/target}/debug/exograph"
 python3 -IB examples/disagreement-gaps/walkthrough.py --binary "$EXOGRAPH"
 python3 -IB examples/disagreement-gaps/test_derive.py -v
 ```

@@ -14,8 +14,8 @@ on Linux with Python 3.11+ and the portable binary. The setup uses a
 disposable home and public synthetic sources.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-export EXOGRAPH="$PWD/rattle/rust/target/debug/exograph"
+cargo build --manifest-path Cargo.toml --locked -p exograph
+export EXOGRAPH="$PWD/target/debug/exograph"
 python3 -IB -m unittest discover -s examples/read-before-trial -v
 (
   set -eu

@@ -22,7 +22,7 @@ python3 eval/model_grounding/challenge.py --case withheld --case unsigned --cand
 python3 -m unittest discover -s eval/model_grounding -v
 ```
 
-For a local build, pass `--binary rattle/rust/target/debug/exograph` before
+For a local build, pass `--binary target/debug/exograph` before
 `--candidate` and set `EXOGRAPH` for the tests. These commands use synthetic
 notes only. They need no network, accounts, model, live vault or extra MCP tool.
 

@@ -32,7 +32,7 @@ import graph as shape
 
 HERE = Path(__file__).resolve().parent
 STORY = HERE / "kestrel.json"
-BINARY = HERE.parents[1] / "rattle/rust/target/release/exograph"
+BINARY = HERE.parents[1] / "target/release/exograph"
 SECONDS = 60        # for one command or one answer
 CLIENT = {"name": "atlas-sample", "version": "1"}
 
@@ -573,7 +573,7 @@ def export(binary, folder, story):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--binary", type=Path, default=BINARY, help="default: the release build in rattle/rust")
+    parser.add_argument("--binary", type=Path, default=BINARY, help="default: the release build in .")
     parser.add_argument("--keep", type=Path, metavar="DIR", help="make the root in this new folder and keep it")
     parser.add_argument("--write", action="store_true", help="replace graph.json instead of comparing with it")
     args = parser.parse_args()

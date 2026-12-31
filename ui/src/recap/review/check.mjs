@@ -37,7 +37,7 @@ try {
 }
 
 // The policy as the server sends it: a file the app could not show must fail here too.
-const rust = readFileSync(join(ui, '../rattle/rust/crates/exo_cli/src/api/assets.rs'), 'utf8');
+const rust = readFileSync(join(ui, '../crates/exo_cli/src/api/assets.rs'), 'utf8');
 const policy = /CONTENT_SECURITY_POLICY: &str = "([^;]+(?:;[^"]+)*)";/
   .exec(rust)?.[1]
   .replace(/\\\n\s*/g, '');

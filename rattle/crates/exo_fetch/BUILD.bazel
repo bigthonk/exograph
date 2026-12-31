@@ -1,0 +1,44 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native Rattle rewrite of //crates/exo_fetch (issue #10). The crate is called
+# exo_fetch_rt so that its differential tests can link the Rust-dialect twin beside it.
+alias(
+    name = "exo_fetch",
+    actual = ":exo_fetch_rt",
+    visibility = ["//visibility:public"],
+)
+
+rattle_library(
+    name = "exo_fetch_rt",
+    # A test static runs std's `AtomicU32::new` (src/tests.rt), which needs const_eval.
+    const_eval = True,
+    deps = [
+        "@rattle//library/std",
+        # Objects, packs and the smart protocol come from the native crates, which
+        # confined total code can call.
+        "//rattle/crates/exo_git:exo_git_rt",
+        # The pack trailer is checked against exo_hash_rt's SHA-1 contract.
+        "//rattle/crates/exo_hash:exo_hash_rt",
+        "//rattle/crates/exo_pack:exo_pack_rt",
+        "//rattle/crates/exo_smart:exo_smart_rt",
+    ],
+    # Differential tests (src/tests/differential.rt) run the twin on the same inputs,
+    # compare ref names with the Rust-dialect exo_git, give the twin connectors of the
+    # Rust-dialect exo_smart's Connector, and rewrite a corrupt pack's checksum with
+    # exo_hash's SHA-1.
+    test_deps = [
+        "//crates/exo_fetch",
+        "//crates/exo_git",
+        "//crates/exo_hash",
+        "//crates/exo_pack",
+        "//crates/exo_smart",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_fetch_rt_test",
+    size = "medium",
+    crate = ":exo_fetch_rt",
+)

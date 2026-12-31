@@ -321,7 +321,7 @@ def main(argv=None, client_env=None):
     parser.add_argument("out", type=Path)
     parser.add_argument("--arms", default=",".join(ARMS), type=lambda s: s.split(","))
     parser.add_argument("--trials", default="1-5", type=numbers)
-    parser.add_argument("--binary", default=str(HERE.parents[1] / "rattle/rust/target/release/exograph"))
+    parser.add_argument("--binary", default=str(HERE.parents[1] / "target/release/exograph"))
     parser.add_argument("--client", default="claude")
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--effort", default=EFFORT)

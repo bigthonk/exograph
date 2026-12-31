@@ -2,7 +2,7 @@
 """Checks the timeline, the servers, the runner and the scorer without a model.
 
     python3 eval/continuity/continuity_test.py
-    EXOGRAPH=rattle/rust/target/release/exograph python3 eval/continuity/continuity_test.py
+    EXOGRAPH=target/release/exograph python3 eval/continuity/continuity_test.py
 
 Chains are played by scripted.py. The arm `exograph` needs a build, named by EXOGRAPH. The
 runner needs Linux and a C compiler, for the clock.

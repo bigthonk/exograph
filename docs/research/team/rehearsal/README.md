@@ -15,8 +15,8 @@ against it over HTTP, with a credential for each caller. Then it holds the count
 script, [`../measure.py`](../measure.py), against what it knows it wrote.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-python3 docs/research/team/rehearsal/run.py --binary rattle/rust/target/debug/exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
+python3 docs/research/team/rehearsal/run.py --binary target/debug/exograph
 ```
 
 It needs Python 3.9 or later, git and an Exograph binary: no network beyond the loopback
@@ -28,7 +28,7 @@ cannot be written, ends it with `FAIL` and status 1. `--report
 `"kind": "rehearsal"`.
 
 On 2026-12-23, on x86-64 Linux with Python 3.12.3 and git 2.43.0, all 25 checks passed
-with both implementations built from commit `2d17168fd`: the rewrite (`rattle/rust`,
+with both implementations built from commit `2d17168fd`: the rewrite (`.`,
 the command above) and the frozen original (`cargo build --locked`, then `--binary
 target/debug/exograph`).
 

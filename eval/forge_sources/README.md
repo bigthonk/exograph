@@ -13,15 +13,15 @@ The forge is three JSON files for two projects. The Git comparison uses one
 
 ```sh
 python3 eval/forge_sources/forge_test.py      # checks the evaluation itself, no binary needed
-cargo build --example import --example import-apply
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-python3 eval/forge_sources/run.py             # or --binary target/debug/exograph, the original
+cargo build --locked --manifest-path examples/import/Cargo.toml --examples
+cargo build --manifest-path Cargo.toml --locked -p exograph
+python3 eval/forge_sources/run.py
 ```
 
 It needs Python 3.9 and Git 2.32 or later. Git is run without the configuration and the
 attributes of the person or the machine, and without what the environment would tell
 it, so that what it prints depends on the fixture alone. A scored run ends with the line `PASS` or `FAIL`,
-and anything but `PASS` exits 1. Both implementations pass.
+and anything but `PASS` exits 1.
 
 There is no connector here and nothing reaches a forge. What a connector would be allowed
 to read, and what it may keep, is proposed in

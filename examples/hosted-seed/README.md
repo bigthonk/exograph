@@ -15,7 +15,7 @@ stay as they are.
 From the root of a checkout, with Rust, Git and Python 3.11 or later:
 
 ```sh
-cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --release --locked --manifest-path Cargo.toml -p exograph
 python3 examples/hosted-seed/demo.py
 ```
 

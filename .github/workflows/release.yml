@@ -1,6 +1,6 @@
 name: Release
 
-# Builds exograph, the Cargo workspace in rattle/rust/ with the web UI of ui/ inside, for
+# Builds exograph, the Cargo workspace in ./ with the web UI of ui/ inside, for
 # Linux and macOS and packages each build as a tar.gz with LICENSE,
 # THIRD-PARTY-LICENSES.txt and README.md, plus a SHA-256 checksum file and install.sh, the
 # script behind `curl -fsSL .../releases/latest/download/install.sh | sh`. The Linux builds
@@ -52,7 +52,7 @@ jobs:
           # The token stays out of .git/config, where build scripts could read it.
           persist-credentials: false
 
-      # A tag must name the version in rattle/rust/Cargo.toml, so `exograph --version` and
+      # A tag must name the version in Cargo.toml, so `exograph --version` and
       # the archive name agree. A run by hand is named after the commit instead.
       - name: Decide the version name
         id: version

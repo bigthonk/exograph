@@ -1,7 +1,7 @@
 # Can this executable recover a lost append reply?
 
 Run this separate probe alongside the [four default checks](../README.md),
-before relying on [local recovery](../../../rattle/rust/crates/exograph/cargo/reconcile.md).
+before relying on [local recovery](../../../crates/exograph/cargo/reconcile.md).
 From a trusted checkout on Linux or macOS with Python 3.11+, give the path
 of the trusted executable your client actually launches.
 
@@ -55,7 +55,7 @@ stdio harness, hosted connection, real transport failure or particular
 user write. Keep the [workflow's access and approval checks](../../../examples/memory-workflow/WORKFLOW.md#if-the-connection-closes-mid-task).
 Only use recovery with permission and the original local launch, identity,
 vault and request. Capture before the approved write. For stdio, follow the
-[original harness instructions](../../../rattle/rust/crates/exograph/cargo/reconcile.md).
+[original harness instructions](../../../crates/exograph/cargo/reconcile.md).
 If evidence is missing, access changes or the result is unresolved, stop
 without retrying or widening access. An unchanged note cannot rule out an
 in-flight write.
@@ -63,8 +63,8 @@ in-flight write.
 ## Reproduce
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH="$PWD/rattle/rust/target/debug/exograph"
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH="$PWD/target/debug/exograph"
 python3 -B scripts/example-compatibility/reconcile-append/test_probe.py -v
 python3 -B scripts/example-compatibility/reconcile-append/probe.py --binary "$EXOGRAPH"
 ```

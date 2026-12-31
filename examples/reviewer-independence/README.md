@@ -20,7 +20,7 @@ binary. They use invented people, an isolated home, disposable credentials
 and a loopback server. No model, account or network is needed.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
 python3 -I -B examples/reviewer-independence/test_explain.py -v
 ```
 

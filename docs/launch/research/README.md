@@ -11,7 +11,7 @@ Use Python 3.9+, Git and the pinned Rust toolchain on Linux or macOS with
 dependencies already cached. Build the portable rewrite in its own directory.
 
 ```sh
-cargo build --offline --locked --manifest-path rattle/rust/Cargo.toml -p exograph --target-dir target/study
+cargo build --offline --locked --manifest-path Cargo.toml -p exograph --target-dir target/study
 export EXOGRAPH_BIN="$PWD/target/study/debug/exograph"
 python3 docs/launch/research/test_study.py
 python3 docs/launch/research/dry_run.py

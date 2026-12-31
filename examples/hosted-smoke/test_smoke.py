@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs smoke.py against the portable Rattle build, straight and through a faulty HTTPS proxy.
 
-    cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+    cargo build --manifest-path Cargo.toml --locked -p exograph
     python3 examples/hosted-smoke/test_smoke.py
 
 EXOGRAPH_BINARY names another build. Needs Python 3.9 or later, git, sha256sum and openssl.
@@ -30,7 +30,7 @@ import smoke  # noqa: E402
 from local_root import CHAINS, LocalRoot  # noqa: E402
 
 BINARY = os.path.abspath(os.environ.get("EXOGRAPH_BINARY") or os.path.join(
-    HERE, "../../rattle/rust/target/debug/exograph"))
+    HERE, "../../target/debug/exograph"))
 CANARY = "canary-text-of-the-service"
 
 
@@ -1074,6 +1074,6 @@ class Remote(Case):
 
 if __name__ == "__main__":
     if not os.access(BINARY, os.X_OK):
-        sys.exit("no binary to test; build it: cargo build --manifest-path rattle/rust/Cargo.toml"
+        sys.exit("no binary to test; build it: cargo build --manifest-path Cargo.toml"
                  " --locked -p exograph")
     unittest.main()

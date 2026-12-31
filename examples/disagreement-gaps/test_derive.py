@@ -13,7 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from walkthrough import BERTH, DEPTH, HERE, demo, run, seed  # noqa: E402
 
-BINARY = Path(os.environ.get("EXOGRAPH", HERE.parents[1] / "rattle/rust/target/debug/exograph")).resolve()
+BINARY = Path(os.environ.get("EXOGRAPH", HERE.parents[1] / "target/debug/exograph")).resolve()
 DEPTH_REF = "org:checks.md#^18362fe8219c"
 
 

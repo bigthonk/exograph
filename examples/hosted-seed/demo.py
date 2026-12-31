@@ -145,7 +145,7 @@ def play(binary, folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--binary", default=plan.BINARY, help="default: the release build in rattle/rust")
+    parser.add_argument("--binary", default=plan.BINARY, help="default: the release build in .")
     args = parser.parse_args()
     if not os.path.isfile(args.binary):
         sys.exit("no exograph at %s: build it as README.md says, or give --binary" % args.binary)

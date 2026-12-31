@@ -1,0 +1,22 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "exo_search",
+    deps = [
+        "@rattle//library/std",
+        "//crates/exo_code",
+        "//crates/exo_git",
+        "//crates/exo_graph",
+        "//crates/exo_regex",
+        "//crates/exo_text",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md). The cargo-only
+# tests are integration tests in tests/, which Rattle never reads.
+rattle_test(
+    name = "exo_search_test",
+    size = "large",
+    crate = ":exo_search",
+)

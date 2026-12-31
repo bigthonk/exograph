@@ -10,7 +10,7 @@ queue of decisions, each with the reasons for its place.
 From the repository root, with Python 3.9+, Git 2.29+ and Cargo, run
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
 work=$(mktemp -d)
 python3 examples/memory-review/sample.py "$work/shop"
 python3 examples/memory-review/memory_review.py --root "$work/shop" --as person:noor --on 2026-11-10

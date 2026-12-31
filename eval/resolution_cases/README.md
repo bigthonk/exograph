@@ -137,8 +137,8 @@ So far, with no change to an expected state, line or claim:
 
 ```sh
 python3 eval/resolution_cases/resolution_test.py                 # the oracle, the recordings and the runner; a few seconds
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-python3 eval/resolution_cases/run.py --binary rattle/rust/target/debug/exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
+python3 eval/resolution_cases/run.py --binary target/debug/exograph
 ```
 
 With `--binary` the client asks a real server over a copy of the notes, and the run fails if that
@@ -156,8 +156,8 @@ After the checks above, use the same portable binary for a separate question. Do
 proposed answer “the turnstile is open” still hold if an older report arrives last?
 
 ```sh
-EXOGRAPH=rattle/rust/target/debug/exograph python3 eval/resolution_cases/arrivals_test.py
-python3 eval/resolution_cases/arrivals.py --binary rattle/rust/target/debug/exograph --out rattle/rust/target/arrivals.json
+EXOGRAPH=target/debug/exograph python3 eval/resolution_cases/arrivals_test.py
+python3 eval/resolution_cases/arrivals.py --binary target/debug/exograph --out target/arrivals.json
 ```
 
 The tests without `EXOGRAPH` skip the live check. The replay needs the binary. It uses

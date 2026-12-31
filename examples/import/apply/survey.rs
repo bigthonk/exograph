@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use exograph::util::read_dir_entered;
-use exograph::vault::parse_note;
+use exo_vault::parse_note;
+use exo_write::fsio::read_dir_entered;
 use regex::Regex;
 
 use super::copy::{MAX_NOTE_BYTES, Outcome, Work, read_source};
@@ -195,7 +195,7 @@ fn first_of(mut all: impl Iterator<Item = String>, most: usize) -> String {
 // ---------------------------------------------------------------------------
 
 /// The names notes can be reached by, as the server's link rules have them (`Resolver`
-/// of src/vault/index.rs): the path, the path without `.md`, the title, the file name.
+/// of exo_write::resolver): the path, the path without `.md`, the title, the file name.
 #[derive(Default)]
 struct Names {
     paths: BTreeSet<String>,

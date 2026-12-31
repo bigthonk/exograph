@@ -28,7 +28,7 @@ It adds no new Exograph server capability, schema, or installer changes.
 ## Try it
 
 Use Linux with Python 3.10 or later and a built `exograph` binary on `PATH`
-(or set `EXOGRAPH_BINARY=rattle/rust/target/debug/exograph`). The subshell
+(or set `EXOGRAPH_BINARY=target/debug/exograph`). The subshell
 below creates two completely separate disposable roots in a temporary `HOME`,
 publishes a human-reviewed correction from the origin root, deletes the origin
 root before recipient preview, and previews the impact on a hidden local

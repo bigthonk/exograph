@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use exograph::util::sha256_hex;
+use exo_hash::sha256_hex;
 use mounts::Mounts;
 use serde_json::json;
 

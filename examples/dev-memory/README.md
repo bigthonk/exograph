@@ -250,7 +250,7 @@ save, the same save again, and another person's assistant that reads the note be
 correction. Run it yourself, with no model and no network:
 
 ```sh
-cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --release --locked --manifest-path Cargo.toml -p exograph
 python3 examples/dev-memory/handoff.py
 ```
 
@@ -298,7 +298,7 @@ you dismissed or found annoying, because those are not kept.
 ## Checks
 
 ```sh
-cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --release --locked --manifest-path Cargo.toml -p exograph
 python3 examples/dev-memory/test_dev_memory.py
 ```
 

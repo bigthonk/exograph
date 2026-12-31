@@ -61,7 +61,7 @@
   "exo_cli/13": {
    "kind": "deliberate",
    "what": "While an HTTP server stops, a new connection is answered 503, and calls that are running or not yet counted are treated in another way at the edges.",
-   "not_recorded": "It takes requests that come while a server stops. rattle/rust/crates/exograph/tests/platform.rs stops a server with a write in flight."
+   "not_recorded": "It takes requests that come while a server stops. crates/exograph/tests/platform.rs stops a server with a write in flight."
   },
   "exo_cli/14": {
    "kind": "deliberate",

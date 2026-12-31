@@ -19,8 +19,8 @@ modules run with `npm test`.
 cd ui
 npm ci
 npm run build
-cargo build --manifest-path ../rattle/rust/Cargo.toml --locked --release -p exograph --features ui
-node src/atlas/perf/bench.mjs --binary ../rattle/rust/target/release/exograph --out src/atlas/perf/results.json
+cargo build --manifest-path ../Cargo.toml --locked --release -p exograph --features ui
+node src/atlas/perf/bench.mjs --binary ../target/release/exograph --out src/atlas/perf/results.json
 node src/atlas/perf/write-report.mjs
 ```
 

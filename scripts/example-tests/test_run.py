@@ -989,9 +989,10 @@ class Checkout(unittest.TestCase):
             "persist-credentials: false",
             "- run: rustup toolchain install --no-self-update",
             "- run: python3 scripts/example-tests/test_run.py",
-            "- run: cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph",
-            "- run: cargo build --locked --example import",
-            "- run: python3 scripts/example-tests/run.py --binary rattle/rust/target/debug/exograph",
+            "- run: cargo build --locked -p exograph",
+            "- run: cargo build --locked --manifest-path examples/import/Cargo.toml --examples",
+            "- run: cargo test --locked --manifest-path examples/import/Cargo.toml",
+            "- run: python3 scripts/example-tests/run.py --binary target/debug/exograph",
         ])
         self.assertRegex(self.jobs()["required"], r"\n    needs: \[.*\bexamples\b.*\]\n")
 
@@ -1000,8 +1001,8 @@ class Checkout(unittest.TestCase):
         # skip there as they would in the job, and the runner fails their file.
         steps = [line.removeprefix("- run: ") for line in self.lines() if line.startswith("- run: ")]
         commands = "".join(step + "\n" for step in steps
-                           if step.startswith("cargo build ") or "example-tests/run.py" in step)
-        self.assertEqual(commands.count("\n"), 3)
+                           if step.startswith(("cargo build ", "cargo test ")) or "example-tests/run.py" in step)
+        self.assertEqual(commands.count("\n"), 4)
         # Only this page. One that an editorial pull request may change alone, such as
         # CONTRIBUTING.md, would fail here on main after that pull request had passed.
         readme = Path(__file__).with_name("README.md").read_text()

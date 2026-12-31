@@ -75,13 +75,13 @@ def default_binary() -> Path:
     if env:
         return Path(env)
     for rel in (
-        "rattle/rust/target/release/exograph",
-        "rattle/rust/target/debug/exograph",
+        "target/release/exograph",
+        "target/debug/exograph",
     ):
         candidate = REPO_ROOT / rel
         if candidate.is_file():
             return candidate
-    return REPO_ROOT / "rattle/rust/target/release/exograph"
+    return REPO_ROOT / "target/release/exograph"
 
 
 def binary_info(binary: Path) -> Dict[str, str]:
@@ -834,7 +834,7 @@ def run_all(
     if not binary.is_file():
         raise CheckFailed(
             f"portable exograph binary not found at {binary}. "
-            "Build it with: cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph"
+            "Build it with: cargo build --release --locked --manifest-path Cargo.toml -p exograph"
         )
     scales = [run_fan_in_scale(binary, size) for size in sizes]
     correction = run_mid_batch_correction(binary, decision_count=20)

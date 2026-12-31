@@ -1,0 +1,2420 @@
+//! Differential tests of `extract` and `extract_capped`: on the same inputs, this crate
+//! gives the same rows, field for field, as the Rust-dialect twin
+//! (`//crates/exo_syntax`), or the same error. The inputs are the twin's fixtures,
+//! every string literal of its tests (`cases.rt`), every prefix of the fixtures,
+//! fixtures with pieces cut out, repeated or put in, generated token soup, and the
+//! content limits.
+//!
+//! The twin's root is a `.rs` file, so its functions are unconfined, and so are these
+//! tests. This file is in the Rust dialect: it is test code, whose arithmetic and
+//! indexing are checked at run time.
+
+#![dialect(Rust)]
+
+use crate::cases::CASES;
+use crate::{extract, extract_capped, Error, Extracted, MAX_NESTING, MAX_PARSE_BYTES};
+
+/// The fixtures of the twin's tests for the ported languages, copied from its
+/// `src/tests/fixtures`. Each is read as a file of every ported language.
+const FIXTURES: [&str; 42] = [
+    include_str!("fixtures/sample.py"),
+    include_str!("fixtures/edge.py"),
+    include_str!("fixtures/lex.py"),
+    include_str!("fixtures/more.py"),
+    include_str!("fixtures/splat.py"),
+    include_str!("fixtures/typestmt.py"),
+    include_str!("fixtures/sample.go"),
+    include_str!("fixtures/edge.go"),
+    include_str!("fixtures/Sample.java"),
+    include_str!("fixtures/Edge.java"),
+    include_str!("fixtures/Patterns.java"),
+    include_str!("fixtures/Sample.cs"),
+    include_str!("fixtures/Edge.cs"),
+    include_str!("fixtures/Directives.cs"),
+    include_str!("fixtures/Probe.cs"),
+    include_str!("fixtures/Scoped.cs"),
+    include_str!("fixtures/Shapes.cs"),
+    include_str!("fixtures/sample.c"),
+    include_str!("fixtures/edge.c"),
+    include_str!("fixtures/exprs.c"),
+    include_str!("fixtures/preproc.h"),
+    include_str!("fixtures/sample.cpp"),
+    include_str!("fixtures/edge.cpp"),
+    include_str!("fixtures/exprs.cpp"),
+    include_str!("fixtures/modern.hpp"),
+    include_str!("fixtures/sample.rb"),
+    include_str!("fixtures/edge.rb"),
+    include_str!("fixtures/calls.rb"),
+    include_str!("fixtures/strings.rb"),
+    include_str!("fixtures/sample.rs.txt"),
+    include_str!("fixtures/quirk.rs.txt"),
+    include_str!("fixtures/edge.rs.txt"),
+    include_str!("fixtures/lex.rs.txt"),
+    include_str!("fixtures/partial.rs.txt"),
+    include_str!("fixtures/sample.js"),
+    include_str!("fixtures/edge.js"),
+    include_str!("fixtures/modules.js"),
+    include_str!("fixtures/sample.ts"),
+    include_str!("fixtures/edge.ts"),
+    include_str!("fixtures/types.ts"),
+    include_str!("fixtures/sample.tsx"),
+    include_str!("fixtures/edge.tsx"),
+];
+
+/// Languages that are ported, and so must agree with the twin.
+const PORTED: [&str; 11] = ["c", "c_sharp", "cpp", "go", "java", "javascript", "python", "ruby", "rust", "tsx", "typescript"];
+
+
+fn num(n: u64) -> String {
+    let mut digits: Vec<u8> = Vec::new();
+    let mut n = n;
+    loop {
+        digits.push(b'0' + (n % 10) as u8);
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    digits.reverse();
+    String::from_utf8(digits).unwrap_or_default()
+}
+
+fn opt(n: Option<u32>) -> String {
+    match n {
+        Some(n) => num(n as u64),
+        None => String::from("-"),
+    }
+}
+
+fn span(d: Option<(u32, u32)>) -> String {
+    match d {
+        Some((a, b)) => {
+            let mut s = num(a as u64);
+            s.push_str("..");
+            s.push_str(&num(b as u64));
+            s
+        }
+        None => String::from("-"),
+    }
+}
+
+fn text_or_dash(t: &Option<String>) -> String {
+    match t {
+        Some(t) => t.clone(),
+        None => String::from("-"),
+    }
+}
+
+fn str_or_dash(t: Option<&str>) -> String {
+    match t {
+        Some(t) => String::from(t),
+        None => String::from("-"),
+    }
+}
+
+/// One line per row, every field, for ours.
+fn our_rows(x: &Extracted) -> Vec<String> {
+    let mut out = Vec::new();
+    for s in &x.syms {
+        let mut line = String::from("sym ");
+        for part in [
+            num(s.local_id as u64),
+            opt(s.parent),
+            String::from(s.kind.as_str()),
+            s.name.clone(),
+            s.qname.clone(),
+            num(s.start_line as u64),
+            num(s.end_line as u64),
+            num(s.start_byte as u64),
+            num(s.end_byte as u64),
+            text_or_dash(&s.signature),
+            span(s.doc),
+        ] {
+            line.push_str(&part);
+            line.push('|');
+        }
+        out.push(line);
+    }
+    for r in &x.refs {
+        let mut line = String::from("ref ");
+        for part in [
+            num(r.local_id as u64),
+            String::from(r.kind.as_str()),
+            r.name.clone(),
+            opt(r.enclosing),
+            num(r.line as u64),
+            num(r.start_byte as u64),
+            num(r.end_byte as u64),
+        ] {
+            line.push_str(&part);
+            line.push('|');
+        }
+        out.push(line);
+    }
+    for a in &x.apis {
+        let mut line = String::from("api ");
+        for part in [
+            num(a.local_id as u64),
+            String::from(a.kind),
+            String::from(a.role),
+            a.name.clone(),
+            str_or_dash(a.method),
+            String::from(a.source),
+            opt(a.sym),
+            opt(a.line),
+        ] {
+            line.push_str(&part);
+            line.push('|');
+        }
+        out.push(line);
+    }
+    out.push(String::from(if x.partial { "partial" } else { "whole" }));
+    out
+}
+
+/// The same lines for the twin's rows.
+#[unconfined]
+fn twin_rows(x: &exo_syntax::Extracted) -> Vec<String> {
+    let mut out = Vec::new();
+    for s in &x.syms {
+        let mut line = String::from("sym ");
+        for part in [
+            num(s.local_id as u64),
+            opt(s.parent),
+            String::from(s.kind.as_str()),
+            s.name.clone(),
+            s.qname.clone(),
+            num(s.start_line as u64),
+            num(s.end_line as u64),
+            num(s.start_byte as u64),
+            num(s.end_byte as u64),
+            text_or_dash(&s.signature),
+            span(s.doc),
+        ] {
+            line.push_str(&part);
+            line.push('|');
+        }
+        out.push(line);
+    }
+    for r in &x.refs {
+        let mut line = String::from("ref ");
+        for part in [
+            num(r.local_id as u64),
+            String::from(r.kind.as_str()),
+            r.name.clone(),
+            opt(r.enclosing),
+            num(r.line as u64),
+            num(r.start_byte as u64),
+            num(r.end_byte as u64),
+        ] {
+            line.push_str(&part);
+            line.push('|');
+        }
+        out.push(line);
+    }
+    for a in &x.apis {
+        let mut line = String::from("api ");
+        for part in [
+            num(a.local_id as u64),
+            String::from(a.kind),
+            String::from(a.role),
+            a.name.clone(),
+            str_or_dash(a.method),
+            String::from(a.source),
+            opt(a.sym),
+            opt(a.line),
+        ] {
+            line.push_str(&part);
+            line.push('|');
+        }
+        out.push(line);
+    }
+    out.push(String::from(if x.partial { "partial" } else { "whole" }));
+    out
+}
+
+fn our_error(e: &Error) -> String {
+    match e {
+        Error::UnknownLanguage => String::from("unknown language"),
+        Error::Unsupported(lang) => {
+            let mut s = String::from("unsupported ");
+            s.push_str(lang);
+            s
+        }
+        Error::NotUtf8 => String::from("not utf-8"),
+        Error::TooLarge => String::from("too large"),
+        Error::NestsTooDeep => String::from("nests too deep"),
+        Error::LongLines => String::from("long lines"),
+    }
+}
+
+fn twin_error(e: &exo_syntax::Error) -> String {
+    match e {
+        exo_syntax::Error::UnknownLanguage => String::from("unknown language"),
+        exo_syntax::Error::Unsupported(lang) => {
+            let mut s = String::from("unsupported ");
+            s.push_str(lang);
+            s
+        }
+        exo_syntax::Error::NotUtf8 => String::from("not utf-8"),
+        exo_syntax::Error::TooLarge => String::from("too large"),
+        exo_syntax::Error::NestsTooDeep => String::from("nests too deep"),
+        exo_syntax::Error::LongLines => String::from("long lines"),
+    }
+}
+
+fn our_lines(r: &Result<Extracted, Error>) -> Vec<String> {
+    match r {
+        Ok(x) => our_rows(x),
+        Err(e) => vec![our_error(e)],
+    }
+}
+
+#[unconfined]
+fn twin_lines(r: &Result<exo_syntax::Extracted, exo_syntax::Error>) -> Vec<String> {
+    match r {
+        Ok(x) => twin_rows(x),
+        Err(e) => vec![twin_error(e)],
+    }
+}
+
+/// Counts the comparisons and the rows compared, and stops at the first difference with
+/// the input and both rows.
+struct Tally {
+    cases: u64,
+    rows: u64,
+}
+
+impl Tally {
+    fn new() -> Tally {
+        Tally { cases: 0, rows: 0 }
+    }
+
+    #[unconfined]
+    fn same(&mut self, language: &str, source: &[u8], max_syms: usize, max_refs: usize) {
+        let ours = our_lines(&extract_capped(language, source, max_syms, max_refs));
+        let twin = twin_lines(&exo_syntax::extract_capped(language, source, max_syms, max_refs));
+        self.cases += 1;
+        self.rows += ours.len() as u64;
+        if ours != twin {
+            let mut k = 0;
+            while k < ours.len() && k < twin.len() && ours[k] == twin[k] {
+                k += 1;
+            }
+            eprintln!("language {language}, caps {max_syms}/{max_refs}, source:\n{}", String::from_utf8_lossy(source));
+            eprintln!("first difference at row {k}:");
+            eprintln!("  ours: {}", ours.get(k).map(|s| s.as_str()).unwrap_or("(none)"));
+            eprintln!("  twin: {}", twin.get(k).map(|s| s.as_str()).unwrap_or("(none)"));
+            panic!("differs from the twin");
+        }
+    }
+
+    #[unconfined]
+    fn all(&mut self, source: &[u8]) {
+        for language in PORTED {
+            self.same(language, source, usize::MAX, usize::MAX);
+        }
+    }
+}
+
+/// A small generator, so that runs repeat.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+/// Pieces of Python, and of what is not Python, for token soup.
+const PY_PIECES: &[&str] = &[
+    "def ", "class ", "async ", "await ", "import ", "from ", " as ", "lambda", "lambda x: ", ":", "(", ")", "[", "]",
+    "{", "}", ",", ".", "=", "->", "@", "*", "**", "\n", "\n    ", "\n\t", "    ", "  ", "\\\n", "#c\n", "# c", "'",
+    "\"", "'''", "\"\"\"", "f'", "f\"{", "rb'", "F'{x!r:{w}}'", "x", "foo", "Bar", "self", "app", "route", "get",
+    "requests", "'/v1/x'", "\"https://a.test/b/{id}\"", "'/pkg.Svc/Method'", "type ", "match ", "case ", "if ",
+    "else", "return ", "yield ", "in ", "1", "0x1F", "1e-5", ";", "!r", "é", "日本", "\r\n", "\x0c", "methods=['GET', 'post']",
+    "api_route", "\u{feff}", "\u{2028}", "__future__", "*x.f()", "[*a, b]", "{'k': v}", "client.post(", "fetch(", "'/a/<int:id>'",
+    "@router.get('/h')\n", "@app.route('/r', methods=('PUT',))\n", "def f(a: int = 1, *b, **c) -> D:\n    ", "class K(Base, m.T, metaclass=M):\n    ",
+    "from . import (a, b as c)\n", "import a.b.c as d, e\n", "X: int = 1\n", "y = 2\n", "type T[A] = list[A]\n", "type(x).a = b\n",
+    "'''doc'''\n", "\"doc\"; x = 1\n", "f(x)(y)[z].w(", "a.b.c.d.e(", "\t\t", "\n\n", "\\", "\"\\\"\"",
+];
+
+/// Pieces of Go, and of what is not Go, for token soup.
+const GO_PIECES: &[&str] = &[
+    "package ", "package main\n", "import ", "import (\n\t\"fmt\"\n\tm \"net/http\"\n\t_ \"embed\"\n)\n", "func ",
+    "func (c *Client) ", "func (p Pair[K, V]) ", "func main() {\n", "type ", "type T struct {\n", "type (\n", "struct",
+    "interface", "interface {\n\tM(x int) error\n}", "map[string]int", "chan ", "<-", "[]", "[]T{", "[N]byte",
+    "[len(a.b) + 1]int", "const ", "const (\n", "var ", "var (\n", "x", "y", "T", "K", "V", "pkg.Name", "fmt.Println(",
+    "http.HandleFunc(\"/v1/x\", h)", "mux.Get(\"GET /a/{id}\", api.H)", "r.Post(\"/b\", c.h) // c\n", "new(", "make(",
+    ".(", ".(type)", "switch ", "case ", "default:", "if ", "for ", "range ", "select ", "go ", "defer ", "return ", ":=",
+    "=", ",", ";", ":", "(", ")", "[", "]", "{", "}", "\n", "\n\t", "\t", " ", "//c\n", "// Doc.\n", "/* c */", "/*",
+    "*/", "\"", "'", "`", "`raw\n`", "\"s\\\"\"", "'x'", "1", "0x1p-2", "1e+5", ".5", "...", "*", "&", "~", "|", "+",
+    "++", "--", "-", "Pair[K, V]", "List[T](x)", "f[int](y)", "(*T[int])(z)", "\"/pkg.Svc/Method\"",
+    "http.Get(\"https://a.test/b\")", "é", "\r\n", "\u{feff}", "any", "error", "label:", "goto ", "fallthrough", "break",
+    "x.y.z.w(", "embed.FS", "`json:\"a\"`", "A, B int", "func(a int) (b, c string)", "a.b[c].d(", "T{a: 1}",
+];
+
+/// Pieces of Java, and of what is not Java, for token soup.
+const JAVA_PIECES: &[&str] = &[
+    "package a.b;\n", "import java.util.List;\n", "import static a.B.c;\n", "import a.*;\n", "class ", "interface ",
+    "enum ", "record ", "@interface ", "class A {\n", "class K<T extends Comparable<? super T>> extends B implements C, D {\n",
+    "public ", "private ", "protected ", "static ", "final ", "abstract ", "default ", "sealed ", "non-sealed ", "permits ",
+    "extends ", "implements ", "throws ", "void ", "int ", "String ", "var ", "new ", "new A<>(", "new int[3]", "new B() {",
+    "this", "super", "return ", "if (", "else ", "for (", "while (", "do ", "try (", "catch (", "finally ", "switch (",
+    "case ", "default:", "->", "yield ", "instanceof ", "throw ", "x", "y", "T", "A", "List<String>", "Map<K, V>", "?",
+    "<", ">", ">>", ">>>", "<<", "(", ")", "[", "]", "{", "}", ",", ".", ";", ":", "::", "=", "==", "+", "*", "&", "|",
+    "&&", "!", "~", "@", "...", "\n", "\n    ", "\t", " ", "// c\n", "/** Doc. */\n", "/* c */", "/*", "*/", "\"",
+    "'", "\"s\\\"\"", "'x'", "'\\''", "\"\"\"\n text\n\"\"\"", "1", "0x1F", "1_000L", "1e-5f", ".5", "0b101",
+    "@Override\n", "@GetMapping(\"/v1/x\")\n", "@RequestMapping(value = \"/a\", method = RequestMethod.POST)\n",
+    "@PostMapping(path = {\"/b\", \"/c\"})\n", "@SuppressWarnings({\"a\", \"b\"})\n", "@A(@B(1))", "a.b.c(",
+    "client.get(\"https://a.test/b\")", "restTemplate.getForObject(\"/x\", T.class)", "List.<T>of(", "A::new", "x -> x",
+    "(a, b) -> {", "(String) o", "(List<T>) (Object) o", "int[] a", "String... rest", "T[][] m", "é", "\r\n", "\u{feff}",
+    "void m(int a, String b) {", "A(int x) { this.x = x; }", "static {", "enum E { A, B(1), C { void m() {} }; int f; }",
+    "record P(int x, int y) {", "catch (A | B e)", "for (var e : list)", "case A a when a.ok() ->", "label:", "assert ",
+    "synchronized (", "throws IOException, E", "<T> T id(T t)", "int x = 1, y[] = {2}, z;", "Outer.Inner", "a.new B()",
+    "Type.super.name(", "Name<T>::new", "int.class", "x.<A, B<C>>m(",
+];
+
+/// Pieces of C#, and of what is not C#, for token soup.
+const CS_PIECES: &[&str] = &[
+    "using System;\n", "using static System.Math;\n", "using X = A.B<C>;\n", "global using A.B;\n", "namespace N;\n",
+    "namespace A.B {\n", "class ", "struct ", "interface ", "enum ", "record ", "record struct ", "delegate ", "event ",
+    "class C<T> : B, I<T> where T : class, new() {\n", "public ", "private ", "protected ", "internal ", "static ",
+    "readonly ", "sealed ", "abstract ", "virtual ", "override ", "async ", "partial ", "required ", "file ", "unsafe ",
+    "extern ", "const ", "new ", "new()", "new[] {", "new int[3]", "new A<B>(", "new { A = 1 }", "stackalloc int[4]",
+    "this", "base", "return ", "if (", "else ", "for (", "foreach (", "while (", "do ", "try ", "catch (", "finally ",
+    "switch (", "switch {", "case ", "default:", "when ", "is ", "as ", "not ", "and ", "or ", "var ", "await ",
+    "yield ", "lock (", "using (", "fixed (", "checked", "typeof(", "sizeof(", "nameof(", "default(", "x", "y", "T",
+    "A", "List<string>", "Dictionary<K, V>", "int?", "int[]", "int[,]", "(int, string)", "(A a, B b)", "T*",
+    "delegate*<int, void>", "global::A.B", "a?.b", "a ?? b", "a!", "x => x", "(a, b) => {", "async () =>", "<", ">",
+    ">>", "(", ")", "[", "]", "{", "}", ",", ".", ";", ":", "::", "=", "==", "=>", "?", "+", "*", "&", "|", "!", "~",
+    "..", "\n", "\n    ", "\t", " ", "// c\n", "/// <summary>Doc.</summary>\n", "/* c */", "/*", "*/", "\"", "'",
+    "@\"a\"\"b\"", "$\"{x}\"", "$\"{x:N2}\"", "$@\"{x}\"", "\"\"\"\n raw\n\"\"\"", "$$\"\"\"{{x}}\"\"\"",
+    "\"text\"u8", "'x'", "'\\''", "1", "0x1F", "1_000L", "1e-5f", ".5m", "#if DEBUG\n", "#else\n", "#endif\n",
+    "#region R\n", "#endregion\n", "#nullable enable\n", "[Obsolete]\n", "[HttpGet(\"/v1/x\")]\n",
+    "[Route(\"api/[controller]\")]\n", "[assembly: A]\n", "[return: B]", "client.GetAsync(\"https://a.test/b\")",
+    "a.b.C(", "A.B<T>.C(", "F<T>(x)", "(T)x", "(A)(B)c", "o is { P: 1 }", "o switch { A a => 1, _ => 2 }",
+    "from x in xs select x", "int P { get; set; }", "int P => 1;", "this[int i]", "operator +(", "implicit operator A(",
+    "~C()", "void M(ref int a, out B b, params C[] c) {", "public C(int x) : base(x) {", "event EventHandler E;",
+    "int x = 1, y, z = 2;", "é", "\r\n", "\u{feff}", "label:", "goto ", "throw ", "where T : struct",
+];
+
+/// Pieces of C, and of what is not C, for token soup.
+const C_PIECES: &[&str] = &[
+    "#include <stdio.h>\n", "#include \"a/b.h\"\n", "#define N 10\n", "#define F(a, b) ((a) + (b))\n", "#define M \\\n  1\n",
+    "#define E  \n\n x\n", "#if defined(A) && B(1)\n", "#ifdef X\n", "#ifndef Y\n", "#elif C\n", "#else\n", "#endif\n",
+    "#pragma once\n", "#", "struct ", "union ", "enum ", "typedef ", "extern ", "static ", "inline ", "const ",
+    "volatile ", "register ", "unsigned ", "signed ", "long ", "short ", "int ", "char ", "void ", "float ", "double ",
+    "size_t ", "uint8_t ", "_Bool ", "bool ", "auto ", "restrict ", "__attribute__((unused)) ", "__declspec(dllexport) ",
+    "__cdecl ", "_Atomic(int) ", "_Alignas(8) ", "[[nodiscard]] ", "__extension__ ", "struct s { int a; char *b; };\n",
+    "struct s;\n", "union u { int i; float f; } v;\n", "enum e { A, B = 2, C };\n", "enum { X = (1 << 2), Y };\n",
+    "enum e : int { Z };\n", "typedef struct node node_t;\n", "typedef int (*fn_t)(int, char *);\n",
+    "typedef unsigned long size_t;\n", "int f(void) {", "static int g(int a, char **b) {\n", "void h();\n",
+    "int (*fp)(int) = 0;\n", "char *p, **q, r[3][4];\n", "int a[] = { 1, 2, 3 };\n", "struct s t = { .a = 1, .b = \"x\" };\n",
+    "int old(a, b) int a; char *b; {", "extern \"C\" {", "extern \"C\" int cf(void);\n", "void (*signal(int, void (*)(int)))(int);\n",
+    "API int exported(void);\n", "EXPORT T name(void) {", "void f(void) MACRO NAME(x) {", "int x __attribute__((aligned(4)));\n",
+    "asm volatile (\"nop\");\n", "sizeof(int)", "sizeof x", "sizeof(struct s)", "_Alignof(double)", "offsetof(struct s, a)",
+    "_Generic(x, int: 1, default: 0)", "(int)x", "(T)(sizeof(a)-1)", "(a)-1", "(char *)p", "(unsigned long)", "(a)(b)c",
+    "(struct s){ 1 }", "({ int y = 1; y; })", "M(a, { b; })", "if (", "else ", "while (", "do ", "for (", "for (;;) ",
+    "switch (", "case 1:", "case A ? B : C:", "default:", "return ", "break;", "continue;", "goto out;", "out:", "x", "y",
+    "T", "a.b", "a->b", "a.b->c(", "p->f(", "f(", "g(x)", "printf(\"%d\\n\", x)", "malloc(", "free(", "(", ")", "[", "]",
+    "{", "}", ",", ";", ":", "?", "=", "==", "!=", "+", "++", "-", "--", "*", "**", "&", "&&", "|", "!", "~", "<<", ">>",
+    "->", ".", "...", "\n", "\n    ", "\t", " ", "// c\n", "/* doc */\n", "/** Doc. */\n", "/* c */", "/*", "*/",
+    "// c \\\n more\n", "\"", "'", "\"s\\\"\"", "L\"wide\"", "u8\"utf\"", "'x'", "'\\''", "u'c'", "1", "0x1F", "1e-5f",
+    "1'000", "0x1p-2", ".5", "10UL", "\\\n", "http_get(\"https://a.test/b\")", "client.get(\"/v1/x\")",
+    "curl->post(\"https://h/p\", d)", "\"/pkg.Svc/Method\"", "é", "\r\n", "\u{feff}", "\x0b", "\x0c", "FOREACH(a, b) {",
+    "va_arg(ap, char *)", "BIT(name);\n", "int flag UNUSED", "a * b;\n", "a(b);\n", "a b c;\n",
+];
+
+/// Pieces of C++, and of what is not C++, for token soup.
+const CPP_PIECES: &[&str] = &[
+    "#include <vector>\n", "#include \"a/b.hpp\"\n", "#define N 10\n", "#define F(a, b) ((a) + (b))\n", "#if X\n", "#else\n",
+    "#endif\n", "#pragma once\n", "namespace ", "namespace a::b {", "namespace {", "inline namespace v1 {", "namespace x = y::z;\n",
+    "using namespace std;\n", "using T = int;\n", "using a::b;\n", "template <typename T>\n", "template <class T, int N = 3>\n",
+    "template <typename... Ts>\n", "template <>\n", "template <template <class> class C>\n", "class ", "struct ", "union ",
+    "enum ", "enum class E : int { A, B };\n", "class C : public B, private virtual D<int> {", "struct S final {",
+    "class C;\n", "public:", "private:", "protected:", "friend class F;\n", "friend void g(C &);\n", "virtual ", "override",
+    "final", "static ", "inline ", "constexpr ", "consteval ", "constinit ", "mutable ", "explicit ", "extern ", "const ",
+    "volatile ", "unsigned ", "long ", "int ", "char ", "void ", "bool ", "auto ", "decltype(auto) ", "decltype(x) ",
+    "typename ", "std::", "::", "std::vector<int> ", "std::map<K, std::vector<V>> ", "a<b<c>> ", "T<1 + 2> ", "T* ",
+    "T& ", "T&& ", "const T& ", "C::C(int x) : a(x), b{2} {", "C::~C() {", "~C();\n", "C() = default;\n",
+    "C(const C &) = delete;\n", "void f() const noexcept override;\n", "auto f() -> int {", "int C::f(int a) const {",
+    "operator bool() const;\n", "bool operator==(const C &) const = default;\n", "T &operator[](size_t i);\n",
+    "void operator()(int) {", "friend std::ostream &operator<<(std::ostream &, const C &);\n", "static_assert(N > 0, \"n\");\n",
+    "concept C = requires (T a) { a.f(); };\n", "requires std::integral<T>\n", "requires (T x) { { x } -> std::same_as<T>; }",
+    "[[nodiscard]] ", "[[deprecated(\"x\")]] ", "alignas(8) ", "noexcept(true) ", "throw ", "try {", "catch (const E &e) {",
+    "catch (...) {", "new T(1)", "new (p) T", "new T[3]", "new T{1, 2}", "delete p;\n", "delete[] p;\n",
+    "static_cast<int>(x)", "dynamic_cast<D *>(b)", "reinterpret_cast<char *>(p)", "const_cast<T &>(t)", "sizeof(T)",
+    "sizeof...(Ts)", "alignof(T)", "typeid(x)", "[&](int a) { return a; }", "[=, this]() mutable {", "[]<class T>(T t) {",
+    "[x = 1]() -> int {", "auto [a, b] = p;\n", "for (auto &x : xs) {", "if constexpr (N) {", "if (auto p = f(); p) {",
+    "switch (x) {", "case A::B:", "default:", "co_await ", "co_return ", "co_yield ", "return ", "break;", "x", "y", "T",
+    "a.b", "a->b", "a.template f<T>()", "p->~T()", "a::b::c(", "a<b>(c)", "a < b > c", "a<b>::c", "f(", "g(x)", "h<T>(",
+    "this->f(", "std::make_unique<T>(", "std::move(x)", "(", ")", "[", "]", "{", "}", "<", ">", ">>", ",", ";", ":", "?",
+    "=", "==", "!=", "+", "++", "-", "--", "*", "&", "&&", "|", "||", "!", "~", "<<", "->", "->*", ".*", ".", "...",
+    "\n", "\n    ", "\t", " ", "// c\n", "/// Doc.\n", "/** Doc. */\n", "/* c */", "/*", "*/", "\"", "'", "\"s\\\"\"",
+    "R\"(raw)\"", "R\"x(a)\")x\"", "u8\"utf\"", "L'c'", "'x'", "1", "0x1F", "1'000'000", "1.5f", "10ull", "1_km",
+    "\"a\"_s", "\\\n", "httplib::Client cli(\"https://a.test\");\n", "cli.Get(\"/v1/x\")", "client.post(\"https://h/p\")",
+    "\"/pkg.Svc/Method\"", "é", "\r\n", "\u{feff}", "\x0c", "a * b;\n", "a(b);\n", "a b c;\n", "T x(1);\n", "T x{1};\n",
+    "T (*f)(int);\n", "void (C::*pm)(int);\n", "int C::*pd;\n", "MACRO(a) {", "FOREACH(a, b) {", "extern \"C\" {",
+];
+
+/// Pieces of Ruby, and of what is not Ruby, for token soup.
+const RB_PIECES: &[&str] = &[
+    "require \"json\"\n", "require_relative \"lib/a\"\n", "load 'x.rb'\n", "module ", "module A::B\n", "class ",
+    "class A < B\n", "class A::B < C::D\n", "class << self\n", "def ", "def self.", "def a(b, c = 1, *d, e:, **f, &g)\n",
+    "def a = 1\n", "def a(x) = x + 1\n", "def ==(o)\n", "def []=(k, v)\n", "def a?\n", "def b!\n", "def c=(v)\n",
+    "def (x).y\n", "end", "end\n", "end.freeze\n", "attr_accessor :a, :b\n", "attr_reader :c\n", "include Comparable\n",
+    "extend A::B\n", "prepend M\n", "A = 1\n", "B ||= 2\n", "C, D = 1, 2\n", "if ", "unless ", "while ", "until ",
+    "for x in xs\n", "case x\n", "when 1\n", "in [a, b]\n", "in {a:}\n", "then ", "else\n", "elsif ", "begin\n",
+    "rescue => e\n", "rescue A, B\n", "ensure\n", "retry\n", "redo\n", "return ", "break ", "next ", "yield ",
+    "yield(1)", "super", "super(a)", "self", "self.a", "nil", "true", "false", "__END__\n", "BEGIN { ", "END { ",
+    "alias a b\n", "alias_method :a, :b\n", "undef a, b\n", "defined?(x)", "not ", "and ", "or ", " if x\n",
+    " unless y\n", " rescue nil\n", "do |a, b|\n", "do\n", "{ |x| ", "{ ", "}", "->(x) { ", "-> { ", "lambda { |a| ",
+    "proc do\n", "&block", "&:sym", "*args", "**opts", "foo", "bar", "Foo", "Foo::Bar", "::Top", "foo.bar", "foo&.bar",
+    "foo::bar", "a.b.c", "a.(1)", "a.+ b", "a&.[](1)", "puts ", "p ", "puts(", "x = ", "x += 1", "x ||= y", "a, b = c",
+    "a[0]", "a[1] = 2", "[1, 2]", "{a: 1, \"b\": 2, :c => 3}", "(", ")", "[", "]", ",", ";", ".", "..", "...", "::",
+    ":", "?", "!", "~", "=", "==", "===", "=~", "!=", "!~", "<=>", "<", "<<", "<=", ">", ">>", ">=", "+", "-", "*", "**",
+    "/", "%", "&", "&&", "|", "||", "^", "@a", "@@b", "$c", "$1", "$!", "$-w", ":sym", ":\"sym\"", ":a?", ":[]=",
+    ":+", ":@a", "?a", "?\\n", "?\\u{1F600}", "?\\C-a", "1", "1.5", "1e-3", "0x1F", "1_000", "\"s\"",
+    "\"a #{b} c\"", "\"#{", "'s'", "'a\\'b'", "`ls`", "/re/i", "/a#{b}/", "%w[a b]", "%i(a b)", "%q{x}",
+    "%Q(a #{b})", "%r{a/b}x", "%x(ls)", "%(s)", "%|s|", "%", "<<~EOS\n  body #{x}\nEOS\n", "<<-A\nx\n  A\n",
+    "<<'B'\nraw\nB\n", "<<A, <<B\na\nA\nb\nB\n", "<<~X", "\"key\": 1", "a: 1", "b?: 2", "get \"/v1/x\"",
+    "post '/users/:id'", "get(\"/a\") do\n", "HTTP.get(\"https://a.test/x\")", "Net::HTTP.post(\"https://h/p\")",
+    "Faraday.new(\"https://h\")", "client.call(\"/pkg.Svc/Method\")", "\"/pkg.Svc/Method\"", "# comment\n",
+    "# Doc.\n", "=begin\nx\n=end\n", "=begin\n", "=end\n", "\\\n", "\n", "\n  ", "\t", " ", "\r\n", "é", "\u{feff}",
+    "\x0c", "#{", "#", "\"", "'", "`", "foo bar, baz\n", "foo -1", "foo - 1", "foo [1]", "foo[1]", "foo (1)", "foo(1)",
+    "foo *a", "foo * a", "foo &b", "foo / 2", "foo /x/", "foo ?a", "foo :a", "foo ::A", "a ? b : c", "x.y z do\n",
+];
+
+/// Pieces of Rust, and of what is not Rust, for token soup.
+const RS_PIECES: &[&str] = &[
+    "use std::io;\n", "use a::{b, c as d, e::*};\n", "use a::{self, b::{c, d}};\n", "use ::x::y;\n", "extern crate a;\n",
+    "mod m;\n", "mod m {", "pub mod ", "pub(crate) ", "pub(in a::b) ", "fn ", "pub fn ", "async fn ", "const fn ",
+    "unsafe fn ", "extern \"C\" fn ", "safe fn ", "fn f(", "fn f<T>(", "fn f<'a, T: Clone + 'a, const N: usize = 3>(",
+    "fn f(&self, a: u32, (b, c): (u8, u8), _: T) -> Result<(), E> ", "-> impl Iterator<Item = u8> + use<'a> ",
+    "where T: Fn(A) -> B, ", "where ", "struct ", "struct S;\n", "struct S(u8, pub Vec<T>);\n", "struct S<T> { ",
+    "pub a: u32, ", "#[serde(rename = \"x\")] b: Option<String>, ", "union U { a: u8 }", "enum ", "enum E { ",
+    "A, ", "B(u8), ", "C { x: i32 }, ", "D = 1 << 2, ", "E = f(1), ", "trait ", "trait T: A + B where Self: Sized { ",
+    "type T = ", "type Item = u8;\n", "type A<'a> = &'a [u8; N];\n", "impl ", "impl<T> ", "impl A for B { ",
+    "impl<T: X> Tr for Vec<T> { ", "impl Tr for &mut A { ", "impl Tr for (A, A) { ", "impl !Send for A {}\n",
+    "impl<T> <T as A>::B { ", "const ", "const N: usize = ", "static ", "static mut X: u8 = 0;\n", "let ",
+    "let mut x = ", "let (a, b): (u8, u8) = ", "let S { a, b: c, .. } = s;\n", "let Some(x) = y else { return };\n",
+    "if ", "if let Some(x) = ", "else ", "else if ", "while ", "while let ", "loop {", "for x in ", "for (i, x) in ",
+    "match ", "match x {", "Some(a) | None => ", "A::B { c, .. } => ", "1..=5 => ", "x if x > 0 => ", "_ => ",
+    "'a: loop {", "break 'a;", "continue;", "return ", "return;", "async move {", "unsafe {", "const {", "move |x| ",
+    "|a, b| a + b", "|| ", "|x: u8| -> u8 { x }", ".await", ".await?", "?", ".map(|x| x)", ".iter().filter(f)",
+    "a.b.c()", "self.a.b()", "x.0.f()", "Self::new()", "Vec::<u8>::new()", "a::b::<C>()", "f::<T>(x)", "<T as A>::f()",
+    "<Vec<u8>>::new()", "S { a: 1, ..s }", "S::<T> { a }", "x as u8 << 1", "x as u8 <= y", "x as i64 as u32",
+    "println!(\"{}\", f(x));\n", "vec![1, 2]", "format!(\"{a}\")", "m! { a }", "m!{}.into()", "try!(x)",
+    "macro_rules! m { ($a:ident) => { $a }; }\n", "macro_rules! n ( ($x:expr) => ($x) );\n", "$x", "quote! { #a }",
+    "#[derive(Debug, Clone)]\n", "#[cfg(test)]\n", "#[get(\"/a/{id}\")]\n", "#[post(\"/b\")]\n", "#[actix_web::get(\"/c\")]\n",
+    "#![allow(dead_code)]\n", "#![doc = include_str!(\"README.md\")]\n", "#[inline] ", "#",
+    "Router::new().route(\"/x\", get(h).post(p))", ".route(\"/y\", get(a::h))", ".route(\"/z\", /* c */ get(h))",
+    "reqwest::get(\"https://a.test/x\")", "client.post(\"https://h/p\")", "Client::new().get(\"http://h\")",
+    "\"/pkg.Svc/Method\"", "&", "&mut ", "*const ", "*mut ", "dyn ", "impl ", "'a", "'static", "'_", "for<'a> ",
+    "Box<dyn Fn(u8) -> u8 + Send>", "[u8; 4]", "[T]", "&[u8]", "(A, B)", "()", "!", "fn(u8) -> u8", "Option<Vec<T>>",
+    "HashMap<K, V>", "a::B<C>::D", "T::Item", "<", ">", "<<", ">>", "<=", ">=", "->", "=>", "::", ":", ";", ",", ".",
+    "..", "..=", "=", "==", "!=", "+", "-", "*", "/", "%", "^", "|", "||", "&&", "+=", "(", ")", "[", "]", "{", "}",
+    "a", "b", "x", "f", "S", "T", "self", "Self", "super", "crate", "r#type", "r#match", "_", "1", "1.5", "1e-3",
+    "0x1F", "1_000u32", "1.max(2)", "0..n", "x.0", "b'a'", "'x'", "'\\n'", "'\\u{1F600}'", "'\\x7f'", "\"s\"",
+    "\"a\\\"b\"", "\"\\x4\"", "\"\\u{zz}\"", "r\"raw\"", "r#\"a \"b\" c\"#", "br##\"x\"##", "b\"bytes\"", "c\"cstr\"",
+    "cr\"x\"", "// comment\n", "/// Doc.\n", "//! Inner.\n", "/* block */", "/* a /* nested */ b */", "/** doc */",
+    "/*", "*/", "\"", "'", "\n", "\n    ", "\t", " ", "\r\n", "é", "\u{feff}", "\x0c", "~", "`", "\\", "$", "@",
+];
+
+/// Pieces of JavaScript and JSX, and of what is neither, for token soup.
+const JS_PIECES: &[&str] = &[
+    "import ", "import x from \"m\";\n", "import { a, b as c } from './m';\n", "import * as ns from \"m\";\n",
+    "import \"side\";\n", "import(\"lazy\")", "export ", "export default ", "export { a, b as c };\n",
+    "export * from \"m\";\n", "export * as ns from \"m\";\n", "export const ", "export function ", "export class ",
+    "module.exports = ", "exports.a = ", "require(\"m\")", "const { a, b: c } = require(\"m\");\n", "function ",
+    "function* ", "async function ", "function f(a, b = 1, ...c) {", "class ", "class A extends B {", "extends ",
+    "constructor(a) {", "static ", "get ", "set ", "async ", "*gen() {", "#priv = 1;\n", "#m() {", "static {", "super(",
+    "super.m(", "this.", "this.a = ", "new ", "new A(", "new.target", "const ", "let ", "var ", "a = ", "a.b = ",
+    "A.prototype.m = function () {", "=>", "() => ", "(a, b) => {", "async (x) => ", "x => x", "{", "}", "(", ")", "[",
+    "]", "{}", "()", "[]", ",", ";", ";\n", ".", "?.", "?.(", "...", ":", "?", "??", "??=", "=", "==", "===", "!", "!=",
+    "!==", "<", ">", "<=", ">=", "+", "-", "*", "**", "/", "%", "&", "&&", "|", "||", "^", "~", "++", "--", "<<", ">>",
+    ">>>", "+=", "-=", "if (", "else ", "for (", "for (const x of xs) {", "for (const k in o) {", "while (", "do {",
+    "switch (x) {", "case 1:", "default:", "try {", "catch (e) {", "finally {", "throw ", "return ", "return;\n",
+    "break;\n", "continue;\n", "yield ", "yield* ", "await ", "typeof ", "instanceof ", "in ", "of ", "delete ",
+    "void ", "debugger;\n", "label: ", "a", "b", "f", "A", "x", "a.b.c", "f(x)", "a[0]", "o.m()", "foo.bar(baz)",
+    "1", "1.5", ".5", "1e3", "0x1F", "1_000", "10n", "'s'", "\"s\"", "'a\\'b'", "`t`", "`a ${b} c`", "`${", "${",
+    "`", "/re/g", "/[/]/", "/a\\/b/i", "a / b / c", "x = /", "@", "@dec", "@dec()\n", "#!/usr/bin/env node\n",
+    "<div>", "</div>", "<A b=\"c\" d={e}>", "<A {...p} />", "<>", "</>", "<a.b c-d=\"e\">", "<br />", "{x}", "{/* c */}",
+    "text ", "<A<B>>", "app.get(\"/v1/x\", ", "app.post('/users/:id', h)", "router.delete(`/a/${id}`, ", "fetch(\"https://a.test/x\")",
+    "axios.get('https://h/p')", "client.call(\"/pkg.Svc/Method\")", "\"/pkg.Svc/Method\"", "// comment\n", "/** Doc. */\n",
+    "/* c */", "/*", "*/", "\n", "\n  ", "\t", " ", "\r\n", "\\", "é", "\u{feff}", "\u{2028}", "\x0c", "#", "'", "\"",
+];
+
+/// Pieces of TypeScript, for token soup; with those of JavaScript.
+const TS_PIECES: &[&str] = &[
+    "interface ", "interface A<T> extends B, C {", "type ", "type A<T = U> = ", "enum ", "enum E { A = 1, B, \"c\" }\n",
+    "const enum ", "namespace ", "namespace A.B {", "module ", "declare ", "declare module \"m\" {", "declare global {",
+    "declare function f(): void;\n", "abstract ", "abstract class A {", "implements ", "public ", "private ", "protected ",
+    "readonly ", "override ", "accessor ", "keyof ", "typeof ", "infer ", "unique symbol", "asserts x is T", "x is T",
+    "as ", "as const", "satisfies ", "!", "?:", ": ", ": string", ": number[]", ": A<B, C>", ": (a: A) => B", ": { a: A; b?: B }",
+    ": [A, B?, ...C[]]", ": A | B", ": A & B", ": `a${B}`", ": T[K]", ": import(\"m\").T", "<T>", "<T,>", "<T extends U>",
+    "<const T>", "<", ">", "extends ", "? ", ": ", "[K in keyof T]", "[key: string]: ", "new () => T", "(): void;\n",
+    "m(): T;\n", "get a(): T;\n", "a?: T;\n", "f<A>(x)", "new A<B>()", "x as unknown as T", "<T>x", "@Component({})\n",
+    "@Get(\"/x\")\n", "constructor(private a: A) {", "export type ", "export type { A } from \"m\";\n", "import type ",
+    "import type { A } from './m';\n", "import x = require(\"m\");\n", "export = ", "export as namespace N;\n",
+    "function f(this: T, a?: A): R {", "function f<T>(a: T): a is T;\n", "let a!: A;\n", "a?.b!.c", "T", "U", "A", "B",
+];
+
+fn soup(rng: &mut Rng, pieces: &[&str], count: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    for _ in 0..count {
+        out.extend_from_slice(pieces[rng.below(pieces.len())].as_bytes());
+    }
+    out
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_its_fixtures_and_cases() {
+    let third = CASES.len() / 3;
+    let t = fixtures_and_cases(&FIXTURES, &CASES[..third]);
+    // Each fixture alone and under seven pairs of caps, each case alone and in
+    // twenty wrappers, each read as the eleven ported languages.
+    assert!(t.cases >= 11 * (FIXTURES.len() as u64 * 8 + third as u64 * 21));
+    assert!(t.rows > 800_000);
+}
+
+/// The second third of the cases, in a test of its own so that each stays within the
+/// harness's 60 s per test.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_the_middle_cases() {
+    let third = CASES.len() / 3;
+    let t = fixtures_and_cases(&[], &CASES[third..2 * third]);
+    assert!(t.cases >= 11 * third as u64 * 21);
+    assert!(t.rows > 600_000);
+}
+
+/// The last third of the cases.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_the_later_cases() {
+    let third = CASES.len() / 3;
+    let t = fixtures_and_cases(&[], &CASES[2 * third..]);
+    assert!(t.cases >= 11 * (CASES.len() - 2 * third) as u64 * 21);
+    assert!(t.rows > 600_000);
+}
+
+/// Each fixture alone and under seven pairs of caps; each case alone and in twenty
+/// wrappers (before and after, and nested in a body, in each ported language).
+#[unconfined]
+fn fixtures_and_cases(fixtures: &[&str], cases: &[&str]) -> Tally {
+    let mut t = Tally::new();
+    for source in fixtures {
+        t.all(source.as_bytes());
+        for (max_syms, max_refs) in [(0, 0), (1, 1), (2, 5), (5, 2), (10, 40), (3, 0), (0, 3)] {
+            for language in PORTED {
+                t.same(language, source.as_bytes(), max_syms, max_refs);
+            }
+        }
+    }
+    for source in cases {
+        t.all(source.as_bytes());
+        let mut wrapped = String::from("def before(): pass\n");
+        wrapped.push_str(source);
+        wrapped.push_str("\ndef after(): pass\n");
+        t.all(wrapped.as_bytes());
+        let mut nested = String::from("class Outer:\n    @deco\n    def m(self):\n        ");
+        nested.push_str(source);
+        nested.push_str("\n");
+        t.all(nested.as_bytes());
+        let mut go_wrapped = String::from("package p\n\nfunc before() {}\n");
+        go_wrapped.push_str(source);
+        go_wrapped.push_str("\nfunc after() {}\n");
+        t.all(go_wrapped.as_bytes());
+        let mut go_nested = String::from("package p\n\n// T is a type.\ntype T struct{}\n\nfunc (t *T) m() {\n\t");
+        go_nested.push_str(source);
+        go_nested.push_str("\n}\n");
+        t.all(go_nested.as_bytes());
+        let mut java_wrapped = String::from("package p;\n\nclass Before {}\n");
+        java_wrapped.push_str(source);
+        java_wrapped.push_str("\nclass After { void m() {} }\n");
+        t.all(java_wrapped.as_bytes());
+        let mut java_nested =
+            String::from("class Outer {\n    /** Doc. */\n    @GetMapping(\"/m\")\n    void m(int a) {\n        ");
+        java_nested.push_str(source);
+        java_nested.push_str("\n    }\n    int after;\n}\n");
+        t.all(java_nested.as_bytes());
+        let mut cs_wrapped = String::from("namespace N;\n\nclass Before { }\n");
+        cs_wrapped.push_str(source);
+        cs_wrapped.push_str("\nclass After { void M() { } }\n");
+        t.all(cs_wrapped.as_bytes());
+        let mut cs_nested = String::from("class Outer\n{\n    /// <summary>Doc.</summary>\n    [HttpGet(\"/m\")]\n    void M(int a)\n    {\n        ");
+        cs_nested.push_str(source);
+        cs_nested.push_str("\n    }\n    int After { get; }\n}\n");
+        t.all(cs_nested.as_bytes());
+        let mut c_wrapped = String::from("#include <a.h>\n\nint before(void) { return 0; }\n");
+        c_wrapped.push_str(source);
+        c_wrapped.push_str("\nstatic int after;\n");
+        t.all(c_wrapped.as_bytes());
+        let mut c_nested = String::from("struct s { int a; };\n\n/* Doc. */\nint f(struct s *p, int n)\n{\n    ");
+        c_nested.push_str(source);
+        c_nested.push_str("\n    return 0;\n}\nint after(void);\n");
+        t.all(c_nested.as_bytes());
+        let mut cpp_wrapped = String::from("#include <vector>\n\nnamespace n {\nclass Before {};\n}\n");
+        cpp_wrapped.push_str(source);
+        cpp_wrapped.push_str("\nint after();\n");
+        t.all(cpp_wrapped.as_bytes());
+        let mut cpp_nested = String::from("namespace n {\ntemplate <typename T>\nclass Outer : public Base<T> {\npublic:\n    /// Doc.\n    int m(int a) {\n        ");
+        cpp_nested.push_str(source);
+        cpp_nested.push_str("\n        return 0;\n    }\n    int after;\n};\n}\n");
+        t.all(cpp_nested.as_bytes());
+        let mut rb_wrapped = String::from("require \"a\"\n\nclass Before\nend\n");
+        rb_wrapped.push_str(source);
+        rb_wrapped.push_str("\ndef after; end\n");
+        t.all(rb_wrapped.as_bytes());
+        let mut rb_nested = String::from("module M\n  # Doc.\n  class Outer < Base\n    def m(a)\n      ");
+        rb_nested.push_str(source);
+        rb_nested.push_str("\n    end\n    attr_reader :after\n  end\nend\n");
+        t.all(rb_nested.as_bytes());
+        let mut rs_wrapped = String::from("use std::io;\n\nstruct Before;\n");
+        rs_wrapped.push_str(source);
+        rs_wrapped.push_str("\nfn after() {}\n");
+        t.all(rs_wrapped.as_bytes());
+        let mut rs_nested =
+            String::from("mod m {\n    impl<T: Clone> Outer<T> {\n        /// Doc.\n        #[inline]\n        fn m(&self, a: u32) -> u32 {\n            ");
+        rs_nested.push_str(source);
+        rs_nested.push_str("\n        }\n        const AFTER: u32 = 1;\n    }\n}\n");
+        t.all(rs_nested.as_bytes());
+        let mut js_wrapped = String::from("import a from \"a\";\n\nfunction before() {}\n");
+        js_wrapped.push_str(source);
+        js_wrapped.push_str("\nexport const after = 1;\n");
+        t.all(js_wrapped.as_bytes());
+        let mut js_nested = String::from("/** Doc. */\nclass Outer extends Base {\n  @deco\n  m(a) {\n    ");
+        js_nested.push_str(source);
+        js_nested.push_str("\n  }\n  after = 1;\n}\n");
+        t.all(js_nested.as_bytes());
+        let mut ts_wrapped = String::from("import type { A } from \"a\";\n\ninterface Before { a: A }\n");
+        ts_wrapped.push_str(source);
+        ts_wrapped.push_str("\nexport type After = Before;\n");
+        t.all(ts_wrapped.as_bytes());
+        let mut ts_nested = String::from("namespace N {\n  export class Outer<T> implements I {\n    m(a: T): void {\n      ");
+        ts_nested.push_str(source);
+        ts_nested.push_str("\n    }\n    after?: T;\n  }\n}\n");
+        t.all(ts_nested.as_bytes());
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    t
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[..6]);
+}
+
+/// The fixtures in nine tests, so that each stays within the harness's 60 s per test:
+/// the cost of a fixture grows with the square of its length. These are the Go and Java
+/// fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_go_and_java_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[6..11]);
+}
+
+/// The C# fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_middle_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[11..17]);
+}
+
+/// The C fixtures and the first of C++.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_c_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[17..22]);
+}
+
+/// Two of the C++ fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_cpp_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[22..24]);
+}
+
+/// The last C++ fixture and the Ruby fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_later_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[24..29]);
+}
+
+/// The Rust fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_rust_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[29..34]);
+}
+
+/// The JavaScript fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_javascript_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[34..37]);
+}
+
+/// The TypeScript and TSX fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_typescript_fixtures() {
+    prefixes_and_suffixes(&FIXTURES[37..]);
+}
+
+/// Every prefix and every suffix of each source (every fifth for those over 4,000
+/// bytes), read as every ported language.
+#[unconfined]
+fn prefixes_and_suffixes(sources: &[&str]) {
+    let mut t = Tally::new();
+    let mut inputs: u64 = 0;
+    for source in sources {
+        let bytes = source.as_bytes();
+        let step = if bytes.len() > 4000 { 5 } else { 1 };
+        let mut end = 0;
+        while end <= bytes.len() {
+            t.all(&bytes[..end]);
+            t.all(&bytes[end..]);
+            inputs += 2;
+            end += step;
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    // Each input read as the eleven ported languages.
+    assert!(t.cases >= 11 * inputs && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_cut_and_spliced_fixtures() {
+    cut_and_splice(0, 8, 0x9E37_79B9_7F4A_7C15);
+}
+
+/// The fixtures in six tests, so that each stays within the harness's 60 s per test.
+/// These are the Java and C# fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_cut_and_spliced_middle_fixtures() {
+    cut_and_splice(8, 15, 0x510E_527F_ADE6_82D1);
+}
+
+/// The last C# fixtures, the C fixtures and the first C++ one.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_cut_and_spliced_c_fixtures() {
+    cut_and_splice(15, 22, 0x9B05_688C_2B3E_6C1F);
+}
+
+/// The C++ and Ruby fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_cut_and_spliced_later_fixtures() {
+    cut_and_splice(22, 29, 0x6A09_E667_F3BC_C908);
+}
+
+/// The Rust fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_cut_and_spliced_rust_fixtures() {
+    cut_and_splice(29, 34, 0xBB67_AE85_84CA_A73B);
+}
+
+/// The JavaScript, TypeScript and TSX fixtures.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_cut_and_spliced_javascript_fixtures() {
+    cut_and_splice(34, FIXTURES.len(), 0x3C6E_F372_FE94_F82B);
+}
+
+/// Each of `FIXTURES[from..to]` with a piece cut out, a piece repeated and a few
+/// pieces of its language put in, 300 times each.
+#[unconfined]
+fn cut_and_splice(from: usize, to: usize, seed: u64) {
+    let mut t = Tally::new();
+    let mut rng = Rng(seed);
+    for index in from..to {
+        let source = FIXTURES[index];
+        let pieces = if index >= 37 {
+            TS_PIECES
+        } else if index >= 34 {
+            JS_PIECES
+        } else if index >= 29 {
+            RS_PIECES
+        } else if index >= 25 {
+            RB_PIECES
+        } else if index >= 21 {
+            CPP_PIECES
+        } else if index >= 17 {
+            C_PIECES
+        } else if index >= 11 {
+            CS_PIECES
+        } else if index >= 8 {
+            JAVA_PIECES
+        } else if index >= 6 {
+            GO_PIECES
+        } else {
+            PY_PIECES
+        };
+        let bytes = source.as_bytes();
+        for _ in 0..300 {
+            let a = rng.below(bytes.len() + 1);
+            let b = a + rng.below(bytes.len() + 1 - a);
+            let mut cut = bytes[..a].to_vec();
+            cut.extend_from_slice(&bytes[b..]);
+            t.all(&cut);
+            let mut twice = bytes[..b].to_vec();
+            twice.extend_from_slice(&bytes[a..]);
+            t.all(&twice);
+            let mut put = bytes[..a].to_vec();
+            let count = 1 + rng.below(4);
+            put.extend_from_slice(&soup(&mut rng, pieces, count));
+            put.extend_from_slice(&bytes[a..]);
+            t.all(&put);
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    // Three inputs per turn, 300 turns per fixture, each read as the eleven ported
+    // languages.
+    assert!(t.cases >= 11 * 3 * 300 * (to - from) as u64 && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_token_soup() {
+    let mut t = Tally::new();
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    for round in 0..6000 {
+        let source = soup(&mut rng, PY_PIECES, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("python", &source, rng.below(4), rng.below(8));
+        }
+        let source = soup(&mut rng, GO_PIECES, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("go", &source, rng.below(4), rng.below(8));
+        }
+        let source = soup(&mut rng, JAVA_PIECES, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("java", &source, rng.below(4), rng.below(8));
+        }
+        let source = soup(&mut rng, CS_PIECES, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("c_sharp", &source, rng.below(4), rng.below(8));
+        }
+        let source = soup(&mut rng, C_PIECES, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("c", &source, rng.below(4), rng.below(8));
+        }
+        let source = soup(&mut rng, CPP_PIECES, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("cpp", &source, rng.below(4), rng.below(8));
+        }
+        let source = soup(&mut rng, RB_PIECES, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("ruby", &source, rng.below(4), rng.below(8));
+        }
+        let source = soup(&mut rng, RS_PIECES, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("rust", &source, rng.below(4), rng.below(8));
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    // Eight soups per round, each read as the eleven ported languages, and a tenth of
+    // them again with low caps.
+    assert!(t.cases >= 11 * 8 * 6000 + 8 * 600 && t.rows > t.cases);
+}
+
+/// Soups of JavaScript, TypeScript, and of both with JSX, in a test of their own so
+/// that each stays within the harness's 60 s per test.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_javascript_and_typescript_soup() {
+    let mut t = Tally::new();
+    let mut rng = Rng(0x3C6E_F372_FE94_F82B);
+    for round in 0..6000 {
+        let source = soup(&mut rng, JS_PIECES, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("javascript", &source, rng.below(4), rng.below(8));
+        }
+        let source = soup(&mut rng, TS_PIECES, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("typescript", &source, rng.below(4), rng.below(8));
+        }
+        // Both, as the twin's TypeScript reads its JavaScript.
+        let mut both = soup(&mut rng, JS_PIECES, round % 40);
+        both.extend_from_slice(&soup(&mut rng, TS_PIECES, round % 40));
+        both.extend_from_slice(&soup(&mut rng, JS_PIECES, round % 20));
+        t.all(&both);
+        if round % 10 == 0 {
+            t.same("tsx", &both, rng.below(4), rng.below(8));
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    // Three soups per round, each read as the eleven ported languages, and a tenth of
+    // them again with low caps.
+    assert!(t.cases >= 11 * 3 * 6000 + 3 * 600 && t.rows > t.cases);
+}
+
+/// Fourteen of the nineteen white-space characters of Unicode beyond ASCII
+/// (`White_Space`, as `text::ws_len` reads it; the five left out share an arm of it
+/// with U+2000..U+200A), and four neighbours that are not white space: U+FEFF, U+200B,
+/// U+180E, U+2060.
+const UNICODE_SPACES: [&str; 18] = [
+    "\u{85}", "\u{a0}", "\u{1680}", "\u{2000}", "\u{2001}", "\u{2002}", "\u{2005}", "\u{2008}", "\u{200a}",
+    "\u{2028}", "\u{2029}", "\u{202f}", "\u{205f}", "\u{3000}", "\u{feff}", "\u{200b}", "\u{180e}", "\u{2060}",
+];
+
+/// The JavaScript soup that showed the Ruby port's one difference from its twin: in
+/// `..\u{2028} ?.f` the receiver of `.f` compacts to `?`, the twin's own mark of a
+/// receiver too long to be a row, so the twin drops the call and the port kept it as
+/// `?.f`. The soup itself, the input it came down to, and each Unicode space in the
+/// places a receiver can start, each read as the eleven ported languages.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_unicode_space_before_a_receiver() {
+    let mut t = Tally::new();
+    let soup = "1export { a, b as c };\na[0]yield yield* 's'(~ for (const x of xs) {??=module.exports = new A( .5class \u{feff}<A {...p} />import \"side\";\n<A {...p} />await \u{2028} ?.foo.bar(baz)=||super.m(namespace A.B {extends [K in keyof T]asserts x is Treadonly import type { A } from './m';\n<T extends U>export type protected extends : A<B, C>declare module \"m\" {@Component({})\nm(): T;\nabstract asserts x is Tasserts x is TT<T>export as namespace N;\na?: T;\n: number[]as constm(): T;\nasserts x is T: { a: A; b?: B }private interface A<T> extends B, C {extends \"/pkg.Svc/Method\"function f(a, b = 1, ...c) {10nexport * from \"m\";\n--|in ";
+    t.all(soup.as_bytes());
+    t.all(b"await   ?.foo.bar(baz)\n");
+    t.all("..\u{2028} ?.f".as_bytes());
+    let forms = [
+        "..S ?.f", "..S?.f\n", "await S ?.foo.bar(baz)\n", "await S?.foo.bar(baz)\n", "x = S ?.foo(1)\n",
+        "S?.a.b(c)\n", "a S ?.b\n", "a.S?.b\n", "a::S?.b(\"/x\")\n", "foo(S?.bar.baz)\n", "S ?a.b\n", "..S??.f\n",
+        "...S ?.f\n", "a..S ?.f(1)\n", "[..S ?.f]\n",
+    ];
+    for space in UNICODE_SPACES {
+        for form in forms {
+            t.all(form.replace("S", space).as_bytes());
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases == 11 * (3 + 18 * 15) as u64 && t.rows > 0);
+}
+
+/// Unicode spaces, odd characters and bytes, mixed into the fuzz below.
+const ODD_PIECES: &[&str] = &[
+    "\u{85}", "\u{a0}", "\u{1680}", "\u{2000}", "\u{2028}", "\u{2029}", "\u{202f}", "\u{205f}", "\u{3000}",
+    "\u{feff}", "\u{200b}", "\0", "\x01", "\x7f", "\u{80}", "é", "€", "😀", "\u{10ffff}", "\\", "\r", "\x0c", "\x0b",
+];
+
+/// Short tokens of all eleven languages, for the fuzz below: in long pieces such tokens
+/// rarely meet in the orders that matter (a Unicode space, then `?` and `.`).
+const SHORT_PIECES: &[&str] = &[
+    "?", ".", "..", "?.", "&.", "::", ":", ";", ",", "(", ")", "[", "]", "{", "}", "<", ">", "=", "=>", "->", "!", "&",
+    "|", "*", "/", "%", "+", "-", "~", "^", "@", "$", "#", "'", "\"", "`", "\\", "a", "f", "A", "_", "1", "0x", " ",
+    "  ", "\n", "\t", "\u{2028}", "\u{a0}", "\u{3000}", "\u{85}", "é", "def", "do", "end", "class", "fn", "func",
+    "if", "new", "import", "type", "let", "var", "<<", "%w", "/*", "*/", "//", "${", "#{", "?a", ":a",
+];
+
+/// A fuzz of every language at once. Each input mixes 0 to 69 pieces of all ten soups
+/// (the twin's eleven languages, TSX sharing the JavaScript and TypeScript pieces) with
+/// Unicode spaces, odd characters and short tokens; every other input is 0 to 39 short
+/// tokens of all of them instead. About a quarter of the inputs, of either kind, are
+/// then cut by one to four random byte edits (an insertion, a deletion or an
+/// overwrite, so some are not UTF-8). Each is read as the eleven ported languages, and
+/// a tenth again as one of them with low caps.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_a_fuzz_of_all_eleven_languages() {
+    let lists: [&[&str]; 12] = [
+        PY_PIECES, GO_PIECES, JAVA_PIECES, CS_PIECES, C_PIECES, CPP_PIECES, RB_PIECES, RS_PIECES, JS_PIECES, TS_PIECES,
+        ODD_PIECES, SHORT_PIECES,
+    ];
+    let rounds = 50000;
+    let mut t = Tally::new();
+    let mut rng = Rng(0xA54F_F53A_5F1D_36F1);
+    let mut edited = 0;
+    for round in 0..rounds {
+        let mut source: Vec<u8> = Vec::new();
+        if round % 2 == 0 {
+            for _ in 0..rng.below(70) {
+                let list = lists[rng.below(lists.len())];
+                source.extend_from_slice(list[rng.below(list.len())].as_bytes());
+            }
+        } else {
+            for _ in 0..rng.below(40) {
+                source.extend_from_slice(SHORT_PIECES[rng.below(SHORT_PIECES.len())].as_bytes());
+            }
+        }
+        if rng.below(4) == 0 && !source.is_empty() {
+            edited += 1;
+            for _ in 0..1 + rng.below(4) {
+                let at = rng.below(source.len());
+                let edit = rng.below(3);
+                let byte = rng.below(256) as u8;
+                if edit == 0 {
+                    source.insert(at, byte);
+                } else if edit == 1 && source.len() > 1 {
+                    source.remove(at);
+                } else {
+                    source[at] = byte;
+                }
+            }
+        }
+        t.all(&source);
+        if round % 10 == 0 {
+            let language = PORTED[rng.below(PORTED.len())];
+            t.same(language, &source, rng.below(4), rng.below(8));
+        }
+    }
+    eprintln!("{} comparisons, {} rows, {edited} inputs edited", t.cases, t.rows);
+    assert!(edited >= rounds / 5);
+    assert!(t.cases == 11 * rounds as u64 + rounds as u64 / 10 && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_errors_as_the_twin_at_the_limits() {
+    let mut t = Tally::new();
+    // Not UTF-8, cut characters, lone surrogates.
+    for source in [&b"def a(): pass\n\xc3"[..], b"x = '\xed\xa0\x80'", b"\xff", b"\xe6\x97", b"def f():\n  return '\xc0\x80'\n"] {
+        t.all(source);
+    }
+    // Nesting at and over the limit, in brackets and in angles.
+    for extra in [0usize, 1, 2] {
+        let depth = MAX_NESTING as usize - 1 + extra;
+        let mut deep = Vec::new();
+        for _ in 0..depth {
+            deep.extend_from_slice(b"f(");
+        }
+        t.all(&deep);
+        let mut angles = b"x = a".to_vec();
+        for _ in 0..depth {
+            angles.extend_from_slice(b"<b");
+        }
+        t.all(&angles);
+    }
+    // Long lines and long means.
+    for n in [4095usize, 4096, 4097] {
+        let mut line = b"x = '".to_vec();
+        line.resize(n, b'a');
+        t.all(&line);
+        line.push(b'\n');
+        t.all(&line);
+    }
+    let mut mean = Vec::new();
+    for _ in 0..21 {
+        mean.extend_from_slice(b"x = '");
+        mean.resize(mean.len() + 195, b'a');
+        mean.push(b'\n');
+    }
+    t.all(&mean);
+    // Too large, and just under: both answered before any scan.
+    let mut big = vec![b'#'; MAX_PARSE_BYTES + 1];
+    t.all(&big);
+    big.truncate(MAX_PARSE_BYTES);
+    for k in 0..big.len() / 100 {
+        big[k * 100 + 99] = b'\n';
+    }
+    t.all(&big);
+    // Every language name: all eleven are ported and agree; any other name is unknown
+    // to both.
+    for name in ["", "Python", "py", "cobol", "python ", "rust2"] {
+        t.same(name, b"def f(): pass\n", usize::MAX, usize::MAX);
+    }
+    assert_eq!(PORTED, crate::LANGUAGES);
+    assert_eq!(crate::SUPPORTED, crate::LANGUAGES);
+    for name in crate::LANGUAGES {
+        t.same(name, b"x", usize::MAX, usize::MAX);
+        assert!(extract(name, b"x").is_ok());
+    }
+    eprintln!("{} comparisons", t.cases);
+}
+
+/// `n` copies of `piece`.
+fn repeated(piece: &str, n: usize) -> String {
+    let mut out = String::new();
+    for _ in 0..n {
+        out.push_str(piece);
+    }
+    out
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_at_the_name_and_signature_caps() {
+    let mut t = Tally::new();
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let mut source = String::from("def ");
+        source.push_str(&name);
+        source.push_str("(): pass\nclass ");
+        source.push_str(&name);
+        source.push_str(":\n    ");
+        source.push_str(&name);
+        source.push_str(" = 1\n    def m(self):\n        ");
+        source.push_str(&name);
+        source.push_str("()\n        x.");
+        source.push_str(&name);
+        source.push_str("()\nimport ");
+        source.push_str(&name);
+        source.push_str("\nimport b as ");
+        source.push_str(&name);
+        source.push_str("\nfrom m import ");
+        source.push_str(&name);
+        source.push_str("\ny: ");
+        source.push_str(&name);
+        // A client URL and a route of `n` bytes, and a method named with `n` bytes.
+        source.push_str(" = requests.get('https://h/");
+        source.push_str(&repeated("u", n - 10));
+        source.push_str("')\n@app.get('/");
+        source.push_str(&repeated("p", n - 1));
+        source.push_str("')\ndef h(): pass\nclass M:\n    def ");
+        source.push_str(&name);
+        source.push_str("(self): pass\n");
+        t.all(source.as_bytes());
+    }
+    // Signatures around the 400-byte cut, with ASCII, two-, three- and four-byte
+    // characters at the cut.
+    // White space collapses, so each piece has its own counts around the cut.
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+        ("a \t\n  ", [195, 196, 197, 198, 199, 200]),
+        ("ab", [194, 195, 196, 197, 198, 199]),
+    ] {
+        for n in counts {
+            let mut source = String::from("def f(");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x):\n    pass\nclass K(");
+            source.push_str(&repeated(piece, n));
+            source.push_str("B): pass\n");
+            t.all(source.as_bytes());
+        }
+    }
+    // Qualified names around 1,000 bytes: classes nested in classes.
+    for (width, depth) in [(99usize, 10usize), (100, 10), (90, 11), (199, 5), (200, 5), (49, 21)] {
+        let mut source = String::new();
+        for level in 0..depth {
+            source.push_str(&repeated("    ", level));
+            source.push_str("class ");
+            source.push_str(&repeated("c", width));
+            source.push_str(":\n");
+            source.push_str(&repeated("    ", level + 1));
+            source.push_str("x = f()\n");
+        }
+        t.all(source.as_bytes());
+    }
+    // The same caps in Go: names, imports, fields, methods on a receiver, calls, a
+    // route and a client URL of `n` bytes.
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let mut source = String::from("package p\n\nimport \"");
+        source.push_str(&name);
+        source.push_str("\"\nimport ");
+        source.push_str(&name);
+        source.push_str(" \"b\"\n\ntype ");
+        source.push_str(&name);
+        source.push_str(" struct {\n\t");
+        source.push_str(&name);
+        source.push_str(" int\n}\n\nconst ");
+        source.push_str(&name);
+        source.push_str(" = 1\n\nfunc (r *");
+        source.push_str(&name);
+        source.push_str(") ");
+        source.push_str(&name);
+        source.push_str("() {\n\t");
+        source.push_str(&name);
+        source.push_str("()\n\tx.");
+        source.push_str(&name);
+        source.push_str("()\n\thttp.HandleFunc(\"/");
+        source.push_str(&repeated("p", n - 1));
+        source.push_str("\", h)\n\thttp.Get(\"https://h/");
+        source.push_str(&repeated("u", n - 10));
+        source.push_str("\")\n}\n\nfunc h(w http.ResponseWriter, r *http.Request) {}\n");
+        t.all(source.as_bytes());
+    }
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+    ] {
+        for n in counts {
+            let mut source = String::from("package p\n\nfunc f(");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x int) {}\n\ntype K interface {\n\tM(");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x int)\n}\n");
+            t.all(source.as_bytes());
+        }
+    }
+    // And in Java: a package, imports, nested classes, fields, constants, methods, calls,
+    // a class route prefix with a method route, and a client URL of `n` bytes.
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let mut source = String::from("package ");
+        source.push_str(&name);
+        source.push_str(";\n\nimport ");
+        source.push_str(&name);
+        source.push_str(".B;\nimport static b.");
+        source.push_str(&name);
+        source.push_str(";\n\n@RequestMapping(\"/");
+        source.push_str(&repeated("q", n / 2));
+        source.push_str("\")\nclass ");
+        source.push_str(&name);
+        source.push_str(" extends ");
+        source.push_str(&name);
+        source.push_str(" {\n    static final int ");
+        source.push_str(&name);
+        source.push_str(" = 1;\n    ");
+        source.push_str(&name);
+        source.push_str(" f;\n    interface ");
+        source.push_str(&name);
+        source.push_str(" { int K = 1; }\n    @GetMapping(\"/");
+        source.push_str(&repeated("p", n - 1));
+        source.push_str("\")\n    void ");
+        source.push_str(&name);
+        source.push_str("(");
+        source.push_str(&name);
+        source.push_str(" x) {\n        ");
+        source.push_str(&name);
+        source.push_str("();\n        x.");
+        source.push_str(&name);
+        source.push_str("();\n        new ");
+        source.push_str(&name);
+        source.push_str("();\n        client.get(\"https://h/");
+        source.push_str(&repeated("u", n - 10));
+        source.push_str("\");\n    }\n}\n");
+        t.all(source.as_bytes());
+    }
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+    ] {
+        for n in counts {
+            let mut source = String::from("class K<");
+            source.push_str(&repeated(piece, n));
+            source.push_str("T> {\n    void f(int ");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x) {}\n    K(int ");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x) throws A {}\n}\nrecord R(int ");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x) {}\n");
+            t.all(source.as_bytes());
+        }
+    }
+    // Qualified names around 1,000 bytes: classes nested in classes.
+    for (width, depth) in [(99usize, 10usize), (100, 10), (90, 11), (199, 5), (200, 5), (49, 21)] {
+        let mut source = String::new();
+        for _ in 0..depth {
+            source.push_str("class ");
+            source.push_str(&repeated("c", width));
+            source.push_str(" {\n    int x = f();\n");
+        }
+        source.push_str(&repeated("}\n", depth));
+        t.all(source.as_bytes());
+    }
+    // And in C#: usings and aliases, a namespace, a class with a base, a constant, a
+    // field, a property, a method with a route, calls, `new`, a client URL; type
+    // parameters and parameters around the cut; classes nested past 1,000 bytes.
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let mut source = String::from("using ");
+        source.push_str(&name);
+        source.push_str(".B;\nusing X = b.");
+        source.push_str(&name);
+        source.push_str(";\nusing ");
+        source.push_str(&name);
+        source.push_str(" = C.D;\n\nnamespace ");
+        source.push_str(&name);
+        source.push_str(";\n\nclass ");
+        source.push_str(&name);
+        source.push_str(" : ");
+        source.push_str(&name);
+        source.push_str("\n{\n    const int ");
+        source.push_str(&name);
+        source.push_str(" = 1;\n    ");
+        source.push_str(&name);
+        source.push_str(" f;\n    int ");
+        source.push_str(&name);
+        source.push_str(" { get; set; }\n    [HttpGet(\"/");
+        source.push_str(&repeated("p", n - 1));
+        source.push_str("\")]\n    void ");
+        source.push_str(&name);
+        source.push_str("(");
+        source.push_str(&name);
+        source.push_str(" x)\n    {\n        ");
+        source.push_str(&name);
+        source.push_str("();\n        x.");
+        source.push_str(&name);
+        source.push_str("();\n        new ");
+        source.push_str(&name);
+        source.push_str("();\n        client.GetAsync(\"https://h/");
+        source.push_str(&repeated("u", n - 10));
+        source.push_str("\");\n    }\n}\n");
+        t.all(source.as_bytes());
+    }
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+    ] {
+        for n in counts {
+            let mut source = String::from("class K<");
+            source.push_str(&repeated(piece, n));
+            source.push_str("T>\n{\n    void F(int ");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x) { }\n    K(int ");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x) { }\n}\nrecord R(int ");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x);\n");
+            t.all(source.as_bytes());
+        }
+    }
+    for (width, depth) in [(99usize, 10usize), (100, 10), (90, 11), (199, 5), (200, 5), (49, 21)] {
+        let mut source = String::new();
+        for _ in 0..depth {
+            source.push_str("class ");
+            source.push_str(&repeated("c", width));
+            source.push_str("\n{\n    int x = F();\n");
+        }
+        source.push_str(&repeated("}\n", depth));
+        t.all(source.as_bytes());
+    }
+    // The same caps in C: an include, macros, a struct and its field, an enumerator, a
+    // typedef, a variable, a function, calls and a client URL.
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let source = format!(
+            "#include \"{name}.h\"\n#define {name} 1\n#define {name}2(x) x\nstruct {name} {{ int {name}; }};\n\
+             enum {{ {name}3 }};\ntypedef int {name}4;\nint {name}5;\n/* Doc. */\nint {name}6(int x)\n{{\n    \
+             {name}();\n    p->{name}();\n    s.{name}();\n    client.get(\"https://h/{}\");\n    return 0;\n}}\n",
+            repeated("u", n - 10)
+        );
+        t.all(source.as_bytes());
+    }
+    // Signatures around the 400-byte cut: a function's parameters, a macro's, and a
+    // variable's value.
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+    ] {
+        for n in counts {
+            let list = repeated(piece, n);
+            let source = format!("int f(int {list}x) {{ return 0; }}\n#define M({list}x) x\nint v = g({list}x);\nvoid h(T {list}y);\n");
+            t.all(source.as_bytes());
+        }
+    }
+    // Qualified names around 1,000 bytes: structs nested in structs.
+    for (width, depth) in [(99usize, 10usize), (100, 10), (90, 11), (199, 5), (200, 5), (49, 21)] {
+        let mut source = String::new();
+        for _ in 0..depth {
+            source.push_str("struct ");
+            source.push_str(&repeated("c", width));
+            source.push_str(" {\n    int x;\n");
+        }
+        source.push_str(&repeated("} y;\n", depth));
+        t.all(source.as_bytes());
+    }
+    // The same caps in C++: a namespace, a class with a base, a field and methods, a
+    // qualified definition, an enumerator, an alias, calls and a client URL.
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let source = format!(
+            "#include \"{name}.hpp\"\nnamespace {name} {{\nclass {name}2 : public {name}3<int> {{\npublic:\n    int {name}4;\n    \
+             /// Doc.\n    void {name}5(int x);\n}};\nenum class {name}6 {{ {name}7 }};\nusing {name}8 = int;\n}}\n\
+             void {name}::{name}2::{name}5(int x)\n{{\n    {name}();\n    p->{name}();\n    s.{name}<T>();\n    \
+             a::{name}(x);\n    cli.Get(\"https://h/{}\");\n}}\n",
+            repeated("u", n - 10)
+        );
+        t.all(source.as_bytes());
+    }
+    // Signatures around the 400-byte cut: a method's parameters, a template's, a
+    // constructor's initialisers and a variable's value.
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+    ] {
+        for n in counts {
+            let list = repeated(piece, n);
+            let source = format!(
+                "class K {{\n    int f(int {list}x) {{ return 0; }}\n    K() : m({list}x) {{ }}\n}};\ntemplate <class {list}T> void g();\nauto v = h({list}x);\n"
+            );
+            t.all(source.as_bytes());
+        }
+    }
+    // Qualified names around 1,000 bytes: classes nested in namespaces and classes.
+    for (width, depth) in [(99usize, 10usize), (100, 10), (90, 11), (199, 5), (200, 5), (49, 21)] {
+        let mut source = String::new();
+        for level in 0..depth {
+            source.push_str(if level % 2 == 0 { "namespace " } else { "class " });
+            source.push_str(&repeated("c", width));
+            source.push_str(if level % 2 == 0 { " {\n" } else { " {\npublic:\n    int x;\n    void m() { f(); }\n" });
+        }
+        for level in (0..depth).rev() {
+            source.push_str(if level % 2 == 0 { "}\n" } else { "};\n" });
+        }
+        t.all(source.as_bytes());
+    }
+    // The same caps in Ruby: a module, a class with a superclass and an include,
+    // fields, a constant, methods, calls on a receiver, an import, a route and a
+    // client URL.
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let source = format!(
+            "require \"{name}\"\nrequire_relative \"{name}\"\nmodule M{name}\n  # Doc.\n  class K{name} < B{name}\n    \
+             include I{name}\n    attr_reader :{name}\n    C{name} = 1\n    def {name}(x)\n      {name}(x)\n      \
+             x.{name}(1)\n      R{name}::Q.{name}\n      HTTP.get(\"https://h/{}\")\n    end\n    def self.{name}2 = 1\n  \
+             end\nend\nget \"/{}\" do\nend\n",
+            repeated("u", n - 10),
+            repeated("p", n - 1)
+        );
+        t.all(source.as_bytes());
+    }
+    // Signatures around the 400-byte cut: a method's parameters, a class's
+    // superclass and a constant's value.
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+    ] {
+        for n in counts {
+            let list = repeated(piece, n);
+            let source = format!(
+                "class K < f({list}x)\n  def m({list}x)\n    1\n  end\n  def e({list}x) = 1\nend\nV = [{list}x]\n"
+            );
+            t.all(source.as_bytes());
+        }
+    }
+    // Qualified names around 1,000 bytes: classes nested in modules and classes, and
+    // `class A::B::C` paths.
+    for (width, depth) in [(99usize, 10usize), (100, 10), (90, 11), (199, 5), (200, 5), (49, 21)] {
+        let mut source = String::new();
+        for level in 0..depth {
+            source.push_str(if level % 2 == 0 { "module M" } else { "class K" });
+            source.push_str(&repeated("c", width));
+            source.push_str("\n  X = 1\n  def m; f; end\n");
+        }
+        source.push_str(&repeated("end\n", depth));
+        source.push_str("class ");
+        for level in 0..depth {
+            if level > 0 {
+                source.push_str("::");
+            }
+            source.push_str("P");
+            source.push_str(&repeated("c", width));
+        }
+        source.push_str("\n  def m; end\nend\n");
+        t.all(source.as_bytes());
+    }
+    // The same caps in Rust: an import, a module, a struct with a field, an enum's
+    // variant, a trait, an `impl` with methods, a constant, calls of a path, a method
+    // and a macro, a route attribute, an axum route, a client URL and a gRPC method
+    // name (its literal, quotes included, is `n` bytes).
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let source = format!(
+            "use a::{name};\nmod m{name} {{\n    /// Doc.\n    pub struct S{name} {{ pub {name}: u32 }}\n    \
+             enum E{name} {{ V{name}(u32) }}\n    trait T{name} {{ fn {name}(&self); }}\n    \
+             impl S{name} {{\n        const C{name}: u32 = 1;\n        fn {name}(&self) {{\n            \
+             {name}();\n            self.{name}();\n            m{name}::{name}(1);\n            {name}!(x);\n            \
+             reqwest::get(\"https://h/{}\");\n            app.route(\"/{}\", get({name}));\n            \
+             let g = \"/pkg.Svc/{}\";\n        }}\n    }}\n}}\n#[get(\"/{}\")]\nfn {name}2() {{}}\n",
+            repeated("u", n - 10),
+            repeated("p", n - 1),
+            repeated("M", n - 11),
+            repeated("q", n - 1)
+        );
+        t.all(readable("rust", source).as_bytes());
+    }
+    // Signatures around the 400-byte cut: a function's parameters, a tuple struct's
+    // fields, a constant's value and a type's bounds.
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+    ] {
+        for n in counts {
+            let list = repeated(piece, n);
+            let types = list.replace(", ", ": u8, ");
+            let source = format!(
+                "fn f({types}x: u8) -> u8 {{ 1 }}\nstruct S({list}x);\nconst V: [u8; 2] = [{list}x];\n\
+                 fn g<T: A<{list}x>>() where T: B<{list}x> {{}}\n"
+            );
+            t.all(readable("rust", source).as_bytes());
+        }
+    }
+    // Qualified names around 1,000 bytes: modules nested, with an `impl` and its
+    // method in the innermost.
+    for (width, depth) in [(99usize, 10usize), (100, 10), (90, 11), (199, 5), (200, 5), (49, 21)] {
+        let mut source = String::new();
+        for level in 0..depth {
+            source.push_str("mod m");
+            source.push_str(&repeated("c", width));
+            source.push_str(&format!(" {{\n    const X: u32 = 1;\n    fn f{level}() {{ g(); }}\n"));
+        }
+        source.push_str("struct S;\nimpl S { fn inner(&self) {} }\n");
+        source.push_str(&repeated("}\n", depth));
+        t.all(readable("rust", source).as_bytes());
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    // 278 inputs, each read as the eleven ported languages.
+    assert!(t.cases >= 11 * 278 && t.rows > t.cases);
+}
+
+/// `n` copies of `piece`, with a line break after every 40th, so that no line is too
+/// long to be read.
+fn lines_of(piece: &str, n: usize) -> String {
+    let mut out = String::new();
+    for round in 0..n {
+        out.push_str(piece);
+        if round % 40 == 39 {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// `source` with blank lines after it, so that its lines average at most 150 bytes and
+/// the content is read; checks that it is.
+fn readable(language: &str, source: String) -> String {
+    let out = readable_or_not(source);
+    assert!(extract(language, out.as_bytes()).is_ok(), "not read:\n{out}");
+    out
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_go() {
+    let mut t = Tally::new();
+    // The twin's own hostile inputs (`deep_types_and_long_lists_are_bounded`).
+    let mut deep = String::from("package p\nvar v ");
+    deep.push_str(&lines_of("[]*", 3000));
+    deep.push_str("T\n");
+    t.all(readable("go", deep).as_bytes());
+    let mut nested = String::from("package p\ntype T ");
+    nested.push_str(&repeated("struct{ F\n", 2000));
+    nested.push_str("int");
+    nested.push_str(&repeated("\n}", 2000));
+    nested.push('\n');
+    t.all(readable("go", nested).as_bytes());
+    let mut generic = String::from("package p\nfunc f() {\n\tv := a");
+    generic.push_str(&lines_of("[b", 1500));
+    generic.push_str(&lines_of("]", 1500));
+    generic.push_str("\n}\n");
+    t.all(readable("go", generic).as_bytes());
+    let mut wide = String::from("package p\nfunc f(");
+    for i in 0..5000 {
+        wide.push_str(&format!("a{i} T{i},\n"));
+    }
+    wide.push_str(") {}\n");
+    t.all(readable("go", wide).as_bytes());
+    let mut calls = String::from("package p\nfunc f() {\n\tx");
+    calls.push_str(&repeated(".m()", 3000));
+    calls.push_str("\n}\n");
+    // A line too long to be written by hand: both refuse it.
+    t.all(calls.as_bytes());
+    // Every kind of type nested from just under to just over the type reader's depth
+    // (`MAX_DEPTH`, 40), in each place a type is read: declarations, fields, interface
+    // methods, signatures, composite literals, conversions, assertions, type switch
+    // cases, `new` and `make`, and the brackets after a name that may be type arguments.
+    let kinds: [(&str, &str); 10] = [
+        ("[]", ""),
+        ("*", ""),
+        ("map[K]", ""),
+        ("chan ", ""),
+        ("<-chan ", ""),
+        ("func() ", ""),
+        ("struct{ F ", " }"),
+        ("interface{ M() ", " }"),
+        ("G[", "]"),
+        ("pkg.G[x.Y, ", "]"),
+    ];
+    for depth in 34usize..48 {
+        for (open, close) in kinds {
+            let mut ty = repeated(open, depth);
+            ty.push_str("T");
+            ty.push_str(&repeated(close, depth));
+            let source = format!(
+                "package p\n\ntype A {ty}\ntype B[X any] struct {{\n\tF {ty}\n}}\n\ntype C interface {{\n\tM(a {ty}) {ty}\n}}\n\n\
+                 var v {ty} = nil\n\nfunc (r *B[X]) f(a, b {ty}) ({ty}, error) {{\n\tx := []{ty}{{}}\n\ty := ({ty})(x)\n\t\
+                 z := x.({ty})\n\tswitch q := z.(type) {{\n\tcase {ty}, int:\n\t}}\n\tw := new({ty})\n\tu := make({ty}, 1)\n\t\
+                 return N[{ty}](x), nil\n}}\n"
+            );
+            t.all(readable("go", source).as_bytes());
+        }
+        // Brackets after a name that read as type arguments, as an index, or neither.
+        let mut probe = String::from("package p\nfunc f() {\n\tv := a");
+        probe.push_str(&repeated("[b", depth));
+        probe.push_str(&repeated("]", depth));
+        probe.push_str("(x)\n\tw := a");
+        probe.push_str(&repeated("[[]b", depth));
+        probe.push_str(&repeated("]", depth));
+        probe.push_str("{}\n}\n");
+        t.all(readable("go", probe).as_bytes());
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 11 * (5 + 14 * 11) && t.rows > t.cases);
+}
+
+/// `source` with blank lines after it, so that its lines average at most 150 bytes.
+fn readable_or_not(source: String) -> String {
+    let mut out = source;
+    let mut lines = out.bytes().filter(|&b| b == b'\n').count();
+    while out.len() > 150 * lines.max(1) {
+        out.push('\n');
+        lines += 1;
+    }
+    out
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_java() {
+    let mut t = Tally::new();
+    // The twin's own hostile inputs (`deep_nesting_and_long_lists_are_bounded`), with
+    // line breaks so that they are read.
+    let opens = [
+        "(", "[", "{", "new A<", "List<", "(Foo) (", "a.b(", "x -> {", "new Object() { void m() {", "class A { class B {",
+        "@A(@B(", "case A -> {", "if (x) {", "A<B<",
+    ];
+    for open in opens {
+        // 1,500 rounds stay under the bracket limit (`MAX_NESTING`) and are read; the
+        // twin's 3,000 may not, and then both refuse them.
+        let mut deep = String::from("class C { void m() { Object v = ");
+        deep.push_str(&lines_of(open, 1500));
+        t.all(readable("java", deep).as_bytes());
+        let mut deeper = String::from("class C { void m() { Object v = ");
+        deeper.push_str(&lines_of(open, 3000));
+        t.all(readable_or_not(deeper).as_bytes());
+    }
+    let mut wide = String::from("class Wide {\n");
+    for i in 0..5000 {
+        wide.push_str(&format!("  T{i} f{i} = g{i}();\n"));
+    }
+    wide.push_str("}\n");
+    t.all(readable("java", wide).as_bytes());
+    let mut params = String::from("class P {\n  void f(");
+    for i in 0..5000 {
+        params.push_str(&format!("final T{i}<A> a{i},\n"));
+    }
+    params.push_str("int z) {}\n}\n");
+    t.all(readable("java", params).as_bytes());
+    // Types nested from just under to just over the type reader's depth (`MAX_DEPTH`,
+    // 40), in each place a type is read: fields, locals, parameters, results, bounds,
+    // `extends` and `implements`, `throws`, casts, `new`, `instanceof`, explicit type
+    // arguments of a call, and catch clauses.
+    let kinds: [(&str, &str); 6] = [
+        ("List<", ">"),
+        ("Map<K, ", ">"),
+        ("a.b.G<? extends ", ">"),
+        ("G<? super ", "[]>"),
+        ("@A G<", ">"),
+        ("G<T, ", " , U>"),
+    ];
+    for depth in 34usize..48 {
+        for (open, close) in kinds {
+            let mut ty = repeated(open, depth);
+            ty.push_str("T");
+            ty.push_str(&repeated(close, depth));
+            let source = format!(
+                "class A<X extends {ty}> extends {ty} implements {ty} {{\n    {ty} f = null;\n    \
+                 <Y extends {ty}> {ty} m({ty} a, {ty}... b) throws {ty} {{\n        {ty} x = ({ty}) a;\n        \
+                 var y = new {ty}();\n        if (x instanceof {ty} z) {{}}\n        this.<{ty}>m(x);\n        \
+                 try {{}} catch ({ty} | E e) {{}}\n        return null;\n    }}\n    int after;\n}}\n"
+            );
+            t.all(readable("java", source).as_bytes());
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 11 * (30 + 14 * 6) && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_c_sharp() {
+    let mut t = Tally::new();
+    // The twin's own hostile C# inputs (`deep_nesting_and_long_lists_are_bounded`),
+    // with line breaks so that they are read.
+    let opens = [
+        "(", "[", "{", "new A<", "List<", "(Foo) (", "a.b(", "x => {", "new { A = ", "class A { class B {", "[A(",
+        "o is { P: ", "o switch { ", "if (x) {", "A<B<", "(A, ", "$\"{", "$\"{$\"", "delegate*<", "new A<B>(",
+        "(T)a.B<C>(", "namespace N {", "#if A\n", "x ? ", "a?.",
+    ];
+    // Some are refused by both (over the bracket limit, or lines too long); the
+    // others are read, and counted.
+    let mut read = 0;
+    for open in opens {
+        for rounds in [1500usize, 3000] {
+            let mut deep = String::from("class C { void M() { object v = ");
+            deep.push_str(&lines_of(open, rounds));
+            let deep = readable_or_not(deep);
+            if extract("c_sharp", deep.as_bytes()).is_ok() {
+                read += 1;
+            }
+            t.all(deep.as_bytes());
+        }
+    }
+    eprintln!("{read} of {} deep inputs read", 2 * opens.len());
+    assert!(read >= 47);
+    let mut wide = String::from("class Wide {\n");
+    for i in 0..5000 {
+        wide.push_str(&format!("  T{i} f{i} = G{i}();\n"));
+    }
+    wide.push_str("}\n");
+    t.all(readable("c_sharp", wide).as_bytes());
+    let mut params = String::from("class P {\n  void F(");
+    for i in 0..5000 {
+        params.push_str(&format!("ref T{i}<A> a{i},\n"));
+    }
+    params.push_str("int z) { }\n}\n");
+    t.all(readable("c_sharp", params).as_bytes());
+    // Types nested from just under to just over the type reader's depth (`MAX_DEPTH`,
+    // 40), in each place a type is read: bases, constraints, fields, properties,
+    // results, parameters, locals, casts, `new`, `is`, `as`, `typeof`, type arguments
+    // of a call, tuples, pointers and catch clauses.
+    let kinds: [(&str, &str); 7] = [
+        ("List<", ">"),
+        ("Dictionary<K, ", ">"),
+        ("A.B.G<", "?>"),
+        ("G<", "[]>"),
+        ("(int, ", " x)"),
+        ("delegate*<int, ", ">"),
+        ("global::N.G<", ">"),
+    ];
+    for depth in 34usize..48 {
+        for (open, close) in kinds {
+            let mut ty = repeated(open, depth);
+            ty.push_str("T");
+            ty.push_str(&repeated(close, depth));
+            let source = format!(
+                "class A<X> : {ty} where X : {ty}\n{{\n    {ty} f;\n    {ty} P {{ get; }}\n    \
+                 {ty} M({ty} a, params {ty}[] b)\n    {{\n        {ty} x = ({ty})a;\n        \
+                 var y = new {ty}();\n        if (x is {ty} z) {{ }}\n        var w = x as {ty};\n        \
+                 var u = typeof({ty});\n        F<{ty}>(x);\n        try {{ }} catch ({ty} e) {{ }}\n        \
+                 return x;\n    }}\n    int after;\n}}\n"
+            );
+            t.all(readable("c_sharp", source).as_bytes());
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 11 * (52 + 14 * 7) && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_c() {
+    let mut t = Tally::new();
+    // The twin's own hostile C inputs (`deep_nesting_and_long_lists_are_bounded`),
+    // 1,500 and 3,000 rounds, with line breaks.
+    let opens = [
+        "(", "[", "{", "f(", "(T)(", "sizeof(", "int (*", "struct s { ", "x = { ", "a ? ", "if (x) {", "for (;;) ", "(a)",
+        "*", "#if A\n", "int f(int (", "typedef int (*(", "enum { A = (", "case 1: ", "else ", "M(a, { ", "({ ",
+        "_Generic(x, T: ", "a.b->c(", "\"s\" ",
+    ];
+    // Some are refused by both (over the bracket limit); the others are read, and
+    // counted.
+    let mut read = 0;
+    for open in opens {
+        for rounds in [1500usize, 3000] {
+            let mut deep = String::from("void f(void) { x = ");
+            deep.push_str(&lines_of(open, rounds));
+            let deep = readable_or_not(deep);
+            if extract("c", deep.as_bytes()).is_ok() {
+                read += 1;
+            }
+            t.all(deep.as_bytes());
+        }
+    }
+    eprintln!("{read} of {} deep inputs read", 2 * opens.len());
+    assert!(read >= 45);
+    // The twin's wide input: 5,000 fields, macros and variables with casts.
+    let mut wide = String::from("struct wide {\n");
+    for i in 0..5000 {
+        wide.push_str(&format!("  T{i} f{i};\n"));
+    }
+    wide.push_str("};\n");
+    for i in 0..5000 {
+        wide.push_str(&format!("#define M{i}(x) g{i}(x)\nint v{i} = (T{i})h{i}(1);\n"));
+    }
+    t.all(readable("c", wide).as_bytes());
+    let mut params = String::from("int f(");
+    for i in 0..5000 {
+        params.push_str(&format!("const T{i} *a{i},\n"));
+    }
+    params.push_str("int z) { return 0; }\n");
+    t.all(readable("c", params).as_bytes());
+    // Declarators nested from just under to just over the look ahead's depth
+    // (`MAX_DEPTH`, 40), in each place one is read: declarations, typedefs, fields,
+    // parameters, casts, `sizeof` and compound literals.
+    let kinds: [(&str, &str); 6] = [
+        ("(*", ")"),
+        ("(*", ")(int)"),
+        ("(*", ")[3]"),
+        ("(", ")"),
+        ("(__cdecl *", ")"),
+        ("(* const ", ")(T, ...)"),
+    ];
+    for depth in 34usize..48 {
+        for (open, close) in kinds {
+            let mut d = repeated(open, depth);
+            d.push_str("x");
+            d.push_str(&repeated(close, depth));
+            let mut a = repeated(open, depth);
+            a.push_str(&repeated(close, depth));
+            let source = format!(
+                "int {d};\ntypedef int {d};\nstruct s {{\n    int {d};\n}};\nint f(int {d}, int (*g)(int {d}))\n{{\n    \
+                 int {d} = 0;\n    y = (int {a})p;\n    z = sizeof(int {a});\n    w = (int {a}){{ 0 }};\n    return 0;\n}}\n"
+            );
+            t.all(readable("c", source).as_bytes());
+        }
+        // Parameter lists nested in parameter lists.
+        let mut nested = String::from("void f(");
+        nested.push_str(&repeated("void (*a)(", depth));
+        nested.push_str("int");
+        nested.push_str(&repeated(")", depth));
+        nested.push_str(");\n");
+        t.all(readable("c", nested).as_bytes());
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 11 * (52 + 14 * 7) && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_cpp() {
+    let mut t = Tally::new();
+    // The twin's own hostile C++ inputs (`deep_nesting_and_long_lists_are_bounded`),
+    // 3,000 rounds with a line break after every tenth.
+    let opens = [
+        "(", "[", "{", "f(", "a[", "a<", "a<a<", "std::vector<", "template <", "template <class T, class U = a<",
+        "namespace n {", "class C {", "struct S : B<", "enum E {", "void f() {", "[](", "[]{", "[&](int a) { return ",
+        "if (x) {", "if (", "for (;;) {", "while (", "do {", "switch (x) { case 1:", "try {", "x = {", "x = (", "(T)",
+        "(T*)", "*", "&", "!", "-", "a::", "a.", "a->", "a ? ", "a = ", "a + ", "a, ", "new ", "new T(", "sizeof(",
+        "decltype(", "static_cast<T>(", "T<", "const ", "extern \"C\" {", "#if X\n", "#ifdef X\n", "#define A(",
+        "requires ", "requires (T a) {", "operator", "typename ", "int (*", "T (", "::", "~", "[[", "R\"(", "\"", "'",
+        "/*", "//", "\\\n", "#", "throw ", "co_await ", "friend ", "using a = ", "typedef ", "if (a < ", "a < b > ",
+        "noexcept(", "} ", ") ", "> ", "; ",
+    ];
+    // Some are refused by both (over the bracket limit); the others are read, and
+    // counted.
+    let mut read = 0;
+    for open in opens {
+        let mut deep = String::from("int x = 1;\n");
+        for round in 0..3000 {
+            deep.push_str(open);
+            if round % 10 == 9 {
+                deep.push('\n');
+            }
+        }
+        let deep = readable_or_not(deep);
+        if extract("cpp", deep.as_bytes()).is_ok() {
+            read += 1;
+        }
+        t.all(deep.as_bytes());
+    }
+    eprintln!("{read} of {} deep inputs read", opens.len());
+    assert!(read >= 76);
+    // The twin's wide input: a class of 3,000 fields and methods.
+    let mut wide = String::from("namespace wide {\nclass W {\npublic:\n");
+    for i in 0..3000 {
+        wide.push_str(&format!("  int f{i};\n  T{i} m{i}(const U{i}& a) {{ return g{i}(a); }}\n"));
+    }
+    wide.push_str("};\n}\n");
+    t.all(readable("cpp", wide).as_bytes());
+    // Its nested template arguments, comparisons and lambdas: as it writes them, on
+    // one line, which both refuse as too long; and with line breaks.
+    let mut nested = String::from("x<");
+    nested.push_str(&repeated("a<b, c<d>, ", 400));
+    nested.push_str(&repeated(">", 400));
+    nested.push_str("> y;\nint after;\n");
+    t.all(nested.as_bytes());
+    let mut compare = String::from("void f() { x = ");
+    for i in 0..4000 {
+        compare.push_str(&format!("a{i} < b{i} && c{i} > d{i} || "));
+    }
+    compare.push_str("1; }\n");
+    t.all(compare.as_bytes());
+    let mut lambdas = String::from("void f() { ");
+    lambdas.push_str(&repeated("g([&](T a) { return h(", 1500));
+    t.all(lambdas.as_bytes());
+    let mut nested = String::from("x<");
+    for round in 0..400 {
+        nested.push_str("a<b, c<d>, ");
+        if round % 10 == 9 {
+            nested.push('\n');
+        }
+    }
+    nested.push_str(&repeated(">", 400));
+    nested.push_str("> y;\nint after;\n");
+    t.all(readable_or_not(nested).as_bytes());
+    let mut compare = String::from("void f() { x = ");
+    for i in 0..4000 {
+        compare.push_str(&format!("a{i} < b{i} && c{i} > d{i} ||\n"));
+    }
+    compare.push_str("1; }\n");
+    t.all(readable("cpp", compare).as_bytes());
+    let mut lambdas = String::from("void f() { ");
+    for _ in 0..1500 {
+        lambdas.push_str("g([&](T a) { return h(\n");
+    }
+    t.all(readable_or_not(lambdas).as_bytes());
+    // Declarators, template arguments and parameter lists nested from just under to
+    // just over the look ahead's depth (`MAX_DEPTH`, 40), in each place one is read.
+    let kinds: [(&str, &str); 7] = [
+        ("(*", ")"),
+        ("(*", ")(int)"),
+        ("(&", ")[3]"),
+        ("(", ")"),
+        ("(C::*", ")"),
+        ("(* const ", ")(T, ...)"),
+        ("(**", ")() noexcept"),
+    ];
+    for depth in 34usize..48 {
+        for (open, close) in kinds {
+            let mut d = repeated(open, depth);
+            d.push_str("x");
+            d.push_str(&repeated(close, depth));
+            let mut a = repeated(open, depth);
+            a.push_str(&repeated(close, depth));
+            let source = format!(
+                "int {d};\nusing T = int {a};\nclass C {{\n    int {d};\n}};\nint f(int {d}, int (*g)(int {d}))\n{{\n    \
+                 int {d} = 0;\n    y = (int {a})p;\n    z = sizeof(int {a});\n    w = static_cast<int {a}>(q);\n    return 0;\n}}\n"
+            );
+            t.all(readable("cpp", source).as_bytes());
+        }
+        let mut targs = String::from("std::vector<");
+        targs.push_str(&repeated("std::map<int, ", depth));
+        targs.push_str("int");
+        targs.push_str(&repeated(">", depth));
+        targs.push_str("> v;\n");
+        t.all(readable("cpp", targs).as_bytes());
+        let mut nested = String::from("void f(");
+        nested.push_str(&repeated("void (*a)(", depth));
+        nested.push_str("int");
+        nested.push_str(&repeated(")", depth));
+        nested.push_str(");\n");
+        t.all(readable("cpp", nested).as_bytes());
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 11 * (opens.len() as u64 + 7 + 14 * 9) && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_ruby() {
+    let mut t = Tally::new();
+    // The twin's own hostile Ruby inputs (`deep_nesting_and_long_lists_are_bounded`),
+    // 3,000 rounds with a line break after every tenth.
+    let opens = [
+        "(", "[", "{", "foo(", "foo[", "foo {", "foo do\n", "-> {", "if x\n", "unless x\n", "while x\n", "begin\n",
+        "case x\nwhen y\n", "class A\n", "module M\n", "def f\n", "def f(a = (", "\"#{", "\"#{\"", "%(", "%w[", "/#{",
+        "`#{", "<<~A\n#{", "<<A, <<B\n", "a ? ", "a = ", "foo ", "foo.bar ", "A::", "a.b.", "not ", "! ", "x rescue ",
+        "x if ", "|", "->(a = ", "foo(a: ", "{ a: ", "[*", "p(&", "class << self\n", "for i in ", "puts <<X\nX\n",
+        ":\"#{", "?a ", "def self.", "yield ", "return ", "begin; rescue; ", "elsif ", "when ", "then ", "else ", "do ",
+        "end ", "} ", " ) ",
+    ];
+    // Some are refused by both (over the nesting limit: `def f(a = (` by its brackets,
+    // the three with `<<` by the angle count); the others are read, and counted.
+    let mut read = 0;
+    for open in opens {
+        let mut deep = String::from("x = 1\n");
+        for round in 0..3000 {
+            deep.push_str(open);
+            if round % 10 == 9 {
+                deep.push('\n');
+            }
+        }
+        let deep = readable_or_not(deep);
+        if extract("ruby", deep.as_bytes()).is_ok() {
+            read += 1;
+        }
+        t.all(deep.as_bytes());
+    }
+    eprintln!("{read} of {} deep inputs read", opens.len());
+    assert!(read >= 54);
+    // Its wide inputs: a class of 5,000 constants, one-line methods and fields, and
+    // 2,000 pairs of here documents with interpolations.
+    let mut wide = String::from("class Wide\n");
+    for i in 0..5000 {
+        wide.push_str(&format!("  C{i} = v{i}(1)\n  def m{i}(a) = a.n{i}\n  attr_reader :f{i}\n"));
+    }
+    wide.push_str("end\n");
+    t.all(readable("ruby", wide).as_bytes());
+    let mut here = String::new();
+    for i in 0..2000 {
+        here.push_str(&format!("a{i}(<<~T{i}, <<-U{i})\n  x #{{b{i}(1)}}\nT{i}\n  y\n  U{i}\n"));
+    }
+    t.all(readable("ruby", here).as_bytes());
+    // Constructs that `end` closes, nested to just under and over the scanner's
+    // frame cap (`MAX_FRAMES`, 10,000), where it stops reading.
+    for (open, close) in [("begin\n", "end\n"), ("if x\n", "end\n"), ("foo do\n", "end\n"), ("def f\n", "end\n")] {
+        for depth in [9998usize, 9999, 10000, 10001, 10002] {
+            let mut source = repeated(open, depth);
+            source.push_str("def inner; end\n");
+            source.push_str(&repeated(close, depth));
+            source.push_str("def after; end\n");
+            t.all(readable("ruby", source).as_bytes());
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 11 * (opens.len() as u64 + 2 + 4 * 5) && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_rust() {
+    let mut t = Tally::new();
+    // The twin's own hostile Rust inputs (`deep_nesting_does_not_overflow_the_stack`):
+    // as deep as content is read at all, one opener a line.
+    let depth = MAX_NESTING as usize - 10;
+    let open = |text: &str, n: usize| format!("{text}\n").repeat(n);
+    let nested_modules = |n: usize| format!("{} fn inner() {{}} {}\n", "mod m {\n".repeat(n), "}\n".repeat(n));
+    let deep = vec![
+        format!("fn f() {{ let x = {}1{}; }}\n", open("(", depth), open(")", depth)),
+        format!("fn f() {{ {}g(){} }}\n", open("g(", depth), open(")", depth)),
+        nested_modules(2_000),
+        format!("fn f() {{ {}1{} }}\n", open("{", depth), open("}", depth)),
+        format!("type T = {}u8{};\n", open("Vec<", depth), open(">", depth)),
+        format!("fn f(x: {}u8{}) {{}}\n", open("&[", depth), open("]", depth)),
+        format!("fn f() {{ let {}x{} = y; }}\n", open("(", depth), open(")", depth)),
+        format!("fn f() {{ m!{}x{}; }}\n", open("(", depth), open(")", depth)),
+        format!("fn f() {{ {} 1 {} }}\n", open("match x { _ => ", depth), open("}", depth)),
+        format!("fn f() {{ {} 1 {}; }}\n", open("|a| (", depth), open(")", depth)),
+        format!("use a::{}b{};\n", open("{c::", depth), open("}", depth)),
+        format!("fn f() {{ {} }}\n", open("if a { b(); } else", depth)),
+        format!("{} fn inner() {{}} {}\n", open("impl A { fn f() {", 2_000), open("} }", 2_000)),
+        open("f(", depth),
+        open("impl A {", depth),
+        open("fn f<T: A<", 2_000),
+        open("x.y(|", depth),
+        nested_modules(300),
+    ];
+    for source in &deep {
+        t.all(readable("rust", source.clone()).as_bytes());
+    }
+    // Types nested around the look ahead's `MAX_DEPTH` (48), in every place a type is
+    // read: parameters, results, locals, turbofish, casts, fields, aliases, `impl`
+    // and bounds. Each level names a type (`T`), so a level read or skipped shows in
+    // the rows. A level of generic arguments counts two or three towards the depth,
+    // so every depth from 8 to 52 is tried; and the places start at different depths
+    // (0 in a parameter, 1 in a turbofish, 2 in `Into<..>`), so that some reach
+    // `MAX_DEPTH` exactly at a check of each kind.
+    let types = [
+        ("Vec<", ">"),
+        ("(T, ", ")"),
+        ("[", "; 2]"),
+        ("fn(T, ", ") -> T"),
+        ("Box<dyn Fn(", ")>"),
+        ("a::B<", ">"),
+    ];
+    for (opener, closer) in types {
+        for d in 8usize..=52 {
+            let ty = format!("{}T{}", opener.repeat(d), closer.repeat(d));
+            let source = format!(
+                "fn f(x: {ty}) -> {ty} {{\n    let y: {ty} = g::<{ty}>(x as {ty});\n}}\nstruct S {{ a: {ty} }}\n\
+                 type A = {ty};\nimpl Tr for {ty} {{ fn m(&self) {{}} }}\nfn w<X>() where X: Into<{ty}> {{ h(); }}\n"
+            );
+            t.all(readable("rust", source).as_bytes());
+        }
+    }
+    // Patterns nested as deep, in every place a pattern is read: parameters, `let`,
+    // `match` arms, `if let` and closures. Each level holds a struct pattern, which
+    // names its type.
+    let patterns = [
+        ("(S { a }, ", ")"),
+        ("[S { a }, ", ", ..]"),
+        ("P(S { a }, ", ")"),
+        ("S { a: ", ", .. }"),
+        ("&(S { a }, ", ")"),
+        ("Some(S { a }, ", ")"),
+    ];
+    for (opener, closer) in patterns {
+        for d in 40usize..=52 {
+            let pat = format!("{}x{}", opener.repeat(d), closer.repeat(d));
+            let source = format!(
+                "fn f({pat}: T) {{\n    let {pat} = v;\n    match v {{ {pat} => g(), _ => h() }}\n    \
+                 if let {pat} = v {{ i(); }}\n    let c = |{pat}| j();\n}}\nfn after() {{}}\n"
+            );
+            t.all(readable("rust", source).as_bytes());
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 11 * (deep.len() as u64 + 6 * 45 + 6 * 13) && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_javascript() {
+    let mut t = Tally::new();
+    // The twin's own hostile inputs (`deep_nesting_and_long_lists_are_bounded`), and
+    // more of their kind: each nests 3,000 deep, with a line break every thirtieth.
+    let opens = [
+        "[", "(", "{a:", "`${", "<A b={", "class A { m() { return class B extends\n", "a =>\n", "f(", "a[", "{",
+        "function f() {", "() => {", "if (x) {", "x ? ", "new A(", "a?.(", "{...", "[...", "<A>{", "<>{", "/* */(",
+        "async () => ", "yield ", "await ", "-", "!", "typeof ", "`a${b}`(", "import(", "require(",
+    ];
+    let mut read = 0;
+    for open in opens {
+        let mut deep = String::from("const v =\n");
+        for round in 0..3000 {
+            deep.push_str(open);
+            if round % 30 == 29 {
+                deep.push('\n');
+            }
+        }
+        let deep = readable_or_not(deep);
+        if extract("javascript", deep.as_bytes()).is_ok() {
+            read += 1;
+        }
+        t.all(deep.as_bytes());
+    }
+    eprintln!("{read} of {} deep inputs read", opens.len());
+    assert!(read >= opens.len() - 2);
+    // Its wide inputs: 5,000 declarators, 4,000 arrows in a row, a class of 3,000
+    // members, and 3,000 imports and routes.
+    let mut wide = String::from("const first = 0");
+    for i in 0..5000 {
+        wide.push_str(&format!(",\n  v{i} = f{i}()"));
+    }
+    wide.push_str(";\n");
+    t.all(readable("javascript", wide).as_bytes());
+    let mut arrows = String::from("const f =\n");
+    arrows.push_str(&repeated("a =>\n", 4000));
+    arrows.push_str("1\n");
+    t.all(readable("javascript", arrows).as_bytes());
+    let mut class = String::from("export default class Wide extends Base {\n");
+    for i in 0..3000 {
+        class.push_str(&format!("  /** M{i}. */\n  m{i}(a) {{ return this.f{i}(a); }}\n  static s{i} = g{i}();\n  #p{i};\n"));
+    }
+    class.push_str("}\n");
+    t.all(readable("javascript", class).as_bytes());
+    let mut lines = String::new();
+    for i in 0..3000 {
+        lines.push_str(&format!(
+            "import {{ a{i} as b{i} }} from \"m{i}\";\napp.get(\"/r{i}/:id\", (req, res) => res.send(c{i}));\nexports.e{i} = require(\"n{i}\").x;\n"
+        ));
+    }
+    t.all(readable("javascript", lines).as_bytes());
+    // JSX nested deep, as elements and as expressions inside them.
+    for open in ["<A>", "<A b={<C>", "<A>{x && <B>", "<A.B c=\"d\">{`${<E>"] {
+        let mut deep = String::from("const v = ");
+        for round in 0..1500 {
+            deep.push_str(open);
+            if round % 20 == 19 {
+                deep.push('\n');
+            }
+        }
+        t.all(readable_or_not(deep).as_bytes());
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 11 * (opens.len() as u64 + 4 + 4) && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_deep_and_wide_typescript() {
+    let mut t = Tally::new();
+    // The twin's own hostile inputs (`deep_types_and_long_lists_are_bounded`): types
+    // nested a thousand deep, then a declaration that must still be read.
+    let kinds: [(&str, &str); 10] = [
+        ("A<", ">"),
+        ("(", ")"),
+        ("[", "]"),
+        ("{ a: ", " }"),
+        ("(x: ", ") => X"),
+        ("X extends ", " ? X : X"),
+        ("keyof ", ""),
+        ("Array<", ">[]"),
+        ("`a${", "}`"),
+        ("{ [K in ", "]: K }"),
+    ];
+    let mut read = 0;
+    for (open, close) in kinds {
+        let mut deep = String::from("type Deep =\n");
+        deep.push_str(&lines_of(open, 1000));
+        deep.push_str("Leaf");
+        deep.push_str(&lines_of(close, 1000));
+        deep.push_str(";\nfunction after(x: Seen): void {}\n");
+        let deep = readable_or_not(deep);
+        if extract("typescript", deep.as_bytes()).is_ok() {
+            read += 1;
+        }
+        t.all(deep.as_bytes());
+    }
+    // Every kind nested from just under to just over the reader's depth
+    // (`MAX_TYPE_DEPTH`, 64: two levels for most kinds), in each place a type is read;
+    // then the kinds that take one level each (`keyof`, `readonly`, `unique`), from
+    // just under to just over the cap in `primary`.
+    let mut cases: Vec<(usize, &str, &str)> = Vec::new();
+    for depth in 28usize..36 {
+        for (open, close) in kinds {
+            cases.push((depth, open, close));
+        }
+    }
+    for depth in 60usize..68 {
+        for open in ["keyof ", "readonly ", "unique ", "keyof readonly "] {
+            cases.push((depth, open, ""));
+        }
+    }
+    for (depth, open, close) in cases {
+        {
+            let mut ty = repeated(open, depth);
+            ty.push_str("T");
+            ty.push_str(&repeated(close, depth));
+            let source = format!(
+                "type A = {ty};\ninterface I<X extends {ty}> extends B<{ty}> {{\n  f: {ty};\n  m(a: {ty}): {ty};\n}}\n\
+                 function f<T = {ty}>(a: {ty}, b?: {ty}): {ty} {{\n  const v = g<{ty}>(a) as {ty};\n  return v satisfies {ty};\n}}\n\
+                 class C<T> extends D<{ty}> implements E<{ty}> {{\n  p: {ty} = h();\n  m = (x: {ty}): {ty} => x;\n}}\n\
+                 let w: {ty};\nfunction after(x: Seen): void {{}}\n"
+            );
+            let source = readable_or_not(source);
+            if extract("typescript", source.as_bytes()).is_ok() {
+                read += 1;
+            }
+            t.all(source.as_bytes());
+        }
+    }
+    // Readings that never end: 3,000 openers after a value and after `type`.
+    for open in ["A<", "(", "[", "{ a: ", "f<", "x as A<", "<T extends ", "(x: "] {
+        for start in ["const v = ", "type T = "] {
+            let mut never = String::from(start);
+            never.push_str(&lines_of(open, 3000));
+            let never = readable_or_not(never);
+            if extract("typescript", never.as_bytes()).is_ok() {
+                read += 1;
+            }
+            t.all(never.as_bytes());
+        }
+    }
+    // Every one is read: the reader's cap ends a reading, not the file.
+    let deep_inputs = 10 + 8 * 10 + 8 * 4 + 16;
+    eprintln!("{read} of {deep_inputs} deep inputs read");
+    assert!(read == deep_inputs);
+    // Its wide inputs: a union of 20,000 members, an interface of 5,000 methods, and
+    // 4,000 comparisons that might each open type arguments.
+    let mut wide = String::from("type Wide =");
+    for i in 0..20000 {
+        wide.push_str(&format!("\n  | M{i}"));
+    }
+    wide.push_str(";\n");
+    t.all(readable("typescript", wide).as_bytes());
+    let mut members = String::from("interface Big {\n");
+    for i in 0..5000 {
+        members.push_str(&format!("  m{i}(x: A{i}): void;\n"));
+    }
+    members.push_str("}\n");
+    t.all(readable("typescript", members).as_bytes());
+    let mut angles = String::from("const v = a");
+    for i in 0..4000 {
+        angles.push_str(if i % 50 == 49 { " <\n b" } else { " < b" });
+    }
+    angles.push_str(";\n");
+    t.all(readable("typescript", angles).as_bytes());
+    let mut enums = String::from("declare namespace N.M {\n  enum E {\n");
+    for i in 0..3000 {
+        enums.push_str(&format!("    V{i} = {i} * 2 + w{i},\n"));
+    }
+    enums.push_str("  }\n}\n");
+    t.all(readable("typescript", enums).as_bytes());
+    // The twin's deep TSX (`deep_elements_and_odd_input_are_read_through`).
+    for open in ["<A<B>>\n", "<A<", "<A<B<", "<T,>(", "<A b={<C<D> e={", "<A<B> c=\"", "<>{`${<A<"] {
+        let mut deep = String::from("const v = ");
+        deep.push_str(&lines_of(open, 1500));
+        t.all(readable_or_not(deep).as_bytes());
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases >= 11 * (10 + 8 * 10 + 8 * 4 + 16 + 4 + 7) && t.rows > t.cases);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_at_the_javascript_and_typescript_caps() {
+    let mut t = Tally::new();
+    // Names, routes and client URLs of `n` bytes, in each place JavaScript and
+    // TypeScript name something.
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let source = format!(
+            "import {name} from \"{name}\";\nimport {{ b as {name} }} from \"m\";\nfunction {name}() {{}}\n\
+             class {name} extends {name} {{\n  {name} = 1;\n  {name}() {{ {name}(); this.{name}(); }}\n  static {name}: {name};\n}}\n\
+             const {name} = () => {name};\nexport {{ {name} }};\ninterface {name} {{ {name}: {name}; {name}(): void; }}\n\
+             type {name}<{name}> = {name}.{name};\nenum {name} {{ {name} = 1 }}\nnamespace {name} {{ export const x = 1; }}\n\
+             app.get(\"/{route}\", h);\nfetch(\"https://h/{url}\");\nexports.{name} = 1;\n",
+            route = repeated("p", n - 1),
+            url = repeated("u", n - 10),
+        );
+        t.all(source.as_bytes());
+    }
+    // Signatures around the 400-byte cut: parameters, a superclass, type parameters
+    // and an interface method.
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+        ("a \t\n  ", [195, 196, 197, 198, 199, 200]),
+    ] {
+        for n in counts {
+            let list = repeated(piece, n);
+            let source = format!(
+                "function f({list}x) {{}}\nclass K extends f({list}x) {{\n  m({list}x) {{}}\n}}\nconst g = ({list}x) => 1;\n\
+                 interface I {{ m({list}x): void }}\ntype T<{list}X> = X;\n"
+            );
+            t.all(source.as_bytes());
+        }
+    }
+    // Qualified names around 1,000 bytes: namespaces and classes nested, and dotted
+    // namespace names.
+    for (width, depth) in [(99usize, 10usize), (100, 10), (90, 11), (199, 5), (200, 5), (49, 21)] {
+        let mut source = String::new();
+        for level in 0..depth {
+            source.push_str(if level % 2 == 0 { "namespace N" } else { "export class K" });
+            source.push_str(&repeated("c", width));
+            source.push_str(if level % 2 == 0 { " {\n  const x = 1;\n" } else { " {\n  m() {}\n  static y = class {\n" });
+        }
+        for level in (0..depth).rev() {
+            source.push_str(if level % 2 == 0 { "}\n" } else { "}\n}\n" });
+        }
+        source.push_str("namespace ");
+        for level in 0..depth {
+            if level > 0 {
+                source.push('.');
+            }
+            source.push_str("P");
+            source.push_str(&repeated("c", width));
+        }
+        source.push_str(" {\n  function f() {}\n}\n");
+        t.all(source.as_bytes());
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    // 40 inputs, each read as the eleven ported languages.
+    assert!(t.cases >= 11 * 40 && t.rows > t.cases);
+}

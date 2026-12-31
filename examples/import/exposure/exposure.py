@@ -66,7 +66,7 @@ class ExposureInputError(ValueError):
 
 
 def _unsafe_in_a_path(ch: str) -> bool:
-    """Match `exograph::util::unsafe_in_a_path` (control and format characters)."""
+    """Match `exo_write::chars::unsafe_in_a_path` (control and format characters)."""
     cat = unicodedata.category(ch)
     return cat in ("Cc", "Cf") or ch in ("\0", "/", "\\")
 

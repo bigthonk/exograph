@@ -10,8 +10,8 @@ what is still blocked?
 From the repository root on Linux with Python 3.10+ and Cargo, run
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH="$PWD/rattle/rust/target/debug/exograph"
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH="$PWD/target/debug/exograph"
 python3 -B examples/incident-evidence/demo.py --binary "$EXOGRAPH"
 python3 -B -m unittest discover -v -s examples/incident-evidence
 ```

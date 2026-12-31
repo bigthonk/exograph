@@ -23,8 +23,8 @@ skip the setup, use your own identity and choose a vault shared with the intende
 readers. Put the report in that vault through your normal source import first.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH_BINARY="$PWD/rattle/rust/target/debug/exograph"
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH_BINARY="$PWD/target/debug/exograph"
 work=$(mktemp -d)
 root="$work/root"
 mkdir -p "$root/vaults/team/maps/sources"

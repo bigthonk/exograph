@@ -6,10 +6,10 @@ what comes next, and what nobody wrote down? This evaluation asks that of the re
 binary and scores the answers. No model, no network, no key; about ten seconds.
 
 ```sh
-cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-BIN=rattle/rust/target/release/exograph
+cargo build --release --locked --manifest-path Cargo.toml -p exograph
+BIN=target/release/exograph
 python3 eval/handoff/run.py --binary "$BIN"   # the committed case and one drawn at random
-python3 eval/handoff/run.py --binary "$BIN" --seed 1 --out rattle/rust/target/report.json
+python3 eval/handoff/run.py --binary "$BIN" --seed 1 --out target/report.json
 python3 eval/handoff/handoff_test.py          # checks the evaluation itself, no binary needed
 ```
 
@@ -84,7 +84,7 @@ To check what a reader does with it, run the Maple companion from the repository
 root with the portable release built above. Each run creates its own temporary root.
 
 ```sh
-python3 eval/handoff/retry.py --binary rattle/rust/target/release/exograph --out rattle/rust/target/maple.json
+python3 eval/handoff/retry.py --binary target/release/exograph --out target/maple.json
 python3 eval/handoff/retry_test.py  # no binary needed
 ```
 

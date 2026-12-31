@@ -20,7 +20,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "eval/continuity"))
 import timeline  # noqa: E402
 
-BINARY = os.environ.get("EXOGRAPH", REPO / "rattle/rust/target/debug/exograph")
+BINARY = os.environ.get("EXOGRAPH", REPO / "target/debug/exograph")
 HOLD = demo.sample()[0]
 
 

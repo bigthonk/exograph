@@ -207,8 +207,8 @@ server entry to opt out.
 From the repository root with Git, Python, Cargo and OpenSSL for the local TLS proxy
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-EXOGRAPH=rattle/rust/target/debug/exograph python3 -m unittest discover -s examples/action-check -v
+cargo build --manifest-path Cargo.toml --locked -p exograph
+EXOGRAPH=target/debug/exograph python3 -m unittest discover -s examples/action-check -v
 ```
 
 The tests use temporary homes and the [cold handoff](../../eval/handoff/)

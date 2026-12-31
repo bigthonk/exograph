@@ -104,8 +104,8 @@ From the repository root with Git and Cargo, or set `EXOGRAPH` to the installed
 0.2.0 executable and skip the build and export.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH="$PWD/rattle/rust/target/debug/exograph"
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH="$PWD/target/debug/exograph"
 python3 packaging/resolve/test_install.py -v
 python3 examples/resolve-mcp/test_resolve.py -v
 python3 eval/resolution_cases/resolution_test.py

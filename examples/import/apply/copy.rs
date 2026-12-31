@@ -6,17 +6,16 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use exograph::util::{
-    create_private_dir, is_lower_hex, new_private_file, random_hex, sha256_hex, sorted_dir,
-};
+use exo_hash::{is_lower_hex, sha256_hex};
+use exo_write::fsio::{create_private_dir, new_private_file, random_hex};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use super::mounts::{self, Mounts, System};
 use super::plan::{Plan, PlannedFile, Status};
 
-/// The server reads no larger note (`MAX_NOTE_BYTES` of src/vault/index.rs).
-pub const MAX_NOTE_BYTES: u64 = 8 * 1024 * 1024;
+pub use exo_write::validate::MAX_NOTE_BYTES;
+
 /// What happens to one file of the plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -290,7 +289,11 @@ impl History {
             Spot::Free | Spot::File(_) | Spot::Other | Spot::NoWay(_) => return Ok(history),
         }
         let dir = vault.join(&plan.subtree);
-        for entry in sorted_dir(&dir).map_err(|e| at(&dir, &e))? {
+        let mut entries = fs::read_dir(&dir)
+            .and_then(|dir| dir.collect::<io::Result<Vec<_>>>())
+            .map_err(|e| at(&dir, &e))?;
+        entries.sort_by_key(fs::DirEntry::file_name);
+        for entry in entries {
             let name = entry.file_name().to_string_lossy().into_owned();
             if is_manifest_name(&name) {
                 let manifest = read_manifest(&entry.path(), &name, plan, listings)?;
@@ -679,7 +682,9 @@ fn with_temporary(
     bytes: &[u8],
     place: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    let temp = target.with_file_name(temporary_name(&random_hex(8)?));
+    let suffix =
+        random_hex(&mut exo_access::OsRandom, 8).map_err(|e| io::Error::other(e.to_string()))?;
+    let temp = target.with_file_name(temporary_name(&suffix));
     let mut file = new_private_file(&temp)?;
     let result = file
         .write_all(bytes)

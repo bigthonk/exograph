@@ -51,7 +51,7 @@ a human approval in one vault:
 ```sh
 python3 examples/approval-check/approval_check.py \
   --root "$ROOT" \
-  --binary rattle/rust/target/debug/exograph \
+  --binary target/debug/exograph \
   --as agent:reader --for person:omar \
   --vault team/ops \
   --decision-note decisions/release.md \
@@ -272,12 +272,12 @@ independently of automation classification).
 
 ## Verify with the portable binary
 
-From the repository root, using Python 3.9+ and the portable `rattle/rust` build:
+From the repository root, using Python 3.9+ and the portable `.` build:
 
 ```sh
 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=line-tables-only \
-  cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-EXOGRAPH_BINARY=rattle/rust/target/debug/exograph \
+  cargo build --manifest-path Cargo.toml --locked -p exograph
+EXOGRAPH_BINARY=target/debug/exograph \
   python3 examples/approval-check/test_approval_check.py -v
 ```
 

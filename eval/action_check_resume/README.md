@@ -114,8 +114,8 @@ From the repository root with Git, Python 3.9+, Cargo and OpenSSL (for the
 local loopback TLS proxy):
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-EXOGRAPH=rattle/rust/target/debug/exograph \
+cargo build --manifest-path Cargo.toml --locked -p exograph
+EXOGRAPH=target/debug/exograph \
   python3 -m unittest discover -s eval/action_check_resume -v
 ```
 
@@ -126,7 +126,7 @@ TLS proxy, a cooperative stdio wrapper around `examples/action-check/server.py`,
 and an independent local submission target):
 
 ```sh
-binary=rattle/rust/target/debug/exograph
+binary=target/debug/exograph
 for case in unchanged replaced revoked missing_authority; do
   python3 eval/action_check_resume/run.py --binary "$binary" --case "$case"
 done

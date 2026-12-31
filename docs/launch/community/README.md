@@ -61,8 +61,8 @@ To check the table and the example in [before-you-post.md](before-you-post.md) a
 program, on invented notes in temporary folders:
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph --bin exograph
-EXOGRAPH_BIN=rattle/rust/target/debug/exograph python3 docs/launch/community/check_test.py
+cargo build --locked --manifest-path Cargo.toml -p exograph --bin exograph
+EXOGRAPH_BIN=target/debug/exograph python3 docs/launch/community/check_test.py
 ```
 
 On 25 December 2026 this passed on Linux x86_64 with the source build at `872f65d3b` and

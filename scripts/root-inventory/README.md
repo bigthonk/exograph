@@ -365,8 +365,8 @@ square of the number of groups.
 ```sh
 python3 -IB scripts/root-inventory/test_inventory.py
 python3 -IB scripts/root-inventory/test_consent.py
-EXOGRAPH_TEST_BINARY=rattle/rust/target/debug/exograph python3 -IB scripts/root-inventory/test_inventory.py
-EXOGRAPH_TEST_BINARY=rattle/rust/target/debug/exograph python3 -IB scripts/root-inventory/test_consent.py
+EXOGRAPH_TEST_BINARY=target/debug/exograph python3 -IB scripts/root-inventory/test_inventory.py
+EXOGRAPH_TEST_BINARY=target/debug/exograph python3 -IB scripts/root-inventory/test_consent.py
 ```
 
 The binary runs include a real local write and both managed policies with

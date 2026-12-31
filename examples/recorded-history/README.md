@@ -11,8 +11,8 @@ repository root. The [time axes evaluation](../../eval/time_axes/README.md)
 creates a corrected copy of its invented vault in a new directory.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH=rattle/rust/target/debug/exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH=target/debug/exograph
 python3 eval/time_axes/run.py --binary "$EXOGRAPH" --keep target/harbor
 python3 examples/recorded-history/history.py --binary "$EXOGRAPH" \
   --root target/harbor/root --as person:alice --vault team/harbor \

@@ -113,8 +113,8 @@ After the retrieval comparison above, use the same binary with `packets.py`.
 For example, with the portable build, run these commands from the repository root.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-binary=rattle/rust/target/debug/exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
+binary=target/debug/exograph
 python3 eval/context_cost/run.py --binary "$binary"
 python3 eval/context_cost/packets.py --binary "$binary"
 python3 eval/context_cost/packets.py --binary "$binary" --json

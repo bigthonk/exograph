@@ -15,7 +15,7 @@ python3 eval/repo_scale/run_test.py                             # checks the eva
 ```
 
 It needs Python 3.9 or newer on Linux or macOS, and git 2.29 or newer. `--binary` takes
-any build, such as the rewrite (`cargo build --release -p exograph` in `rattle/rust`).
+any build, such as the rewrite (`cargo build --release -p exograph` in `.`).
 
 **A size that was not run is reported.** 32 and 100 are optional. A run ends with a table
 and a last line that name all three sizes, as `passed`, `failed` or `not run`, and between
@@ -60,7 +60,7 @@ The original (`src/`):
 | Drift: anchors into the changed repository (links), ms | 0.7 / 0.9 | 0.8 / 0.8 | 1.0 / 1.6 |
 | Drift: anchors into every repository (links, all of them), ms | 3.8 / 4.4 | 20.4 / 22.2 | 104.7 / 116.0 |
 
-The rewrite (`rattle/rust/`), on the same corpus:
+The rewrite (`./`), on the same corpus:
 
 | Repositories | 8 | 32 | 100 |
 |---|---|---|---|
@@ -84,7 +84,7 @@ The rewrite (`rattle/rust/`), on the same corpus:
 - **A search that covers code slows down sharply between 32 and 100 repositories**: 13 to
   24 times slower in the original and 28 to 85 times in the rewrite, for 3 times the
   repositories. Both keep at most 32 repositories open in a session (`MAX_OPEN` in
-  `src/mcp/views.rs` and `rattle/rust/crates/exo_tools/src/store.rs`) and close the one
+  `src/mcp/views.rs` and `crates/exo_tools/src/store.rs`) and close the one
   used longest ago, so a search that visits more than 32 in order opens every one of them
   again each time. In a trial build of the rewrite with room for 128, the same three
   searches took 3.2, 0.9 and 3.0 ms at 100. The limit is there to save file descriptors,
@@ -178,8 +178,8 @@ After the scale run, use the same binary for the impact question. This companion
 builds fresh copies of the same mirrors in a temporary home. It needs no saved root.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-python3 -B eval/repo_scale/impact.py --binary rattle/rust/target/debug/exograph --sizes 8 32
+cargo build --manifest-path Cargo.toml --locked -p exograph
+python3 -B eval/repo_scale/impact.py --binary target/debug/exograph --sizes 8 32
 python3 -B eval/repo_scale/impact_test.py
 ```
 

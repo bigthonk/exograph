@@ -14,7 +14,7 @@ the portable Rust build and Node 24. The display check imports TypeScript direct
 ```sh
 (cd ui && npm ci && npx playwright install chromium-headless-shell && npm run build)
 host=$(rustc --print host-tuple)
-CARGO_PROFILE_DEV_OPT_LEVEL=1 cargo build --locked --manifest-path rattle/rust/Cargo.toml \
+CARGO_PROFILE_DEV_OPT_LEVEL=1 cargo build --locked --manifest-path Cargo.toml \
   --package exograph --bin exograph --features ui --target "$host" --target-dir target/portable
 export EXOGRAPH_BIN="$PWD/target/portable/$host/debug/exograph"
 export E2E_STRICT=1 E2E_WORKERS=1

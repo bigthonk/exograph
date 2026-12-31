@@ -129,7 +129,7 @@ npx vitest run src/timeline/reflections
 To hold the example against a server, build one and ask again:
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
 cd ui
-node src/timeline/reflections/example/capture.mjs ../rattle/rust/target/debug/exograph --check
+node src/timeline/reflections/example/capture.mjs ../target/debug/exograph --check
 ```

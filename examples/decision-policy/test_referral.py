@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-BINARY = os.environ.get("EXOGRAPH_BINARY", HERE.parents[1] / "rattle/rust/target/debug/exograph")
+BINARY = os.environ.get("EXOGRAPH_BINARY", HERE.parents[1] / "target/debug/exograph")
 
 
 def proposal(actor, status):

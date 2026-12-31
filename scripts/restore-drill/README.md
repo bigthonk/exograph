@@ -24,9 +24,9 @@ available, `CAPTURE` to a capture metadata JSON file kept outside the backup.
 Use real paths without symlinks or `..`.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
 python3 -I scripts/restore-drill/preflight.py "$BACKUP" \
-  --binary rattle/rust/target/debug/exograph --as person:alice --capture "$CAPTURE"
+  --binary target/debug/exograph --as person:alice --capture "$CAPTURE"
 ```
 
 Omit `--capture` when no capture attestation accompanied the archive. Pass
@@ -180,9 +180,9 @@ the same revision as the original. Set `BACKUP` to the stopped copy and
 executable outside the backup. Use real paths without symlinks or `..`.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
 python3 -I scripts/restore-drill/drill.py "$BACKUP" \
-  --binary rattle/rust/target/debug/exograph --as person:alice --expect "$EXPECTED"
+  --binary target/debug/exograph --as person:alice --expect "$EXPECTED"
 ```
 
 The drill copies only `exograph.toml`, `vaults/` and `mirrors/`, including hidden
@@ -270,8 +270,8 @@ The drill checks what the selected reader can recover through the tools.
 ## Test with invented data
 
 ```sh
-python3 -IB scripts/restore-drill/preflight_test.py --binary rattle/rust/target/debug/exograph
-python3 -IB scripts/restore-drill/drill_test.py --binary rattle/rust/target/debug/exograph
+python3 -IB scripts/restore-drill/preflight_test.py --binary target/debug/exograph
+python3 -IB scripts/restore-drill/drill_test.py --binary target/debug/exograph
 ```
 
 The tests use Git, synthetic hosted and local roots, and the

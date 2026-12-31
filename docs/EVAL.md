@@ -146,7 +146,7 @@ cargo build --release
 python3 eval/setup_root.py <root>                      # schema-2 config, vaults, first sync (network)
 python3 eval/session.py <root> --out answers.json      # the session; writes to the vaults
 python3 eval/oracle.py <root> --out report.json        # tier 1; the last line is PASS or FAIL
-rm -rf <root>/index
+rm -rf <root>/index/rattle-v1
 target/release/exograph sync --root <root> --no-fetch  # rebuild the index from the mirrors and the vaults
 python3 eval/session.py <root> --replay answers.json   # every read call must answer as before
 ```
@@ -156,9 +156,14 @@ The measurements, which check nothing:
 ```sh
 python3 eval/measure.py <root> sizes
 python3 eval/measure.py <root> queries
-python3 eval/measure.py <root> sync               # fetches three times, deletes <root>/index three times
+python3 eval/measure.py <root> sync               # fetches three times, rebuilds <root>/index/rattle-v1 three times
 python3 eval/measure.py <root> push <scratch dir> # about four minutes: it waits for the poller
 ```
+
+The current size report measures logical bytes under `index/rattle-v1`. It counts
+each repository directory, its text runs and the shared vault. The total includes
+all portable index metadata and excludes older indexes beside it. The SQL row
+counts below describe the historical build only.
 
 The scripts run `target/release/exograph`; `--binary <path>` names another.
 `setup_root.py <root> --mirrors <a root built before>` copies that root's mirrors and
@@ -268,7 +273,7 @@ local hosted server with invented people. No model, no network beyond the loopba
 address, a few seconds:
 
 ```sh
-python3 docs/research/team/rehearsal/run.py --binary rattle/rust/target/debug/exograph
+python3 docs/research/team/rehearsal/run.py --binary target/debug/exograph
 ```
 
 `docs/research/team/rehearsal/README.md` has what the run showed and what it could not.

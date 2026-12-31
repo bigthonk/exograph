@@ -1,0 +1,86 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native Rattle rewrite of //crates/exo_tools (issue #10). The crate is called
+# exo_tools_rt so that its differential tests can link the Rust-dialect twin beside it.
+# `bazel build //rattle/crates/exo_tools` follows this alias.
+alias(
+    name = "exo_tools",
+    actual = ":exo_tools_rt",
+    visibility = ["//visibility:public"],
+)
+
+rattle_library(
+    name = "exo_tools_rt",
+    # The differential corpus is constant arrays of `&str` (src/differential.rt), which
+    # Rattle's REFERENCE.md says need const_eval.
+    const_eval = True,
+    deps = [
+        "@rattle//library/std",
+        # The end of lib.rt: exo_json_rt values to and from the arena, exo_mcp_rt's
+        # error type at the executor seam, and exo_hash_rt for the digests of a
+        # cursor's scope. All plain and total, so that code is too.
+        "//rattle/crates/exo_hash:exo_hash_rt",
+        "//rattle/crates/exo_json:exo_json_rt",
+        "//rattle/crates/exo_mcp:exo_mcp_rt",
+        # src/source.rt, the IO shell: the tools behind exo_cli_rt's seam, which is
+        # written in the native types of these crates, and the native dispatch
+        # (src/tools.rt): exo_cli_rt's answer cut (src/answer.rt), the read set's
+        # anchors (exo_git_rt's ids, exo_vault_rt's anchors) into exo_write_rt's
+        # ReadSet (src/readset.rt), and the session id (exo_write_rt's random_hex
+        # over exo_access_rt's OsRandom, or exo_hash_rt's digest).
+        "//rattle/crates/exo_access:exo_access_rt",
+        "//rattle/crates/exo_cli:exo_cli_rt",
+        "//rattle/crates/exo_config:exo_config_rt",
+        "//rattle/crates/exo_git:exo_git_rt",
+        "//rattle/crates/exo_vault:exo_vault_rt",
+        "//rattle/crates/exo_write:exo_write_rt",
+        # The native tools (src/tools/*.rt) and the helpers they share (src/shared/):
+        # the indexes a synced root holds (exo_code_rt's facts, exo_graph_rt's call
+        # graph, exo_history_rt's history, exo_text_rt's trigrams, exo_notes_rt's
+        # vault index, bound by exo_notes_gate_rt), exo_search_rt's queries over them,
+        # exo_syntax_rt for symbol spans, and exo_diff_rt and exo_regex_rt for read's
+        # diffs and search's patterns. `sync` and the indexer (src/indexing/) write
+        # those indexes, and clone, fetch and ask remotes with exo_smart_rt,
+        # exo_fetch_rt and exo_trust_rt.
+        "//rattle/crates/exo_code:exo_code_rt",
+        "//rattle/crates/exo_diff:exo_diff_rt",
+        "//rattle/crates/exo_fetch:exo_fetch_rt",
+        "//rattle/crates/exo_graph:exo_graph_rt",
+        "//rattle/crates/exo_history:exo_history_rt",
+        "//rattle/crates/exo_notes:exo_notes_rt",
+        "//rattle/crates/exo_notes_gate:exo_notes_gate_rt",
+        "//rattle/crates/exo_regex:exo_regex_rt",
+        "//rattle/crates/exo_search:exo_search_rt",
+        "//rattle/crates/exo_smart:exo_smart_rt",
+        "//rattle/crates/exo_syntax:exo_syntax_rt",
+        "//rattle/crates/exo_text:exo_text_rt",
+        "//rattle/crates/exo_trust:exo_trust_rt",
+    ],
+    # The Rust-dialect twins, for the tests only: exo_tools, which every tool, `sync` and
+    # the dispatch are compared with, and the crates its values and roots are made of.
+    test_deps = [
+        "//crates/exo_access",
+        "//crates/exo_cli",
+        "//crates/exo_config",
+        "//crates/exo_git",
+        "//crates/exo_history",
+        "//crates/exo_json",
+        "//crates/exo_mcp",
+        "//crates/exo_notes",
+        "//crates/exo_search",
+        "//crates/exo_smart",
+        "//crates/exo_text",
+        "//crates/exo_tools",
+        "//crates/exo_write",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_tools_rt_test",
+    size = "large",
+    crate = ":exo_tools_rt",
+    # The clone and fetch test opens a loopback socket (Rattle tags its own such tests so).
+    tags = ["needs_loopback"],
+)

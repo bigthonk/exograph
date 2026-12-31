@@ -831,7 +831,7 @@ def _find_default_binary() -> Path:
         val = os.environ.get(var)
         if val:
             return Path(val)
-    return Path(__file__).resolve().parents[3] / "rattle/rust/target/debug/exograph"
+    return Path(__file__).resolve().parents[3] / "target/debug/exograph"
 
 
 def main(argv: list[str] | None = None) -> int:

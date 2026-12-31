@@ -11,7 +11,7 @@ Related to #564. That issue covers how search focuses the map. This issue makes 
 
 ## Why the repository can disappear
 
-The graph overview derives repository markers from the code anchors of readable notes. Atlas draws those markers as hexagons outside the vault islands. A successfully indexed repository with zero anchors can therefore be absent at every zoom level. See `src/mcp/api/graph.rs` (reefs), `rattle/rust/crates/exo_tools/src/graph.rs` and `ui/src/atlas/model.ts`.
+The graph overview derives repository markers from the code anchors of readable notes. Atlas draws those markers as hexagons outside the vault islands. A successfully indexed repository with zero anchors can therefore be absent at every zoom level. See `src/mcp/api/graph.rs` (reefs), `crates/exo_tools/src/graph.rs` and `ui/src/atlas/model.ts`.
 
 ## Proposed experience
 

@@ -22,7 +22,7 @@ class AssuranceTest(unittest.TestCase):
         for number in range(429, 434):
             self.assertIn(f"/issues/{number})", text)
         for crate in ("exo_notes_gate", "exo_notes", "exo_graph"):
-            self.assertIn(f"//rt/crates/{crate}:{crate}_rt_test", text)
+            self.assertIn(f"//rattle/crates/{crate}:{crate}_rt_test", text)
         self.assertIn(f"/blob/{report.REVISION}/rattle/rt/crates/exo_graph/src/codec.rt#L514", text)
         readme = Path(report.__file__).with_name("README.md").read_text(encoding="utf-8")
         for revision in (report.REVISION, report.COMPILER):
@@ -107,7 +107,7 @@ class AssuranceTest(unittest.TestCase):
 
     def test_cargo_directory_is_only_a_hint(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(report, "RATTLE", Path(tmp) / "rattle"):
-            path = report.RATTLE / "rust/target/debug" / report.EXE
+            path = report.RATTLE.parent / "target/debug" / report.EXE
             path.parent.mkdir(parents=True)
             path.write_bytes(b"synthetic")
             result = report.identify(path)

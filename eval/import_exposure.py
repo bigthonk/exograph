@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """#1337. Who could read a private folder's file names and titles once it is in a vault?
 
-    cargo build --locked --example import
-    cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+    cargo build --locked --manifest-path examples/import/Cargo.toml --examples
+    cargo build --locked --manifest-path Cargo.toml -p exograph
     python3 eval/import_exposure.py
 
 Python standard library only; no model and no network. An invented notebook is planned into
@@ -30,7 +30,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 PLAN = ROOT / "examples/import/plan"
 EXPOSURE = ROOT / "examples/import/exposure/exposure.py"
-EXOGRAPH = ROOT / "rattle/rust/target/debug/exograph"
+EXOGRAPH = ROOT / "target/debug/exograph"
 
 NOTES = {
     "field/Sluice.md": ("Sluice repair log", b"# Sluice repair log\n\nRepaired on 14 May.\n"),

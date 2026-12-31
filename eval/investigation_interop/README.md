@@ -72,9 +72,9 @@ an isolated temporary `HOME` and verify its exported files through the Exograph 
 (requires Python 3.11+ on Linux, Git, and Cargo, matching `examples/investigations/README.md`):
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
 python3 -B eval/investigation_interop/run.py e2e-exograph \
-  --binary rattle/rust/target/debug/exograph
+  --binary target/debug/exograph
 ```
 
 ## What is checked

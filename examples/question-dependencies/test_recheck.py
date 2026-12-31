@@ -17,7 +17,7 @@ from unittest.mock import patch
 import demo as d
 import recheck
 
-BINARY = Path(os.environ.get("EXOGRAPH", d.HERE.parents[1] / "rattle/rust/target/debug/exograph")).resolve()
+BINARY = Path(os.environ.get("EXOGRAPH", d.HERE.parents[1] / "target/debug/exograph")).resolve()
 DAYS = ("2026-04-01", "2026-04-02", "2026-04-03")
 PARK_LOAD = d.needs(d.PARK, d.LOAD)
 

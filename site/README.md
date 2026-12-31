@@ -81,7 +81,7 @@ Keep video out until approved.
 
 ## Checks
 
-From `rattle/rust`, run `cargo test --locked -p exograph --test site` to check
+From `.`, run `cargo test --locked -p exograph --test site` to check
 the page without a network or a browser. The tests verify that
 
 - the lines it prints are the ones the program writes for the demo's story
@@ -102,7 +102,7 @@ the page without a network or a browser. The tests verify that
 ## Changing it
 
 - **The address.** Keep the canonical link, social previews and structured data in
-  `index.html` in sync with `BASE` in `rattle/rust/crates/exograph/tests/site.rs`
+  `index.html` in sync with `BASE` in `crates/exograph/tests/site.rs`
   and `tests/site.rs`. If the site moves, update the links in the guides too.
 - **How it looks.** [`design/README.md`](design/README.md) has the sizes, spaces, colours and
   patterns that the pages share, and how to use one in a page's own CSS.

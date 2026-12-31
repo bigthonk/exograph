@@ -29,8 +29,8 @@ def find_binary():
         return env_bin
     repo_root = HERE.parents[1]
     for rel in (
-        "rattle/rust/target/debug/exograph",
-        "rattle/rust/target/release/exograph",
+        "target/debug/exograph",
+        "target/release/exograph",
         "target/release/exograph",
         "target/debug/exograph",
     ):

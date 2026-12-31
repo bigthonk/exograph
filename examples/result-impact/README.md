@@ -12,8 +12,8 @@ no tasks and sends no messages.
 From the repository root on Linux with Python 3.11+, Git and Cargo, run
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-export EXOGRAPH_BIN="${CARGO_TARGET_DIR:-$PWD/rattle/rust/target}/debug/exograph"
+cargo build --manifest-path Cargo.toml --locked -p exograph
+export EXOGRAPH_BIN="${CARGO_TARGET_DIR:-$PWD/target}/debug/exograph"
 python3 -B -m unittest discover -v -s examples/result-impact
 ```
 

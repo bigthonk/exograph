@@ -11,8 +11,8 @@ From the repository root, on Linux or macOS, with Python 3.9 or later, git and a
 least 1,024 open files:
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-python3 eval/hosted_identity/run.py --binary rattle/rust/target/debug/exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
+python3 eval/hosted_identity/run.py --binary target/debug/exograph
 python3 eval/hosted_identity/hosted_identity_test.py    # the rules themselves, no server
 ```
 
@@ -171,7 +171,7 @@ machine did.
 
 The last row is worth knowing. The server looks at a credential when it has a request's
 head, and it sets no time limit on the body (`body_timeout` in
-[exo_http](../../rattle/rust/crates/exo_http/src/server.rs) is `None`). Contract 7.4 promises
+[exo_http](../../crates/exo_http/src/server.rs) is `None`). Contract 7.4 promises
 a refusal from the *next* request on, so a request already begun can still land. A proxy that
 takes in whole requests, with a time limit, before it passes them on closes that window.
 

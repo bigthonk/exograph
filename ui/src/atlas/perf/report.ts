@@ -504,7 +504,7 @@ export function bottlenecks(results: Results): string[] {
   });
   if (pages) {
     lines.push(
-      `- **Every answer of \`/api/graph\` costs the server time in proportion to the whole root, not to what it returns.** A page of at most 200 notes, and the overview, which returns no notes: ${pages} (p50). The overview, which checks no cursor, costs as much as a page. Both start alike (\`answer\` in \`rattle/rust/crates/exo_tools/src/graph.rs\` brings the notes up to date with the files, takes a snapshot of the index and builds the reader's gate), and each then walks the whole root in its own way: the overview counts every readable note, a page digests every readable note for its cursor and scans its vault. This benchmark does not profile the server, so it cannot say which of these the time is in; issue 407 is the backend baseline.`,
+      `- **Every answer of \`/api/graph\` costs the server time in proportion to the whole root, not to what it returns.** A page of at most 200 notes, and the overview, which returns no notes: ${pages} (p50). The overview, which checks no cursor, costs as much as a page. Both start alike (\`answer\` in \`crates/exo_tools/src/graph.rs\` brings the notes up to date with the files, takes a snapshot of the index and builds the reader's gate), and each then walks the whole root in its own way: the overview counts every readable note, a page digests every readable note for its cursor and scans its vault. This benchmark does not profile the server, so it cannot say which of these the time is in; issue 407 is the backend baseline.`,
     );
   }
   const waiting = each((size) => {

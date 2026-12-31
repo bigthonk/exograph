@@ -9,7 +9,7 @@
 // means; write-report.mjs turns the results into RESULTS.md.
 //
 //   npm run build
-//   cargo build --manifest-path ../rattle/rust/Cargo.toml --locked --release -p exograph --features ui
+//   cargo build --manifest-path ../Cargo.toml --locked --release -p exograph --features ui
 //   node src/atlas/perf/bench.mjs --binary <path to that exograph> [--with-100k]
 //
 //   --sizes 1000,10000   notes in each root (default); --with-100k adds 100000
