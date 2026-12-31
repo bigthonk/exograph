@@ -240,16 +240,18 @@ test('an incomplete copy shows recovery instructions', async t => {
 });
 
 test('text grows with the browser default font size setting (issue 1552)', { timeout: 30_000 }, async t => {
+  const viewports = [
+    { width: 1280, height: 800 },
+    { width: 1000, height: 800 },
+    { width: 390, height: 844 },
+  ];
   const measure = async (defaultFontSize) => {
     const browser = await chromium.launch({
       args: defaultFontSize ? [`--blink-settings=defaultFontSize=${defaultFontSize}`] : [],
     });
     try {
       const results = [];
-      for (const viewport of [
-        { width: 1280, height: 800 },
-        { width: 390, height: 844 },
-      ]) {
+      for (const viewport of viewports) {
         const context = await browser.newContext({ offline: true, viewport });
         const page = await context.newPage();
         await page.goto(demo.href);
@@ -258,6 +260,7 @@ test('text grows with the browser default font size setting (issue 1552)', { tim
           const px = (sel) => Number.parseFloat(getComputedStyle(document.querySelector(sel)).fontSize);
           return {
             root: px('html'),
+            heading: px('h1'),
             switchButton: px('.switch button'),
             label: px('.label'),
             reason: px('.reason'),
@@ -276,16 +279,17 @@ test('text grows with the browser default font size setting (issue 1552)', { tim
       await browser.close();
     }
   };
-  const [baseDesktop] = await measure(0);
+  const base = await measure(0);
   const large = await measure(24);
-  for (const { viewport, metrics, violations } of large) {
+  for (const [index, { viewport, metrics, violations }] of large.entries()) {
+    const expectedBase = base[index].metrics;
     assert.equal(metrics.root, 24);
     assert.equal(metrics.overflows, false, `no overflow at ${viewport.width}x${viewport.height}`);
     assert.deepEqual(violations, [], `axe clean at ${viewport.width}x${viewport.height}`);
-    for (const key of ['switchButton', 'label', 'reason', 'memoryHeading', 'evidence', 'footer']) {
+    for (const key of ['heading', 'switchButton', 'label', 'reason', 'memoryHeading', 'evidence', 'footer']) {
       assert.ok(
-        metrics[key] >= baseDesktop.metrics[key] * 1.45,
-        `${key} at ${viewport.width}px should scale with 24px root (got ${metrics[key]}, base ${baseDesktop.metrics[key]})`,
+        metrics[key] >= expectedBase[key] * 1.45,
+        `${key} at ${viewport.width}px should scale with 24px root (got ${metrics[key]}, base ${expectedBase[key]})`,
       );
     }
   }

@@ -19,8 +19,8 @@ export function Button({
   /** The button itself, to move the focus to it. */
   ref?: Ref<HTMLButtonElement> | undefined;
 }) {
-  const height = /\b(?:min-)?h-/.test(className) ? '' : 'min-h-9';
-  const padY = /\bpy-/.test(className) ? '' : 'py-1';
+  const height = /(?:^|\s)(?:min-)?h-\S+/.test(className) ? '' : 'min-h-9';
+  const padY = /(?:^|\s)py-\S+/.test(className) ? '' : 'py-1';
   return (
     <button
       type={type}

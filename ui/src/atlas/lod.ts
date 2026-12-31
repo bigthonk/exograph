@@ -114,6 +114,19 @@ const CHAR = { vault: 8.4, folder: 7.6, title: 6.9 };
 export const REEF_MIN = 15;
 const MAX_TITLES = 320;
 
+/** Bounding box of the outside-view notification pill, shared by planner and renderer. */
+export function outsideBounds(
+  viewportWidth: number,
+  scale = 1,
+): { x: number; y: number; width: number; height: number } {
+  return {
+    x: 10,
+    y: 10,
+    width: Math.max(120, Math.min(Math.round(280 * scale), viewportWidth - 20)),
+    height: Math.round(27 * scale),
+  };
+}
+
 function overlaps(a: Label, b: Label): boolean {
   return (
     Math.abs(a.x - b.x) * 2 < a.width + b.width + 8 &&
@@ -305,8 +318,28 @@ export function planFrame(
   }
   // A stable sort: within a rank the order stays the vault-id order of the islands.
   for (const planned of [...islands].sort((a, b) => rank(a.island.id) - rank(b.island.id))) {
-    if (planned.label && free(planned.label, taken)) taken.push(planned.label);
-    else planned.label = null;
+    if (!planned.label) continue;
+    const pill: Label | null =
+      lod === 0
+        ? (() => {
+            const count = planned.island.count;
+            const text = `${count.toLocaleString()} ${count === 1 ? 'note' : 'notes'}`;
+            const pillH = Math.round(20 * scale);
+            return {
+              text,
+              x: planned.label.x,
+              y: planned.label.y + Math.round(16 * scale) + pillH / 2,
+              width: text.length * char.title + Math.round(16 * scale),
+              height: pillH,
+            };
+          })()
+        : null;
+    if (free(planned.label, taken) && (!pill || free(pill, taken))) {
+      taken.push(planned.label);
+      if (pill) taken.push(pill);
+    } else {
+      planned.label = null;
+    }
   }
 
   const part = groups ? partOfSelection(scene, state) : null;
@@ -557,11 +590,17 @@ export function planFrame(
       note.y + (plan.discs.find((d) => d.key === note.key)?.r ?? note.r),
     );
     const titleYOff = Math.round(10 * scale);
+    const maxTitleW = Math.max(0, Math.min(Math.round(220 * scale), viewport.width - EDGE * 2));
+    const rawTitleW = note.note.title.length * char.title + 6;
+    const titleText =
+      rawTitleW > maxTitleW
+        ? (cutTo(note.note.title, maxTitleW, char.title) ?? note.note.title)
+        : note.note.title;
     const label: Label = {
-      text: note.note.title,
+      text: titleText,
       x: at.x,
       y: at.y + titleYOff,
-      width: Math.min(Math.round(220 * scale), note.note.title.length * char.title) + 6,
+      width: Math.min(maxTitleW, titleText.length * char.title + 6),
       height: labelH,
     };
     if (state.repoName && plan.groups.length) {
@@ -571,6 +610,7 @@ export function planFrame(
         Math.round(12 * scale);
       const dx = label.width / 2 + offset;
       const edgeY = Math.round(11 * scale);
+      const outside = plan.outside ? outsideBounds(viewport.width, scale) : null;
       const choices: [number, number][] = [
         [0, offset],
         [0, -offset],
@@ -582,7 +622,12 @@ export function planFrame(
       for (const [x, y] of choices) {
         const alt = { ...label, x: center.x + x, y: center.y + y };
         if (alt.x + alt.width / 2 > viewport.width - 160 && alt.y > viewport.height - 56) continue;
-        if (plan.outside && alt.y < Math.round(46 * scale) && alt.x - alt.width / 2 < 280) continue;
+        if (
+          outside &&
+          alt.y - alt.height / 2 < outside.y + outside.height + 8 &&
+          alt.x - alt.width / 2 < outside.x + outside.width + 8
+        )
+          continue;
         if (
           alt.x - alt.width / 2 < 3 ||
           alt.x + alt.width / 2 > viewport.width - 3 ||
@@ -601,6 +646,7 @@ export function planFrame(
       label.x = keptInside(center.x, label.width, viewport.width);
       label.y = Math.max(edgeY, Math.min(viewport.height - Math.round(12 * scale), label.y));
     }
+    if (force) label.x = keptInside(label.x, label.width, viewport.width);
     if (endpoint && !free(label, titleTaken)) label.y -= 2 * (note.r * camera.zoom + titleYOff);
     if (force || (free(label, titleTaken) && (endpoint || clearOfDiscs(label, note.key)))) {
       titled.add(note.key);

@@ -19,7 +19,7 @@ button { background: none; border: 0; border-radius: 8px; }
   letter-spacing: .08em;
 }
 .label { color: var(--link); }
-h1 { margin: 8px 0; font-size: clamp(2.375rem, 6vw, 3.75rem); }
+h1 { margin: 8px 0; font-size: 3.75rem; }
 .intro, footer { color: var(--muted); }
 .replay {
   margin: 28px 0 16px;
@@ -103,11 +103,15 @@ summary:hover { text-decoration: underline; }
 #evidence p { margin: 4px 0 12px; }
 footer { font-size: 0.875rem; text-align: center; }
 
+@media (max-width: 1000px) {
+  h1 { font-size: 2.75rem; }
+}
+
 @media (max-width: 740px) {
   .band { max-width: 540px; }
   .top { padding-block: 8px; }
   main.band { padding-top: 24px; }
-  h1 { font-size: clamp(1.875rem, 9vw, 2.75rem); }
+  h1 { font-size: 2.25rem; }
   .replay { grid-template-columns: 1fr; margin-top: 20px; }
   #answer { padding: 20px 0; }
   .reason { padding-top: 12px; margin-top: 16px; }

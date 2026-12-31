@@ -7,7 +7,7 @@ import tokens from '../theme/tokens.css?raw';
 import { fitBounds, type Camera } from './camera';
 import { answerFromWorld, makeFixtureWorld, type FixtureWorld } from './fixture';
 import { layoutGroups, noteKey, type Island } from './layout';
-import { keptInside, lodFor, planFrame, type FrameState, type Label } from './lod';
+import { keptInside, lodFor, outsideBounds, planFrame, type FrameState, type Label } from './lod';
 import {
   NO_FILTERS,
   buildScene,
@@ -629,9 +629,16 @@ describe('a painted frame', () => {
       viewport,
       state({ textScale: 1.5 }),
     );
-    expect(zoomed.titles.length).toBeGreaterThan(0);
+    expect(zoomed.titles.length).toBeGreaterThanOrEqual(5);
     expect(zoomed.titles.every((t) => t.label.height === 24)).toBe(true);
-    const labels: Label[] = zoomed.titles.map((t) => t.label);
+    const labels: Label[] = [
+      ...zoomed.islands.flatMap((i) => (i.label ? [i.label] : [])),
+      ...zoomed.folders.flatMap((f) => (f.label ? [f.label] : [])),
+      ...zoomed.reefs.flatMap((r) => (r.label ? [r.label] : [])),
+      ...zoomed.sources.flatMap((s) => (s.label ? [s.label] : [])),
+      ...zoomed.titles.map((t) => t.label),
+    ];
+    expect(labels.length).toBeGreaterThanOrEqual(zoomed.titles.length);
     for (let i = 0; i < labels.length; i++) {
       for (let j = i + 1; j < labels.length; j++) {
         const a = labels[i];
@@ -643,6 +650,121 @@ describe('a painted frame', () => {
         expect(collides).toBe(false);
       }
     }
+  });
+
+  it('reserves scaled LOD 0 vault count pills so they do not cover neighboring vault names', () => {
+    const world = buildWorld(
+      [
+        { id: 'org', notes: 20 },
+        { id: 'team/a', notes: 20 },
+      ],
+      [],
+    );
+    const [first, second] = world.islands;
+    if (!first || !second) throw new Error('two islands');
+    // Place centers at the same screen x, 48px apart vertically at zoom 0.25.
+    const spaced = {
+      ...world,
+      islands: [
+        { ...first, cx: 0, cy: 0, r: 40 },
+        { ...second, cx: 0, cy: 192, r: 40 },
+      ],
+    };
+    const scene = buildScene(spaced, []);
+    const plan = planFrame(scene, { x: 0, y: 96, zoom: 0.25 }, viewport, state({ textScale: 1.5 }));
+    expect(plan.lod).toBe(0);
+    // The first vault's scaled count pill reaches into the second vault's name box, so the
+    // second vault name gives way instead of being painted under the pill.
+    expect(plan.islands.map((i) => i.label !== null)).toEqual([true, false]);
+  });
+
+  it('caps forced selected and hovered note titles within narrow viewports at 24px root', () => {
+    const [org] = loadedFrom(makeFixtureWorld(['org'], 40));
+    if (!org) throw new Error('no vault');
+    const folder = org.folders[0];
+    const target = folder?.notes[0];
+    if (!folder || !target) throw new Error('no note');
+    const longTitle = 'W'.repeat(32);
+    const modified: LoadedVault = {
+      ...org,
+      folders: org.folders.map((f, fi) =>
+        fi === 0
+          ? {
+              ...f,
+              notes: f.notes.map((n, ni) => (ni === 0 ? { ...n, title: longTitle } : n)),
+            }
+          : f,
+      ),
+    };
+    const folders = modified.folders.map((f) => ({ path: f.path, notes: f.notes.length }));
+    const scene = buildScene(layoutGroups([{ id: 'org', notes: 40 }], 'org', folders, []), [
+      modified,
+    ]);
+    const key = noteKey('org', target.path);
+    const placed = scene.notes.get(key);
+    if (!placed) throw new Error('missing placed note');
+    const narrow = { width: 320, height: 480 };
+    for (const patch of [{ selected: key }, { hovered: key }] as const) {
+      const plan = planFrame(
+        scene,
+        { x: placed.x, y: placed.y, zoom: 1 },
+        narrow,
+        state({ ...patch, repoName: (id) => id, textScale: 1.5 }),
+      );
+      const entry = plan.titles.find((t) => t.note.key === key);
+      expect(entry).toBeDefined();
+      if (!entry) continue;
+      expect(entry.label.width).toBeLessThanOrEqual(narrow.width - 8);
+      expect(entry.label.x - entry.label.width / 2).toBeGreaterThanOrEqual(0);
+      expect(entry.label.x + entry.label.width / 2).toBeLessThanOrEqual(narrow.width);
+      expect(entry.label.text.endsWith('…')).toBe(true);
+    }
+  });
+
+  it('keeps the outside-view pill within its planned reservation at 24px root', () => {
+    const [org] = loadedFrom(makeFixtureWorld(['org'], 40));
+    if (!org) throw new Error('no vault');
+    const folders = org.folders.map((f) => ({ path: f.path, notes: f.notes.length }));
+    const scene = buildScene(layoutGroups([{ id: 'org', notes: 40 }], 'org', folders, []), [org]);
+    const note = [...scene.notes.values()][0];
+    if (!note) throw new Error('no note');
+    const narrow = { width: 600, height: 480 };
+    const box = outsideBounds(narrow.width, 1.5);
+    const plan = planFrame(
+      scene,
+      { x: note.x, y: note.y, zoom: 1 },
+      narrow,
+      state({ selected: note.key, repoName: (id) => id, textScale: 1.5 }),
+    );
+    const longSource = 'S'.repeat(60);
+    const planWithOutside = {
+      ...plan,
+      outside: { sources: 1, links: 0, title: longSource },
+    };
+    withPath2D();
+    const recorded = recordingContext();
+    drawFrame(recorded.ctx, {
+      plan: planWithOutside,
+      camera: { x: note.x, y: note.y, zoom: 1 },
+      viewport: narrow,
+      dpr: 1,
+      palette: { ...PALETTE, textScale: 1.5 },
+      selected: note.key,
+      hovered: null,
+      treeFocus: null,
+      neighbourhood: null,
+      asOf: null,
+      lineMarks: null,
+      pulses: [],
+      counts: new Map(scene.world.islands.map((i) => [i.id, i.count])),
+      kinds: new Map(scene.world.islands.map((i) => [i.id, i.kind])),
+    });
+    const rectCall = recorded.calls.find(
+      (c) => c.name === 'roundRect' && c.args[0] === box.x && c.args[1] === box.y,
+    );
+    expect(rectCall).toBeDefined();
+    expect(Number(rectCall?.args[2])).toBeLessThanOrEqual(box.width);
+    expect(Number(rectCall?.args[3])).toBe(box.height);
   });
 });
 

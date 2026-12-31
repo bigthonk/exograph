@@ -39,6 +39,7 @@ import {
   type MapFocus,
   type Palette,
 } from './render';
+import { subscribeTextScale } from './textScale';
 
 export interface ViewInfo {
   zoom: number;
@@ -188,6 +189,13 @@ export class AtlasEngine {
     if (new URLSearchParams(window.location.search).has('perf')) {
       window.__exographAtlasPerf = { frames: [], crisp: [], ends: [], updates: [], drawn: [] };
     }
+    this.cleanups.push(
+      subscribeTextScale(() => {
+        this.palette = null;
+        this.snapshot = null;
+        this.schedule();
+      }),
+    );
     this.resize();
     if (typeof ResizeObserver !== 'undefined') {
       const observer = new ResizeObserver(() => {
@@ -206,7 +214,7 @@ export class AtlasEngine {
     });
     themes.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-theme', 'data-motion', 'style'],
+      attributeFilter: ['data-theme', 'data-motion'],
     });
     this.cleanups.push(() => {
       themes.disconnect();

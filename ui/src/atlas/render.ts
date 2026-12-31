@@ -5,7 +5,7 @@
 import { edgeValidOn, passes, type Scene } from './model';
 import type { Camera, Viewport } from './camera';
 import type { Group, Island, PlacedNote, VaultKind } from './layout';
-import { edgeEnd, REEF_MIN, type FramePlan, type Label } from './lod';
+import { edgeEnd, outsideBounds, REEF_MIN, type FramePlan, type Label } from './lod';
 import type { SceneEdgeKind } from './model';
 import { readTextScale } from './textScale';
 
@@ -882,24 +882,28 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
         .filter(Boolean)
         .join(' · ') + ' outside view';
     ctx.font = `${px(12)} ${sans}`;
-    const pillH = Math.round(27 * scale);
-    const cy = 10 + Math.round(pillH / 2);
+    const box = outsideBounds(viewport.width, scale);
+    const cy = box.y + Math.round(box.height / 2);
+    const padCitation = Math.round(40 * scale);
+    const padMessage = Math.round(22 * scale);
     const citation =
-      sources === 1 && !links && title && ctx.measureText(title).width < viewport.width - 65
+      sources === 1 && !links && title && ctx.measureText(title).width + padCitation <= box.width
         ? title
         : null;
-    const w = ctx.measureText(citation ?? message).width + Math.round((citation ? 40 : 22) * scale);
+    const pad = citation ? padCitation : padMessage;
+    const w = Math.min(box.width, ctx.measureText(citation ?? message).width + pad);
+    const maxTextW = Math.max(1, w - pad + Math.round(8 * scale));
     ctx.fillStyle = p.surface;
     ctx.strokeStyle = p.line;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(10, 10, w, pillH, Math.round(pillH / 2));
+    ctx.roundRect(box.x, box.y, w, box.height, Math.round(box.height / 2));
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = p.fg;
     if (citation) {
-      ctx.fillText('↗', 10 + Math.round(14 * scale), cy);
-      ctx.fillText(citation, 10 + Math.round(9 * scale) + w / 2, cy);
-    } else ctx.fillText(message, 10 + w / 2, cy);
+      ctx.fillText('↗', box.x + Math.round(14 * scale), cy);
+      ctx.fillText(citation, box.x + Math.round(9 * scale) + w / 2, cy, maxTextW);
+    } else ctx.fillText(message, box.x + w / 2, cy, maxTextW);
   }
 }
