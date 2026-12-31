@@ -341,9 +341,11 @@ fn https_uses_a_configured_helper() {
         .unwrap();
     let port: u16 = port.trim().parse().unwrap();
     f.configure(&format!("https://localhost:{port}/work/.git"));
+    // Reset inherited helpers before exercising the fixture. Git otherwise
+    // also asks system helpers (including macOS Keychain) to store test logins.
     fs::write(
         f.0.join(".gitconfig"),
-        "[credential]\n helper = !missing-helper\n",
+        "[credential]\n helper =\n helper = !missing-helper\n",
     )
     .unwrap();
     let error = f.sync(false);
@@ -351,7 +353,7 @@ fn https_uses_a_configured_helper() {
     f.no_clone();
     fs::write(
         f.0.join(".gitconfig"),
-        "[credential]\n helper = !sh $HOME/helper\n",
+        "[credential]\n helper =\n helper = !sh $HOME/helper\n",
     )
     .unwrap();
     fs::write(
