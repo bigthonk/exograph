@@ -49,6 +49,12 @@ function startingText(kind: TriageKind, item: ReviewItem, draft: CorrectionDraft
 
 const MAX_TEXT = 2000;
 
+const EVIDENCE = {
+  unsourced: 'Unsourced',
+  source: 'Source',
+  anchor: 'Anchor in the text',
+} as const;
+
 const STALE = 'The note changed since this draft. Your text is kept; submit again.';
 
 function asApiError(error: unknown): ApiError {
@@ -490,13 +496,7 @@ function TriageForm({
                   {entry.title}
                 </label>
               ))}
-              {(
-                [
-                  ['unsourced', 'Unsourced'],
-                  ['source', 'Source'],
-                  ['anchor', 'Anchor in the text'],
-                ] as const
-              ).map(([value, name]) => (
+              {(['unsourced', 'source', 'anchor'] as const).map((value) => (
                 <label key={value} className="flex items-center gap-2 text-md text-fg">
                   <input
                     type="radio"
@@ -506,7 +506,7 @@ function TriageForm({
                       setMode(value);
                     }}
                   />
-                  {name}
+                  {EVIDENCE[value]}
                 </label>
               ))}
               {mode === 'unsourced' ? (
@@ -590,9 +590,7 @@ function TriageForm({
                 <section aria-label="Recovered draft" className="break-words whitespace-pre-wrap">
                   <p>Your unsaved draft</p>
                   <p>{restored.text}</p>
-                  <p>
-                    Evidence: {restored.mode === 'anchor' ? 'Anchor in the text' : restored.mode}
-                  </p>
+                  <p>Evidence: {EVIDENCE[restored.mode]}</p>
                   {restored.unsourced ? <p>Where stated: {restored.unsourced}</p> : null}
                   {restored.source ? <p>Source title: {restored.source}</p> : null}
                   {restored.picked.length ? (

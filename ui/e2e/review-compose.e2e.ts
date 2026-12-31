@@ -633,23 +633,22 @@ test.describe('human writes from the browser', () => {
         } else {
           // The old hosted credential still works. Change only the sign-in fragment.
           await page.evaluate((hash) => {
-            window.location.hash = hash;
+            window.location.replace(hash);
           }, new URL(next.link()).hash);
         }
         await expect(dialog.getByText(/Draft restored/)).toBeVisible();
         await expect(text).toHaveValue(correction);
         await expect(where).toHaveValue('planning call');
-        if (action === 'Supersede' && identityTrust() === 'local') {
-          await page.goBack();
-          await expect(page).toHaveURL(/\/status$/);
-          await expect(text).toHaveValue(correction);
-          await page.goForward();
-          await expect(page).toHaveURL(/\/review$/);
-          await expect(where).toHaveValue('planning call');
-        }
+        await page.goBack();
+        await expect(page).toHaveURL(/\/status$/);
+        await expect(text).toHaveValue(correction);
+        await page.goForward();
+        await expect(page).toHaveURL(/\/review$/);
+        await expect(where).toHaveValue('planning call');
         expect(sessions.writes).toHaveLength(0);
         await append.click();
         await expect(page.getByText(/^Appended 1 line to /)).toBeAttached();
+        if (route === 'correct') await expect(page).toHaveURL(/[?&]correction=[0-9a-f]+/);
         await expectWriteSession(next, sessions, `/api/review/${route}`);
         expectHumanLine(desk.root, vault, path, before, {
           category: route === 'correct' ? 'supersedes' : 'endorsed',

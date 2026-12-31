@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Route, Routes, useLocation } from 'react-router';
+import { Route, RouterProvider, Routes, createMemoryRouter, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError, type SessionInfo } from '../api/client';
@@ -12,9 +12,9 @@ import type {
   ReviewItem,
   Session,
 } from '../api/generated';
+import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
-import { useSession } from '../app/session-context';
-import { CaptureHost } from '../compose/CaptureHost';
+import { ThemeProvider } from '../theme/theme';
 import { appendResult, fakeApi, signedIn, WRITER } from '../compose/testing';
 import { forgetVaultSources } from '../compose/useVaultSources';
 import {
@@ -192,16 +192,6 @@ function delayedReply() {
 }
 
 describe('an interrupted Review draft', () => {
-  function Inbox() {
-    const { state } = useSession();
-    return state.status === 'ready' ? (
-      <>
-        <ReviewPage />
-        <CaptureHost />
-      </>
-    ) : null;
-  }
-
   function signIn(token: string) {
     window.history.replaceState(null, '', `/review#token=${token}`);
     act(() => {
@@ -219,16 +209,17 @@ describe('an interrupted Review draft', () => {
       ...draftOf(DEFECT),
       offered_sources: [{ title: 'Minutes' }],
     });
+    const router = createMemoryRouter(ROUTES, { initialEntries: ['/review'] });
     render(
-      signedIn(
+      <ThemeProvider>
         <SessionProvider client={api}>
-          <Inbox />
-        </SessionProvider>,
-      ),
+          <RouterProvider router={router} />
+        </SessionProvider>
+      </ThemeProvider>,
     );
     await user.click(await screen.findByRole('button', { name: action }));
     await user.type(await screen.findByLabelText('Where the owner stated it'), 'team meeting');
-    return { user, api, bound };
+    return { user, api, bound, router };
   }
 
   it.each([
@@ -267,6 +258,10 @@ describe('an interrupted Review draft', () => {
       );
       await user.click(screen.getByRole('button', { name: 'Append' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(
+        screen.getByText(`${action === 'Endorse' ? 'Endorsed' : 'Dismissed'} (indexing…)`),
+      ).toBeVisible();
+      expect(screen.getByText('Appended 1 line to New title.')).toBeInTheDocument();
       expect(calls).toHaveBeenCalledTimes(2);
       expect(calls).toHaveBeenLastCalledWith(
         route,
@@ -278,6 +273,39 @@ describe('an interrupted Review draft', () => {
       expect(screen.queryByRole('dialog')).toBeNull();
     },
   );
+
+  it('marks a recovered correction as pending and opens its correction check', async () => {
+    const { user, router } = await start('Correct');
+    signIn('fresh');
+    await screen.findByText(/Draft restored/);
+    await user.click(screen.getByRole('button', { name: 'Append' }));
+    expect(await screen.findByText('Superseded (indexing…)')).toBeVisible();
+    expect(new URLSearchParams(router.state.location.search).get('correction')).toBe(
+      'feedfacecafe',
+    );
+  });
+
+  it('holds inbox readings under a recovered dialog and returns focus on Escape', async () => {
+    const { user, api } = await start('Endorse');
+    signIn('fresh');
+    await screen.findByText(/Draft restored/);
+    const readings = () =>
+      api.calls.filter((c) => c.tool === 'review' && (c.args as { limit?: number }).limit === 50)
+        .length;
+    const before = readings();
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1400));
+    });
+    expect(readings()).toBe(before);
+    await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 1, name: 'Review' })).toHaveFocus(),
+    );
+    await waitFor(() => expect(readings()).toBe(before + 1), { timeout: 3000 });
+  });
 
   it('keeps text available after the draft read fails, through retry and another restart', async () => {
     const { user, bound } = await start('Correct');

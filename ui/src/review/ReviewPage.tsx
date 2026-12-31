@@ -225,6 +225,7 @@ function ItemCard({
 
 export default function ReviewPage() {
   const session = useReadySession();
+  const { triageSavedRef, suppressUrlComposer } = useSession();
   const api = useApi();
   const [params, setParams] = useSearchParams();
   const raw = params.get('kind');
@@ -303,12 +304,14 @@ export default function ReviewPage() {
   // the queue, and a line it replaced leaves. The badge follows the same signal itself.
   // Not under an open composer: the queue stays as the person saw it when they chose
   // the item, and is read once when the composer closes.
+  // The shell suppresses view composers while it hosts a recovered dialog.
+  const composing = triage !== null || suppressUrlComposer === true;
   useMemoryRefresh(
     () => {
       queue.refreshQuietly();
       refreshCountsQuietly();
     },
-    triage !== null,
+    composing,
     { onItsWay: queue.refreshingQuietly, callOff: queue.cancelQuiet },
   );
 
@@ -323,7 +326,7 @@ export default function ReviewPage() {
     links.current[next]?.focus();
   };
   useCharacterKeys(
-    triage
+    composing
       ? {}
       : {
           j: () => {
@@ -337,7 +340,6 @@ export default function ReviewPage() {
 
   // The shell keeps a recovered dialog open across navigation. While this inbox is
   // mounted, handle its success exactly like a write from a card on the page.
-  const { triageSavedRef } = useSession();
   const saved: TriageSaved = (item, kind, result, title) => {
     const key = itemKey(item);
     const label = kind === 'replace' ? 'Superseded' : kind === 'dismiss' ? 'Dismissed' : 'Endorsed';
