@@ -31,6 +31,10 @@
     "run": false,
     "why": "needs a staged release archive (--target and --name)"
   },
+  "eval/release_handoff/test_companion.py": {
+    "run": false,
+    "why": "needs a staged release archive (--target and --name)"
+  },
   "eval/rewrite/run_test.py": {
     "args": ["--binary", "{binary}", "-v"],
     "skipped": 1,
