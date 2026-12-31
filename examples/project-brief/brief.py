@@ -178,7 +178,7 @@ class Record:
         self.endorsements = {}                 # by a person, for each line
         for line in list(self.lines.values()):
             if (line.category == "endorsed" and line.actor.startswith("person:")
-                    and line.obs["provenance"] == "stated" and line.obs["author"]["kind"] == "human"
+                    and line.obs["provenance"] == "stated"
                     and is_endorsement(line.quote, line.obs["loc"]["line_id"])):
                 for one in self.targets(line, "endorses"):
                     self.endorsements.setdefault(one.key, []).append(line)
