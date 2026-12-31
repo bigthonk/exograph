@@ -6,6 +6,8 @@
 // provenance (`kind: human`, `#stated`)."
 
 import { createHash } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import type { Locator, Page } from '@playwright/test';
 
@@ -599,6 +601,149 @@ const writes = test.extend<{ desk: { root: string; alice: UiServer } }>({
 });
 
 test.describe('human writes from the browser', () => {
+  for (const [action, line, vault, path, route] of [
+    ['Supersede', AI_LINES.vendor, 'person/alice', 'vendor-shortlist.md', 'correct'],
+    ['Correct', DEFECT.line, DEFECT.vault, DEFECT.path, 'correct'],
+    ['Endorse', AI_LINES.train, 'org', 'handbook/release-train.md', 'accept'],
+    ['Dismiss', AI_LINES.rollbacks, 'org', 'handbook/release-train.md', 'dismiss'],
+  ] as const) {
+    for (const when of ['before editing', 'on restart'] as const) {
+      writes(
+        `Review reports the lost ${action} draft when root identity is missing ${when}`,
+        async ({ page, desk }) => {
+          const marker = join(desk.root, '.exograph-root-id');
+          if (when === 'before editing') writeFileSync(marker, '');
+          await open(page, desk.alice, '/review');
+          await card(page, line).getByRole('button', { name: action }).click();
+          const dialog = page.getByRole('dialog');
+          const text = dialog.getByRole('textbox', { name: /^Text/ });
+          const words = `${await text.inputValue()} Private edit.`;
+          await text.fill(words);
+          await dialog.getByLabel('Where the owner stated it').fill('Private evidence');
+          await desk.alice.stop();
+          await dialog.getByRole('button', { name: 'Append' }).click();
+          const alert = dialog.getByRole('alert');
+          await expect(alert).toBeVisible();
+          if (when === 'before editing') {
+            await expect(alert).not.toContainText('Your draft is kept');
+            await expect(alert).toContainText('Copy your text');
+          } else {
+            await expect(alert).toContainText('Your draft is kept');
+            writeFileSync(marker, '');
+          }
+          await expect(text).toHaveValue(words);
+          const sessions = watchSessions(page);
+          const next = await startUi(desk.root, 'person:alice', new URL(desk.alice.origin).port);
+          try {
+            if (identityTrust() === 'local') {
+              await expect(page.getByLabel('Token')).toBeVisible();
+              await expect(page.getByText(/Private edit|Private evidence/)).toHaveCount(0);
+              if (when === 'before editing') {
+                await expect(page.getByText(/To recover your draft/)).toHaveCount(0);
+                await expect(page.getByText(/Your draft was discarded/)).toBeVisible();
+              } else {
+                await expect(page.getByText(/To recover your draft/)).toContainText(
+                  'cannot verify the memory root',
+                );
+              }
+              await page.getByLabel('Token').fill(next.link());
+              await page.getByRole('button', { name: 'Sign in' }).click();
+            } else {
+              await page.evaluate((hash) => {
+                window.location.replace(hash);
+              }, new URL(next.link()).hash);
+            }
+            await expect(page.getByRole('list', { name: 'Review inbox' })).toBeVisible();
+            await expect(page.getByText(/Your draft was discarded/)).toBeVisible();
+            await expect(page.getByText(/Private edit|Private evidence/)).toHaveCount(0);
+            await expect(dialog).toHaveCount(0);
+            expect(sessions.opened).toHaveLength(0);
+            expect(sessions.writes).toHaveLength(0);
+          } finally {
+            await next.stop();
+          }
+        },
+      );
+    }
+
+    writes(`Review keeps the ${action} draft through a server restart`, async ({ page, desk }) => {
+      const before = noteLines(desk.root, vault, path);
+      await open(page, desk.alice, '/status');
+      await page
+        .getByRole('link', { name: /^Review/ })
+        .first()
+        .click();
+      await card(page, line).getByRole('button', { name: action }).click();
+      const dialog = page.getByRole('dialog', { name: new RegExp(`^${action} line`) });
+      const text = dialog.getByRole('textbox', { name: /^Text/ });
+      const where = dialog.getByLabel('Where the owner stated it');
+      const append = dialog.getByRole('button', { name: 'Append' });
+      const correction = `${await text.inputValue()} Discussed on Friday.`;
+      await text.fill(correction);
+      const source = dialog.getByRole('checkbox', { name: /Vendor call 2026-12-04/ });
+      if (action === 'Supersede') {
+        await source.check();
+        await dialog.getByRole('radio', { name: 'Unsourced' }).check();
+      }
+      await where.fill('planning call');
+      await desk.alice.stop();
+      await append.click();
+      await expect(dialog.getByRole('alert')).toContainText('Your draft is kept');
+      const sessions = watchSessions(page);
+      const next = await startUi(desk.root, 'person:alice', new URL(desk.alice.origin).port);
+      try {
+        if (identityTrust() === 'local') {
+          await expect(page.getByText(/To recover your draft/)).toBeVisible();
+          await page.getByLabel('Token').fill(next.link());
+          await page.getByRole('button', { name: 'Sign in' }).click();
+        } else {
+          // The old hosted credential still works. Change only the sign-in fragment.
+          await page.evaluate((hash) => {
+            window.location.replace(hash);
+          }, new URL(next.link()).hash);
+        }
+        await expect(dialog.getByText(/Draft restored/)).toBeVisible();
+        await expect(text).toHaveValue(correction);
+        await expect(where).toHaveValue('planning call');
+        if (action === 'Supersede') {
+          await expect(source).not.toBeChecked();
+          await expect(dialog.getByText(/Draft restored/)).toContainText('Vendor call 2026-12-04');
+        }
+        await page.goBack();
+        await expect(page).toHaveURL(/\/status$/);
+        await expect(text).toHaveValue(correction);
+        await page.goForward();
+        await expect(page).toHaveURL(/\/review$/);
+        await expect(where).toHaveValue('planning call');
+        if (action === 'Dismiss') {
+          // Finish away from Review. Returning must fetch a fresh inbox even before sync.
+          await page.goBack();
+          await expect(page).toHaveURL(/\/status$/);
+        }
+        expect(sessions.writes).toHaveLength(0);
+        await append.click();
+        if (action === 'Dismiss') {
+          await expect(dialog).toHaveCount(0);
+          await page.goForward();
+          await expect(page.getByRole('list', { name: 'Review inbox' })).toBeVisible();
+          await expect(card(page, line)).toHaveCount(0);
+        } else {
+          await expect(page.getByText(/^Appended 1 line to /)).toBeAttached();
+        }
+        if (route === 'correct') await expect(page).toHaveURL(/[?&]correction=[0-9a-f]+/);
+        await expectWriteSession(next, sessions, `/api/review/${route}`);
+        expectHumanLine(desk.root, vault, path, before, {
+          category: route === 'correct' ? 'supersedes' : 'endorsed',
+          text: correction,
+          evidence: unsourced('planning call'),
+        });
+        await expect(card(page, line)).toHaveCount(0, { timeout: 20_000 });
+      } finally {
+        await next.stop();
+      }
+    });
+  }
+
   writes(
     'Supersede on an AI #inferred line appends one #stated [supersedes] line under alice',
     async ({ page, desk }) => {

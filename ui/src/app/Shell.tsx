@@ -345,6 +345,9 @@ function useStoredSwitch(key: string): [boolean, (on: boolean) => void] {
 
 export function Shell() {
   const sessionCtx = useSession();
+  const [showDraftLoss, setShowDraftLoss] = useState(
+    sessionCtx.state.status === 'ready' && sessionCtx.state.draftLost,
+  );
   const { mode } = useReadySession();
   useEffect(() => {
     if (mode !== 'local') return;
@@ -561,6 +564,15 @@ export function Shell() {
             </div>
           </header>
           <TabBar hrefOf={hrefOf} />
+          {showDraftLoss ? (
+            <div className="flex items-center justify-between gap-3 bg-warning-soft px-4 py-2 text-md text-fg">
+              <p role="alert">
+                Your draft was discarded because the memory root or your access could not be
+                verified. Check the note before appending again.
+              </p>
+              <Button onClick={() => setShowDraftLoss(false)}>Dismiss notice</Button>
+            </div>
+          ) : null}
           {/* Keep absolutely positioned sr-only labels inside the view's scroll area. */}
           <main id="main" tabIndex={-1} className="relative min-h-0 flex-1 overflow-y-auto">
             <Suspense

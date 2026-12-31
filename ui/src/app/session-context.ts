@@ -1,7 +1,7 @@
 import { createContext, useContext, type RefObject } from 'react';
 
 import type { ApiClient, SessionInfo } from '../api/client';
-import type { CaptureDraft } from '../compose/capture-request';
+import type { CaptureDraft, TriageSaved } from '../compose/capture-request';
 
 // Only a non-sensitive outcome may follow the reviewer to the sign-in screen.
 export type ReviewOutcome = 'saved' | 'refused' | 'unknown';
@@ -10,6 +10,10 @@ export interface ActiveReview {
   outcome: ReviewOutcome | null;
 }
 
+/** A form without a verifiable destination registers only the fact of an edit. */
+export type ActiveCapture = CaptureDraft | 'unavailable';
+export type DraftNotice = 'pending' | 'lost';
+
 /** Where the tab stands with the server. */
 export type SessionState =
   | { status: 'loading' }
@@ -17,11 +21,11 @@ export type SessionState =
       status: 'signed-out';
       reason: 'none' | 'rejected';
       review?: ReviewOutcome | undefined;
-      hasDraft?: boolean;
+      draft?: DraftNotice | undefined;
     }
   /** No session: no answer came, or the server answered with an error. */
   | { status: 'unreachable'; error: Error }
-  | { status: 'ready'; session: SessionInfo };
+  | { status: 'ready'; session: SessionInfo; draftLost?: boolean };
 
 export interface SessionValue {
   state: SessionState;
@@ -31,7 +35,9 @@ export interface SessionValue {
   /** An incoming sign-in link may interrupt a review. Sign-out always wins. */
   activeReviewRef?: RefObject<ActiveReview | null>;
   /** Inputs from an open capture or composer form, only while it is mounted. */
-  activeCaptureRef?: RefObject<CaptureDraft | null>;
+  activeCaptureRef?: RefObject<ActiveCapture | null>;
+  /** A recovered dialog can finish over the inbox or after the person navigated away. */
+  triageSavedRef?: RefObject<TriageSaved | null>;
   /** True while an Inspector composer opened from the URL `compose` param is mounted. */
   activeUrlComposerRef?: RefObject<boolean | null>;
   /** Incremented when a sign-out, sign-in, retry, or recovery must drop `?compose=`. */

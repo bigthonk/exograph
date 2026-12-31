@@ -8,7 +8,7 @@ import { tokenFromInput } from '../api/token';
 import { Button } from '../components/Button';
 import { AlertIcon, LogoMark } from '../components/icons';
 import { CONFIG_UNREADABLE, ConfigAdvice } from '../components/states';
-import type { ReviewOutcome } from './session-context';
+import type { DraftNotice, ReviewOutcome } from './session-context';
 
 function Mark() {
   return (
@@ -22,12 +22,12 @@ function Mark() {
 /** Asks for a token: the tab has none, or the server refused the one it had. */
 export function SignIn({
   review,
-  hasDraft,
+  draft,
   rejected,
   onSignIn,
 }: {
   review?: ReviewOutcome | undefined;
-  hasDraft?: boolean | undefined;
+  draft?: DraftNotice | undefined;
   rejected: boolean;
   onSignIn: (token: string) => void;
 }) {
@@ -45,10 +45,15 @@ export function SignIn({
         <code className="text-mono text-fg">exograph ui</code> printed, or paste your credential
         token.
       </p>
-      {hasDraft ? (
+      {draft === 'lost' ? (
+        <p role="status" className="mt-4 text-md text-fg">
+          Your draft was discarded. Check the note before appending again.
+        </p>
+      ) : draft === 'pending' ? (
         <p role="status" className="mt-4 text-md text-fg">
           To recover your draft, paste the new link or token here. Sign in as the same person with
-          access to the same vault in the same memory root. Reloading this page discards the draft.
+          access to the same vault in the same memory root. If the server cannot verify the memory
+          root, the draft will be discarded. Reloading this page discards the draft.
         </p>
       ) : null}
       {review ? (
