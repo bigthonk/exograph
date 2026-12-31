@@ -140,27 +140,42 @@ const counts = (page: Page) => recap(page).locator('dl').first().locator('dt + d
 async function expectWholeWords(page: Page) {
   const tiles = recap(page).locator('dl').first();
   const viewport = page.viewportSize();
-  for (const width of [320, 360, 390, 683, 767, 768, 800, 820, 834, 844, 900, 932, 1000, 1440]) {
-    await page.setViewportSize({ width, height: 1180 });
-    const broken = await tiles.locator('dt, dd').evaluateAll((fields) =>
-      fields.flatMap((field) => {
-        const text = field.firstChild;
-        if (!(text instanceof Text)) return ['missing tile text'];
-        const box = field.getBoundingClientRect();
+  const widths = [320, 360, 390, 683, 767, 768, 800, 820, 834, 844, 900, 932, 1000, 1440];
+  // The type in the tiles stays the same size even with a smaller root font.
+  for (const font of ['', '14px']) {
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size;
+    }, font);
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 1180 });
+      const broken = await tiles.evaluate((list) => {
+        const problems: string[] = [];
+        if (list.querySelectorAll('dt + dd').length !== 4) problems.push('missing tile');
         const range = document.createRange();
-        return [...text.data.matchAll(/\S+/g)].flatMap(({ 0: word, index }) => {
-          range.setStart(text, index);
-          range.setEnd(text, index + word.length);
-          const rects = range.getClientRects();
-          const rect = rects[0];
-          return rects.length === 1 && rect && rect.left >= box.left && rect.right <= box.right
-            ? []
-            : [word];
-        });
-      }),
-    );
-    expect.soft(broken, `split or overflowing words at ${String(width)}px`).toEqual([]);
+        for (const field of list.querySelectorAll('dt, dd')) {
+          const text = field.firstChild;
+          const tile = field.parentElement?.getBoundingClientRect();
+          if (!(text instanceof Text) || !text.data.trim() || !tile) return ['missing tile text'];
+          const box = field.getBoundingClientRect();
+          for (const { 0: word, index } of text.data.matchAll(/\S+/g)) {
+            range.setStart(text, index);
+            range.setEnd(text, index + word.length);
+            const [rect, second] = range.getClientRects();
+            if (
+              !rect ||
+              second ||
+              rect.left < Math.max(box.left, tile.left) ||
+              rect.right > Math.min(box.right, tile.right)
+            )
+              problems.push(word);
+          }
+        }
+        return problems;
+      });
+      expect.soft(broken, `recap at ${String(width)}px, root ${font || 'default'}`).toEqual([]);
+    }
   }
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
   if (viewport) await page.setViewportSize(viewport);
 }
 
