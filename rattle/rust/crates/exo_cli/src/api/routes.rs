@@ -207,6 +207,10 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
             return match head.method.as_str() {
                 "GET" | "HEAD" => {
                     let reply = json(200, &session_info(&config, caller, mode));
+                    // Keep the ordinary API v1 response unchanged.
+                    if head.header("exograph-root-id") != Some("request") {
+                        return reply;
+                    }
                     match root_id(&host.root_dir) {
                         Some(id) => reply.header("exograph-root-id", &id),
                         None => reply,

@@ -474,8 +474,12 @@ fn only_a_signed_in_session_identifies_its_root() {
     let issued = hosted.token("person:alice");
     let mut ids = Vec::new();
     for (f, token) in [(&local, TAB), (&hosted, issued.as_str())] {
-        let session = |token| f.send("GET", "/api/session", token, &[], "");
         let header = "exograph-root-id";
+        let session = |token| f.send("GET", "/api/session", token, &[(header, "request")], "");
+        assert_eq!(
+            f.send("GET", "/api/session", token, &[], "").header(header),
+            None
+        );
         assert_eq!(session("").header(header), None);
         let first = session(token);
         let id = first.header(header).unwrap();

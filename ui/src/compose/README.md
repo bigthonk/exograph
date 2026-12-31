@@ -103,8 +103,9 @@ the form only for the same caller with read and write access to that
 vault in the same memory root. A page reload, including following a link
 that loads a new page, loses the draft.
 
-The signed-in session response carries an optional `Exograph-Root-Id`
-header. The server stores a random identifier in `.exograph-root-id`
+The UI sends `Exograph-Root-Id: request` when fetching the session.
+Only a signed-in response can return the identifier in that header.
+The server stores a random identifier in `.exograph-root-id`
 at the root. Moving, restoring or copying the root with this file keeps
 its identity. Without the file a new identity is created. If either
 session lacks the identifier, including on older servers, the tab cannot

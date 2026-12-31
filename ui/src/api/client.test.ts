@@ -58,6 +58,7 @@ describe('the API client', () => {
     await client.session();
     const [url, init] = fetch.mock.calls[0] ?? [];
     expect(url).toBe('http://127.0.0.1:4747/api/session');
+    expect(new Headers(init?.headers).get('Exograph-Root-Id')).toBe('request');
     expect(init?.method).toBe('GET');
     expect(init?.body).toBeUndefined();
     expect(new Headers(init?.headers).has('Authorization')).toBe(false);

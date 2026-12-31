@@ -40,6 +40,7 @@ import {
 
 /** The header that names the write session a call runs in. */
 export const SESSION_HEADER = 'Exograph-Session';
+const ROOT_HEADER = 'Exograph-Root-Id';
 
 // How a server words that refusal. Its status and code are those of a busy server too.
 const CONFIG_REFUSAL = /^(?:internal: )?the server's config cannot be read(?:: (.*))?$/s;
@@ -265,6 +266,7 @@ export function createClient(options: ClientOptions): ApiClient {
     const token = options.getToken();
     if (token) headers['Authorization'] = `Bearer ${token}`;
     if (method === 'POST') headers['Content-Type'] = 'application/json';
+    if (path === ROUTES.session) headers[ROOT_HEADER] = 'request';
     if (call?.session) headers[SESSION_HEADER] = call.session;
     let response: Response;
     try {
@@ -293,7 +295,7 @@ export function createClient(options: ClientOptions): ApiClient {
       // Every answer of the API is a JSON object; anything else is not an answer.
       if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
         if (path === ROUTES.session) {
-          const id = response.headers.get('Exograph-Root-Id');
+          const id = response.headers.get(ROOT_HEADER);
           return { ...parsed, rootId: id && /^[0-9a-f]{32}$/.test(id) ? id : null };
         }
         return parsed;
