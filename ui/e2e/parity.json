@@ -306,6 +306,12 @@
     },
     {
       "file": "first-memory.e2e.ts",
+      "title": "quick capture on an empty root keeps the draft across a local restart",
+      "mode": "local",
+      "areas": ["editing", "sign-in"]
+    },
+    {
+      "file": "first-memory.e2e.ts",
       "title": "a first-time user goes from an empty root to a decision, why it holds and what it replaced",
       "mode": "local",
       "areas": ["editing", "attribution", "graph"]

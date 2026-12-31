@@ -18,7 +18,7 @@ import { newNoteBlocked } from '../inspector/new-note';
 import { useAsOf } from '../inspector/useAsOf';
 import { inspectHref, type ComposeRequest } from '../provenance';
 import { CaptureForm, type FormHandle } from './CaptureForm';
-import type { CaptureRequest } from './capture-request';
+import type { CaptureDraft, CaptureRequest } from './capture-request';
 import { Choice } from './Choice';
 import { FindMemory } from './FindMemory';
 import { loadComposeRequest, loadCurrentRequest, type LinePlace } from './request';
@@ -26,7 +26,7 @@ import { SavedMemory } from './SavedMemory';
 import { useReopen } from './useReopen';
 
 type Step =
-  | { at: 'add' }
+  | { at: 'add'; draft?: CaptureDraft | undefined }
   /** `kept`: a memory being added waits behind the search. */
   | { at: 'find'; kept: boolean }
   /** `current`: the line that holds now, when this one was replaced. `kept`: as above. */
@@ -35,7 +35,7 @@ type Step =
   | { at: 'saved'; result: AppendResult; from: ComposeRequest; title: string };
 
 function firstStep(request: CaptureRequest): Step {
-  if (request.mode === 'add') return { at: 'add' };
+  if (request.mode === 'add') return { at: 'add', draft: request.draft };
   return request.line
     ? { at: 'load', line: request.line, current: false, kept: false }
     : { at: 'find', kept: false };
@@ -70,12 +70,13 @@ export default function QuickCapture({
     asOf,
     request.mode === 'correct' ? request.line?.vault : undefined,
   );
-  const [shut, setShut] = useState(blocked !== undefined);
+  const restored = request.mode === 'add' ? request.draft : undefined;
+  const [shut, setShut] = useState(blocked !== undefined && !restored);
   if (shut && blocked === undefined) setShut(false);
   const [step, setStep] = useState<Step>(() => firstStep(request));
   // The words typed so far go along when the person finds they meant to correct: into
   // the search, and into the correction. Search words alone are never a draft.
-  const [words, setWords] = useState('');
+  const [words, setWords] = useState(restored?.words ?? '');
   const [query, setQuery] = useState('');
   const addField = useRef<HTMLElement>(null);
   const findField = useRef<HTMLElement>(null);
@@ -150,6 +151,7 @@ export default function QuickCapture({
               className={step.at === 'add' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
             >
               <CaptureForm
+                restored={step.at === 'add' ? step.draft : undefined}
                 request={{
                   kind: 'new',
                   vault: session.vaults.write[0] ?? '',

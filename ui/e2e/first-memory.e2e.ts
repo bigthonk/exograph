@@ -37,6 +37,47 @@ async function withFreshRoot(run_: (root: string, ui: UiServer) => Promise<void>
   }
 }
 
+test('quick capture on an empty root keeps the draft across a local restart', async ({ page }) => {
+  await withFreshRoot(async (root, ui) => {
+    await open(page, ui, '/status');
+    await page.getByRole('button', { name: 'Add a memory' }).click();
+    const add = page.getByRole('dialog', { name: 'Add a memory' });
+    const words = add.getByLabel('What should be remembered?');
+    const topic = add.getByLabel('Topic');
+    const where = add.getByLabel('Where or when was this said?');
+    const save = add.getByRole('button', { name: 'Save' });
+    await words.fill('The launch is\non Friday');
+    await topic.fill('Launch date');
+    await where.fill('planning call');
+    await expect(save).toBeEnabled();
+    await ui.stop();
+    await save.click();
+    await expect(add.getByRole('alert')).toContainText('Your draft is kept');
+
+    const next = await startUi(root, 'person:alice', new URL(ui.origin).port);
+    try {
+      await expect(heading(page, 'Sign in to the inspector')).toBeVisible();
+      await expect(page.getByText(/To recover your draft/)).toBeVisible();
+      await expect(page.locator('body')).not.toContainText('planning call');
+      await page.getByLabel('Token').fill(next.link());
+      await page.getByRole('button', { name: 'Sign in' }).click();
+      await expect(words).toHaveValue('The launch is\non Friday');
+      await expect(words).toBeFocused();
+      await expect(topic).toHaveValue('Launch date');
+      await expect(where).toHaveValue('planning call');
+      await expect(save).toBeEnabled();
+      await expect(add.getByRole('region', { name: 'Preview' })).toContainText(
+        'New topic: Launch date',
+      );
+      await save.click();
+      await expect(page.getByRole('dialog', { name: 'Memory saved' })).toBeVisible();
+      expect(observations(root)).toEqual([expect.stringContaining('The launch is on Friday')]);
+    } finally {
+      await next.stop();
+    }
+  });
+});
+
 /** Fills the open Add dialog and saves it, by keyboard. */
 async function addLaunchDate(page: Page) {
   const add = page.getByRole('dialog', { name: 'Add a memory' });

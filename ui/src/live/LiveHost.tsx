@@ -166,7 +166,7 @@ function ViewerTrace({
     if (trace.status !== 'denied') return;
     // A stream that still holds an older token must not sign out a newer one.
     if (trace.deniedToken !== null && trace.deniedToken !== readToken()) return;
-    signOut();
+    signOut('rejected');
   }, [trace.status, trace.deniedToken, signOut]);
 
   // Clicking a step focuses its places on the atlas (spec 8.6). Away from the atlas, the

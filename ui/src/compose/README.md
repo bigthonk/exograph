@@ -95,6 +95,19 @@ to submit the draft. Each attempt checks the selected decision again.
 The draft stays in the open form for this signed-in person. Closing the
 form, switching callers, signing out or reloading the page discards it.
 
+If the server rejects the tab’s token while **Add a memory** is open,
+paste the new link or credential into the sign-in form in that tab.
+The tab keeps the text, topic, kind, vault, evidence choice and where
+it was said in memory until the next successful sign-in. It reopens
+the form only for the same caller with read and write access to that
+vault. A page reload, including following a link that loads a new page,
+loses the draft.
+
+The restored form looks up the topic again in a new write session.
+Choose any source or ambiguous note again and repeat any comparisons.
+If you already tried to save, check the note before saving again.
+Recovery never submits a write.
+
 ## Limits
 
 - One search takes up to four seconds and asks for 20 hits. It uses up to

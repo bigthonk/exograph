@@ -239,7 +239,9 @@ function Identity() {
       {session.mode === 'hosted' ? (
         <button
           type="button"
-          onClick={signOut}
+          onClick={() => {
+            signOut();
+          }}
           title="Sign out of this tab"
           className="grid size-8 place-items-center rounded-md text-fg-muted hover:bg-surface-2 hover:text-fg"
         >
@@ -280,7 +282,8 @@ function CaptureLoading({ onCancel }: { onCancel: () => void }) {
   const panel = useRef<HTMLDivElement>(null);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
-    panel.current?.focus();
+    // After sign-in the cached form may already have focused its text field.
+    if (!document.activeElement?.closest('[role="dialog"]')) panel.current?.focus();
     const timer = window.setTimeout(() => {
       setSlow(true);
     }, 300);

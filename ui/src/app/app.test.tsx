@@ -314,6 +314,57 @@ describe('the command palette', () => {
 });
 
 describe('quick capture', () => {
+  function openLink(token: string) {
+    window.history.replaceState(null, '', `/status#token=${token}`);
+    act(() => {
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+  }
+
+  it('keeps typing through a rejected link and reopens only the interrupted draft', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ status: STATUS });
+    renderApp(client, '/status');
+    await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+    const label = 'What should be remembered?';
+    await user.type(await screen.findByLabelText(label), 'Private draft');
+    await user.click(screen.getByRole('radio', { name: 'Fact' }));
+    vi.spyOn(client, 'session').mockRejectedValueOnce(new ApiError(401, 'refused', 'unauthorized'));
+    openLink('expired');
+    expect(await screen.findByText(/To recover your draft/)).toBeVisible();
+    expect(document.body).not.toHaveTextContent('Private draft');
+    for (const storage of [window.sessionStorage, window.localStorage]) {
+      expect(JSON.stringify(storage)).not.toContain('Private draft');
+    }
+    openLink('fresh');
+    expect(await screen.findByLabelText(label)).toHaveValue('Private draft');
+    expect(screen.getByRole('radio', { name: 'Fact' })).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    openLink('another');
+    await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+    expect(await screen.findByLabelText(label)).toHaveValue('');
+  });
+
+  it.each([
+    ['another caller', { ...SESSION, caller: { ...SESSION.caller, actor: 'person:bob' } }],
+    ['lost access', { ...SESSION, vaults: { read: ['shared'], write: ['shared'] } }],
+  ])('discards the draft on sign-in with %s', async (_, next) => {
+    const user = userEvent.setup();
+    const client = fakeClient({ status: STATUS });
+    renderApp(client, '/status');
+    await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+    const label = 'What should be remembered?';
+    await user.type(await screen.findByLabelText(label), 'Private draft');
+    vi.spyOn(client, 'session').mockResolvedValueOnce(next);
+    openLink('replacement');
+    await screen.findByRole('heading', { name: 'Status', level: 1 });
+    expect(screen.queryByLabelText(label)).toBeNull();
+    openLink('original');
+    await screen.findByRole('heading', { name: 'Status', level: 1 });
+    expect(screen.queryByLabelText(label)).toBeNull();
+    expect(client.sessions.opened).toHaveLength(1);
+  });
+
   it('opens from the top bar on any view, and gives focus back', async () => {
     const user = userEvent.setup();
     renderApp(fakeClient({ status: STATUS }), '/status');
