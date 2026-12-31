@@ -193,6 +193,92 @@ test('the hidden Add form never sends its restored topic after another root take
   });
 });
 
+for (const action of ['Show more', 'Save', 'Cancel']) {
+  test(`a delayed check for a restored draft cannot outlive the dialog or sign-in (${action})`, async ({
+    page,
+  }) => {
+    await withFreshRoot(async (root, ui) => {
+      if (action !== 'Save') {
+        const seeded = await ui.api('note_append', {
+          vault: VAULT,
+          note: 'meetings.md',
+          title: 'Meetings',
+          observations: Array.from({ length: 21 }, (_, n) => ({
+            category: 'fact',
+            text: `Privatewords meeting number ${n}`,
+            provenance: 'stated',
+            unsourced: 'minutes',
+          })),
+        });
+        expect(seeded.status).toBe(200);
+      }
+      await open(page, ui, '/status');
+      await page.getByRole('button', { name: 'Add a memory' }).click();
+      const dialog = page.getByRole('dialog');
+      const save = dialog.getByRole('button', { name: 'Save' });
+      await dialog.getByLabel('What should be remembered?').fill('Privatewords');
+      await dialog.getByLabel('Topic').fill('Privatetopic');
+      await dialog.getByLabel('Where or when was this said?').fill('Privatecall');
+      await expect(save).toBeEnabled();
+      const port = new URL(ui.origin).port;
+      await ui.stop();
+      const other = tempRoot('delayed');
+      let next: UiServer | undefined;
+      try {
+        next = await startUi(root, 'person:alice', port);
+        await page.goto(next.link('/status'));
+        await expect(dialog.getByText(/Draft restored/)).toBeVisible();
+        await expect(save).toBeEnabled();
+        if (action !== 'Save') {
+          await dialog.getByText('Correct a memory', { exact: true }).click();
+          await expect(dialog.getByRole('button', { name: 'Show more' })).toBeVisible();
+        }
+        // Keep a successful answer from the original server until the dialog is gone.
+        let release: (() => Promise<void>) | undefined;
+        await page.route(
+          '**/api/session',
+          async (route) => {
+            const response = await route.fetch();
+            expect(response.status()).toBe(200);
+            release = () => route.fulfill({ response });
+          },
+          { times: 1 },
+        );
+        await dialog
+          .getByRole('button', { name: action === 'Save' ? 'Save' : 'Show more' })
+          .click();
+        await expect.poll(() => !!release).toBe(true);
+        const leaks: string[] = [];
+        page.on('request', (request) => {
+          if (/private(words|topic|call)/i.test(request.url() + (request.postData() ?? ''))) {
+            leaks.push(new URL(request.url()).pathname);
+          }
+        });
+        if (action === 'Cancel') {
+          await dialog.getByRole('button', { name: 'Cancel' }).click();
+        } else {
+          await page.route('**/api/events**', (route) => route.abort());
+          await next.stop();
+          run(['init', '--root', other, '--name', 'alice', '--no-clients']);
+          next = await startUi(other, 'person:alice', port);
+          expect(next.origin).toBe(ui.origin);
+          await page.goto(next.link('/status'));
+        }
+        await expect(dialog).toHaveCount(0);
+        await expect(heading(page, 'Status')).toBeVisible();
+        if (!release) throw new Error('The session check did not start');
+        await release();
+        await page.waitForTimeout(500);
+        expect(leaks).toEqual([]);
+        await expect(heading(page, 'Status')).toBeVisible();
+      } finally {
+        await next?.stop();
+        removeRoot(other);
+      }
+    });
+  });
+}
+
 /** Fills the open Add dialog and saves it, by keyboard. */
 async function addLaunchDate(page: Page) {
   const add = page.getByRole('dialog', { name: 'Add a memory' });

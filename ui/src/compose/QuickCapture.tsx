@@ -8,13 +8,7 @@ import { useSearchParams } from 'react-router';
 
 import { ApiError } from '../api/client';
 import type { AppendResult, Session } from '../api/generated';
-import {
-  SessionContext,
-  useApi,
-  useReadySession,
-  useSession,
-  type SessionValue,
-} from '../app/session-context';
+import { SessionContext, useApi, useReadySession, useSession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { ServerError } from '../components/RetryLater';
@@ -23,7 +17,6 @@ import { REASON_NOT_A_PERSON, writeGate } from '../inspector/gate';
 import { newNoteBlocked } from '../inspector/new-note';
 import { useAsOf } from '../inspector/useAsOf';
 import { inspectHref, type ComposeRequest } from '../provenance';
-import { canRestore, draftOwner } from './access';
 import { CaptureForm, type FormHandle } from './CaptureForm';
 import type { CaptureDraft, CaptureRequest } from './capture-request';
 import { Choice } from './Choice';
@@ -42,7 +35,7 @@ type Step =
   | { at: 'saved'; result: AppendResult; from: ComposeRequest; title: string };
 
 function firstStep(request: CaptureRequest): Step {
-  if (request.mode === 'add') return { at: 'add', draft: request.draft };
+  if (request.mode === 'add') return { at: 'add', draft: request.recovery?.draft };
   return request.line
     ? { at: 'load', line: request.line, current: false, kept: false }
     : { at: 'find', kept: false };
@@ -59,34 +52,6 @@ const MODES = [
   ['add', 'Add a memory'],
   ['correct', 'Correct a memory'],
 ] as const;
-
-// A restored draft can also feed a correction search or a retry in the write
-// session. Check every tool call from this dialog, even while Add is hidden.
-function guardDraft(context: SessionValue, draft: CaptureDraft): SessionValue {
-  const { api, signOut, retry } = context;
-  return {
-    ...context,
-    api: {
-      ...api,
-      async call(tool, args, options) {
-        const signal = options?.signal;
-        const fresh = await api.session(signal ? { signal } : {}).catch(() => null);
-        signal?.throwIfAborted();
-        if (fresh && canRestore(fresh, draft)) return api.call(tool, args, options);
-        if (fresh) {
-          const changedRoot = fresh.rootId && fresh.rootId !== draft.rootId;
-          const changedCaller =
-            !fresh.cut && !fresh.caller.cut && draftOwner(fresh) !== draft.owner;
-          // Refreshing drops the form and its stale access but keeps the token.
-          if (changedRoot || changedCaller) signOut();
-          else retry();
-        }
-        // Even for Save, this is a refusal before sending anything.
-        throw new ApiError(503, 'refused', 'Could not verify access to this memory.');
-      },
-    },
-  };
-}
 
 export default function QuickCapture({
   request,
@@ -105,11 +70,12 @@ export default function QuickCapture({
     asOf,
     request.mode === 'correct' ? request.line?.vault : undefined,
   );
-  const [restored, setRestored] = useState(request.mode === 'add' ? request.draft : undefined);
+  const recovery = request.mode === 'add' ? request.recovery : undefined;
+  const restored = recovery?.draft;
   const context = useSession();
   const guarded = useMemo(
-    () => (restored ? guardDraft(context, restored) : context),
-    [context, restored],
+    () => (recovery ? { ...context, api: recovery.api } : context),
+    [context, recovery],
   );
   const [shut, setShut] = useState(blocked !== undefined && !restored);
   if (shut && blocked === undefined) setShut(false);
@@ -148,10 +114,7 @@ export default function QuickCapture({
   const saved = (result: AppendResult, from: ComposeRequest, title: string) => {
     if (reopen.shows(result)) wrote.current = result;
     // Add another starts a fresh form. Leave no carried search to run under it.
-    if (restored) {
-      setRestored(undefined);
-      setQuery('');
-    }
+    if (restored) setQuery('');
     setStep({ at: 'saved', result, from, title });
   };
 

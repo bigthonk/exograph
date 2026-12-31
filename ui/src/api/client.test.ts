@@ -52,6 +52,104 @@ describe('the API client', () => {
     }
   });
 
+  it('checks every bound route and refuses a late answer after a token change', async () => {
+    let token = 'restored';
+    const fetch = respond(200, { session: 'write' });
+    const accept = vi.fn(() => true);
+    const dialog = new AbortController();
+    const client = createClient({
+      getToken: () => token,
+      fetch,
+      binding: { token, signal: dialog.signal, accept },
+    });
+    const cases = client.cases;
+    if (!cases) throw new Error('missing cases client');
+    const requests = () => [
+      client.session(),
+      client.openSession(),
+      client.closeSession('write'),
+      client.call('search', { query: 'draft' }),
+      client.get('graph', { vault: 'draft' }),
+      client.post('review_draft', { vault: 'a', note: 'draft', line_id: 'line' }),
+      cases.listCases({ cursor: 'draft' }),
+      cases.readCase('draft'),
+      cases.readReviews('draft'),
+      cases.submitReview({
+        event: 'draft',
+        candidate: 'one',
+        verdict: 'retain',
+        evidence: 'source',
+        request_id: 'id',
+      }),
+    ];
+    const pending = requests();
+    const paths = () => fetch.mock.calls.map(([url]) => url);
+    expect(paths()).toEqual(pending.map(() => '/api/session'));
+    token = 'different';
+    for (const result of await Promise.allSettled(pending)) {
+      expect(result).toMatchObject({ status: 'rejected', reason: { code: 'refused' } });
+    }
+    expect(accept).not.toHaveBeenCalled();
+    await Promise.allSettled(requests());
+    expect(paths()).toEqual(pending.map(() => '/api/session'));
+
+    token = 'restored';
+    fetch.mockClear();
+    await Promise.all(requests());
+    expect(accept).toHaveBeenCalledTimes(pending.length);
+    expect(fetch).toHaveBeenCalledTimes(2 * pending.length - 1);
+    for (const [, init] of fetch.mock.calls) {
+      expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer restored');
+    }
+  });
+
+  it('checks the sign-in again at dispatch even after accepting the session answer', async () => {
+    let token = 'restored';
+    const fetch = respond(200, {});
+    const client = createClient({
+      getToken: () => token,
+      fetch,
+      binding: {
+        token,
+        signal: new AbortController().signal,
+        accept: () => {
+          // Sign-in runs before the awaiting request continues.
+          queueMicrotask(() => {
+            token = 'next';
+          });
+          return true;
+        },
+      },
+    });
+    await expect(client.call('search', { query: 'draft' })).rejects.toMatchObject({
+      code: 'refused',
+    });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/session']);
+  });
+
+  it('ignores late replies after the caller or the restored dialog cancels', async () => {
+    for (const cancel of ['caller', 'dialog']) {
+      const dialog = new AbortController();
+      const caller = new AbortController();
+      const onUnauthorized = vi.fn();
+      const accept = vi.fn(() => true);
+      const fetch = respond(401, {});
+      const client = createClient({
+        getToken: () => 'same',
+        fetch,
+        onUnauthorized,
+        binding: { token: 'same', signal: dialog.signal, accept },
+      });
+      const request = client.call('search', { query: 'draft' }, { signal: caller.signal });
+      (cancel === 'caller' ? caller : dialog).abort();
+      expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      await expect(request).rejects.toMatchObject({ code: 'refused' });
+      expect(onUnauthorized).not.toHaveBeenCalled();
+      expect(accept).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it('gets the session without a body', async () => {
     const fetch = respond(200, { api: 1 });
     const client = createClient({ getToken: () => null, fetch, baseUrl: 'http://127.0.0.1:4747' });

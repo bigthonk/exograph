@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState, type ComponentType } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useState, type ComponentType } from 'react';
 
 import { useReadySession } from '../app/session-context';
 import { draftOwner } from './access';
@@ -29,8 +29,11 @@ function CallerCapture({ Loading }: CaptureProps) {
   // From the moment it is asked for, not once its code has arrived: what the person types
   // meanwhile must not reach the view's own keys.
   useOverlay(request !== null);
+  const recovery = request?.mode === 'add' ? request.recovery : undefined;
+  useLayoutEffect(() => recovery?.close, [recovery]);
   if (!request) return null;
   const close = () => {
+    recovery?.close();
     setRequest(null);
   };
   return (

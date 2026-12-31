@@ -4,7 +4,9 @@ import { RouterProvider, createMemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ApiClient } from '../api/client';
-import { ApiError } from '../api/client';
+import { ApiError, createClient } from '../api/client';
+import type { ReadArgs, SearchArgs } from '../api/generated';
+import { readToken } from '../api/token';
 import { publishMemoryChange } from '../live/changes';
 import { SESSION, STATUS, fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
@@ -316,6 +318,37 @@ describe('the command palette', () => {
 describe('quick capture', () => {
   const original = { ...SESSION, rootId: 'a'.repeat(32) };
   const other = { ...SESSION, rootId: 'b'.repeat(32) };
+  function recoveryClient(session = original) {
+    const client = fakeClient({ status: STATUS }, session);
+    // Exercise the real bound transport against the injected session and keep
+    // recording any draft requests in the same fake as the rest of the app.
+    client.bindSession = (binding) =>
+      createClient({
+        binding,
+        getToken: readToken,
+        fetch: async (url, init) => {
+          if (url === '/api/session') {
+            const session = await client.session();
+            return Response.json(session, {
+              headers: { 'Exograph-Root-Id': session.rootId ?? '' },
+            });
+          }
+          if (url === '/api/session/new')
+            return Response.json({ session: await client.openSession() });
+          if ((url === '/api/read' || url === '/api/search') && typeof init?.body === 'string') {
+            return Response.json(
+              await client.call(
+                url === '/api/read' ? 'read' : 'search',
+                JSON.parse(init.body) as ReadArgs | SearchArgs,
+              ),
+            );
+          }
+          throw new Error('Unexpected recovery request');
+        },
+      });
+    return client;
+  }
+
   function openLink(token: string) {
     window.history.replaceState(null, '', `/status#token=${token}`);
     act(() => {
@@ -395,7 +428,7 @@ describe('quick capture', () => {
 
   it('keeps typing through a rejected link and reopens only the interrupted draft', async () => {
     const user = userEvent.setup();
-    const client = fakeClient({ status: STATUS }, original);
+    const client = recoveryClient();
     renderApp(client, '/status');
     await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
     const label = 'What should be remembered?';
@@ -425,7 +458,7 @@ describe('quick capture', () => {
     ['read-only access', { ...original, vaults: { read: ['eng', 'shared'], write: ['shared'] } }],
   ])('discards the draft on sign-in with %s', async (_, next) => {
     const user = userEvent.setup();
-    const client = fakeClient({ status: STATUS }, original);
+    const client = recoveryClient();
     renderApp(client, '/status');
     await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
     const label = 'What should be remembered?';
@@ -453,7 +486,7 @@ describe('quick capture', () => {
 
   it('checks again before mounting when another restart overtakes sign-in', async () => {
     const user = userEvent.setup();
-    const client = fakeClient({ status: STATUS }, original);
+    const client = recoveryClient();
     renderApp(client, '/status');
     await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
     const label = 'What should be remembered?';
@@ -480,7 +513,7 @@ describe('quick capture', () => {
 
   it('checks the root again after the delay before looking up a restored topic', async () => {
     const user = userEvent.setup();
-    const client = fakeClient({ status: STATUS }, original);
+    const client = recoveryClient();
     renderApp(client, '/status');
     await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
     await user.type(await screen.findByLabelText('Topic'), 'Privatetopic');
@@ -495,7 +528,7 @@ describe('quick capture', () => {
 
   it('discards recovery without signing out when the marker becomes unavailable', async () => {
     const user = userEvent.setup();
-    const client = fakeClient({ status: STATUS }, original);
+    const client = recoveryClient();
     renderApp(client, '/status');
     await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
     await user.type(await screen.findByLabelText('Topic'), 'Privatetopic');
@@ -518,7 +551,7 @@ describe('quick capture', () => {
         ...original,
         vaults: { read: ['eng', 'shared'], write: ['eng', 'shared'] },
       };
-      const client = fakeClient({ status: STATUS }, session);
+      const client = recoveryClient(session);
       renderApp(client, '/status');
       await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
       if (action === 'correction search') {
