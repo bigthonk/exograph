@@ -1786,7 +1786,11 @@ describe('quick capture', () => {
       const user = userEvent.setup();
       const differentCaller = {
         ...original,
-        caller: { ...original.caller, actor: 'bob@9f8e7d6c' },
+        caller: {
+          actor: 'person:bob',
+          chain: ['person:bob'],
+          identity_trust: 'local' as const,
+        },
       };
       const readOnlyAccess = {
         ...original,
@@ -1818,11 +1822,14 @@ describe('quick capture', () => {
           openLink('expired');
           expect(await screen.findByText(/To recover your draft/)).toBeVisible();
 
+          client.calls.length = 0;
           vi.spyOn(client, 'session').mockResolvedValue(nextSession);
           openLink('next');
           await screen.findByRole('heading', { name: 'Status', level: 1 });
           expect(screen.queryByRole('dialog')).toBeNull();
           expect(screen.queryByText(/Private quick correction/)).toBeNull();
+          expect(client.calls.filter((c) => c.tool === 'note_append')).toEqual([]);
+          expect(JSON.stringify(client.calls)).not.toContain('Private quick correction');
           cleanup();
         }
 
@@ -1849,14 +1856,308 @@ describe('quick capture', () => {
           openLink('expired');
           expect(await screen.findByText(/To recover your draft/)).toBeVisible();
 
+          client.calls.length = 0;
           vi.spyOn(client, 'session').mockResolvedValue(nextSession);
           openLink('next');
           await screen.findByRole('heading', { name: 'Inspector', level: 1 });
           expect(screen.queryByRole('dialog')).toBeNull();
           expect(screen.queryByText(/Private inspector correction/)).toBeNull();
+          expect(client.calls.filter((c) => c.tool === 'note_append')).toEqual([]);
+          expect(JSON.stringify(client.calls)).not.toContain('Private inspector correction');
           cleanup();
         }
       }
+    });
+
+    it('confirms root identity before sending note_append from an original Quick Capture or Inspector correction', async () => {
+      const user = userEvent.setup();
+
+      // Original Quick Capture Correct: root B answers /api/session before Save sends note_append.
+      {
+        const client = recoveryClient({ ...original }, kestrelAnswers());
+        renderApp(client, '/status');
+        await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+        await user.click(await screen.findByRole('radio', { name: 'Correct a memory' }));
+        await user.type(await screen.findByLabelText('Which memory is wrong?'), 'Kestrel');
+        await user.click(await screen.findByRole('button', { name: /Kestrel launches on Friday/ }));
+        const field = await screen.findByLabelText('What should it say instead?');
+        await user.clear(field);
+        await user.type(field, 'Original secret quick wording');
+        await user.type(screen.getByLabelText('Where or when was this said?'), 'secret call');
+        const save = screen.getByRole('button', { name: 'Save' });
+        await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'));
+
+        client.calls.length = 0;
+        vi.spyOn(client, 'session').mockResolvedValue(other);
+        await user.click(save);
+        await screen.findByLabelText('Token');
+        expect(screen.queryByText(/To recover your draft/)).toBeNull();
+        expect(client.calls.filter((c) => c.tool === 'note_append')).toEqual([]);
+        expect(JSON.stringify(client.calls)).not.toContain('Original secret quick wording');
+        cleanup();
+      }
+
+      // Original Inspector Correct: root B answers /api/session before Append sends note_append.
+      {
+        let activeSession = { ...original };
+        const client = recoveryClient(activeSession, kestrelAnswers());
+        vi.spyOn(client, 'session').mockImplementation(() => Promise.resolve(activeSession));
+        renderApp(
+          client,
+          `/inspect?vault=eng&note=notes%2Fkestrel.md&line=${KESTREL_LINE_ID}&compose=replace`,
+        );
+        const dialog = await screen.findByRole('dialog', {
+          name: `Correct line ${KESTREL_LINE_ID}`,
+        });
+        const text = within(dialog).getByLabelText('Text');
+        await user.clear(text);
+        await user.click(text);
+        await user.paste(
+          `Original secret inspector wording, replacing [[Kestrel#^${KESTREL_LINE_ID}]]`,
+        );
+        await user.click(within(dialog).getByRole('radio', { name: 'Unsourced' }));
+        await user.type(within(dialog).getByLabelText('Where the owner stated it'), 'secret call');
+        const append = within(dialog).getByRole('button', { name: 'Append' });
+        await waitFor(() => expect(append).not.toHaveAttribute('aria-disabled'));
+
+        client.calls.length = 0;
+        activeSession = other;
+        await user.click(append);
+        await screen.findByLabelText('Token');
+        expect(screen.queryByText(/To recover your draft/)).toBeNull();
+        expect(client.calls.filter((c) => c.tool === 'note_append')).toEqual([]);
+        expect(JSON.stringify(client.calls)).not.toContain('Original secret inspector wording');
+        cleanup();
+      }
+    });
+
+    it('keeps original line sources unchecked after recovery so they require renewed confirmation', async () => {
+      const user = userEvent.setup();
+      const sourcedObs = {
+        ...KESTREL_OBS,
+        sources: [{ target: 'Release minutes', at: 'p.41' }],
+      };
+      const sourcedRead = {
+        ...KESTREL_READ,
+        text: `# Kestrel\n\n- [fact] Kestrel launches on Friday #stated (by:alice@1a2b3c4d 2026-12-17) src:[[Release minutes]] p.41 (2026-12-17)\n`,
+        lines: [sourcedObs],
+      };
+      const client = recoveryClient(
+        { ...original },
+        {
+          ...kestrelAnswers(),
+          read: sourcedRead,
+        },
+      );
+      renderApp(
+        client,
+        `/inspect?vault=eng&note=notes%2Fkestrel.md&line=${KESTREL_LINE_ID}&compose=replace`,
+      );
+      const dialog = await screen.findByRole('dialog', { name: `Correct line ${KESTREL_LINE_ID}` });
+      const origBox = within(dialog).getByRole('checkbox', { name: /Release minutes/ });
+      expect(origBox).not.toBeChecked();
+      await user.click(origBox);
+      expect(origBox).toBeChecked();
+
+      vi.spyOn(client, 'session').mockRejectedValueOnce(
+        new ApiError(401, 'refused', 'unauthorized'),
+      );
+      openLink('expired');
+      expect(await screen.findByText(/To recover your draft/)).toBeVisible();
+
+      openLink('fresh');
+      expect(await screen.findByText(/Draft restored/)).toBeVisible();
+      expect(
+        screen.getByText(/Confirm previously checked original sources again: Release minutes/),
+      ).toBeVisible();
+      const restored = screen.getByRole('dialog', { name: `Correct line ${KESTREL_LINE_ID}` });
+      const restoredBox = within(restored).getByRole('checkbox', { name: /Release minutes/ });
+      expect(restoredBox).not.toBeChecked();
+      const append = within(restored).getByRole('button', { name: 'Append' });
+      expect(append).toHaveAttribute('aria-disabled', 'true');
+    });
+
+    it('preserves evidence-only edits while initializing untouched wording from the current version', async () => {
+      const user = userEvent.setup();
+      const currentId = 'b2c3d4e5f6a1';
+      const currentRaw = `- [supersedes] Kestrel launches on Saturday, replacing [[Kestrel#^${KESTREL_LINE_ID}]] #stated (by:alice@1a2b3c4d 2026-12-18) (unsourced - owner fiat, sync) (2026-12-18)`;
+      const oldObs = {
+        ...KESTREL_OBS,
+        superseded_by: [
+          {
+            vault: 'eng',
+            note: 'notes/kestrel.md',
+            checksum: KESTREL_CHECKSUM,
+            lines: [4, 4] as [number, number],
+            line_id: currentId,
+          },
+        ],
+      };
+      const currentObs = {
+        ...KESTREL_OBS,
+        loc: {
+          vault: 'eng',
+          note: 'notes/kestrel.md',
+          checksum: KESTREL_CHECKSUM,
+          lines: [4, 4] as [number, number],
+          line_id: currentId,
+        },
+        category: 'supersedes',
+      };
+      const client = recoveryClient(
+        { ...original },
+        {
+          ...kestrelAnswers(),
+          read: {
+            loc: { vault: 'eng', note: 'notes/kestrel.md', checksum: KESTREL_CHECKSUM },
+            text: `# Kestrel\n\n${KESTREL_RAW}\n${currentRaw}\n`,
+            truncated: false,
+            lines: [oldObs, currentObs],
+          },
+        },
+      );
+      renderApp(client, '/status');
+      await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+      await user.click(await screen.findByRole('radio', { name: 'Correct a memory' }));
+      await user.type(await screen.findByLabelText('Which memory is wrong?'), 'Kestrel');
+      await user.click(await screen.findByRole('button', { name: /Kestrel launches on Friday/ }));
+      await screen.findByLabelText('What should it say instead?');
+      // Change only evidence, leaving wording untouched.
+      await user.type(screen.getByLabelText('Where or when was this said?'), 'release review');
+      await user.click(await screen.findByRole('button', { name: 'Correct the current version' }));
+
+      await waitFor(() =>
+        expect(screen.getByLabelText('What should it say instead?')).toHaveValue(
+          'Kestrel launches on Saturday',
+        ),
+      );
+      expect(screen.getByLabelText('Where or when was this said?')).toHaveValue('release review');
+      expect(screen.queryByText(/Draft restored/)).toBeNull();
+    });
+
+    it('clears vault-specific source citations when Find it again selects a line in another vault', async () => {
+      const user = userEvent.setup();
+      const twoVaults = {
+        ...original,
+        vaults: { read: ['eng', 'shared'], write: ['eng', 'shared'] },
+      };
+      const sharedLineId = 'c3d4e5f6a1b2';
+      const sharedRaw =
+        '- [fact] Shared release date is Friday #stated (by:alice@1a2b3c4d 2026-12-17) (unsourced - owner fiat, sync) (2026-12-17)';
+      const sharedObs = {
+        ...KESTREL_OBS,
+        loc: {
+          vault: 'shared',
+          note: 'notes/release.md',
+          checksum: KESTREL_CHECKSUM,
+          lines: [3, 3] as [number, number],
+          line_id: sharedLineId,
+        },
+      };
+      let gone = false;
+      const client = recoveryClient(twoVaults, {
+        ...kestrelAnswers(),
+        graph: {
+          vaults: [
+            {
+              id: 'eng',
+              notes: 1,
+              sources: [{ title: 'Release minutes', path: 'sources/eng-minutes.md' }],
+            },
+            {
+              id: 'shared',
+              notes: 1,
+              sources: [{ title: 'Release minutes', path: 'sources/shared-minutes.md' }],
+            },
+          ],
+          reefs: [],
+          edges: [],
+          ticks: [],
+          more: false,
+        },
+      });
+      const baseCall = client.call.bind(client);
+      client.call = ((tool: Parameters<ApiClient['call']>[0], args: never, options?: never) => {
+        if (tool === 'read') {
+          const readArgs = args as ReadArgs;
+          if (readArgs.vault === 'shared') {
+            return Promise.resolve({
+              loc: { vault: 'shared', note: 'notes/release.md', checksum: KESTREL_CHECKSUM },
+              text: `# Release\n\n${sharedRaw}\n`,
+              truncated: false,
+              lines: [sharedObs],
+            });
+          }
+          if (gone) {
+            return Promise.reject(new ApiError(404, 'not_found', 'gone'));
+          }
+        }
+        if (tool === 'search' && gone) {
+          return Promise.resolve({
+            hits: [{ text: [sharedRaw], line: sharedObs }],
+            more: false,
+            match: 'all',
+          });
+        }
+        return baseCall(tool, args, options);
+      }) as ApiClient['call'];
+
+      renderApp(client, '/status');
+      await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+      await user.click(await screen.findByRole('radio', { name: 'Correct a memory' }));
+      await user.type(await screen.findByLabelText('Which memory is wrong?'), 'Kestrel');
+      await user.click(await screen.findByRole('button', { name: /Kestrel launches on Friday/ }));
+      await screen.findByLabelText('What should it say instead?');
+      await user.click(screen.getByRole('radio', { name: 'It is written in a source' }));
+      await user.selectOptions(await screen.findByLabelText('Source'), 'Release minutes');
+
+      // Line disappears; restart and recover -> LoadLine fails -> Find it again -> select line in shared.
+      gone = true;
+      vi.spyOn(client, 'session').mockRejectedValueOnce(
+        new ApiError(401, 'refused', 'unauthorized'),
+      );
+      openLink('expired');
+      expect(await screen.findByText(/To recover your draft/)).toBeVisible();
+
+      openLink('fresh');
+      await user.click(await screen.findByRole('button', { name: 'Find it again' }));
+      await user.type(await screen.findByLabelText('Which memory is wrong?'), 'Shared');
+      await user.click(
+        await screen.findByRole('button', { name: /Shared release date is Friday/ }),
+      );
+      expect(await screen.findByLabelText('Source')).toHaveValue('');
+    });
+
+    it('sends DELETE for the write session when cancelling a recovered Inspector correction', async () => {
+      const user = userEvent.setup();
+      const client = recoveryClient({ ...original }, kestrelAnswers());
+      renderApp(
+        client,
+        `/inspect?vault=eng&note=notes%2Fkestrel.md&line=${KESTREL_LINE_ID}&compose=replace`,
+      );
+      const dialog = await screen.findByRole('dialog', { name: `Correct line ${KESTREL_LINE_ID}` });
+      const text = within(dialog).getByLabelText('Text');
+      await user.clear(text);
+      await user.click(text);
+      await user.paste(`Cancel cleanup test, replacing [[Kestrel#^${KESTREL_LINE_ID}]]`);
+
+      vi.spyOn(client, 'session').mockRejectedValueOnce(
+        new ApiError(401, 'refused', 'unauthorized'),
+      );
+      openLink('expired');
+      expect(await screen.findByText(/To recover your draft/)).toBeVisible();
+
+      openLink('fresh');
+      expect(await screen.findByText(/Draft restored/)).toBeVisible();
+      // Wait for the recovered composer's write session to open and read the note.
+      await waitFor(() => expect(client.sessions.opened.length).toBeGreaterThanOrEqual(2));
+      const recoveredSessionId = client.sessions.opened.at(-1);
+      expect(recoveredSessionId).toBeDefined();
+      client.sessions.closed.length = 0;
+
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(client.sessions.closed).toContain(recoveredSessionId));
     });
   });
 });

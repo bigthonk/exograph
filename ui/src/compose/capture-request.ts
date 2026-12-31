@@ -25,21 +25,16 @@ export function serializeSources(sources: readonly DraftSource[]): SavedDraftSou
     .map(({ title, at, checked, original }) => ({ title, at, checked, original }));
 }
 
-/** Restores saved source inputs onto a freshly read line's sources as unconfirmed inputs. */
+/**
+ * Restores saved added source inputs onto a freshly read line's sources as unconfirmed
+ * inputs. Original line sources stay unchecked so the person confirms each one again.
+ */
 export function restoreSources(
   base: readonly DraftSource[],
   saved?: readonly SavedDraftSource[],
 ): DraftSource[] {
   if (!saved || saved.length === 0) return [...base];
-  const checkedOriginals = new Set(
-    saved.filter((s) => s.original && s.checked).map((s) => `${s.title}\n${s.at}`),
-  );
-  const originals = base
-    .filter((s) => s.original)
-    .map((s) => ({
-      ...s,
-      checked: checkedOriginals.has(`${s.title}\n${s.at}`),
-    }));
+  const originals = base.filter((s) => s.original);
   const added = saved
     .filter((s) => !s.original && (s.title !== '' || s.at !== ''))
     .map<DraftSource>((s) => ({
@@ -59,6 +54,11 @@ export function formatSavedSources(sources?: readonly SavedDraftSource[]): strin
     .filter((s) => s.title !== '' || s.at !== '')
     .map((s) => (s.at ? `${s.title || '(untitled)'} (${s.at})` : s.title))
     .join(', ');
+}
+
+/** Previously checked original sources that must be confirmed again after recovery. */
+export function unconfirmedOriginalSources(sources?: readonly SavedDraftSource[]): string {
+  return formatSavedSources((sources ?? []).filter((s) => s.original && s.checked));
 }
 
 interface DraftBase {
@@ -82,7 +82,8 @@ export interface CorrectCaptureDraft extends DraftBase, Pick<Draft, 'evidence' |
   line?: LinePlace | undefined;
   /** True while following "Correct the current version" to the latest replacement. */
   current?: boolean | undefined;
-  words: string;
+  /** Omitted when the person edited only evidence so the target line's own wording loads. */
+  words?: string | undefined;
   sources?: readonly SavedDraftSource[] | undefined;
 }
 

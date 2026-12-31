@@ -22,7 +22,10 @@ export function draftOwner({ mode, caller }: Session): string {
   return JSON.stringify([mode, caller.actor, caller.chain, caller.identity_trust, caller.cut]);
 }
 
-export function canRestore(session: SessionInfo, draft: CaptureDraft): boolean {
+export function canRestore(
+  session: SessionInfo,
+  draft: Pick<CaptureDraft, 'rootId' | 'owner' | 'vault'>,
+): boolean {
   return (
     !!session.rootId &&
     session.rootId === draft.rootId &&

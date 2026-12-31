@@ -35,6 +35,7 @@ import {
   hasSourceEdits,
   restoreSources,
   serializeSources,
+  unconfirmedOriginalSources,
   type AddCaptureDraft,
   type CorrectCaptureDraft,
 } from './capture-request';
@@ -187,7 +188,8 @@ export function CaptureForm({
   const parsed = request.raw === undefined ? undefined : parseLine(request.raw);
   const effective = parsed?.effective;
   const [words, setWords] = useState(() => {
-    if (restored) return restored.words;
+    if (restored?.kind === 'add') return restored.words;
+    if (restored?.kind === 'correct' && restored.words !== undefined) return restored.words;
     if (carried.trim() !== '') return carried;
     return parsed ? replacementWords(parsed) : '';
   });
@@ -210,13 +212,18 @@ export function CaptureForm({
         ? 'anchors'
         : 'unsourced';
   const lineId = request.line?.loc.line_id;
+  const wordsChanged =
+    words !== defaultWords ||
+    (restored?.kind === 'correct' && restored.words !== undefined && words === restored.words);
   const correctionChanged =
     recovered ||
     attempted ||
-    words !== defaultWords ||
+    wordsChanged ||
     draft.unsourced !== '' ||
     draft.evidence !== defaultEvidence ||
     hasSourceEdits(draft.sources);
+  const priorOriginals =
+    restored?.kind === 'correct' ? unconfirmedOriginalSources(restored.sources) : '';
   useLayoutEffect(() => {
     if (
       !activeCaptureRef ||
@@ -248,7 +255,7 @@ export function CaptureForm({
         owner: draftOwner(session),
         vault,
         line: { vault: request.vault, note: request.note, line_id: lineId },
-        words,
+        ...(wordsChanged ? { words } : {}),
         evidence,
         unsourced,
         sources: serializeSources(sources),
@@ -264,6 +271,7 @@ export function CaptureForm({
     session,
     draft,
     words,
+    wordsChanged,
     topic,
     lineId,
     correctionChanged,
@@ -430,7 +438,7 @@ export function CaptureForm({
       owner: draftOwner(session),
       vault: draft.vault,
       line: { vault: request.vault, note: request.note, line_id: lineId },
-      words,
+      ...(wordsChanged ? { words } : {}),
       evidence: draft.evidence,
       unsourced: draft.unsourced,
       sources: serializeSources(draft.sources),
@@ -544,8 +552,11 @@ export function CaptureForm({
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-4 pb-4">
         {recovered ? (
           <p role="status" className="text-md text-fg">
-            Draft restored. Check the destination and evidence again. If you tried to save, check
-            whether the memory was written before saving again.
+            Draft restored. Check the destination and evidence again.
+            {priorOriginals
+              ? ` Confirm previously checked original sources again: ${priorOriginals}.`
+              : ''}{' '}
+            If you tried to save, check whether the memory was written before saving again.
           </p>
         ) : null}
         {summary !== undefined ? (
@@ -654,7 +665,7 @@ export function CaptureForm({
                 <Button
                   onClick={() => {
                     if (composer.cancel()) {
-                      if (!correctionChanged) onWords('');
+                      if (!wordsChanged) onWords('');
                       onFind?.(currentCorrectionDraft());
                     }
                   }}
@@ -669,7 +680,7 @@ export function CaptureForm({
                 <Button
                   onClick={() => {
                     if (!composer.cancel()) return;
-                    if (!correctionChanged) onWords('');
+                    if (!wordsChanged) onWords('');
                     onCorrectCurrent(
                       {
                         vault: request.vault,

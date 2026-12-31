@@ -40,6 +40,7 @@ import {
   hasSourceEdits,
   restoreSources,
   serializeSources,
+  unconfirmedOriginalSources,
   type ComposerDraft,
 } from './capture-request';
 import {
@@ -193,6 +194,7 @@ function DraftForm({
   const session = useReadySession();
   const { activeCaptureRef, activeUrlComposerRef } = useSession();
   const [recovered] = useState(!!restored);
+  const priorOriginals = restored ? unconfirmedOriginalSources(restored.sources) : '';
   const composer = useComposer(request, startWithComposer(request, restored));
   const { draft, setDraft, phase, note, openProblem, writeProblem } = composer;
   const sources = useVaultSources(draft.vault);
@@ -475,8 +477,11 @@ function DraftForm({
 
           {recovered ? (
             <p role="status" className="text-md text-fg">
-              Draft restored. Check the destination and evidence again. If you tried to save, check
-              whether the memory was written before saving again.
+              Draft restored. Check the destination and evidence again.
+              {priorOriginals
+                ? ` Confirm previously checked original sources again: ${priorOriginals}.`
+                : ''}{' '}
+              If you tried to save, check whether the memory was written before saving again.
             </p>
           ) : null}
 

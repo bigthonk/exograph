@@ -117,10 +117,11 @@ recover the draft.
 The restored form resolves the topic or target line again, then reads
 the target note in a new write session before saving. In **Add a memory**,
 choose any source or ambiguous note again. In corrections and Inspector
-composers, entered source citations and confirmed original sources are
-kept as unconfirmed inputs and validated again before writing. Repeat any
-comparisons. If you already tried to save, check the note before saving
-again. Recovery never submits a write.
+composers, added source citations are kept as unconfirmed inputs to review
+and validate again before writing, while original line sources stay
+unchecked so you confirm each one again. Repeat any comparisons. If you
+already tried to save, check the note before saving again. Recovery never
+submits a write.
 
 ## Limits
 

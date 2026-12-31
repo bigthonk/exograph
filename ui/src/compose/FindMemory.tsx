@@ -185,7 +185,9 @@ export function FindMemory({
               className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3 text-md"
             >
               <p className="text-sm font-medium text-fg-muted">Your unsaved draft</p>
-              <p className="break-words whitespace-pre-wrap text-fg">{draft.words}</p>
+              {draft.words ? (
+                <p className="break-words whitespace-pre-wrap text-fg">{draft.words}</p>
+              ) : null}
               {draft.unsourced ? (
                 <p className="text-sm text-fg-muted">Where said: {draft.unsourced}</p>
               ) : null}

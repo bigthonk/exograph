@@ -176,9 +176,11 @@ export function SessionProvider({
     )
       return;
     const { token, controller } = active;
+    const dialogController = new AbortController();
     const bound = api.bindSession?.({
       token,
-      signal: controller.signal,
+      signal: AbortSignal.any([controller.signal, dialogController.signal]),
+      cleanupSignal: controller.signal,
       accept(fresh) {
         const currentVault = activeCaptureRef.current?.vault ?? draft.vault;
         if (canRestore(fresh, { ...draft, vault: currentVault })) return true;
@@ -192,7 +194,7 @@ export function SessionProvider({
     });
     if (bound) {
       const close = () => {
-        controller.abort();
+        dialogController.abort();
       };
       if (draft.kind === 'add') {
         requestCapture({ mode: 'add', recovery: { draft, api: bound, close } });

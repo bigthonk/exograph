@@ -98,6 +98,8 @@ export class ApiError extends Error {
 export interface SessionBinding {
   token: string;
   signal: AbortSignal;
+  /** Optional signal for non-draft write-session cleanup (DELETE /api/session/<id>). */
+  cleanupSignal?: AbortSignal;
   accept: (session: SessionInfo) => boolean;
 }
 
@@ -130,12 +132,14 @@ export interface CallOptions {
 }
 
 /** The options of a call that runs in no write session. */
-export type PlainCallOptions = Omit<CallOptions, 'session'>;
+export type PlainCallOptions = Omit<CallOptions, 'session' | 'canSend'>;
 
 /** The optional identity is transport metadata, outside the API v1 JSON. */
 export type SessionInfo = Session & { rootId?: string | null };
 
 export interface ApiClient {
+  /** True on a client bound to one recovered dialog session (checks /api/session per call). */
+  readonly isBound?: boolean;
   /** A separate client for the lifetime of one recovered dialog. */
   bindSession?(binding: SessionBinding): ApiClient;
   /** GET /api/session: who the caller is and what it reaches. */
@@ -275,20 +279,26 @@ export function createClient(options: ClientOptions): ApiClient {
     path: string,
     body: unknown,
     call?: CallOptions,
+    cleanup = false,
   ): Promise<unknown> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     const token = binding ? binding.token : options.getToken();
-    const signal = binding
-      ? call?.signal
-        ? AbortSignal.any([binding.signal, call.signal])
+    const bindingSignal = binding
+      ? cleanup
+        ? (binding.cleanupSignal ?? binding.signal)
         : binding.signal
+      : undefined;
+    const signal = bindingSignal
+      ? call?.signal
+        ? AbortSignal.any([bindingSignal, call.signal])
+        : bindingSignal
       : call?.signal;
     const current = () => !binding || (!!token && !signal?.aborted && token === options.getToken());
     // The session request is itself the check. Every other route waits for
     // its own check, including subsequent pages and write-session operations.
     if (binding && path !== ROUTES.session) {
       try {
-        await request('GET', ROUTES.session, undefined, plain(call));
+        await request('GET', ROUTES.session, undefined, plain(call), cleanup);
       } catch {
         throw refused();
       }
@@ -378,9 +388,11 @@ export function createClient(options: ClientOptions): ApiClient {
     call?.signal ? { signal: call.signal } : undefined;
 
   return {
-    ...(!binding && {
-      bindSession: (bound: SessionBinding) => createClient({ ...options, binding: bound }),
-    }),
+    ...(binding
+      ? { isBound: true }
+      : {
+          bindSession: (bound: SessionBinding) => createClient({ ...options, binding: bound }),
+        }),
     session: async (call) =>
       (await request('GET', ROUTES.session, undefined, plain(call))) as SessionInfo,
     openSession: async (call) => {
@@ -393,7 +405,7 @@ export function createClient(options: ClientOptions): ApiClient {
     closeSession: async (id, call) => {
       const path = ROUTES.session_close.replace('{id}', encodeURIComponent(id));
       try {
-        await request('DELETE', path, undefined, plain(call));
+        await request('DELETE', path, undefined, plain(call), true);
       } catch (error) {
         if (error instanceof ApiError && error.status === 404 && error.code === 'not_found') return;
         throw error;

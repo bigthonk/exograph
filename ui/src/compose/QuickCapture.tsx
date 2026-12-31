@@ -167,8 +167,16 @@ export default function QuickCapture({
     carried?: CorrectCaptureDraft,
     recovered = false,
   ) => {
+    const sameVault = carried?.vault === line.vault;
     const nextDraft = carried
-      ? { ...carried, vault: line.vault, line, current: undefined }
+      ? {
+          ...carried,
+          vault: line.vault,
+          line,
+          current: undefined,
+          // Sources belong to a vault: never carry citations into another vault.
+          ...(sameVault ? {} : { sources: undefined }),
+        }
       : undefined;
     setStep({ at: 'load', line, current: false, kept, draft: nextDraft, recovered });
   };
@@ -265,6 +273,7 @@ export default function QuickCapture({
               draft={step.draft}
               onLoaded={(loaded) => {
                 const resolvedId = loaded.line?.loc.line_id;
+                const sameVault = step.draft?.vault === loaded.vault;
                 const resolvedDraft =
                   step.draft && resolvedId
                     ? {
@@ -272,6 +281,7 @@ export default function QuickCapture({
                         vault: loaded.vault,
                         line: { vault: loaded.vault, note: loaded.note, line_id: resolvedId },
                         current: undefined,
+                        ...(sameVault ? {} : { sources: undefined }),
                       }
                     : undefined;
                 setStep({
@@ -419,7 +429,9 @@ function LoadLine({
               className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3 text-md"
             >
               <p className="text-sm font-medium text-fg-muted">Your unsaved draft</p>
-              <p className="break-words whitespace-pre-wrap text-fg">{draft.words}</p>
+              {draft.words ? (
+                <p className="break-words whitespace-pre-wrap text-fg">{draft.words}</p>
+              ) : null}
               {draft.unsourced ? (
                 <p className="text-sm text-fg-muted">Where said: {draft.unsourced}</p>
               ) : null}
