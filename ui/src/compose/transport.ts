@@ -22,13 +22,14 @@ export interface WriteTransport {
   /** `read`, inside the write session. */
   read(args: ReadArgs, session: string, signal?: AbortSignal): Promise<ReadResult>;
   /** The one `note_append` of the session. */
-  append(args: NoteAppendArgs, session: string): Promise<AppendResult>;
+  append(args: NoteAppendArgs, session: string, canSend?: () => boolean): Promise<AppendResult>;
 }
 
 /** Call options that carry the write session as `Exograph-Session`. */
-function inSession(session: string, signal?: AbortSignal): CallOptions {
+function inSession(session: string, signal?: AbortSignal, canSend?: () => boolean): CallOptions {
   const options: CallOptions & { session: string } = { session };
   if (signal) options.signal = signal;
+  if (canSend) options.canSend = canSend;
   return options;
 }
 
@@ -44,7 +45,8 @@ export function clientTransport(api: ApiClient): WriteTransport {
       }
     },
     read: (args, session, signal) => api.call('read', args, inSession(session, signal)),
-    append: (args, session) => api.call('note_append', args, inSession(session)),
+    append: (args, session, canSend) =>
+      api.call('note_append', args, inSession(session, undefined, canSend)),
   };
 }
 

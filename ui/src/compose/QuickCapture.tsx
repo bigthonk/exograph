@@ -3,7 +3,7 @@
 // dialog. Every write is the composer's: CaptureForm runs `useComposer`, and a step left
 // without saving ends its write session with nothing written.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { ApiError } from '../api/client';
@@ -17,27 +17,50 @@ import { REASON_NOT_A_PERSON, writeGate } from '../inspector/gate';
 import { newNoteBlocked } from '../inspector/new-note';
 import { useAsOf } from '../inspector/useAsOf';
 import { inspectHref, type ComposeRequest } from '../provenance';
+import { destinationVisible } from './access';
 import { CaptureForm, type FormHandle } from './CaptureForm';
-import type { CaptureDraft, CaptureRequest } from './capture-request';
+import type { AddCaptureDraft, CaptureRequest, CorrectCaptureDraft } from './capture-request';
+import { formatSavedSources } from './saved-sources';
 import { Choice } from './Choice';
 import { FindMemory } from './FindMemory';
 import { loadComposeRequest, loadCurrentRequest, type LinePlace } from './request';
 import { SavedMemory } from './SavedMemory';
 import { useReopen } from './useReopen';
 
+type QuickCaptureRequest = Exclude<CaptureRequest, { mode: 'composer' }>;
+
 type Step =
-  | { at: 'add'; draft?: CaptureDraft | undefined }
+  | { at: 'add'; draft?: AddCaptureDraft | undefined }
   /** `kept`: a memory being added waits behind the search. */
   | { at: 'find'; kept: boolean }
   /** `current`: the line that holds now, when this one was replaced. `kept`: as above. */
-  | { at: 'load'; line: LinePlace; current: boolean; kept: boolean }
-  | { at: 'correct'; request: ComposeRequest }
+  | {
+      at: 'load';
+      line: LinePlace;
+      current: boolean;
+      kept: boolean;
+      draft?: CorrectCaptureDraft | undefined;
+      recovered?: boolean | undefined;
+    }
+  | {
+      at: 'correct';
+      request: ComposeRequest;
+      draft?: CorrectCaptureDraft | undefined;
+      recovered?: boolean | undefined;
+    }
   | { at: 'saved'; result: AppendResult; from: ComposeRequest; title: string };
 
-function firstStep(request: CaptureRequest): Step {
+function firstStep(request: QuickCaptureRequest): Step {
   if (request.mode === 'add') return { at: 'add', draft: request.recovery?.draft };
   return request.line
-    ? { at: 'load', line: request.line, current: false, kept: false }
+    ? {
+        at: 'load',
+        line: request.line,
+        current: Boolean(request.recovery?.draft.current),
+        kept: false,
+        draft: request.recovery?.draft,
+        recovered: Boolean(request.recovery),
+      }
     : { at: 'find', kept: false };
 }
 
@@ -57,7 +80,7 @@ export default function QuickCapture({
   request,
   onClose,
 }: {
-  request: CaptureRequest;
+  request: QuickCaptureRequest;
   onClose: () => void;
 }) {
   const session = useReadySession();
@@ -70,7 +93,7 @@ export default function QuickCapture({
     asOf,
     request.mode === 'correct' ? request.line?.vault : undefined,
   );
-  const recovery = request.mode === 'add' ? request.recovery : undefined;
+  const recovery = request.recovery;
   const restored = recovery?.draft;
   const context = useSession();
   const guarded = useMemo(
@@ -83,7 +106,33 @@ export default function QuickCapture({
   // The words typed so far go along when the person finds they meant to correct: into
   // the search, and into the correction. Search words alone are never a draft.
   const [words, setWords] = useState(restored?.words ?? '');
+  const [carriedCorrection, setCarriedCorrection] = useState<CorrectCaptureDraft | undefined>(() =>
+    restored?.kind === 'correct' ? restored : undefined,
+  );
   const [query, setQuery] = useState('');
+  const { activeCaptureRef } = context;
+  // Keep a carried correction draft registered while searching for another line.
+  useLayoutEffect(() => {
+    if (
+      !activeCaptureRef ||
+      step.at !== 'find' ||
+      step.kept ||
+      !carriedCorrection ||
+      !session.rootId ||
+      !destinationVisible(session, carriedCorrection.vault)
+    )
+      return;
+    const keptDraft: CorrectCaptureDraft = {
+      ...carriedCorrection,
+      rootId: session.rootId,
+      line: undefined,
+      current: undefined,
+    };
+    activeCaptureRef.current = keptDraft;
+    return () => {
+      if (activeCaptureRef.current === keptDraft) activeCaptureRef.current = null;
+    };
+  }, [activeCaptureRef, step, carriedCorrection, session]);
   const addField = useRef<HTMLElement>(null);
   const findField = useRef<HTMLElement>(null);
   const correctField = useRef<HTMLElement>(null);
@@ -108,13 +157,30 @@ export default function QuickCapture({
   const close = () => {
     if (form.current?.cancel() ?? true) finish();
   };
-  const choose = (line: LinePlace, kept = false) => {
-    setStep({ at: 'load', line, current: false, kept });
+  const choose = (
+    line: LinePlace,
+    kept = false,
+    carried?: CorrectCaptureDraft,
+    recovered = false,
+  ) => {
+    const sameVault = carried?.vault === line.vault;
+    const nextDraft = carried
+      ? {
+          ...carried,
+          vault: line.vault,
+          line,
+          current: undefined,
+          // Sources belong to a vault: never carry citations into another vault.
+          ...(sameVault ? {} : { sources: undefined }),
+        }
+      : undefined;
+    setStep({ at: 'load', line, current: false, kept, draft: nextDraft, recovered });
   };
   const saved = (result: AppendResult, from: ComposeRequest, title: string) => {
     if (reopen.shows(result)) wrote.current = result;
     // Add another starts a fresh form. Leave no carried search to run under it.
     if (restored) setQuery('');
+    setCarriedCorrection(undefined);
     setStep({ at: 'saved', result, from, title });
   };
 
@@ -183,8 +249,15 @@ export default function QuickCapture({
               query={query}
               onQuery={setQuery}
               first={findField}
+              draft={restored && !step.kept ? carriedCorrection : undefined}
               onChoose={(line) => {
-                choose(line, step.kept);
+                const carried = step.kept ? undefined : carriedCorrection;
+                choose(
+                  line,
+                  step.kept,
+                  carried,
+                  Boolean(restored) && !step.kept && Boolean(carried),
+                );
               }}
               onCancel={close}
             />
@@ -193,10 +266,29 @@ export default function QuickCapture({
             <LoadLine
               line={step.line}
               current={step.current}
+              draft={step.draft}
               onLoaded={(loaded) => {
-                setStep({ at: 'correct', request: loaded });
+                const resolvedId = loaded.line?.loc.line_id;
+                const sameVault = step.draft?.vault === loaded.vault;
+                const resolvedDraft =
+                  step.draft && resolvedId
+                    ? {
+                        ...step.draft,
+                        vault: loaded.vault,
+                        line: { vault: loaded.vault, note: loaded.note, line_id: resolvedId },
+                        current: undefined,
+                        ...(sameVault ? {} : { sources: undefined }),
+                      }
+                    : undefined;
+                setStep({
+                  at: 'correct',
+                  request: loaded,
+                  draft: resolvedDraft,
+                  recovered: step.recovered,
+                });
               }}
               onFind={() => {
+                if (step.draft) setCarriedCorrection(step.draft);
                 setStep({ at: 'find', kept: step.kept });
               }}
               onCancel={close}
@@ -205,17 +297,28 @@ export default function QuickCapture({
           {step.at === 'correct' ? (
             <CaptureForm
               key={`${step.request.line?.loc.line_id ?? ''} ${step.request.note}`}
+              initialDraft={step.draft}
+              recovered={Boolean(step.recovered)}
               request={step.request}
               words={words}
               onWords={setWords}
               first={correctField}
               handle={form}
               asOf={asOf}
-              onFind={() => {
+              onFind={(draft) => {
+                setCarriedCorrection(draft);
                 setStep({ at: 'find', kept: false });
               }}
-              onCorrectCurrent={(line) => {
-                setStep({ at: 'load', line, current: true, kept: false });
+              onCorrectCurrent={(line, draft) => {
+                setCarriedCorrection(draft);
+                setStep({
+                  at: 'load',
+                  line,
+                  current: true,
+                  kept: false,
+                  draft: draft ? { ...draft, vault: line.vault, line, current: true } : undefined,
+                  recovered: Boolean(step.recovered && draft),
+                });
               }}
               onSaved={saved}
               onCancel={close}
@@ -249,18 +352,22 @@ export default function QuickCapture({
 function LoadLine({
   line,
   current,
+  draft,
   onLoaded,
   onFind,
   onCancel,
 }: {
   line: LinePlace;
   current: boolean;
+  draft?: CorrectCaptureDraft | undefined;
   onLoaded: (request: ComposeRequest) => void;
   /** Back to the search: the line may be gone for good. */
   onFind: () => void;
   onCancel: () => void;
 }) {
   const api = useApi();
+  const session = useReadySession();
+  const { activeCaptureRef } = useSession();
   const [error, setError] = useState<Error | null>(null);
   const [tries, setTries] = useState(0);
   const loaded = useRef(onLoaded);
@@ -268,6 +375,15 @@ function LoadLine({
   useEffect(() => {
     loaded.current = onLoaded;
   });
+  useLayoutEffect(() => {
+    if (!activeCaptureRef || !draft || !session.rootId || !destinationVisible(session, draft.vault))
+      return;
+    const keptDraft: CorrectCaptureDraft = { ...draft, line, current: current || undefined };
+    activeCaptureRef.current = keptDraft;
+    return () => {
+      if (activeCaptureRef.current === keptDraft) activeCaptureRef.current = null;
+    };
+  }, [activeCaptureRef, draft, session, line, current]);
   useEffect(() => {
     // The control that led here is gone: the keys stay in the dialog.
     box.current?.focus();
@@ -295,13 +411,34 @@ function LoadLine({
       className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-2 pb-6"
     >
       {error ? (
-        <ServerError
-          error={error}
-          onRetry={() => {
-            setError(null);
-            setTries((n) => n + 1);
-          }}
-        />
+        <>
+          <ServerError
+            error={error}
+            onRetry={() => {
+              setError(null);
+              setTries((n) => n + 1);
+            }}
+          />
+          {draft ? (
+            <section
+              aria-label="Recovered draft"
+              className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3 text-md"
+            >
+              <p className="text-sm font-medium text-fg-muted">Your unsaved draft</p>
+              {draft.words ? (
+                <p className="break-words whitespace-pre-wrap text-fg">{draft.words}</p>
+              ) : null}
+              {draft.unsourced ? (
+                <p className="text-sm text-fg-muted">Where said: {draft.unsourced}</p>
+              ) : null}
+              {formatSavedSources(draft.sources) ? (
+                <p className="text-sm text-fg-muted">
+                  Sources: {formatSavedSources(draft.sources)}
+                </p>
+              ) : null}
+            </section>
+          ) : null}
+        </>
       ) : (
         <LoadingState label="Opening the memory" />
       )}

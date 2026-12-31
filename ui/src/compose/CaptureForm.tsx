@@ -31,7 +31,13 @@ import {
   type ComposeRequest,
 } from '../provenance';
 import { destinationVisible, draftOwner } from './access';
-import type { CaptureDraft } from './capture-request';
+import type { AddCaptureDraft, CorrectCaptureDraft } from './capture-request';
+import {
+  hasSourceEdits,
+  restoreSources,
+  serializeSources,
+  unconfirmedOriginalSources,
+} from './saved-sources';
 import { Choice } from './Choice';
 import { DecisionCheck } from './DecisionCheck';
 import {
@@ -104,11 +110,24 @@ export interface FormHandle {
 }
 
 /** The composer's draft, as quick capture opens it: the person's words, plainly known. */
-function startWith(request: ComposeRequest, words: string, restored?: CaptureDraft) {
+function startWith(
+  request: ComposeRequest,
+  words: string,
+  restored?: AddCaptureDraft | CorrectCaptureDraft,
+) {
   return (draft: Draft): Draft => ({
     ...draft,
-    vault: restored?.vault ?? draft.vault,
-    category: restored?.category ?? (request.kind === 'new' ? 'decision' : draft.category),
+    vault: restored?.kind === 'add' ? restored.vault : draft.vault,
+    category:
+      request.kind === 'new'
+        ? restored?.kind === 'add'
+          ? restored.category
+          : 'decision'
+        : draft.category,
+    sources:
+      restored?.kind === 'correct'
+        ? restoreSources(draft.sources, restored.sources)
+        : draft.sources,
     unsourced: restored?.unsourced ?? draft.unsourced,
     text: draftText(words, targetOf(request)),
     // An original line's sources are offered first; without any, the person's own word.
@@ -123,6 +142,7 @@ function startWith(request: ComposeRequest, words: string, restored?: CaptureDra
 export function CaptureForm({
   request,
   initialDraft: restored,
+  recovered: wasRecovered,
   words: carried,
   onWords,
   active = true,
@@ -135,7 +155,9 @@ export function CaptureForm({
   onCancel,
 }: {
   request: ComposeRequest;
-  initialDraft?: CaptureDraft | undefined;
+  initialDraft?: AddCaptureDraft | CorrectCaptureDraft | undefined;
+  /** True only when reopened from an interrupted sign-out (not an in-session handoff). */
+  recovered?: boolean | undefined;
   /** Words typed in an earlier step; else a correction starts from the line's own. */
   words: string;
   onWords: (words: string) => void;
@@ -147,9 +169,9 @@ export function CaptureForm({
   asOf: string | undefined;
   onSaved: (result: AppendResult, from: ComposeRequest, title: string) => void;
   /** Corrects the line that holds now instead of this one, which was replaced. */
-  onCorrectCurrent?: (line: LinePlace) => void;
+  onCorrectCurrent?: (line: LinePlace, draft?: CorrectCaptureDraft) => void;
   /** Looks for the memory again: the line to correct is not in its note any more. */
-  onFind?: () => void;
+  onFind?: (draft?: CorrectCaptureDraft) => void;
   /** Closes the dialog, unless `handle` says it must stay. */
   onCancel: () => void;
 }) {
@@ -165,46 +187,97 @@ export function CaptureForm({
   const parsed = request.raw === undefined ? undefined : parseLine(request.raw);
   const effective = parsed?.effective;
   const [words, setWords] = useState(() => {
-    if (restored) return restored.words;
+    if (restored?.kind === 'add') return restored.words;
+    if (restored?.kind === 'correct' && restored.words !== undefined) return restored.words;
     if (carried.trim() !== '') return carried;
     return parsed ? replacementWords(parsed) : '';
   });
   const composer = useComposer(request, startWith(request, words, restored));
   const { draft, setDraft, phase, note, openProblem, writeProblem, change, sent, checkNote } =
     composer;
-  const [topic, setTopic] = useState(restored?.topic ?? '');
-  const [recovered] = useState(!!restored);
-  useLayoutEffect(() => {
-    if (
-      !activeCaptureRef ||
-      !session.rootId ||
-      !isNew ||
-      phase === 'done' ||
-      !destinationVisible(session, draft.vault)
-    )
-      return;
-    const { vault, category, evidence, unsourced } = draft;
-    if (!words && !topic && !unsourced) return;
-    activeCaptureRef.current = {
-      rootId: session.rootId,
-      owner: draftOwner(session),
-      words,
-      topic,
-      vault,
-      category,
-      evidence,
-      unsourced,
-    };
-    return () => {
-      activeCaptureRef.current = null;
-    };
-  }, [activeCaptureRef, isNew, phase, session, draft, words, topic]);
+  const [topic, setTopic] = useState(restored?.kind === 'add' ? restored.topic : '');
+  const [recovered] = useState(() => wasRecovered ?? !!restored);
   const found = useTopic(draft.vault, topic, isNew);
   const [picked, setPicked] = useState<{ topic: string; vault: string; note: string } | null>(null);
   const listing = useVaultListing(draft.vault);
   const [attempted, setAttempted] = useState(false);
   const [focusSummary, setFocusSummary] = useState(0);
   const summaryRef = useRef<HTMLDivElement>(null);
+  const defaultWords = parsed ? replacementWords(parsed) : '';
+  const defaultEvidence: EvidenceMode =
+    (request.line?.sources.length ?? 0) > 0
+      ? 'sources'
+      : anchorsIn(draftText(defaultWords, target)).length > 0
+        ? 'anchors'
+        : 'unsourced';
+  const lineId = request.line?.loc.line_id;
+  const wordsChanged =
+    words !== defaultWords ||
+    (restored?.kind === 'correct' && restored.words !== undefined && words === restored.words);
+  const correctionChanged =
+    recovered ||
+    attempted ||
+    wordsChanged ||
+    draft.unsourced !== '' ||
+    draft.evidence !== defaultEvidence ||
+    hasSourceEdits(draft.sources);
+  const priorSources = restored?.kind === 'correct' ? restored.sources : undefined;
+  const priorOriginals = unconfirmedOriginalSources(priorSources);
+  useLayoutEffect(() => {
+    if (
+      !activeCaptureRef ||
+      !session.rootId ||
+      phase === 'done' ||
+      !destinationVisible(session, draft.vault)
+    )
+      return;
+    if (isNew) {
+      const { vault, category, evidence, unsourced } = draft;
+      if (!words && !topic && !unsourced) return;
+      activeCaptureRef.current = {
+        kind: 'add',
+        rootId: session.rootId,
+        owner: draftOwner(session),
+        words,
+        topic,
+        vault,
+        category,
+        evidence,
+        unsourced,
+      };
+    } else {
+      if (!lineId || !correctionChanged) return;
+      const { vault, evidence, unsourced, sources } = draft;
+      activeCaptureRef.current = {
+        kind: 'correct',
+        rootId: session.rootId,
+        owner: draftOwner(session),
+        vault,
+        line: { vault: request.vault, note: request.note, line_id: lineId },
+        ...(wordsChanged ? { words } : {}),
+        evidence,
+        unsourced,
+        sources: serializeSources(sources, priorSources),
+      };
+    }
+    return () => {
+      activeCaptureRef.current = null;
+    };
+  }, [
+    activeCaptureRef,
+    isNew,
+    phase,
+    session,
+    draft,
+    words,
+    wordsChanged,
+    topic,
+    lineId,
+    correctionChanged,
+    priorSources,
+    request.vault,
+    request.note,
+  ]);
 
   useEffect(() => {
     first.current?.focus();
@@ -298,9 +371,9 @@ export function CaptureForm({
   const gate = writeGate(session, draft.vault, asOf);
   const closed = gate.open ? undefined : gate.hidden ? REASON_NOT_A_PERSON : gate.reason;
   const mayWrite = useRef(gate.open);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mayWrite.current = gate.open;
-  });
+  }, [gate.open]);
   // What a correction points at must be there.
   const gone = !isNew && note.state === 'existing' && note.gone;
   // Nothing is saved to a note that was not read to its end: until then Save is off.
@@ -355,6 +428,21 @@ export function CaptureForm({
     if (draft.evidence === 'sources' && cited >= 0) return id(`source-${String(cited)}`);
     if (draft.evidence === 'sources' && listing.sources.length > 0) return id('source');
     return id('basis');
+  };
+
+  const currentCorrectionDraft = (): CorrectCaptureDraft | undefined => {
+    if (isNew || !lineId || !session.rootId || !correctionChanged) return undefined;
+    return {
+      kind: 'correct',
+      rootId: session.rootId,
+      owner: draftOwner(session),
+      vault: draft.vault,
+      line: { vault: request.vault, note: request.note, line_id: lineId },
+      ...(wordsChanged ? { words } : {}),
+      evidence: draft.evidence,
+      unsourced: draft.unsourced,
+      sources: serializeSources(draft.sources, priorSources),
+    };
   };
 
   const type = (next: string) => {
@@ -464,8 +552,11 @@ export function CaptureForm({
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-4 pb-4">
         {recovered ? (
           <p role="status" className="text-md text-fg">
-            Draft restored. Check the destination and evidence again. If you tried to save, check
-            whether the memory was written before saving again.
+            Draft restored. Check the destination and evidence again.
+            {priorOriginals
+              ? ` Confirm previously checked original sources again: ${priorOriginals}.`
+              : ''}{' '}
+            If you tried to save, check whether the memory was written before saving again.
           </p>
         ) : null}
         {summary !== undefined ? (
@@ -573,7 +664,10 @@ export function CaptureForm({
                 </p>
                 <Button
                   onClick={() => {
-                    if (composer.cancel()) onFind?.();
+                    if (composer.cancel()) {
+                      if (!wordsChanged) onWords('');
+                      onFind?.(currentCorrectionDraft());
+                    }
                   }}
                 >
                   Find it again
@@ -586,11 +680,15 @@ export function CaptureForm({
                 <Button
                   onClick={() => {
                     if (!composer.cancel()) return;
-                    onCorrectCurrent({
-                      vault: request.vault,
-                      note: request.note,
-                      line_id: request.line?.loc.line_id ?? '',
-                    });
+                    if (!wordsChanged) onWords('');
+                    onCorrectCurrent(
+                      {
+                        vault: request.vault,
+                        note: request.note,
+                        line_id: request.line?.loc.line_id ?? '',
+                      },
+                      currentCorrectionDraft(),
+                    );
                   }}
                 >
                   Correct the current version
@@ -733,8 +831,7 @@ export function CaptureForm({
                   aria-describedby={described('scope')}
                   onChange={(e) => {
                     const vault = e.target.value;
-                    // Sources belong to a vault: another vault's are not offered there.
-                    setDraft((d) => ({ ...d, vault, note: '', sources: [blankSource()] }));
+                    setDraft((d) => ({ ...d, vault, note: '' }));
                   }}
                 >
                   {session.vaults.write.map((v) => (
@@ -914,6 +1011,9 @@ function Sources({
   const shared = new Set(
     known.map((k) => k.title).filter((title, i, all) => all.indexOf(title) !== i),
   );
+  const knownValues = new Set(known.map((k) => (shared.has(k.title) ? k.path : k.title)));
+  const extraTitle = extra?.title ?? '';
+  const hasUnlisted = extraTitle !== '' && !knownValues.has(extraTitle);
   return (
     <div className="flex flex-col gap-2">
       {originals.length > 0 ? (
@@ -945,7 +1045,7 @@ function Sources({
           ))}
         </ul>
       ) : null}
-      {known.length > 0 ? (
+      {known.length > 0 || hasUnlisted ? (
         <div>
           <label htmlFor={id} className={LABEL}>
             {originals.length > 0 ? 'Another source' : 'Source'}
@@ -953,7 +1053,7 @@ function Sources({
           <select
             id={id}
             className={INPUT}
-            value={extra?.title ?? ''}
+            value={extraTitle}
             aria-invalid={isWrong(extra?.key) || undefined}
             aria-describedby={isWrong(extra?.key) ? describedBy : undefined}
             onChange={(e) => {
@@ -968,6 +1068,7 @@ function Sources({
             }}
           >
             <option value="">{originals.length > 0 ? 'None' : 'Choose a source'}</option>
+            {hasUnlisted ? <option value={extraTitle}>{extraTitle}</option> : null}
             {known.map((k) => (
               <option key={k.path} value={shared.has(k.title) ? k.path : k.title}>
                 {shared.has(k.title) ? `${k.title} (${k.path})` : k.title}
@@ -975,7 +1076,8 @@ function Sources({
             ))}
           </select>
         </div>
-      ) : listing.state === 'failed' ? (
+      ) : null}
+      {known.length === 0 && listing.state === 'failed' ? (
         <p className="text-sm text-danger">
           The source documents could not be listed.{' '}
           <button
@@ -986,7 +1088,7 @@ function Sources({
             List them again
           </button>
         </p>
-      ) : originals.length === 0 ? (
+      ) : known.length === 0 && !hasUnlisted && originals.length === 0 ? (
         <p className="text-sm text-fg-muted">
           {listing.state === 'loading'
             ? 'Listing the source documents…'

@@ -9,6 +9,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -16,23 +17,32 @@ import {
   type ReactNode,
 } from 'react';
 
-import { useReadySession } from '../app/session-context';
+import { useReadySession, useSession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Kbd } from '../components/Kbd';
 import { modKeyLabel } from '../components/keys';
+import { REASON_NOT_A_PERSON, writeGate } from '../inspector/gate';
 import { useOverlay } from '../keyboard/useOverlay';
-import type { ComposerProps } from '../provenance';
+import type { ComposeRequest, ComposerProps } from '../provenance';
 import {
   AuthorChip,
   CategoryTag,
   LineText,
   ProvenanceChip,
+  composeDraft,
   composeTitle,
   parseLine,
   pointerText,
 } from '../provenance';
 import { DecisionCheck } from './DecisionCheck';
+import type { ComposerDraft } from './capture-request';
+import {
+  hasSourceEdits,
+  restoreSources,
+  serializeSources,
+  unconfirmedOriginalSources,
+} from './saved-sources';
 import {
   MAX_TEXT,
   anchorsIn,
@@ -51,7 +61,7 @@ import {
 import { SaveCheck } from './SaveCheck';
 import { StaleComparison } from './StaleComparison';
 import { readingText, useComposer, type NoteState, type ServerProblem } from './useComposer';
-import { draftOwner } from './access';
+import { destinationVisible, draftOwner } from './access';
 import { useVaultSources } from './useVaultSources';
 
 /** Categories offered for a new observation; any lowercase word is accepted. */
@@ -124,21 +134,69 @@ function noteStatus(note: NoteState, draft: Draft): ReactNode {
   }
 }
 
-export function Composer(props: ComposerProps) {
+function startWithComposer(request: ComposeRequest, restored?: ComposerDraft) {
+  if (!restored) return (draft: Draft) => draft;
+  return (draft: Draft): Draft => {
+    let text = restored.text;
+    const lineId = request.kind === 'new' ? undefined : request.line?.loc.line_id;
+    if (lineId && restored.noteTitle && restored.noteTitle !== request.title) {
+      const oldPointer = pointerText(restored.noteTitle, lineId);
+      const newPointer = pointerText(request.title, lineId);
+      text = text.replaceAll(oldPointer, () => newPointer);
+    }
+    return {
+      ...draft,
+      vault: request.kind === 'new' ? restored.vault : draft.vault,
+      note: request.kind === 'new' ? restored.note : draft.note,
+      title: request.kind === 'new' ? restored.title : draft.title,
+      type: request.kind === 'new' ? restored.type : draft.type,
+      category: request.kind === 'new' ? restored.category : draft.category,
+      text,
+      evidence: restored.evidence,
+      sources: restoreSources(draft.sources, restored.sources),
+      unsourced: restored.unsourced,
+      date: restored.date,
+      effectiveFrom: restored.effectiveFrom,
+      effectiveTo: restored.effectiveTo,
+    };
+  };
+}
+
+export function Composer(
+  props: ComposerProps & {
+    initialDraft?: ComposerDraft | undefined;
+    asOf?: string | undefined;
+  },
+) {
   const owner = draftOwner(useReadySession());
+  const { suppressUrlComposer } = useSession();
   const [openedAs] = useState(owner);
   const { onCancel } = props;
   useEffect(() => {
     if (openedAs !== owner) onCancel();
   }, [openedAs, owner, onCancel]);
+  if (!props.initialDraft && suppressUrlComposer) return null;
   return openedAs === owner ? <DraftForm {...props} /> : null;
 }
 
-function DraftForm({ request, onDone, onCancel }: ComposerProps) {
+function DraftForm({
+  request,
+  initialDraft: restored,
+  asOf,
+  onDone,
+  onCancel,
+}: ComposerProps & {
+  initialDraft?: ComposerDraft | undefined;
+  asOf?: string | undefined;
+}) {
   // The frame's keys stay quiet while the composer is open; a `g` chord would drop the draft.
   useOverlay(true);
   const session = useReadySession();
-  const composer = useComposer(request);
+  const { activeCaptureRef, activeUrlComposerRef } = useSession();
+  const [recovered] = useState(!!restored);
+  const priorSources = restored?.sources;
+  const priorOriginals = unconfirmedOriginalSources(priorSources);
+  const composer = useComposer(request, startWithComposer(request, restored));
   const { draft, setDraft, phase, note, openProblem, writeProblem } = composer;
   const sources = useVaultSources(draft.vault);
   const base = useId();
@@ -158,6 +216,87 @@ function DraftForm({ request, onDone, onCancel }: ComposerProps) {
   // A pointer names its line by the note's title, as the note has it now.
   const [noteName, setNoteName] = useState(request.title);
   const target = useMemo(() => targetOf({ ...request, title: noteName }), [request, noteName]);
+  const lineId = line?.loc.line_id;
+  const baseText = useMemo(
+    () => composeDraft({ ...request, title: noteName }),
+    [request, noteName],
+  );
+  const baseEvidence: EvidenceMode =
+    request.kind !== 'new' && (line?.sources.length ?? 0) > 0
+      ? 'sources'
+      : anchorsIn(baseText).length > 0
+        ? 'anchors'
+        : 'sources';
+  useLayoutEffect(() => {
+    if (!activeUrlComposerRef || recovered) return;
+    activeUrlComposerRef.current = true;
+    return () => {
+      activeUrlComposerRef.current = false;
+    };
+  }, [activeUrlComposerRef, recovered]);
+  useLayoutEffect(() => {
+    if (
+      !activeCaptureRef ||
+      !session.rootId ||
+      phase === 'done' ||
+      !destinationVisible(session, draft.vault)
+    )
+      return;
+    if (request.kind !== 'new' && !lineId) return;
+    const dirty =
+      recovered ||
+      attempted ||
+      draft.text !== baseText ||
+      draft.evidence !== baseEvidence ||
+      draft.unsourced !== '' ||
+      hasSourceEdits(draft.sources) ||
+      draft.date !== '' ||
+      draft.effectiveFrom !== '' ||
+      draft.effectiveTo !== '' ||
+      (request.kind === 'new' &&
+        (draft.vault !== request.vault ||
+          draft.note !== request.note ||
+          draft.title !== '' ||
+          draft.type !== '' ||
+          draft.category !== ''));
+    if (!dirty) return;
+    activeCaptureRef.current = {
+      kind: 'composer',
+      compose: request.kind,
+      rootId: session.rootId,
+      owner: draftOwner(session),
+      vault: draft.vault,
+      note: draft.note,
+      ...(lineId ? { line: { vault: request.vault, note: request.note, line_id: lineId } } : {}),
+      ...(request.kind !== 'new' ? { noteTitle: noteName } : {}),
+      title: draft.title,
+      type: draft.type,
+      category: draft.category,
+      text: draft.text,
+      evidence: draft.evidence,
+      sources: serializeSources(draft.sources, priorSources),
+      unsourced: draft.unsourced,
+      date: draft.date,
+      effectiveFrom: draft.effectiveFrom,
+      effectiveTo: draft.effectiveTo,
+    };
+    return () => {
+      activeCaptureRef.current = null;
+    };
+  }, [
+    activeCaptureRef,
+    session,
+    phase,
+    draft,
+    request,
+    lineId,
+    noteName,
+    baseText,
+    baseEvidence,
+    priorSources,
+    recovered,
+    attempted,
+  ]);
   const problems = useMemo(() => checkDraft(draft, target), [draft, target]);
   const shown = attempted ? problems : [];
   const missing = missingEvidence(draft);
@@ -204,12 +343,23 @@ function DraftForm({ request, onDone, onCancel }: ComposerProps) {
       <p className="mt-1 text-sm text-danger">{writeProblem.message}</p>
     ) : null;
 
-  // Nothing is appended to a note that was not read to its end: until then Append is off.
+  // Nothing is appended while the write gate is closed (e.g. a past as_of date), or
+  // before the target note was read to its end: until then Append is off.
+  const gate =
+    draft.kind === 'new' && draft.vault === '' && !asOf
+      ? ({ open: true } as const)
+      : writeGate(session, draft.vault, asOf);
+  const closed = gate.open ? undefined : gate.hidden ? REASON_NOT_A_PERSON : gate.reason;
+  const mayWrite = useRef(gate.open);
+  useLayoutEffect(() => {
+    mayWrite.current = gate.open;
+  }, [gate.open]);
   const reading = readingText(note);
   const gone = note.state === 'existing' && note.gone;
   const unread = 'Nothing can be appended until the whole note was read.';
   const blocked =
     composer.decision.blocked ??
+    closed ??
     reading ??
     (phase === 'opening'
       ? 'Opening a write session…'
@@ -230,6 +380,7 @@ function DraftForm({ request, onDone, onCancel }: ComposerProps) {
   const submit = async () => {
     if (
       composer.decision.blocked ||
+      closed !== undefined ||
       phase !== 'ready' ||
       sending.current ||
       reading !== undefined ||
@@ -243,7 +394,7 @@ function DraftForm({ request, onDone, onCancel }: ComposerProps) {
     }
     sending.current = true;
     try {
-      const result = await composer.submit();
+      const result = await composer.submit(() => mayWrite.current);
       if (result) onDone(result);
       else setFocusSummary((n) => n + 1);
     } finally {
@@ -325,6 +476,16 @@ function DraftForm({ request, onDone, onCancel }: ComposerProps) {
               </p>
             ) : null}
           </div>
+
+          {recovered ? (
+            <p role="status" className="text-md text-fg">
+              Draft restored. Check the destination and evidence again.
+              {priorOriginals
+                ? ` Confirm previously checked original sources again: ${priorOriginals}.`
+                : ''}{' '}
+              If you tried to save, check whether the memory was written before saving again.
+            </p>
+          ) : null}
 
           {summary ? (
             <div

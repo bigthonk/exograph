@@ -279,6 +279,339 @@ for (const action of ['Show more', 'Save', 'Cancel']) {
   });
 }
 
+test('correction drafts on an empty root survive a local restart in quick capture and the inspector', async ({
+  page,
+}) => {
+  await withFreshRoot(async (root, ui) => {
+    const seeded = await ui.api('note_append', {
+      vault: VAULT,
+      note: 'notes/kestrel.md',
+      title: 'Kestrel',
+      observations: [
+        {
+          category: 'decision',
+          text: 'Kestrel launches on Friday',
+          provenance: 'stated',
+          unsourced: 'planning call',
+        },
+      ],
+    });
+    expect(seeded.status).toBe(200);
+    const port = new URL(ui.origin).port;
+    let current = ui;
+    const restart = async () => {
+      await current.stop();
+      current = await startUi(root, 'person:alice', port);
+      return current;
+    };
+
+    try {
+      // 1. Quick capture "Correct a memory": Save while stopped, then restart and recover.
+      await open(page, current, '/status');
+      await page.getByRole('button', { name: 'Add a memory' }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByText('Correct a memory', { exact: true }).click();
+      await dialog.getByLabel('Which memory is wrong?').fill('Kestrel');
+      await dialog
+        .getByRole('list', { name: 'Memories' })
+        .getByRole('button', { name: /Kestrel launches on Friday/ })
+        .click();
+      const qcWords = dialog.getByLabel('What should it say instead?');
+      const qcWhere = dialog.getByLabel('Where or when was this said?');
+      const qcSave = dialog.getByRole('button', { name: 'Save' });
+      await expect(qcWords).toHaveValue('Kestrel launches on Friday');
+      await qcWords.fill('Kestrel launches on Saturday');
+      await qcWhere.fill('release review');
+      await expect(qcSave).toBeEnabled();
+      await current.stop();
+      await qcSave.click();
+      await expect(dialog.getByRole('alert')).toContainText('Your draft is kept');
+
+      current = await startUi(root, 'person:alice', port);
+      await expect(heading(page, 'Sign in to the inspector')).toBeVisible();
+      await expect(page.getByText(/To recover your draft/)).toBeVisible();
+      await expect(page.locator('body')).not.toContainText('Kestrel launches on Saturday');
+      await expect(page.locator('body')).not.toContainText('release review');
+      await page.getByLabel('Token').fill(current.link());
+      await page.getByRole('button', { name: 'Sign in' }).click();
+      await expect(dialog.getByText(/Draft restored/)).toBeVisible();
+      await expect(qcWords).toHaveValue('Kestrel launches on Saturday');
+      await expect(qcWhere).toHaveValue('release review');
+      await expect(qcSave).toBeEnabled();
+      await qcSave.click();
+      await expect(page.getByRole('dialog', { name: 'Memory saved' })).toBeVisible();
+      const afterQc = noteLines(root, VAULT, 'notes/kestrel.md').filter((l) => l.startsWith('- ['));
+      expect(afterQc).toHaveLength(2);
+      expect(afterQc[1]).toContain('[supersedes] Kestrel launches on Saturday');
+
+      // 2. Inspector "Correct line …": Append while stopped, then restart and recover.
+      await page.getByRole('link', { name: 'Open this memory' }).click();
+      await expect(page.locator('[role="option"][aria-selected="true"]')).toContainText(
+        'Kestrel launches on Saturday',
+      );
+      await page
+        .getByRole('button', { name: /Correct/ })
+        .first()
+        .click();
+      const inspectorDialog = page.getByRole('dialog', { name: /^Correct line / });
+      const text = inspectorDialog.getByLabel('Text', { exact: true });
+      const initial = await text.inputValue();
+      const updated = initial.replace('Kestrel launches on Saturday', 'Kestrel launches on Sunday');
+      await text.fill(updated);
+      await inspectorDialog.getByText('Unsourced', { exact: true }).click();
+      const where = inspectorDialog.getByLabel('Where the owner stated it');
+      await where.fill('sunday standup');
+      const append = inspectorDialog.getByRole('button', { name: 'Append' });
+      await expect(append).toBeEnabled();
+      await current.stop();
+      await append.click();
+      await expect(inspectorDialog.getByRole('alert')).toContainText('Your draft is kept');
+
+      current = await startUi(root, 'person:alice', port);
+      await expect(heading(page, 'Sign in to the inspector')).toBeVisible();
+      await expect(page.getByText(/To recover your draft/)).toBeVisible();
+      await expect(page.locator('body')).not.toContainText('Kestrel launches on Sunday');
+      await expect(page.locator('body')).not.toContainText('sunday standup');
+
+      // Abort the first lazy RecoveredComposer chunk fetch (server down mid-load), then
+      // retry once the server is up and confirm recovery works without a page reload.
+      let chunkFails = 0;
+      await page.route(/RecoveredComposer-.*\.js$/, async (route) => {
+        chunkFails += 1;
+        if (chunkFails === 1) {
+          await route.abort();
+          return;
+        }
+        await route.continue();
+      });
+      await page.getByLabel('Token').fill(current.link());
+      await page.getByRole('button', { name: 'Sign in' }).click();
+      const retryDialog = page.getByRole('dialog', { name: 'Could not open the form' });
+      await expect(retryDialog).toBeVisible();
+      await expect(retryDialog.getByRole('alert')).toContainText('Your draft is kept');
+      await retryDialog.getByRole('button', { name: 'Try again' }).click();
+      await expect(inspectorDialog).toHaveCount(1);
+      await expect(inspectorDialog.getByText(/Draft restored/)).toBeVisible();
+      await expect(text).toHaveValue(updated);
+      await expect(where).toHaveValue('sunday standup');
+      expect(new URL(page.url()).hash).toBe('');
+      expect(new URL(page.url()).searchParams.get('compose')).toBeNull();
+
+      // 3. A second restart without clicking Append still recovers the draft.
+      current = await restart();
+      await expect(heading(page, 'Sign in to the inspector')).toBeVisible();
+      await expect(page.getByText(/To recover your draft/)).toBeVisible();
+      await page.getByLabel('Token').fill(current.link());
+      await page.getByRole('button', { name: 'Sign in' }).click();
+      await expect(inspectorDialog).toHaveCount(1);
+      await expect(inspectorDialog.getByText(/Draft restored/)).toBeVisible();
+      await expect(text).toHaveValue(updated);
+      await expect(where).toHaveValue('sunday standup');
+      await expect(append).toBeEnabled();
+      await append.click();
+      await expect(inspectorDialog).toHaveCount(0);
+      const afterInspector = noteLines(root, VAULT, 'notes/kestrel.md').filter((l) =>
+        l.startsWith('- ['),
+      );
+      expect(afterInspector).toHaveLength(3);
+      expect(afterInspector[2]).toContain('[supersedes] Kestrel launches on Sunday');
+    } finally {
+      if (current !== ui) await current.stop();
+    }
+  });
+});
+
+for (const form of ['quick capture', 'inspector'] as const) {
+  test(`correction draft after a restart with a different root at the same address (${form})`, async ({
+    page,
+  }) => {
+    await withFreshRoot(async (_root, ui) => {
+      const seeded = await ui.api('note_append', {
+        vault: VAULT,
+        note: 'notes/kestrel.md',
+        title: 'Kestrel',
+        observations: [
+          {
+            category: 'decision',
+            text: 'Kestrel launches on Friday',
+            provenance: 'stated',
+            unsourced: 'planning call',
+          },
+        ],
+      });
+      expect(seeded.status).toBe(200);
+      const body = seeded.body as { written: Array<{ line_id: string }> };
+      const lineId = body.written[0]?.line_id ?? '';
+      expect(lineId).toBeTruthy();
+
+      if (form === 'quick capture') {
+        await open(page, ui, '/status');
+        await page.getByRole('button', { name: 'Add a memory' }).click();
+        const dialog = page.getByRole('dialog');
+        await dialog.getByText('Correct a memory', { exact: true }).click();
+        await dialog.getByLabel('Which memory is wrong?').fill('Kestrel');
+        await dialog
+          .getByRole('list', { name: 'Memories' })
+          .getByRole('button', { name: /Kestrel launches on Friday/ })
+          .click();
+        const words = dialog.getByLabel('What should it say instead?');
+        await words.fill('Privatewords');
+        await dialog.getByLabel('Where or when was this said?').fill('Privatecall');
+        await expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled();
+      } else {
+        await open(
+          page,
+          ui,
+          `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent('notes/kestrel.md')}&line=${lineId}`,
+        );
+        await page
+          .getByRole('button', { name: /Correct/ })
+          .first()
+          .click();
+        const dialog = page.getByRole('dialog', { name: /^Correct line / });
+        const text = dialog.getByLabel('Text', { exact: true });
+        const initial = await text.inputValue();
+        await text.fill(initial.replace('Kestrel launches on Friday', 'Privatewords'));
+        await dialog.getByText('Unsourced', { exact: true }).click();
+        await dialog.getByLabel('Where the owner stated it').fill('Privatecall');
+        await expect(dialog.getByRole('button', { name: 'Append' })).toBeEnabled();
+      }
+
+      const currentUrl = new URL(page.url());
+      const port = new URL(ui.origin).port;
+      await ui.stop();
+
+      const requests: string[] = [];
+      page.on('request', (request) => {
+        const sent = request.url() + (request.postData() ?? '');
+        if (/private(words|call)/i.test(sent)) requests.push(new URL(request.url()).pathname);
+      });
+      const target = tempRoot('second-correct');
+      let next: UiServer | undefined;
+      try {
+        run(['init', '--root', target, '--name', 'alice', '--no-clients']);
+        next = await startUi(target, 'person:alice', port);
+        if (form === 'inspector') {
+          const otherSeed = await next.api('note_append', {
+            vault: VAULT,
+            note: 'notes/kestrel.md',
+            title: 'Kestrel',
+            observations: [
+              {
+                category: 'decision',
+                text: 'Kestrel launches on Friday',
+                provenance: 'stated',
+                unsourced: 'planning call',
+              },
+            ],
+          });
+          expect(otherSeed.status).toBe(200);
+        }
+        expect(next.origin).toBe(ui.origin);
+        await page.goto(next.link(currentUrl.pathname + currentUrl.search));
+        await expect(
+          heading(page, form === 'quick capture' ? 'Status' : 'Inspector'),
+        ).toBeVisible();
+        await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 1500 });
+        expect(new URL(page.url()).searchParams.get('compose')).toBeNull();
+        expect(requests).toEqual([]);
+      } finally {
+        await next?.stop();
+        removeRoot(target);
+      }
+    });
+  });
+}
+
+test('a delayed check for a restored inspector correction cannot outlive sign-in', async ({
+  page,
+}) => {
+  await withFreshRoot(async (root, ui) => {
+    const seeded = await ui.api('note_append', {
+      vault: VAULT,
+      note: 'notes/kestrel.md',
+      title: 'Kestrel',
+      observations: [
+        {
+          category: 'decision',
+          text: 'Kestrel launches on Friday',
+          provenance: 'stated',
+          unsourced: 'planning call',
+        },
+      ],
+    });
+    expect(seeded.status).toBe(200);
+    const body = seeded.body as { written: Array<{ line_id: string }> };
+    const lineId = body.written[0]?.line_id ?? '';
+    expect(lineId).toBeTruthy();
+
+    const inspectPath = `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent('notes/kestrel.md')}&line=${lineId}`;
+    await open(page, ui, inspectPath);
+    await page
+      .getByRole('button', { name: /Correct/ })
+      .first()
+      .click();
+    const dialog = page.getByRole('dialog', { name: /^Correct line / });
+    const text = dialog.getByLabel('Text', { exact: true });
+    const initial = await text.inputValue();
+    await text.fill(initial.replace('Kestrel launches on Friday', 'Privatewords'));
+    await dialog.getByText('Unsourced', { exact: true }).click();
+    await dialog.getByLabel('Where the owner stated it').fill('Privatecall');
+    const append = dialog.getByRole('button', { name: 'Append' });
+    await expect(append).toBeEnabled();
+
+    const port = new URL(ui.origin).port;
+    const beforeRestartUrl = new URL(page.url());
+    await ui.stop();
+    const other = tempRoot('delayed-inspector');
+    let next: UiServer | undefined;
+    try {
+      next = await startUi(root, 'person:alice', port);
+      await page.goto(next.link(beforeRestartUrl.pathname + beforeRestartUrl.search));
+      await expect(dialog.getByText(/Draft restored/)).toBeVisible();
+      await expect(append).toBeEnabled();
+
+      let release: (() => Promise<void>) | undefined;
+      await page.route(
+        '**/api/session',
+        async (route) => {
+          const response = await route.fetch();
+          expect(response.status()).toBe(200);
+          release = () => route.fulfill({ response });
+        },
+        { times: 1 },
+      );
+      await append.click();
+      await expect.poll(() => !!release).toBe(true);
+
+      const leaks: string[] = [];
+      page.on('request', (request) => {
+        if (/private(words|call)/i.test(request.url() + (request.postData() ?? ''))) {
+          leaks.push(new URL(request.url()).pathname);
+        }
+      });
+
+      await page.route('**/api/events**', (route) => route.abort());
+      await next.stop();
+      run(['init', '--root', other, '--name', 'alice', '--no-clients']);
+      next = await startUi(other, 'person:alice', port);
+      expect(next.origin).toBe(ui.origin);
+      const afterRestoreUrl = new URL(page.url());
+      await page.goto(next.link(afterRestoreUrl.pathname + afterRestoreUrl.search));
+      await expect(dialog).toHaveCount(0);
+      await expect(heading(page, 'Inspector')).toBeVisible();
+      if (!release) throw new Error('The session check did not start');
+      await release();
+      await page.waitForTimeout(500);
+      expect(leaks).toEqual([]);
+      await expect(heading(page, 'Inspector')).toBeVisible();
+    } finally {
+      await next?.stop();
+      removeRoot(other);
+    }
+  });
+});
+
 /** Fills the open Add dialog and saves it, by keyboard. */
 async function addLaunchDate(page: Page) {
   const add = page.getByRole('dialog', { name: 'Add a memory' });

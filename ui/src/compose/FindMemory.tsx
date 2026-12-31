@@ -9,6 +9,8 @@ import { useApi, useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { ServerError } from '../components/RetryLater';
 import { AuthorChip, ProvenanceChip } from '../provenance';
+import type { CorrectCaptureDraft } from './capture-request';
+import { formatSavedSources } from './saved-sources';
 import { plainText, scopeOf } from './plain';
 import type { LinePlace } from './request';
 
@@ -39,12 +41,14 @@ export function FindMemory({
   query,
   onQuery,
   first,
+  draft,
   onChoose,
   onCancel,
 }: {
   query: string;
   onQuery: (query: string) => void;
   first: RefObject<HTMLElement | null>;
+  draft?: CorrectCaptureDraft | undefined;
   onChoose: (line: LinePlace) => void;
   onCancel: () => void;
 }) {
@@ -172,6 +176,30 @@ export function FindMemory({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 pt-4 pb-4">
+        {draft ? (
+          <>
+            <p role="status" className="text-md text-fg">
+              Draft restored. Choose the memory to correct to continue.
+            </p>
+            <section
+              aria-label="Recovered draft"
+              className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3 text-md"
+            >
+              <p className="text-sm font-medium text-fg-muted">Your unsaved draft</p>
+              {draft.words ? (
+                <p className="break-words whitespace-pre-wrap text-fg">{draft.words}</p>
+              ) : null}
+              {draft.unsourced ? (
+                <p className="text-sm text-fg-muted">Where said: {draft.unsourced}</p>
+              ) : null}
+              {formatSavedSources(draft.sources) ? (
+                <p className="text-sm text-fg-muted">
+                  Sources: {formatSavedSources(draft.sources)}
+                </p>
+              ) : null}
+            </section>
+          </>
+        ) : null}
         <div>
           <label htmlFor={`${id}-query`} className="text-sm font-medium text-fg-muted">
             Which memory is wrong?

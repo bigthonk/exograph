@@ -12,7 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { ApiError } from '../api/client';
 import type { AppendResult, Lines, NoteLoc, ObsLine, ReadResult } from '../api/generated';
 import { useSession, useReadySession } from '../app/session-context';
-import { destinationVisible, draftOwner } from './access';
+import { canRestore, destinationVisible, draftOwner } from './access';
 import { CONFIG_UNREADABLE } from '../components/states';
 import { noteTitle, type ComposeRequest } from '../provenance';
 import { appendArgs, initialDraft, withNoteChange, type Draft, type DraftField } from './draft';
@@ -495,7 +495,7 @@ export function useComposer(
   start: (draft: Draft) => Draft = (draft) => draft,
 ): Composer {
   const transport = useWriteTransport();
-  const { api, retry: refreshSession } = useSession();
+  const { api, retry: refreshSession, signOut } = useSession();
   const current = useReadySession();
   const owner = draftOwner(current);
   const [comparing, setComparing] = useState(false);
@@ -933,7 +933,8 @@ export function useComposer(
       }
       saving.current = true;
       // Cover the entire wait, including refreshing an expired write session.
-      const controller = reviewed ? new AbortController() : null;
+      const controller =
+        reviewed || (current.rootId && !api.isBound) ? new AbortController() : null;
       checking.current = controller;
       // Asked again after every wait: the person may have cancelled meanwhile.
       const left = () => finished.current || controller?.signal.aborted;
@@ -989,6 +990,23 @@ export function useComposer(
             return undefined;
           }
         }
+        if (current.rootId && !api.isBound && controller) {
+          let fresh;
+          try {
+            fresh = await api.session({ signal: controller.signal });
+          } catch (error) {
+            if (!left()) tell(describeWriteError(error, confirmed.vault));
+            return undefined;
+          }
+          if (left() || seen.current !== now) return undefined;
+          if (!canRestore(fresh, { rootId: current.rootId, owner, vault: confirmed.vault })) {
+            const changedRoot = Boolean(fresh.rootId && fresh.rootId !== current.rootId);
+            const changedCaller = !fresh.cut && !fresh.caller.cut && draftOwner(fresh) !== owner;
+            if (changedRoot || changedCaller) signOut();
+            else refreshSession();
+            return undefined;
+          }
+        }
         if (mayWrite?.() === false) return undefined;
         setTold(undefined);
         // What the person saw, now answered for, is no news any more.
@@ -1007,7 +1025,7 @@ export function useComposer(
         setLostSave(undefined);
         sending.current = true;
         setSent(true);
-        const result = await transport.append(args, now.session);
+        const result = await transport.append(args, now.session, mayWrite);
         if (!saysWhatItWrote(result) || place(result.vault, result.note) !== now.of) {
           throw new ApiError(200, 'internal', 'The server did not say that it wrote this line.');
         }
@@ -1020,7 +1038,7 @@ export function useComposer(
         // Only a write ends its session: a refused one leaves it open, and it counts
         // toward the server's limit until it is closed.
         dropSession(true);
-        if (left()) return undefined;
+        if (left() || (mayWrite?.() === false && surelyRefused(error))) return undefined;
         if (!sent) {
           setOpenProblem(describeReadError(error, confirmed.vault));
           return undefined;
@@ -1079,8 +1097,10 @@ export function useComposer(
       setUpdate,
       api,
       owner,
+      current.rootId,
       current.server.version,
       refreshSession,
+      signOut,
     ],
   );
 

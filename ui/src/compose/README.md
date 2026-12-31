@@ -95,13 +95,16 @@ to submit the draft. Each attempt checks the selected decision again.
 The draft stays in the open form for this signed-in person. Closing the
 form, switching callers, signing out or reloading the page discards it.
 
-If the server rejects the tab’s token while **Add a memory** is open,
+If the server rejects the tab’s token while **Add a memory**,
+**Correct a memory**, or an Inspector composer (**Correct** / **Supersede**,
+**Endorse**, or **New observation**) is open with unsaved edits,
 paste the new link or credential into the sign-in form in that tab.
-The tab keeps the text, topic, kind, vault, evidence choice and where
-it was said in memory until the next successful sign-in. It reopens
-the form only for the same caller with read and write access to that
-vault in the same memory root. A page reload, including following a link
-that loads a new page, loses the draft.
+The tab keeps the person’s inputs (text, topic or note path, kind or
+category, vault, evidence choice, where it was said, optional dates,
+and for corrections the target line) in memory until the next successful
+sign-in. It reopens the form only for the same caller with read and write
+access to that vault in the same memory root. A page reload, including
+following a link that loads a new page, loses the draft.
 
 The UI sends `Exograph-Root-Id: request` when fetching the session.
 Only a signed-in response can return the identifier in that header.
@@ -111,10 +114,14 @@ its identity. Without the file a new identity is created. If either
 session lacks the identifier, including on older servers, the tab cannot
 recover the draft.
 
-The restored form looks up the topic again in a new write session.
-Choose any source or ambiguous note again and repeat any comparisons.
-If you already tried to save, check the note before saving again.
-Recovery never submits a write.
+The restored form resolves the topic or target line again, then reads
+the target note in a new write session before saving. In **Add a memory**,
+choose any source or ambiguous note again. In corrections and Inspector
+composers, added source citations are kept as unconfirmed inputs to review
+and validate again before writing, while original line sources stay
+unchecked so you confirm each one again. Repeat any comparisons. If you
+already tried to save, check the note before saving again. Recovery never
+submits a write.
 
 ## Limits
 
