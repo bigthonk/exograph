@@ -199,6 +199,16 @@ test.describe('the briefing after a night of agent work', () => {
           if (box) {
             await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
             await page.mouse.wheel(0, 600);
+            await page.evaluate(
+              () =>
+                new Promise<void>((resolve) => {
+                  requestAnimationFrame(() => {
+                    requestAnimationFrame(() => {
+                      resolve();
+                    });
+                  });
+                }),
+            );
           }
           expect(await page.evaluate(() => window.scrollY), where).toBe(0);
           expect(
@@ -209,16 +219,33 @@ test.describe('the briefing after a night of agent work', () => {
             const sidebar = page
               .locator('aside')
               .filter({ has: page.getByRole('navigation', { name: 'Views' }) });
+            const sidebarBox = await sidebar.boundingBox();
+            expect(sidebarBox, where).not.toBeNull();
+            if (sidebarBox) {
+              await page.mouse.move(
+                sidebarBox.x + sidebarBox.width / 2,
+                sidebarBox.y + sidebarBox.height / 2,
+              );
+              await page.mouse.wheel(0, 600);
+            }
+            await expect
+              .poll(
+                () =>
+                  sidebar.evaluate(
+                    (aside) =>
+                      aside.scrollTop > 0 &&
+                      aside.scrollTop + aside.clientHeight >= aside.scrollHeight - 1,
+                  ),
+                { message: `${where} sidebar scrolls to its end on wheel` },
+              )
+              .toBe(true);
             const sidebarScroll = await sidebar.evaluate((aside) => {
-              aside.scrollTop = aside.scrollHeight;
-              const moved = aside.scrollTop;
               const lastLink = aside.querySelector('nav a:last-of-type')?.getBoundingClientRect();
               const footer = aside.querySelector('p')?.getBoundingClientRect();
               const asideBox = aside.getBoundingClientRect();
               return {
                 clientHeight: aside.clientHeight,
                 scrollHeight: aside.scrollHeight,
-                moved,
                 lastLinkVisible:
                   lastLink !== undefined &&
                   lastLink.top >= asideBox.top &&
@@ -231,7 +258,6 @@ test.describe('the briefing after a night of agent work', () => {
             });
             expect(sidebarScroll.clientHeight, where).toBe(viewport.height);
             expect(sidebarScroll.scrollHeight, where).toBeGreaterThan(viewport.height);
-            expect(sidebarScroll.moved, where).toBeGreaterThan(0);
             expect(sidebarScroll.lastLinkVisible, where).toBe(true);
             expect(sidebarScroll.footerVisible, where).toBe(true);
             expect(await page.evaluate(() => document.documentElement.scrollHeight), where).toBe(
