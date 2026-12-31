@@ -24,7 +24,7 @@ function createTabClient(setState: (state: SessionState) => void, onDropCompose:
   };
   const interruptedRef = createRef<CaptureDraft>();
   const clearUrlComposer = () => {
-    if (activeUrlComposerRef.current) onDropCompose();
+    if (activeUrlComposerRef.current || activeCaptureRef.current) onDropCompose();
   };
   // Copy before the sign-in screen unmounts the form. A rejected sign-in
   // or a late refusal from closing the write session must not erase it.
@@ -122,11 +122,14 @@ export function SessionProvider({
       (session) => {
         // An answer for a token the tab has moved on from is dropped.
         if (!current()) return;
-        if (interruptedRef.current && !canRestore(session, interruptedRef.current)) {
-          interruptedRef.current = null;
+        if (interruptedRef.current) {
+          if (!canRestore(session, interruptedRef.current)) {
+            interruptedRef.current = null;
+          }
+          // An interrupted draft (whether restored or discarded) supersedes any
+          // `?compose=` query parameter left in history.
+          setDropCompose((n) => n + 1);
         }
-        // Recovery takes precedence over any `?compose=` query parameter in history.
-        if (interruptedRef.current) setDropCompose((n) => n + 1);
         setState({ status: 'ready', session });
       },
       (error: unknown) => {

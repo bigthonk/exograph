@@ -3,8 +3,63 @@
 
 import type { ApiClient } from '../api/client';
 import type { ComposeKind } from '../provenance';
-import type { Draft } from './draft';
+import { blankSource, sourceKey, type Draft, type DraftSource } from './draft';
 import type { LinePlace } from './request';
+
+export interface SavedDraftSource {
+  title: string;
+  at: string;
+  checked: boolean;
+  original: boolean;
+}
+
+/** True when the person confirmed an original source or entered a source citation. */
+export function hasSourceEdits(sources: readonly DraftSource[]): boolean {
+  return sources.some((s) => (s.original ? s.checked : s.title !== '' || s.at !== ''));
+}
+
+/** Keeps only the person's source inputs (checked originals and non-empty added rows). */
+export function serializeSources(sources: readonly DraftSource[]): SavedDraftSource[] {
+  return sources
+    .filter((s) => (s.original ? s.checked : s.title !== '' || s.at !== ''))
+    .map(({ title, at, checked, original }) => ({ title, at, checked, original }));
+}
+
+/** Restores saved source inputs onto a freshly read line's sources as unconfirmed inputs. */
+export function restoreSources(
+  base: readonly DraftSource[],
+  saved?: readonly SavedDraftSource[],
+): DraftSource[] {
+  if (!saved || saved.length === 0) return [...base];
+  const checkedOriginals = new Set(
+    saved.filter((s) => s.original && s.checked).map((s) => `${s.title}\n${s.at}`),
+  );
+  const originals = base
+    .filter((s) => s.original)
+    .map((s) => ({
+      ...s,
+      checked: checkedOriginals.has(`${s.title}\n${s.at}`),
+    }));
+  const added = saved
+    .filter((s) => !s.original && (s.title !== '' || s.at !== ''))
+    .map<DraftSource>((s) => ({
+      key: sourceKey(),
+      title: s.title,
+      at: s.at,
+      checked: true,
+      original: false,
+    }));
+  const combined = [...originals, ...added];
+  return combined.length > 0 ? combined : [blankSource()];
+}
+
+/** Plain summary of saved sources for recovery fallback panels. */
+export function formatSavedSources(sources?: readonly SavedDraftSource[]): string {
+  return (sources ?? [])
+    .filter((s) => s.title !== '' || s.at !== '')
+    .map((s) => (s.at ? `${s.title || '(untitled)'} (${s.at})` : s.title))
+    .join(', ');
+}
 
 interface DraftBase {
   rootId: string;
@@ -28,6 +83,7 @@ export interface CorrectCaptureDraft extends DraftBase, Pick<Draft, 'evidence' |
   /** True while following "Correct the current version" to the latest replacement. */
   current?: boolean | undefined;
   words: string;
+  sources?: readonly SavedDraftSource[] | undefined;
 }
 
 /** An Inspector composer keeps the person's inputs and re-reads its note/line anew. */
@@ -52,6 +108,7 @@ export interface ComposerDraft
   /** For replace/endorse: the line acted on, and the note title when captured. */
   line?: LinePlace | undefined;
   noteTitle?: string | undefined;
+  sources?: readonly SavedDraftSource[] | undefined;
 }
 
 export type CaptureDraft = AddCaptureDraft | CorrectCaptureDraft | ComposerDraft;

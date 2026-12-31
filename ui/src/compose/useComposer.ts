@@ -1007,7 +1007,7 @@ export function useComposer(
         setLostSave(undefined);
         sending.current = true;
         setSent(true);
-        const result = await transport.append(args, now.session);
+        const result = await transport.append(args, now.session, mayWrite);
         if (!saysWhatItWrote(result) || place(result.vault, result.note) !== now.of) {
           throw new ApiError(200, 'internal', 'The server did not say that it wrote this line.');
         }
@@ -1020,7 +1020,7 @@ export function useComposer(
         // Only a write ends its session: a refused one leaves it open, and it counts
         // toward the server's limit until it is closed.
         dropSession(true);
-        if (left()) return undefined;
+        if (left() || (mayWrite?.() === false && surelyRefused(error))) return undefined;
         if (!sent) {
           setOpenProblem(describeReadError(error, confirmed.vault));
           return undefined;

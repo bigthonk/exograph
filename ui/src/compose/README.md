@@ -115,10 +115,12 @@ session lacks the identifier, including on older servers, the tab cannot
 recover the draft.
 
 The restored form resolves the topic or target line again, then reads
-the target note in a new write session before saving. Choose any source
-or ambiguous note again and repeat any comparisons. If you already tried
-to save, check the note before saving again. Recovery never submits a
-write.
+the target note in a new write session before saving. In **Add a memory**,
+choose any source or ambiguous note again. In corrections and Inspector
+composers, entered source citations and confirmed original sources are
+kept as unconfirmed inputs and validated again before writing. Repeat any
+comparisons. If you already tried to save, check the note before saving
+again. Recovery never submits a write.
 
 ## Limits
 

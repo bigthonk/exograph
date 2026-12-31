@@ -19,7 +19,12 @@ import { useAsOf } from '../inspector/useAsOf';
 import { inspectHref, type ComposeRequest } from '../provenance';
 import { destinationVisible } from './access';
 import { CaptureForm, type FormHandle } from './CaptureForm';
-import type { AddCaptureDraft, CaptureRequest, CorrectCaptureDraft } from './capture-request';
+import {
+  formatSavedSources,
+  type AddCaptureDraft,
+  type CaptureRequest,
+  type CorrectCaptureDraft,
+} from './capture-request';
 import { Choice } from './Choice';
 import { FindMemory } from './FindMemory';
 import { loadComposeRequest, loadCurrentRequest, type LinePlace } from './request';
@@ -240,7 +245,7 @@ export default function QuickCapture({
               query={query}
               onQuery={setQuery}
               first={findField}
-              restored={Boolean(restored) && !step.kept && Boolean(carriedCorrection)}
+              draft={restored && !step.kept ? carriedCorrection : undefined}
               onChoose={(line) => {
                 const carried = step.kept ? undefined : carriedCorrection;
                 choose(
@@ -306,7 +311,7 @@ export default function QuickCapture({
                   current: true,
                   kept: false,
                   draft: draft ? { ...draft, vault: line.vault, line, current: true } : undefined,
-                  recovered: step.recovered,
+                  recovered: Boolean(step.recovered && draft),
                 });
               }}
               onSaved={saved}
@@ -417,6 +422,11 @@ function LoadLine({
               <p className="break-words whitespace-pre-wrap text-fg">{draft.words}</p>
               {draft.unsourced ? (
                 <p className="text-sm text-fg-muted">Where said: {draft.unsourced}</p>
+              ) : null}
+              {formatSavedSources(draft.sources) ? (
+                <p className="text-sm text-fg-muted">
+                  Sources: {formatSavedSources(draft.sources)}
+                </p>
               ) : null}
             </section>
           ) : null}

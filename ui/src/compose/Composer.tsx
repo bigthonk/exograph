@@ -36,7 +36,12 @@ import {
   pointerText,
 } from '../provenance';
 import { DecisionCheck } from './DecisionCheck';
-import type { ComposerDraft } from './capture-request';
+import {
+  hasSourceEdits,
+  restoreSources,
+  serializeSources,
+  type ComposerDraft,
+} from './capture-request';
 import {
   MAX_TEXT,
   anchorsIn,
@@ -147,6 +152,7 @@ function startWithComposer(request: ComposeRequest, restored?: ComposerDraft) {
       category: request.kind === 'new' ? restored.category : draft.category,
       text,
       evidence: restored.evidence,
+      sources: restoreSources(draft.sources, restored.sources),
       unsourced: restored.unsourced,
       date: restored.date,
       effectiveFrom: restored.effectiveFrom,
@@ -240,6 +246,7 @@ function DraftForm({
       draft.text !== baseText ||
       draft.evidence !== baseEvidence ||
       draft.unsourced !== '' ||
+      hasSourceEdits(draft.sources) ||
       draft.date !== '' ||
       draft.effectiveFrom !== '' ||
       draft.effectiveTo !== '' ||
@@ -264,6 +271,7 @@ function DraftForm({
       category: draft.category,
       text: draft.text,
       evidence: draft.evidence,
+      sources: serializeSources(draft.sources),
       unsourced: draft.unsourced,
       date: draft.date,
       effectiveFrom: draft.effectiveFrom,
@@ -339,9 +347,9 @@ function DraftForm({
       : writeGate(session, draft.vault, asOf);
   const closed = gate.open ? undefined : gate.hidden ? REASON_NOT_A_PERSON : gate.reason;
   const mayWrite = useRef(gate.open);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mayWrite.current = gate.open;
-  });
+  }, [gate.open]);
   const reading = readingText(note);
   const gone = note.state === 'existing' && note.gone;
   const unread = 'Nothing can be appended until the whole note was read.';

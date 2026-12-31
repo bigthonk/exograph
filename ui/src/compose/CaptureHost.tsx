@@ -138,7 +138,9 @@ function CallerCapture({ Loading }: CaptureProps) {
           <Dialog title="Could not open the form" onClose={close} width="max-w-[640px]">
             <div className="flex flex-col gap-4 px-6 pt-2 pb-6">
               <p role="alert" className="text-md text-fg">
-                The form could not be loaded. Your draft is kept: try again once the server is back.
+                {recovery?.draft
+                  ? 'The form could not be loaded. Your draft is kept: try again once the server is back.'
+                  : 'The form could not be loaded. Try again once the server is back.'}
               </p>
               <div className="flex gap-2">
                 <Button

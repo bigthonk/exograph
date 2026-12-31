@@ -125,6 +125,8 @@ export interface CallOptions {
    * 404 not_found ApiError.
    */
   session?: string;
+  /** Final synchronous gate checked immediately before fetch (after any session check). */
+  canSend?: () => boolean;
 }
 
 /** The options of a call that runs in no write session. */
@@ -298,6 +300,7 @@ export function createClient(options: ClientOptions): ApiClient {
     // No asynchronous work between this last comparison and fetch. Always
     // send the original token, even if session storage changes.
     if (!current()) throw refused();
+    if (call?.canSend && !call.canSend()) throw refused();
     let response: Response;
     try {
       response = await fetchImpl(baseUrl + path, {

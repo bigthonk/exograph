@@ -31,7 +31,13 @@ import {
   type ComposeRequest,
 } from '../provenance';
 import { destinationVisible, draftOwner } from './access';
-import type { AddCaptureDraft, CorrectCaptureDraft } from './capture-request';
+import {
+  hasSourceEdits,
+  restoreSources,
+  serializeSources,
+  type AddCaptureDraft,
+  type CorrectCaptureDraft,
+} from './capture-request';
 import { Choice } from './Choice';
 import { DecisionCheck } from './DecisionCheck';
 import {
@@ -118,6 +124,10 @@ function startWith(
           ? restored.category
           : 'decision'
         : draft.category,
+    sources:
+      restored?.kind === 'correct'
+        ? restoreSources(draft.sources, restored.sources)
+        : draft.sources,
     unsourced: restored?.unsourced ?? draft.unsourced,
     text: draftText(words, targetOf(request)),
     // An original line's sources are offered first; without any, the person's own word.
@@ -205,7 +215,8 @@ export function CaptureForm({
     attempted ||
     words !== defaultWords ||
     draft.unsourced !== '' ||
-    draft.evidence !== defaultEvidence;
+    draft.evidence !== defaultEvidence ||
+    hasSourceEdits(draft.sources);
   useLayoutEffect(() => {
     if (
       !activeCaptureRef ||
@@ -230,7 +241,7 @@ export function CaptureForm({
       };
     } else {
       if (!lineId || !correctionChanged) return;
-      const { vault, evidence, unsourced } = draft;
+      const { vault, evidence, unsourced, sources } = draft;
       activeCaptureRef.current = {
         kind: 'correct',
         rootId: session.rootId,
@@ -240,6 +251,7 @@ export function CaptureForm({
         words,
         evidence,
         unsourced,
+        sources: serializeSources(sources),
       };
     }
     return () => {
@@ -351,9 +363,9 @@ export function CaptureForm({
   const gate = writeGate(session, draft.vault, asOf);
   const closed = gate.open ? undefined : gate.hidden ? REASON_NOT_A_PERSON : gate.reason;
   const mayWrite = useRef(gate.open);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mayWrite.current = gate.open;
-  });
+  }, [gate.open]);
   // What a correction points at must be there.
   const gone = !isNew && note.state === 'existing' && note.gone;
   // Nothing is saved to a note that was not read to its end: until then Save is off.
@@ -421,6 +433,7 @@ export function CaptureForm({
       words,
       evidence: draft.evidence,
       unsourced: draft.unsourced,
+      sources: serializeSources(draft.sources),
     };
   };
 
@@ -640,7 +653,10 @@ export function CaptureForm({
                 </p>
                 <Button
                   onClick={() => {
-                    if (composer.cancel()) onFind?.(currentCorrectionDraft());
+                    if (composer.cancel()) {
+                      if (!correctionChanged) onWords('');
+                      onFind?.(currentCorrectionDraft());
+                    }
                   }}
                 >
                   Find it again
@@ -653,6 +669,7 @@ export function CaptureForm({
                 <Button
                   onClick={() => {
                     if (!composer.cancel()) return;
+                    if (!correctionChanged) onWords('');
                     onCorrectCurrent(
                       {
                         vault: request.vault,
@@ -984,6 +1001,9 @@ function Sources({
   const shared = new Set(
     known.map((k) => k.title).filter((title, i, all) => all.indexOf(title) !== i),
   );
+  const knownValues = new Set(known.map((k) => (shared.has(k.title) ? k.path : k.title)));
+  const extraTitle = extra?.title ?? '';
+  const hasUnlisted = extraTitle !== '' && !knownValues.has(extraTitle);
   return (
     <div className="flex flex-col gap-2">
       {originals.length > 0 ? (
@@ -1015,7 +1035,7 @@ function Sources({
           ))}
         </ul>
       ) : null}
-      {known.length > 0 ? (
+      {known.length > 0 || hasUnlisted ? (
         <div>
           <label htmlFor={id} className={LABEL}>
             {originals.length > 0 ? 'Another source' : 'Source'}
@@ -1023,7 +1043,7 @@ function Sources({
           <select
             id={id}
             className={INPUT}
-            value={extra?.title ?? ''}
+            value={extraTitle}
             aria-invalid={isWrong(extra?.key) || undefined}
             aria-describedby={isWrong(extra?.key) ? describedBy : undefined}
             onChange={(e) => {
@@ -1038,6 +1058,7 @@ function Sources({
             }}
           >
             <option value="">{originals.length > 0 ? 'None' : 'Choose a source'}</option>
+            {hasUnlisted ? <option value={extraTitle}>{extraTitle}</option> : null}
             {known.map((k) => (
               <option key={k.path} value={shared.has(k.title) ? k.path : k.title}>
                 {shared.has(k.title) ? `${k.title} (${k.path})` : k.title}
@@ -1045,7 +1066,8 @@ function Sources({
             ))}
           </select>
         </div>
-      ) : listing.state === 'failed' ? (
+      ) : null}
+      {known.length === 0 && listing.state === 'failed' ? (
         <p className="text-sm text-danger">
           The source documents could not be listed.{' '}
           <button
@@ -1056,7 +1078,7 @@ function Sources({
             List them again
           </button>
         </p>
-      ) : originals.length === 0 ? (
+      ) : known.length === 0 && !hasUnlisted && originals.length === 0 ? (
         <p className="text-sm text-fg-muted">
           {listing.state === 'loading'
             ? 'Listing the source documents…'

@@ -14,7 +14,7 @@ import { LoadingState } from '../components/states';
 import { useAsOf } from '../inspector/useAsOf';
 import { inspectHref, type ComposeRequest } from '../provenance';
 import { destinationVisible } from './access';
-import type { CaptureRecovery, ComposerDraft } from './capture-request';
+import { formatSavedSources, type CaptureRecovery, type ComposerDraft } from './capture-request';
 import { Composer } from './Composer';
 import { loadComposeRequest, type LinePlace } from './request';
 import { useReopen } from './useReopen';
@@ -174,6 +174,11 @@ function LoadComposerLine({
               </p>
               {draft.unsourced ? (
                 <p className="text-sm text-fg-muted">Where stated: {draft.unsourced}</p>
+              ) : null}
+              {formatSavedSources(draft.sources) ? (
+                <p className="text-sm text-fg-muted">
+                  Sources: {formatSavedSources(draft.sources)}
+                </p>
               ) : null}
             </section>
           </>
