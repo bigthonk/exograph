@@ -1,6 +1,6 @@
 #!/bin/sh
 # Prints the version of the rewrite of Exograph, such as 0.1.0: `version` under
-# [workspace.package] in rattle/rust/Cargo.toml, the one place it is written.
+# [workspace.package] in Cargo.toml, the one place it is written.
 #
 #   packaging/version.sh          0.1.0
 #   packaging/version.sh --name   the name a release's files carry. On a tag v*, the tag,
@@ -14,7 +14,7 @@ set -eu
 # With it, cd can print the directory it goes to.
 unset CDPATH
 
-manifest="$(dirname "$0")/../rattle/rust/Cargo.toml"
+manifest="$(dirname "$0")/../Cargo.toml"
 version=$(awk '
     /^\[/ { inside = ($0 == "[workspace.package]") }
     inside && /^version = "/ { split($0, part, "\""); print part[2]; exit }

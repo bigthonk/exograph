@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run every test file of examples/ and eval/ against one portable build.
 
-    python3 scripts/example-tests/run.py --binary rattle/rust/target/debug/exograph
+    python3 scripts/example-tests/run.py --binary target/debug/exograph
 
 Exit 0: every file ran and passed. Exit 1: a file failed twice. Exit 2: nothing was judged.
 """

@@ -10,8 +10,8 @@ clearance of the repair on the selected head.
 From the checkout root, with Python 3.9+ and the portable binary, run
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-export EXOGRAPH="$PWD/rattle/rust/target/debug/exograph"
+cargo build --manifest-path Cargo.toml --locked -p exograph
+export EXOGRAPH="$PWD/target/debug/exograph"
 python3 -IB examples/review-evidence/test_review.py -v
 ```
 

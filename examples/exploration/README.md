@@ -67,8 +67,8 @@ uses the portable binary's [one-shot calls](../../docs/CONTRACT.md#3-the-eight-m
 and never opens the vault files itself.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH=rattle/rust/target/debug/exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH=target/debug/exograph
 python3 -I examples/exploration/collect.py --binary "$EXOGRAPH" \
   --root "$ROOT" --as person:alex --vault org \
   --project Quill --project Atlas --project Loft --allow-cross-project \

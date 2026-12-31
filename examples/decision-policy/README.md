@@ -110,8 +110,8 @@ result under three review policies.
 From the repository root, try the public example in a private directory.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH_BINARY="$PWD/rattle/rust/target/debug/exograph"
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH_BINARY="$PWD/target/debug/exograph"
 work=$(mktemp -d)
 python3 -B examples/common-assumptions/demo.py --binary "$EXOGRAPH_BINARY" \
   --as person:alex --budget 2 --publication > "$work/plan.json"
@@ -316,7 +316,7 @@ They issue disposable credentials in an isolated home and check that the
 vaults and credentials are unchanged by verification.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
 python3 -I -B examples/decision-policy/test_verify.py -v
 python3 -I -B examples/decision-policy/test_recheck.py -v
 ```
@@ -352,9 +352,9 @@ To compare the example with a freshly rebuilt public fixture, from the
 repository root run
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph &&
+cargo build --manifest-path Cargo.toml --locked -p exograph &&
 mkdir -p target &&
-python3 eval/disagreement/run.py --binary rattle/rust/target/debug/exograph --out target/disagreement.json &&
+python3 eval/disagreement/run.py --binary target/debug/exograph --out target/disagreement.json &&
 DISAGREEMENT_REPORT=target/disagreement.json python3 -I examples/decision-policy/test_policy.py -v
 ```
 

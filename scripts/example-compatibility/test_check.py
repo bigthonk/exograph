@@ -539,9 +539,9 @@ class Imports(unittest.TestCase):
             for folder in case.folders:
                 # The modules that are in the right folder itself, as the files of a case name them.
                 inside = [name for name in case.files if Path(name).parent == Path(folder)]
-                # `src` has the Rust folder src/mcp where eval has mcp.py. The others are Python folders.
+                # `crates` has the Rust folder crates/exo_mcp where eval has mcp.py. The others are Python folders.
                 listed += 1
-                for wrong in ("src", "scripts/ci-scope", "examples/no-such-folder"):
+                for wrong in ("crates", "scripts/ci-scope", "examples/no-such-folder"):
                     for files in {case.files, tuple(name for name in case.files if name not in inside)}:
                         stale = check.Case(**{**vars(case), "files": files, "folders": tuple(
                             wrong if other == folder else other for other in case.folders)})
@@ -558,11 +558,11 @@ class Imports(unittest.TestCase):
                                 self.assertEqual(unused, [wrong])
                             self.assertEqual(self.stopped(stale), found[0][0])
         self.assertEqual(listed, 9)
-        # The example of the review: recorded-history without eval/mcp.py and with src for eval.
+        # The example of the review: recorded-history without eval/mcp.py and with crates for eval.
         history = next(case for case in check.CASES if case.name == "recorded-history")
         stale = check.Case(**{**vars(history), "files": tuple(name for name in history.files if name != "eval/mcp.py"),
-                              "folders": ("examples/current-answer", "src")})
-        self.assertTrue((check.REPO / "src/mcp").is_dir())
+                              "folders": ("examples/current-answer", "crates")})
+        self.assertTrue((check.REPO / "crates/exo_mcp").is_dir())
         found, unused = imports.read(check.REPO, (stale.driver, *stale.files), stale.folders)
         self.assertEqual([path for path, _ in found], ["examples/recorded-history/snapshot.py"])
         self.assertTrue(found[0][1].endswith("imports mcp" + self.OPEN), found)

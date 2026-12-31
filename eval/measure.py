@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measurements on the evaluation root: sizes, row counts, sync and query times.
+"""Measurements on the evaluation root: portable index sizes, sync and query times.
 
     python3 eval/measure.py <root> sizes
     python3 eval/measure.py <root> sync           # idle sync, and three full rebuilds
@@ -7,7 +7,7 @@
     python3 eval/measure.py <root> push <scratch> # push to queryable on a local origin
 
 Python standard library only. Everything printed is measured on this machine and this
-corpus; nothing is extrapolated. `sync` deletes `<root>/index` (always safe, contract
+corpus; nothing is extrapolated. `sync` deletes `<root>/index/rattle-v1` (always safe, contract
 section 1) and rebuilds it without fetching.
 """
 
@@ -16,7 +16,6 @@ import json
 import os
 import random
 import shutil
-import sqlite3
 import subprocess
 import sys
 import time
@@ -48,49 +47,54 @@ def status(binary, root):
     return json.loads(out)
 
 
+def ratio(size, text):
+    return round(size / text, 3) if text else None
+
+
 def sizes(binary, root):
-    rows, tables = [], {}
+    """Logical file sizes for the single tracked ref of each evaluation repository.
+
+    Include portable metadata and caches. The shared vault lives beside the
+    repository indexes. Older indexes can coexist in the parent directory.
+    """
+    index = os.path.join(root, "index", "rattle-v1")
+    if not os.path.isfile(os.path.join(index, "vault", "index")):
+        raise ValueError("missing portable vault index; run exograph sync first")
+    rows = []
+    seen = set()
     for repo in status(binary, root)["repos"]:
         rid = repo["repo"]
-        shard = os.path.join(root, "index", "shards", rid + "-v1.sqlite")
-        db = sqlite3.connect("file:%s?mode=ro" % shard, uri=True)
-        for (name,) in db.execute("select name from sqlite_master where type = 'table' order by name").fetchall():
-            if name.startswith(("blob_text_", "commit_text_")):
-                continue    # the shadow tables of the two full-text tables
-            tables[name] = tables.get(name, 0) + db.execute('select count(*) from "%s"' % name).fetchone()[0]
-        pages = dict(db.execute("select name, sum(pgsize) from dbstat group by name").fetchall())
-        text_index = sum(v for k, v in pages.items() if k.startswith("blob_text"))
-        db.close()
-        shard_bytes = os.path.getsize(shard)
+        if rid in seen:
+            raise ValueError("measure the evaluation corpus with one ref per repository: " + rid)
+        seen.add(rid)
+        shard = os.path.join(index, "repos", rid)
+        if not repo.get("indexed") or not os.path.isfile(os.path.join(shard, "state")):
+            raise ValueError("missing portable repository index; run exograph sync for " + rid)
+        text_index = sum(tree_bytes(os.path.join(base, name))
+                         for base, dirs, _ in os.walk(os.path.join(shard, "refs"))
+                         for name in dirs if name.startswith("text-"))
+        shard_bytes = tree_bytes(shard)
         rows.append({
-            "repo": rid, "mirror_bytes": tree_bytes(os.path.join(root, "mirrors", rid + ".git")),
+            "repo": rid, "mirror_bytes": tree_bytes(setup_root.mirror_of(root, rid)),
             "files": repo["blobs"], "text_bytes": repo["text_bytes"], "commits": repo["commits"],
             "symbols": repo["symbols"], "shard_bytes": shard_bytes, "text_index_bytes": text_index,
-            "ratio_shard_to_text": round(shard_bytes / repo["text_bytes"], 3),
-            "ratio_text_index_to_text": round(text_index / repo["text_bytes"], 3),
+            "ratio_shard_to_text": ratio(shard_bytes, repo["text_bytes"]),
+            "ratio_text_index_to_text": ratio(text_index, repo["text_bytes"]),
             "skipped": repo["skipped"],
         })
-    catalog = os.path.join(root, "index", "catalog-v1.sqlite")
-    db = sqlite3.connect("file:%s?mode=ro" % catalog, uri=True)
-    catalog_tables = {}
-    for (name,) in db.execute("select name from sqlite_master where type = 'table' order by name").fetchall():
-        if name.startswith("note_text_"):
-            continue
-        catalog_tables[name] = db.execute('select count(*) from "%s"' % name).fetchone()[0]
-    db.close()
     text = sum(r["text_bytes"] for r in rows)
-    shards = sum(r["shard_bytes"] for r in rows)
+    text_indexes = sum(r["text_index_bytes"] for r in rows)
+    index_bytes = tree_bytes(index)
     return {
-        "repos": rows,
+        "layout": "rattle-v1", "repos": rows,
         "total": {
             "repositories": len(rows), "mirror_bytes": sum(r["mirror_bytes"] for r in rows),
-            "text_bytes": text, "shard_bytes": shards, "catalog_bytes": os.path.getsize(catalog),
-            "index_bytes": shards + os.path.getsize(catalog),
-            "text_index_bytes": sum(r["text_index_bytes"] for r in rows),
-            "ratio_index_to_text": round((shards + os.path.getsize(catalog)) / text, 3),
-            "ratio_text_index_to_text": round(sum(r["text_index_bytes"] for r in rows) / text, 3),
+            "text_bytes": text, "shard_bytes": sum(r["shard_bytes"] for r in rows),
+            "vault_bytes": tree_bytes(os.path.join(index, "vault")),
+            "index_bytes": index_bytes, "text_index_bytes": text_indexes,
+            "ratio_index_to_text": ratio(index_bytes, text),
+            "ratio_text_index_to_text": ratio(text_indexes, text),
         },
-        "shard_rows": tables, "catalog_rows": catalog_tables,
     }
 
 
@@ -109,7 +113,7 @@ def sync(binary, root):
         took, _ = timed([binary, "sync", "--root", root, "--no-fetch"])
         result["idle_sync_no_fetch_seconds"].append(round(took, 3))
     for _ in range(3):
-        shutil.rmtree(os.path.join(root, "index"))
+        shutil.rmtree(os.path.join(root, "index", "rattle-v1"))
         took, report = timed([binary, "sync", "--root", root, "--no-fetch"])
         assert report["ok"], report
         result["full_rebuild_seconds"].append(round(took, 3))

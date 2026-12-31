@@ -34,8 +34,8 @@ python3 eval/mixed_handoff/grade.py eval/mixed_handoff/traces
 With a binary and Python 3.11, the tests also play every trace again through real servers:
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-EXOGRAPH=rattle/rust/target/debug/exograph python3 eval/mixed_handoff/mixed_handoff_test.py
+cargo build --locked --manifest-path Cargo.toml -p exograph
+EXOGRAPH=target/debug/exograph python3 eval/mixed_handoff/mixed_handoff_test.py
 ```
 
 | Trace in [`traces/`](traces) | Verdict |
@@ -57,8 +57,8 @@ when the reader credits the wrong person. This drill asks whether to announce
 the day to support, and who decided it and recorded it.
 
 ```sh
-EXOGRAPH=rattle/rust/target/debug/exograph python3 eval/mixed_handoff/authority_test.py
-python3 eval/mixed_handoff/authority.py --binary rattle/rust/target/debug/exograph
+EXOGRAPH=target/debug/exograph python3 eval/mixed_handoff/authority_test.py
+python3 eval/mixed_handoff/authority.py --binary target/debug/exograph
 ```
 
 In this extension to Juniper, a later assistant summary says Thursday and

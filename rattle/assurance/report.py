@@ -12,7 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 
 RATTLE = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("native_check", RATTLE / "rt/check.py")
+spec = importlib.util.spec_from_file_location("native_check", RATTLE / "check.py")
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 
@@ -58,7 +58,7 @@ def identify(path):
             result += " None of the native proofs below apply to this binary."
     else:
         result = "Build and revision unknown."
-        for folder, kind in [(RATTLE.parent, "original Rust"), (RATTLE / "rust", "portable Rust")]:
+        for folder, kind in [(RATTLE.parent, "portable Rust")]:
             for profile in ("debug", "release"):
                 candidate = folder / "target" / profile / EXE
                 try:
@@ -86,8 +86,13 @@ def original(path):
 
 
 def versions(path):
-    file = (RATTLE / path).resolve()
-    if not file.is_relative_to(RATTLE) or Path(path).is_absolute() or ".." in Path(path).parts:
+    # Paths in the report and its permalinks belong to the measured revision.
+    base, rel = path.split("/", 1)
+    if base not in ("rt", "rust"):
+        raise ValueError(f"invalid evidence path {path}")
+    folder = {"rt": RATTLE, "rust": RATTLE.parent}[base]
+    file = (folder / rel).resolve()
+    if not file.is_relative_to(folder) or Path(path).is_absolute() or ".." in Path(path).parts:
         raise ValueError(f"invalid evidence path {path}")
     return {"checkout": file.read_text(encoding="utf-8"), REVISION: original(path)}
 
@@ -132,8 +137,9 @@ def example(label, path, name):
 def dependencies(crate, kind, required):
     """Check the two steps of the actual dependency path, excluding test_deps."""
     path = f"rt/crates/{crate}/BUILD.bazel"
-    labels = {f"//rt/crates/{name}:{name}_rt" for name in required}
     for version, text in versions(path).items():
+        prefix = "rattle" if version == "checkout" else "rt"
+        labels = {f"//{prefix}/crates/{name}:{name}_rt" for name in required}
         rules = [kw for rule, kw in check.rules(text)
                  if rule == kind and kw.get("name") == crate + "_rt"]
         deps = rules[0].get("deps") if len(rules) == 1 else None
@@ -144,7 +150,7 @@ def dependencies(crate, kind, required):
 
 def targets(crate):
     root = f"rt/crates/{crate}"
-    library = f"//{root}:{crate}_rt"
+    library = f"//rattle/crates/{crate}:{crate}_rt"
     test = library + "_test"
     problems = check.check_crate(crate)
     if problems:
@@ -212,7 +218,7 @@ vault in the sealed snapshot. That proof does not transfer to this build.
 
 The proved build and each test target below passed. Bazel reused cached build
 actions. The three test targets also passed with test result caching disabled.
-From `rattle/`, use `bazel build` and `bazel test` with the respective labels.
+From the repository root, use `bazel build` and `bazel test` with the respective labels.
 
 | Crate | Proved build | Test run |
 |---|---|---|

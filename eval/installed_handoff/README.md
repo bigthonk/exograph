@@ -67,8 +67,8 @@ From this checkout on Linux or macOS, use Python 3.11+, Git and either a
 published binary or a local portable build. Use trusted executables.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH="$PWD/rattle/rust/target/debug/exograph"
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH="$PWD/target/debug/exograph"
 python3 eval/installed_handoff/run.py --binary "$EXOGRAPH"
 EXOGRAPH="$EXOGRAPH" python3 eval/installed_handoff/run_test.py -v
 ```

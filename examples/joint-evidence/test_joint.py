@@ -21,7 +21,7 @@ import timeline  # noqa: E402
 sys.path.insert(0, str(REPO / "eval/reasoning_gate"))
 from followup import QUESTIONS  # noqa: E402
 
-BINARY = os.environ.get("EXOGRAPH", REPO / "rattle/rust/target/debug/exograph")
+BINARY = os.environ.get("EXOGRAPH", REPO / "target/debug/exograph")
 
 
 def digest(text):

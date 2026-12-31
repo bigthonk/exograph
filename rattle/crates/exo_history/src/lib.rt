@@ -1,0 +1,67 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! exo_history_rt: the commit graph of `crates/exo_history` in plain Rattle,
+//! with contracts. It holds what the history index needs to walk commits: which commits
+//! a tracked ref reaches and how they are numbered (`ingest`), the orders the queries
+//! visit them in (`order`, `lookup`), and the walks themselves (`source`, `walk`). The crate is
+//! `#![total]`: every function but the reader of a repository on disk (`gitload`) ends on
+//! any input, a graph with cycles included. The sorted lookups are proved to be the only
+//! lists that meet their contracts, so `by_oid` and `by_time` are functions of the commit
+//! rows alone.
+//! See `NOTES.md`.
+
+pub mod blame;
+pub mod codec;
+pub mod contrib;
+pub mod delta;
+pub mod trailers;
+pub mod gitload;
+pub mod glob;
+pub mod graph;
+pub mod ingest;
+pub mod lookup;
+pub mod mailmap;
+pub mod model;
+pub mod notes;
+pub mod oid;
+pub mod order;
+pub mod owners;
+pub mod pickaxe;
+pub mod postings;
+pub mod query;
+pub mod rows;
+pub mod repository;
+pub mod source;
+pub mod text;
+pub mod walk;
+pub mod when;
+
+pub use graph::{CommitRow, Graph, NONE};
+pub use ingest::{RefStats, build, extend};
+pub use lookup::Lookup;
+pub use oid::{OID_BYTES, Oid, oid_cmp, same_oid};
+pub use order::{Order, Stamp, compare, insert_new, insert_sorted, place, sorted_range};
+pub use source::{Error, Result, Source, SourceCommit, ancestors, first_parent_chain, reachable};
+pub use walk::{Range, Walk, reached};
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod differential;
+#[cfg(test)]
+mod tests_text;
+#[cfg(test)]
+mod differential_text;
+#[cfg(test)]
+mod differential_codec;
+#[cfg(test)]
+mod differential_notes;
+#[cfg(test)]
+mod differential_queries;
+#[cfg(test)]
+mod differential_rows;
+#[cfg(test)]
+mod differential_blame;
+#[cfg(test)]
+mod differential_symbols;

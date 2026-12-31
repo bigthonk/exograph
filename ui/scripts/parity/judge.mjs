@@ -8,7 +8,7 @@
 /** The two ways a person reaches the UI, as Playwright's projects name them. */
 export const MODES = ['local', 'hosted'];
 
-/** The test file in tests/ whose tests run the binary as a process. */
+/** The test file in tests/ui/ whose tests run the binary as a process. */
 export const ACCEPTANCE = 'ui_acceptance';
 
 /** Why a check did not pass. A report says the code; docs/ui/PARITY.md explains each. */
@@ -61,7 +61,7 @@ export const PROBLEMS = {
  * @typedef {{ status: number | null, stdout: string | null, error?: Error & { code?: string } }} Done what `spawnSync` returns;
  *   no `stdout` for a program that could not be started
  * @typedef {{
- *   original: boolean, triple: string, revision: string, head: string, clean: boolean,
+ *   builtHere: boolean, triple: string, revision: string, head: string, clean: boolean,
  *   acceptOmissions: boolean, version: string, node: string,
  *   scenarioList: Done | null,
  *   scenarioRuns: Map<string, { done: Done, starts: string[] }>,
@@ -90,7 +90,7 @@ export function playwrightEnv(env) {
 export const journeyKey = (/** @type {string} */ file, /** @type {string} */ title) =>
   `ui/e2e/${file}: ${title}`;
 export const scenarioKey = (/** @type {string} */ test, /** @type {string} */ name) =>
-  `tests/${test}.rs: ${name}`;
+  `tests/ui/${test}.rs: ${name}`;
 
 /**
  * The commits a binary says it was built from: normally one, none without the crate's
@@ -407,7 +407,7 @@ export function assess(matrix, raw) {
   for (const [name, { done, starts }] of raw.scenarioRuns) {
     outcomes.set(`process ${scenarioKey(ACCEPTANCE, name)}`, scenarioOutcome(name, done, starts));
   }
-  const target = `${raw.original ? 'original' : 'rewrite'}-${raw.triple}`;
+  const target = `rewrite-${raw.triple}`;
   const verdict = judge(matrix, target, lists, outcomes, [
     ...(raw.clean ? [] : [/** @type {const} */ ({ code: 'dirty-checkout' })]),
     ...(browser?.problems ?? []),
@@ -416,7 +416,7 @@ export function assess(matrix, raw) {
   const commit = /^([0-9a-f]{40})$/;
   const run = {
     target,
-    original: raw.original,
+    builtHere: raw.builtHere,
     accept_omissions: raw.acceptOmissions,
     revision: only(raw.revision, commit),
     harness: only(raw.head, commit),
@@ -429,7 +429,7 @@ export function assess(matrix, raw) {
 
 /**
  * @typedef {{
- *   target: string, original: boolean, accept_omissions: boolean, revision: string,
+ *   target: string, builtHere: boolean, accept_omissions: boolean, revision: string,
  *   harness: string, exograph: string, node: string, playwright: string,
  * }} Run
  */
@@ -459,7 +459,7 @@ function markdown(matrix, run, verdict, ok) {
     return [...hows].map(([text, how]) => `- **${how.join(', ')}** ${text}`);
   };
   const options = [
-    run.original ? '--original' : '--binary <path>',
+    run.builtHere ? '--build' : '--binary <path>',
     ...(run.revision === run.harness ? [] : [`--revision ${run.revision}`]),
     ...(run.accept_omissions ? ['--accept-omissions'] : []),
   ].join(' ');
@@ -471,7 +471,7 @@ function markdown(matrix, run, verdict, ok) {
     '| | |',
     '|---|---|',
     `| Command | \`npm run parity -- ${options}\` |`,
-    `| Revision | \`${run.revision}\` (${run.original ? 'built from it by this run' : 'read from the binary'}) |`,
+    `| Revision | \`${run.revision}\` (${run.builtHere ? 'built from it by this run' : 'read from the binary'}) |`,
     `| Journeys from | \`${run.harness}\` |`,
     `| Versions | exograph ${run.exograph}, Node ${run.node}, Playwright ${run.playwright} |`,
     '',

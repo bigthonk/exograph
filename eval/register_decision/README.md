@@ -13,8 +13,8 @@ and starts temporary loopback servers. Only use a trusted executable.
 No existing memory, credentials, service, model or account is needed.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-export EXOGRAPH_BIN="$PWD/rattle/rust/target/debug/exograph"
+cargo build --manifest-path Cargo.toml --locked -p exograph
+export EXOGRAPH_BIN="$PWD/target/debug/exograph"
 work=$(mktemp -d)
 HOME="$work" python3 -IB eval/register_decision/decision.py --binary "$EXOGRAPH_BIN"
 HOME="$work" python3 -B -Werror -m unittest discover -v -s eval/register_decision

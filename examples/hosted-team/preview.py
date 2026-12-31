@@ -201,7 +201,7 @@ def preview(binary, folder):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", default=bootstrap.BINARY, help="default: the release build in rattle/rust")
+    parser.add_argument("--binary", default=bootstrap.BINARY, help="default: the release build in .")
     args = parser.parse_args(argv)
     # Isolate the example's subprocesses from the operator's home, Git settings and root.
     original = os.environ.copy()

@@ -15,8 +15,8 @@ automatically. Python 3.9+ standard library only.
 From the repository root, using the portable Rust build (or `exograph` on `PATH`):
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-export EXOGRAPH=rattle/rust/target/debug/exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
+export EXOGRAPH=target/debug/exograph
 
 # 1. Run all offline and live tests in isolated temporary homes
 python3 -B -m unittest discover -s examples/dispute-packet -v

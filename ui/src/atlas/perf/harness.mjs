@@ -49,7 +49,7 @@ export function binaryFrom(option) {
   const path = option ?? process.env.EXOGRAPH_BIN;
   if (!path) {
     throw new Error(
-      'Name the binary to measure with --binary <path> or EXOGRAPH_BIN: the portable build with the UI, from `cargo build --manifest-path rattle/rust/Cargo.toml --locked --release -p exograph --features ui`.',
+      'Name the binary to measure with --binary <path> or EXOGRAPH_BIN: the portable build with the UI, from `cargo build --manifest-path Cargo.toml --locked --release -p exograph --features ui`.',
     );
   }
   return resolve(path);

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Several workers hand their findings to one hosted Exograph at once, and answers get lost.
 
-    python3 eval/hosted_writers/run.py [--binary rattle/rust/target/release/exograph]
+    python3 eval/hosted_writers/run.py [--binary target/release/exograph]
                                        [--only TEXT] [--jobs 6] [--out report.json] [--keep DIR]
 
 Python 3.9 or later, git, and the standard library. No model, no account, and no network but
@@ -46,7 +46,7 @@ from mcp_http import Endpoint, Failure  # noqa: E402
 from relay import FAULTS, Relay  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
-BINARY = os.path.join(REPO_ROOT, "rattle", "rust", "target", "release", "exograph")
+BINARY = os.path.join(REPO_ROOT, "target", "release", "exograph")
 VAULT = "team/floor"
 STATIONS = ["cutting", "drilling", "welding", "painting", "assembly", "inspection", "packing"]
 OWNER = "person:alice"
@@ -1145,7 +1145,7 @@ def show(result):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--binary", default=BINARY, help="default: the release build in rattle/rust")
+    parser.add_argument("--binary", default=BINARY, help="default: the release build in .")
     parser.add_argument("--only", metavar="TEXT", help="only the parts with this in their name; `latency` for that")
     parser.add_argument("--jobs", type=int, default=6, help="parts run at once, each with a server of its own")
     parser.add_argument("--rounds", type=int, default=5, help="rounds of the latency measurement")

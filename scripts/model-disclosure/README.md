@@ -14,8 +14,8 @@ The example uses only the public [Tern fixture](../../examples/context-export/fi
 The second command block works in the same shell.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH="$PWD/rattle/rust/target/debug/exograph"
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH="$PWD/target/debug/exograph"
 python3 -B scripts/model-disclosure/test_preview.py -v
 ```
 

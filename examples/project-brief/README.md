@@ -18,9 +18,9 @@ sample is an invented museum with 300 routine commits. The second command makes 
 `target/lantern` and stops if it is there already.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-python3 examples/project-brief/sample.py target/lantern --binary rattle/rust/target/debug/exograph
-python3 examples/project-brief/brief.py --binary rattle/rust/target/debug/exograph \
+cargo build --locked --manifest-path Cargo.toml -p exograph
+python3 examples/project-brief/sample.py target/lantern --binary target/debug/exograph
+python3 examples/project-brief/brief.py --binary target/debug/exograph \
   --root target/lantern --as agent:relay --for person:omar \
   --vault team/guide --repo example.test/lantern/guide --since 2026-03-09 --on 2026-03-16
 ```
@@ -49,7 +49,7 @@ starts elsewhere.
     "project-brief": {
       "command": "python3",
       "args": ["examples/project-brief/server.py",
-               "--binary", "rattle/rust/target/debug/exograph", "--root", "target/lantern",
+               "--binary", "target/debug/exograph", "--root", "target/lantern",
                "--as", "agent:relay", "--for", "person:omar",
                "--vault", "team/guide", "--repo", "example.test/lantern/guide"]
     }
@@ -153,7 +153,7 @@ what was not read on the way to it, with the notes that the server could not rea
 
 ## Measured
 
-`python3 examples/project-brief/compare.py --binary rattle/rust/target/debug/exograph` makes the
+`python3 examples/project-brief/compare.py --binary target/debug/exograph` makes the
 sample in a temporary folder, asks the real server and prints this table (26 December 2026,
 debug build, Linux). The eight facts are ours, and the notes were written to hold them.
 
@@ -197,5 +197,5 @@ holds, not whether an assistant acts better on it. No model was run.
 The tests use temporary roots, a local Git repository and no network. CI does not run them.
 
 ```sh
-cd examples/project-brief && EXOGRAPH=../../rattle/rust/target/debug/exograph python3 -m unittest -v test_brief
+cd examples/project-brief && EXOGRAPH=../../target/debug/exograph python3 -m unittest -v test_brief
 ```

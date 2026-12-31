@@ -10,8 +10,8 @@ brief to digest**, even if the bulletin is the report you started with.
 From the repository root with Python 3.9+, Git and Cargo, run
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH="$PWD/rattle/rust/target/debug/exograph"
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH="$PWD/target/debug/exograph"
 python3 -B examples/claim-audit/relay.py --binary "$EXOGRAPH" --tip bulletin
 python3 -B examples/claim-audit/relay.py --binary "$EXOGRAPH" --tip bench
 python3 -B examples/claim-audit/relay.py --binary "$EXOGRAPH" --tip shutdown

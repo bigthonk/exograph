@@ -167,8 +167,8 @@ def check(directory, case, exports, readers):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", default="rattle/rust/target/debug/exograph")
-    parser.add_argument("--tools", default="target/debug/examples")
+    parser.add_argument("--binary", default="target/debug/exograph")
+    parser.add_argument("--tools", default="examples/import/target/debug/examples")
     args = parser.parse_args()
     if (run.git_version() or (0, 0)) < run.GIT_NEEDED:
         parser.error("Git 2.32 or later required")

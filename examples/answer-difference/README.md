@@ -101,8 +101,8 @@ authorize an action from a replay.
 Run from the repository root with Git, Python and the portable binary.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-EXOGRAPH="${CARGO_TARGET_DIR:-rattle/rust/target}/debug/exograph" python3 -B examples/answer-difference/test_compare.py -v
+cargo build --locked --manifest-path Cargo.toml -p exograph
+EXOGRAPH="${CARGO_TARGET_DIR:-target}/debug/exograph" python3 -B examples/answer-difference/test_compare.py -v
 ```
 
 With Exograph 0.2.0 on PATH, run `python3 -B examples/answer-difference/test_compare.py -v`

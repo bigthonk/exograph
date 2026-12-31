@@ -38,9 +38,9 @@ Check a new build against them. Keep any difference, including a regression,
 and give changed fixtures a new version.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
 mkdir -p target
-python3 eval/recurrence/retrieve.py rattle/rust/target/debug/exograph > target/packets.json
+python3 eval/recurrence/retrieve.py target/debug/exograph > target/packets.json
 diff -u eval/recurrence/packets-v1.json target/packets.json
 ```
 

@@ -37,8 +37,7 @@ without executing it and omits local paths from the report.
   A match does not establish how the program was installed, its configuration,
   or whole-program correctness.
 - For other files the revision stays unknown. A match with an executable
-  in the default Cargo output directories (`target/` for the original,
-  `rattle/rust/target/` for the portable rewrite) is a hint. Shared target
+  in the default Cargo output directory (`target/` for portable Rust) is a hint. Shared target
   directories, different flags, signing or stripping can change the result.
   A file name or `--version` alone cannot distinguish the builds.
 

@@ -16,8 +16,8 @@ From `rattle/`, on sources that are committed:
 
 ```sh
 python3 toolchain/proof_report.py run --out OUT/all.json        # everything: //...
-python3 toolchain/proof_report.py run --out OUT/part.json --exclude //rust/crates/exo_syntax/...
-python3 toolchain/proof_report.py run --out OUT/checked.json --mode checker //rt/crates/exo_hash/...
+python3 toolchain/proof_report.py run --out OUT/part.json --exclude //crates/exo_syntax/...
+python3 toolchain/proof_report.py run --out OUT/checked.json --mode checker //rattle/crates/exo_hash/...
 python3 toolchain/proof_report.py show OUT/all.json             # print it again; --all lists every target
 ```
 
@@ -211,7 +211,7 @@ Three things are called a check here, and a report says which of them ran:
 ## What is not in a report
 
 **Ordinary Cargo CI is kept apart.** `.github/workflows/ci.yml` builds and tests with
-cargo, and #6 and #351 are about bringing the rewrite in `rattle/rust/` into that CI and
+cargo, and #6 and #351 are about bringing the rewrite in `./` into that CI and
 into releases. None of that is in a proof report, and this tool does not run cargo. The
 two answer different questions. A proved build of a native crate says nothing about the
 program cargo builds from the dialect crates, and a cargo test proves nothing. A release
@@ -269,7 +269,7 @@ to its evidence. A row that rests on a Rattle proof or on a Rattle test cites a 
 and a target, by the report's `id` and the target's `label`:
 
 ```sh
-python3 toolchain/proof_report.py cite REPORT.json //rt/crates/exo_notes_gate:exo_notes_gate_rt
+python3 toolchain/proof_report.py cite REPORT.json //rattle/crates/exo_notes_gate:exo_notes_gate_rt
 python3 toolchain/proof_report.py cite --json REPORT.json LABEL...
 ```
 

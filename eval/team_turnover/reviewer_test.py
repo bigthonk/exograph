@@ -15,7 +15,7 @@ from evaluate import digest, evaluate
 from local_root import LocalRoot
 from mcp_http import Client, Failure, TOKEN, ToolError, until
 
-BINARY = os.environ.get("EXOGRAPH_BINARY", REPO / "rattle/rust/target/debug/exograph")
+BINARY = os.environ.get("EXOGRAPH_BINARY", REPO / "target/debug/exograph")
 TEAM = "team/desk"
 NOTE = "work.md"
 CONFIG = """schema = 2

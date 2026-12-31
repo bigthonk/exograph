@@ -21,7 +21,7 @@ import expiry_review
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-BINARY = Path(os.environ.get("EXOGRAPH", REPO / "rattle/rust/target/debug/exograph"))
+BINARY = Path(os.environ.get("EXOGRAPH", REPO / "target/debug/exograph"))
 
 
 def lid(line):

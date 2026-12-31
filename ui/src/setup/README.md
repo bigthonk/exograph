@@ -153,10 +153,10 @@ Neither tests real applications or model behavior.
 
 ```sh
 (cd ui && npm test -- src/setup && npm run build)
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph --features ui
-EXOGRAPH_BIN="$PWD/rattle/rust/target/debug/exograph" \
+cargo build --locked --manifest-path Cargo.toml -p exograph --features ui
+EXOGRAPH_BIN="$PWD/target/debug/exograph" \
   node --experimental-strip-types ui/src/setup/check-shared.mjs
-EXOGRAPH_BIN="$PWD/rattle/rust/target/debug/exograph" \
+EXOGRAPH_BIN="$PWD/target/debug/exograph" \
   node --experimental-strip-types ui/src/setup/check-identity.mjs
 ```
 

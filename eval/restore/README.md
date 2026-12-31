@@ -18,9 +18,9 @@ drill itself needs only Python 3, Git and Exograph. It takes no root path,
 uses a temporary directory and needs no network, model or credentials.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-python3 eval/restore/run.py --binary rattle/rust/target/debug/exograph
-EXOGRAPH=rattle/rust/target/debug/exograph python3 eval/restore/restore_test.py -v
+cargo build --locked --manifest-path Cargo.toml -p exograph
+python3 eval/restore/run.py --binary target/debug/exograph
+EXOGRAPH=target/debug/exograph python3 eval/restore/restore_test.py -v
 ```
 
 The last command runs the decision tests and repeats the drill. Omit
@@ -174,7 +174,7 @@ copies against that common snapshot before choosing which edits to retain:
 
 ```sh
 python3 -IB eval/restore/branch_compare.py \
-  --binary rattle/rust/target/debug/exograph \
+  --binary target/debug/exograph \
   --as person:alice \
   --base "$BASE" --left "$LEFT" --right "$RIGHT" \
   --vault org --note timing.md
@@ -185,5 +185,5 @@ schema, exit codes, access-boundary guarantees and limitations, and run its
 colocated tests with:
 
 ```sh
-python3 -IB eval/restore/branch_compare_test.py --binary rattle/rust/target/debug/exograph -v
+python3 -IB eval/restore/branch_compare_test.py --binary target/debug/exograph -v
 ```

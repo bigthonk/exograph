@@ -14,7 +14,7 @@ sys.path.insert(0, str(HERE))
 from inventory import (INVALID, Parser, directory, fingerprint, is_digest, parse, path_key,
                        read_snapshot, read_text, require)
 
-TEMPLATE = HERE.parents[1] / "rattle/rust/crates/exograph/cargo/workflow.md"
+TEMPLATE = HERE.parents[1] / "crates/exograph/cargo/workflow.md"
 START = "<!-- exograph-workflow"
 END = "<!-- /exograph-workflow"
 POLICIES = (

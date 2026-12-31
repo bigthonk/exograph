@@ -3,7 +3,7 @@
 
     python3 eval/shared_evidence_cost/test_shared_evidence_cost.py
     python3 eval/shared_evidence_cost/test_shared_evidence_cost.py --unit-only
-    EXOGRAPH_BINARY=rattle/rust/target/release/exograph python3 eval/shared_evidence_cost/test_shared_evidence_cost.py
+    EXOGRAPH_BINARY=target/release/exograph python3 eval/shared_evidence_cost/test_shared_evidence_cost.py
 
 Python standard library only. Uses isolated temporary directories and public
 synthetic fixtures with no network or paid model calls.
@@ -2124,7 +2124,7 @@ class BatchReaderUnitTests(unittest.TestCase):
 
 
 class PortableMcpIntegrationTests(unittest.TestCase):
-    """Live portable MCP integration tests against `rattle/rust` `exograph`."""
+    """Live portable MCP integration tests against `.` `exograph`."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -2132,7 +2132,7 @@ class PortableMcpIntegrationTests(unittest.TestCase):
         if not cls.binary.is_file():
             raise unittest.SkipTest(
                 f"portable exograph binary not found at {cls.binary}; "
-                "build with cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph"
+                "build with cargo build --locked --manifest-path Cargo.toml -p exograph"
             )
 
     def test_temporal_oracle_with_live_sessions(self) -> None:

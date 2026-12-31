@@ -5,8 +5,8 @@ landed? It reads the note. This evaluation stops writes at every point where the
 and checks that the note, and nothing else, decides. No model, no network, no key.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked --release -p exograph
-python3 eval/interrupted_writes/run.py --binary rattle/rust/target/release/exograph
+cargo build --manifest-path Cargo.toml --locked --release -p exograph
+python3 eval/interrupted_writes/run.py --binary target/release/exograph
 cargo build --locked --release                      # the original, the default binary
 python3 eval/interrupted_writes/run.py --out report.json
 python3 eval/interrupted_writes/run_test.py         # checks the evaluation itself, no binary needed
@@ -65,7 +65,7 @@ with the portable binary built above, run from the repository root.
 ```sh
 home=$(mktemp -d)
 env -i PATH="$PATH" HOME="$home" python3 -B eval/interrupted_writes/run.py \
-  --binary rattle/rust/target/release/exograph --out report.json
+  --binary target/release/exograph --out report.json
 rm -r "$home"
 ```
 
@@ -112,7 +112,7 @@ Keep the result unknown and ask a person in doubtful cases.
 
 ## Which members of a recovered batch still hold?
 
-After the [local capture and check workflow](../../rattle/rust/crates/exograph/cargo/reconcile.md),
+After the [local capture and check workflow](../../crates/exograph/cargo/reconcile.md),
 keep the `matched` result with the approved request. This reader expects a batch
 of 2 to 50 observations. For one observation, see the receipt check above.
 **Do not resend any part of the batch.** A match establishes delivery.
@@ -130,7 +130,7 @@ and takes no personal notes or credentials.
 python3 -B eval/interrupted_writes/batch_test.py
 home=$(mktemp -d)
 env -i PATH="$PATH" HOME="$home" python3 -B eval/interrupted_writes/batch.py \
-  --binary rattle/rust/target/release/exograph > batch.json
+  --binary target/release/exograph > batch.json
 rm -r "$home"
 ```
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Scores whether a second engineer can tell why an approach was rejected in review.
 
-    python3 eval/forge_sources/run.py [--binary rattle/rust/target/debug/exograph]
-                                      [--tools target/debug/examples] [--out report.json] [--keep DIR]
+    python3 eval/forge_sources/run.py [--binary target/debug/exograph]
+                                      [--tools examples/import/target/debug/examples] [--out report.json] [--keep DIR]
 
 Python standard library and git. No model, no network, no account: the forge is three files
 in `fixture/`, the repository a `git fast-import` stream beside them. README.md has the
@@ -637,8 +637,8 @@ def show(result):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--binary", default=os.path.join(REPO_ROOT, "rattle", "rust", "target", "debug", "exograph"))
-    parser.add_argument("--tools", default=os.path.join(REPO_ROOT, "target", "debug", "examples"),
+    parser.add_argument("--binary", default=os.path.join(REPO_ROOT, "target", "debug", "exograph"))
+    parser.add_argument("--tools", default=os.path.join(REPO_ROOT, "examples", "import", "target", "debug", "examples"),
                         help="the directory with the built examples `import` and `import-apply`")
     parser.add_argument("--out", help="write the report as JSON, with every call of both engineer processes at each reading")
     parser.add_argument("--keep", help="work in this new directory and leave it there")

@@ -24,7 +24,7 @@ import mcp
 import server as resolve
 from endorsement import endorsement_in, is_endorsement
 
-BINARY = os.environ.get("EXOGRAPH", EXAMPLES.parent / "rattle/rust/target/debug/exograph")
+BINARY = os.environ.get("EXOGRAPH", EXAMPLES.parent / "target/debug/exograph")
 WHO = ["--as", "person:alice"]
 NOTE = dict(vault="org", note="falcon.md")
 QUERY = "Falcon ships"

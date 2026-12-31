@@ -4,7 +4,7 @@ Yes. Take a complete copy of a local root, delete an author record, a write log 
 cross-vault read line, and rebuild the index. The text of the notes is the same, and
 `status` gives the same answer, with `rejected_authors: 0` and `unreadable: 0`. The
 loader takes an absent file for one that never existed (`load_root` in
-[`load.rs`](../../rattle/rust/crates/exo_notes/src/load.rs)).
+[`load.rs`](../../crates/exo_notes/src/load.rs)).
 
 `check.py` reads the files themselves and says what they show is gone. It is a prototype
 in this folder. The eight tools and the file formats are unchanged.
@@ -29,9 +29,9 @@ The portable build cannot clone the fixture's local repository yet. Let the refe
 build write the fixture and the portable one do the rest:
 
 ```sh
-cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --release --locked --manifest-path Cargo.toml -p exograph
 python3 eval/integrity/run.py --fixture-binary target/release/exograph \
-  --binary rattle/rust/target/release/exograph
+  --binary target/release/exograph
 ```
 
 ## Can the next shift hand the ovens over to Bob?

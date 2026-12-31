@@ -65,7 +65,7 @@ def branch(t, name):
 def replay(binary, work):
     # This process has no credentials. Suppress client stderr and never echo an exception or raw output.
     scenario.case()
-    manifest = MIXED.parents[1] / "rattle/rust/Cargo.toml"
+    manifest = MIXED.parents[1] / "Cargo.toml"
     portable = "exograph " + tomllib.loads(manifest.read_text())["workspace"]["package"]["version"]
     actual = subprocess.run([binary, "--version"], capture_output=True, text=True, check=True, timeout=15)
     require(actual.stdout.strip() == portable, "expected the portable binary from this checkout")

@@ -8,7 +8,7 @@ Linux 7.0.0 x86-64, AMD EPYC 9R14, 64 logical CPUs available, 246 GiB RAM.
 Other builds ran on the same machine. These commands produced the measurements.
 
 ```sh
-cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --release --locked --manifest-path Cargo.toml -p exograph
 python3 eval/memory_scale/run.py --revision 74d1cfb5700796afefc9b85ea98dcea121c88925 --notes 1000 10000 --samples 3
 ```
 
@@ -102,7 +102,7 @@ and the median read call count for the writer. See the [counter definitions](REA
 | 100,000 | 20,000 | 200,007–200,017 | 23,101,002–23,104,050 | 40,013 |
 | 1,000 | 800 | 2,007–2,025 | 184,332–190,164 | 1,614 |
 
-This matches [`NotesState::refresh`](../../rattle/rust/crates/exo_tools/src/notes.rs)
+This matches [`NotesState::refresh`](../../crates/exo_tools/src/notes.rs)
 prior to #949. An unchanged stamp let the session keep its index and documents.
 The stamp itself still walked the vault. When both the session and stored stamps
 were stale, each session loaded the vault and built its own index in memory.

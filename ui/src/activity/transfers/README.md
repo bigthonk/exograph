@@ -270,6 +270,6 @@ it was loaded: load again when access may have changed. Nothing is stored or sen
 cd ui && npm ci
 npx vitest run src/activity/transfers
 # Two agents and two viewers on a real server:
-cargo build --locked --manifest-path ../rattle/rust/Cargo.toml -p exograph
-EXOGRAPH_BIN=$PWD/../rattle/rust/target/debug/exograph npx vitest run src/activity/transfers
+cargo build --locked --manifest-path ../Cargo.toml -p exograph
+EXOGRAPH_BIN=$PWD/../target/debug/exograph npx vitest run src/activity/transfers
 ```

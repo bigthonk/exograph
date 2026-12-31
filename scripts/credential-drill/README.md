@@ -22,7 +22,7 @@ python3 scripts/credential-drill/drill.py
 
 By default, `--binary` checks `$EXOGRAPH`, `exograph` on `PATH`,
 `~/.local/bin/exograph` (the default `install.sh` target, which non-login SSH
-shells may omit from `PATH`), and local builds under `rattle/rust/target/`.
+shells may omit from `PATH`), and local builds under `target/`.
 Pass `--binary` explicitly to test a specific build:
 
 ```sh

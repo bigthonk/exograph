@@ -39,10 +39,10 @@ def _binary_path() -> Path:
             path = Path(val).resolve()
             if path.is_file():
                 return path
-    fallback = Path(__file__).resolve().parents[3] / "rattle/rust/target/debug/exograph"
+    fallback = Path(__file__).resolve().parents[3] / "target/debug/exograph"
     if not fallback.is_file():
         raise RuntimeError(
-            "portable exograph binary not found; build rattle/rust or set EXOGRAPH_BIN"
+            "portable exograph binary not found; build . or set EXOGRAPH_BIN"
         )
     return fallback
 

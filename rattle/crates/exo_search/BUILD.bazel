@@ -1,0 +1,35 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native Rattle rewrite of //crates/exo_search (issue #10). The crate is called
+# exo_search_rt so that its differential tests can link the Rust-dialect twin beside it.
+rattle_library(
+    name = "exo_search_rt",
+    deps = [
+        "@rattle//library/std",
+        # The native ports: indexing, ids and repositories, the graph.
+        "//rattle/crates/exo_code:exo_code_rt",
+        "//rattle/crates/exo_git:exo_git_rt",
+        "//rattle/crates/exo_graph:exo_graph_rt",
+        "//rattle/crates/exo_regex:exo_regex_rt",
+        "//rattle/crates/exo_text:exo_text_rt",
+    ],
+    # The differential tests run the twin on the same contents. The twin's Pattern,
+    # MemSource and ranked rows are the Rust exo_text types, its Inputs and BlobSource
+    # the Rust exo_code's (testkit::twin_inputs builds them with the twin), its ids and
+    # repositories the Rust exo_git's, and its facts and graph the Rust exo_graph's.
+    test_deps = [
+        "//crates/exo_code",
+        "//crates/exo_git",
+        "//crates/exo_graph",
+        "//crates/exo_search",
+        "//crates/exo_text",
+        "//crates/exo_regex",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+rattle_test(
+    name = "exo_search_rt_test",
+    size = "medium",
+    crate = ":exo_search_rt",
+)

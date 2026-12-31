@@ -23,7 +23,7 @@ import tomllib
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 SAMPLE = os.path.join(HERE, "exograph.toml")
-BINARY = os.path.join(REPO, "rattle", "rust", "target", "release", "exograph")
+BINARY = os.path.join(REPO, "target", "release", "exograph")
 NAME = "exograph.toml"
 
 
@@ -149,7 +149,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", required=True, help="the folder to make or to check")
     parser.add_argument("--config", default=SAMPLE, help="what a new root starts from; default: the sample beside this script")
-    parser.add_argument("--binary", default=BINARY, help="default: the release build in rattle/rust")
+    parser.add_argument("--binary", default=BINARY, help="default: the release build in .")
     args = parser.parse_args()
     try:
         with open(args.config, "rb") as f:

@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-TEMPLATE = HERE.parents[1] / "rattle/rust/crates/exograph/cargo/workflow.md"
+TEMPLATE = HERE.parents[1] / "crates/exograph/cargo/workflow.md"
 PRIVATE = "Standing consent covers only these private project changes. Skip on request without asking again."
 ASK = "Show the exact draft and destination. Wait for explicit permission before each write. Silence means skip."
 VAULT = "person/alice"

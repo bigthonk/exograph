@@ -154,8 +154,8 @@ def resolve_binary(explicit):
     if home:
         candidates.append(os.path.join(home, ".local", "bin", "exograph"))
     repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    candidates.append(os.path.join(repo_root, "rattle", "rust", "target", "release", "exograph"))
-    candidates.append(os.path.join(repo_root, "rattle", "rust", "target", "debug", "exograph"))
+    candidates.append(os.path.join(repo_root, "target", "release", "exograph"))
+    candidates.append(os.path.join(repo_root, "target", "debug", "exograph"))
 
     for path in candidates:
         resolved = shutil.which(path) if os.sep not in path else path

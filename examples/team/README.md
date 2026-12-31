@@ -367,11 +367,11 @@ CI does not run these scripts.
 All four default to the release binary built at the top of this page.
 To try the handoff tests with the portable rewrite instead, run these commands
 below from the repository root. For the walkthrough or the review, pass
-`--binary rattle/rust/target/debug/exograph` to use that build.
+`--binary target/debug/exograph` to use that build.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 examples/team/departure_test.py -v
-EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 examples/team/assignment_test.py -v
-EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 examples/team/inventory_test.py -v
+cargo build --manifest-path Cargo.toml --locked -p exograph
+EXOGRAPH_BINARY=target/debug/exograph python3 examples/team/departure_test.py -v
+EXOGRAPH_BINARY=target/debug/exograph python3 examples/team/assignment_test.py -v
+EXOGRAPH_BINARY=target/debug/exograph python3 examples/team/inventory_test.py -v
 ```

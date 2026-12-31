@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Who reaches what on a hosted Exograph, and when does a credential stop working?
 
-    python3 eval/hosted_identity/run.py --binary rattle/rust/target/debug/exograph
+    python3 eval/hosted_identity/run.py --binary target/debug/exograph
                                         [--rounds 5] [--out report.json] [--keep DIR]
 
 Starts five servers of its own on loopback ports, each over a synthetic root in a temporary
@@ -1401,7 +1401,7 @@ def report(run, out):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--binary", required=True, help="an exograph built from rattle/rust")
+    parser.add_argument("--binary", required=True, help="an exograph built from .")
     parser.add_argument("--rounds", type=int, default=5, help="revocations to time (5)")
     parser.add_argument("--out", help="write the report as JSON")
     parser.add_argument("--keep", metavar="DIR",

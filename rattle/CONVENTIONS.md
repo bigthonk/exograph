@@ -10,10 +10,10 @@ and is the behavioural reference.
   proof assistant in `antt/`, skills in `skills/`).
 - Read once: `rattle/docs/GUIDE.md`, `rattle/tests/dialect/README.md`, `skills/rattle/SKILL.md`.
 - The Rust reference: `../src`, `../tests`, `../docs/contract/`, `../docs/CONTRACT.md`.
-- The crates: `rust/crates/NAME`, Bazel label `//rust/crates/NAME`. `rust/platform` is
+- The crates: `crates/NAME`, Bazel label `//crates/NAME`. `platform` is
   built by cargo only. This folder is the
-  Bazel module; the cargo workspace is `rust/Cargo.toml`. The native `.rt` crates go in
-  `rt/crates/NAME` (`//rt/crates/NAME`, no cargo), as `rt/crates/README.md` says.
+  Bazel module; the cargo workspace is `Cargo.toml`. The native `.rt` crates go in
+  `rattle/crates/NAME` (`//rattle/crates/NAME`, no cargo), as `rattle/crates/README.md` says.
 
 ## How a crate is written
 
@@ -22,23 +22,23 @@ builder exists, every crate is written so that two toolchains accept it:
 
 1. **Rattle's Rust dialect.** Sources are `.rs` files, which Rattle reads as the Rust
    dialect (overflow and bad indices panic, types drop as in Rust). No contracts yet.
-2. **cargo, as the local check.** `cd rattle/rust && cargo test -p CRATE` must pass on
+2. **cargo, as the local check.** `cargo test -p CRATE` must pass on
    this machine. This is the only compiler feedback available today, so use it constantly.
 
-The crates in `rust/crates/` stay in the Rust dialect. Contracts and proofs go in the
-native rewrite instead: a crate in `rt/crates/NAME`, written in `.rt` with its `specs/`
-and `proofs/` filled in (`rt/crates/README.md`).
+The crates in `crates/` stay in the Rust dialect. Contracts and proofs go in the
+native rewrite instead: a crate in `rattle/crates/NAME`, written in `.rt` with its `specs/`
+and `proofs/` filled in (`rattle/crates/README.md`).
 
 ## Rules
 
 - **std only.** No dependencies outside this workspace, no `build.rs`, no procedural
   macros. Built-in derives (`Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `PartialOrd`,
   `Ord`, `Hash`, `Default`) are fine.
-- **The Cargo-only platform crate.** `rust/platform/` (`exo_platform`) is the one
+- **The Cargo-only platform crate.** `platform/` (`exo_platform`) is the one
   exception to "std only": what the program cargo builds must do and Rattle's std cannot,
   such as starting a program or waiting for a signal. It fills a seam that a dialect
   crate defines (`exo_cli`'s `Runner` and `Shutdown`, `exo_tools`' `VaultGit`), whose default keeps the Rattle
-  build working. It has no `BUILD.bazel`, only `rust/crates/exograph/cargo/main.rs` names
+  build working. It has no `BUILD.bazel`, only `crates/exograph/cargo/main.rs` names
   it, and a crate from crates.io it uses is recorded in `../docs/DEPENDENCIES.md`.
 - **No `unsafe`.** The workspace forbids it.
 - **A panic aborts the process in Rattle.** There is no unwinding. Library code returns
@@ -70,7 +70,7 @@ and `proofs/` filled in (`rt/crates/README.md`).
   build compiles and proves them). Port the Rust reference's unit tests for the code you
   port, and add cases for hostile input. A test that only cargo can run (it starts a
   process, uses `env!("CARGO_...")`, or reads files outside the crate) goes in a cargo
-  integration test, `rust/crates/X/tests/NAME.rs`: Rattle's rules read only `src/**`. If it
+  integration test, `crates/X/tests/NAME.rs`: Rattle's rules read only `src/**`. If it
   needs private items, gate its module with `#[cfg(all(test, panic = "unwind"))]` (Rattle
   fixes `panic = "abort"`), with a comment saying why.
 - **BUILD.bazel** has the crate's `rattle_library` (or `rattle_binary`) and a
@@ -85,7 +85,7 @@ and `proofs/` filled in (`rt/crates/README.md`).
 
 ## Working alongside other agents
 
-- Touch only your own crate's folder. Do not edit `rattle/rust/Cargo.toml`, other
+- Touch only your own crate's folder. Do not edit `Cargo.toml`, other
   crates, or anything outside `rattle/`.
 - Do not commit, push, or change branches.
 - Never stop processes by name or pattern: no `pkill`, `killall`, or `kill` fed from

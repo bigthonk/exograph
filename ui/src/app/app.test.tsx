@@ -81,7 +81,7 @@ describe('the app shell', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Is exograph ui still running?');
   });
 
-  // What `exograph ui` answers every call with: rattle/rust/crates/exo_cli/src/api/tests.rs.
+  // What `exograph ui` answers every call with: crates/exo_cli/src/api/tests.rs.
   const REFUSAL = "internal: the server's config cannot be read";
   const WHY = 'exograph.toml: TOML parse error at line 30, column 1: missing field `url`';
 

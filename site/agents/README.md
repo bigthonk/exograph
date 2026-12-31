@@ -34,8 +34,8 @@ From the repository root, with Node 22.12 or later and the
 [Playwright setup](../../ui/e2e/README.md) for the browser checks:
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph --bin exograph
-EXOGRAPH_BIN=rattle/rust/target/debug/exograph node --test site/agents/guide.test.mjs
+cargo build --locked --manifest-path Cargo.toml -p exograph --bin exograph
+EXOGRAPH_BIN=target/debug/exograph node --test site/agents/guide.test.mjs
 node --test site/agents/browser.test.mjs
 ```
 

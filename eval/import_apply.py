@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """#378. Can a new session answer a question from notes I had before Exograph?
 
-    cargo build --bin exograph --example import --example import-apply
+    cargo build --locked --manifest-path Cargo.toml -p exograph
+    cargo build --locked --manifest-path examples/import/Cargo.toml --examples
     python3 eval/import_apply.py
 
 Python standard library only; no model and no network. An invented notebook says when a
 sluice was repaired. The question is asked of a new session of the real server before
 the import, where it must fail, after it, and after the same import again. The index is
 brought up to date before each question; that the server does so by itself is tested in
-tests/import_apply.rs. The last line is PASS or FAIL.
+examples/import/tests/import_apply.rs. The last line is PASS or FAIL.
 """
 
 import json
@@ -20,16 +21,17 @@ from pathlib import Path
 from mcp import Server
 
 ROOT = Path(__file__).resolve().parents[1]
-DEBUG = ROOT / "target/debug"
+SERVER = ROOT / "target/debug/exograph"
+TOOLS = ROOT / "examples/import/target/debug/examples"
 PARAGRAPH = "The sluice at Quillmere was repaired on 14 May, and the herons came back in June."
 QUERY = "When was the Quillmere sluice repaired"
 
 
 def ask(root):
     """The paragraph, read through the best hit of a new session; None without a hit."""
-    subprocess.run([DEBUG / "exograph", "sync", "--no-fetch", "--root", root],
+    subprocess.run([SERVER, "sync", "--no-fetch", "--root", root],
                    check=True, stdout=subprocess.DEVNULL)
-    server = Server(str(DEBUG / "exograph"), str(root), ["--as", "person:alex"], check_shapes=True)
+    server = Server(str(SERVER), str(root), ["--as", "person:alex"], check_shapes=True)
     try:
         server.handshake()
         ok, body, _ = server.call("search", {"query": QUERY, "scope": ["notes"]})
@@ -59,9 +61,9 @@ def main():
         (root / "exograph.toml").write_text('schema = 2\norganisation = "alex"\n\n[people.alex]\n')
 
         def copy():
-            plan = subprocess.run([DEBUG / "examples/import", notebook, vault, "notebook"],
+            plan = subprocess.run([TOOLS / "import", notebook, vault, "notebook"],
                                   check=True, capture_output=True).stdout
-            subprocess.run([DEBUG / "examples/import-apply", "-", notebook, vault, "--copy"],
+            subprocess.run([TOOLS / "import-apply", "-", notebook, vault, "--copy"],
                            input=plan, check=True, stdout=subprocess.DEVNULL)
             return sorted((str(p), p.stat().st_mtime_ns) for p in vault.rglob("*"))
 

@@ -94,7 +94,7 @@ all indexing limits after a copy.
 
 Replay in disposable test homes from the repository root. Export
 `EXOGRAPH` as the executable path or leave it unset for the default
-`rattle/rust/target/debug/exograph`. Without either build the live tests skip.
+`target/debug/exograph`. Without either build the live tests skip.
 
 ```sh
 python3 -IB -m unittest discover -s examples/exploration -p test_preflight.py -v

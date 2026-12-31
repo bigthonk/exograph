@@ -12,7 +12,7 @@ python3 eval/time_axes/time_axes_test.py     # checks the evaluation itself, no 
 ```
 
 A run ends with `PASS` or `FAIL`, and `FAIL` exits 1. `--binary` names another build, such as
-`rattle/rust/target/release/exograph`. CI does not run it.
+`target/release/exograph`. CI does not run it.
 
 ## The late correction
 

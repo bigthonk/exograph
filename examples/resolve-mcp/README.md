@@ -13,11 +13,11 @@ Use Python 3.9+, Git and the portable Rust rewrite. From the repository root,
 build and test, then make a fresh copy of the invented organisation for your client.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-EXOGRAPH=rattle/rust/target/debug/exograph python3 examples/resolve-mcp/test_resolve.py -v
-EXOGRAPH=rattle/rust/target/debug/exograph python3 examples/resolve-mcp/test_decide.py -v
+cargo build --locked --manifest-path Cargo.toml -p exograph
+EXOGRAPH=target/debug/exograph python3 examples/resolve-mcp/test_resolve.py -v
+EXOGRAPH=target/debug/exograph python3 examples/resolve-mcp/test_decide.py -v
 python3 -c 'import shutil; shutil.copytree("examples/current-answer/fixture", "target/resolve-demo")' &&
-  rattle/rust/target/debug/exograph sync --root target/resolve-demo --no-fetch
+  target/debug/exograph sync --root target/resolve-demo --no-fetch
 ```
 
 The copy stops if `target/resolve-demo` already exists. To start again, choose
@@ -32,7 +32,7 @@ elsewhere, make all three paths absolute.
     "decisions": {
       "command": "python3",
       "args": ["examples/resolve-mcp/server.py",
-               "--binary", "rattle/rust/target/debug/exograph",
+               "--binary", "target/debug/exograph",
                "--root", "target/resolve-demo", "--as", "person:alice"]
     }
   }

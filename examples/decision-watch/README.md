@@ -12,11 +12,11 @@ start with a disposable copy of the [Harbor briefing](../../eval/briefing/README
 The subshell also isolates the watch list from your usual home.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
 (
   export HOME="$(mktemp -d)"
   cp -R eval/briefing/root "$HOME/harbor"
-  binary=rattle/rust/target/debug/exograph
+  binary=target/debug/exograph
   "$binary" sync --root "$HOME/harbor" --no-fetch
   watch_harbor() {
     python3 examples/decision-watch/watch.py --binary "$binary" \
@@ -262,7 +262,7 @@ prose, or alert just because a date has arrived.
 ## Replay
 
 ```sh
-EXOGRAPH=rattle/rust/target/debug/exograph python3 examples/decision-watch/test_watch.py -v
+EXOGRAPH=target/debug/exograph python3 examples/decision-watch/test_watch.py -v
 ```
 
 The tests replay briefing questions 1, 3 and 4 for a returning reader who follows

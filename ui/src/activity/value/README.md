@@ -247,8 +247,8 @@ new temporary roots with invented notes. The ids in `ActivitySnapshot.test.tsx` 
 `captured.json`.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-python3 ui/src/activity/value/capture.py rattle/rust/target/debug/exograph > ui/src/activity/value/captured.json
-python3 ui/src/activity/value/capture.py rattle/rust/target/debug/exograph repeated > ui/src/activity/value/repeated.json
+cargo build --manifest-path Cargo.toml --locked -p exograph
+python3 ui/src/activity/value/capture.py target/debug/exograph > ui/src/activity/value/captured.json
+python3 ui/src/activity/value/capture.py target/debug/exograph repeated > ui/src/activity/value/repeated.json
 cd ui && npx prettier --write src/activity/value/captured.json src/activity/value/repeated.json
 ```

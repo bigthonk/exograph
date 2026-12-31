@@ -8,7 +8,7 @@ import sys
 
 import moves
 
-BINARY = Path(__file__).resolve().parents[2] / "rattle/rust/target/debug/exograph"
+BINARY = Path(__file__).resolve().parents[2] / "target/debug/exograph"
 VERIFIER = Path(__file__).resolve().parents[2] / "scripts/verify-citations/verify.py"
 MAX_MANIFEST_BYTES = 65536
 GROUP = {"changed": "changed", "gone": "missing", "unresolved": "unresolved"}

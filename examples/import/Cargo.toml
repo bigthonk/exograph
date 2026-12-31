@@ -1,0 +1,37 @@
+# A standalone tool. Its serialization and reporting dependencies never enter
+# the product lockfile. Parsing and writing still use the product's own crates.
+[workspace]
+
+[package]
+name = "exograph-import"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[[example]]
+name = "import"
+path = "main.rs"
+test = true
+
+[[example]]
+name = "import-apply"
+path = "apply/main.rs"
+test = true
+
+[[test]]
+name = "import_apply_steps"
+path = "apply/steps.rs"
+
+[dependencies]
+exo_access = { path = "../../crates/exo_access" }
+exo_hash = { path = "../../crates/exo_hash" }
+exo_vault = { path = "../../crates/exo_vault" }
+exo_write = { path = "../../crates/exo_write" }
+regex = "1.13.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+unicode-normalization = "0.1.26"
+
+[dev-dependencies]
+tempfile = "3.27.0"

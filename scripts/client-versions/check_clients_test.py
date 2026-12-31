@@ -541,8 +541,8 @@ def find_real_exograph_binary() -> pathlib.Path | None:
         p = pathlib.Path(override)
         return p if p.is_file() and os.access(p, os.X_OK) else None
     candidates = [
-        REPO_ROOT / "rattle" / "rust" / "target" / "release" / "exograph",
-        REPO_ROOT / "rattle" / "rust" / "target" / "debug" / "exograph",
+        REPO_ROOT / "target" / "release" / "exograph",
+        REPO_ROOT / "target" / "debug" / "exograph",
     ]
     for cand in candidates:
         if cand.is_file() and os.access(cand, os.X_OK):
@@ -2135,7 +2135,7 @@ class ClientVersionsTest(unittest.TestCase):
             home = pathlib.Path(tmp) / "home"
             home.mkdir()
             src_bin = make_fake_exograph(
-                pathlib.Path(tmp) / "checkout" / "rattle" / "rust" / "target" / "release" / "exograph",
+                pathlib.Path(tmp) / "checkout" / "target" / "release" / "exograph",
                 "0.2.0",
             )
             intended = make_root(home / "exograph", org="same-org")

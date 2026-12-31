@@ -168,7 +168,7 @@ A real client or model following these instructions remains unverified.
 ## Prepare one save for recovery
 
 With permission for local recovery, use the **actual writer** for both
-[`reconcile-append` commands](../../rattle/rust/crates/exograph/cargo/reconcile.md).
+[`reconcile-append` commands](../../crates/exograph/cargo/reconcile.md).
 Two builds with the same version can differ. Check `reconcile-append --help`
 on that executable. After approval and the duplicate check, capture the exact
 request with the checksum of the existing note. For stdio, keep the original
@@ -182,8 +182,8 @@ From the repository root, build the portable writer, select it explicitly
 and run the synthetic restart, conflict and unsupported-writer tests.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-export EXOGRAPH_BINARY="$PWD/rattle/rust/target/debug/exograph"
+cargo build --manifest-path Cargo.toml --locked -p exograph
+export EXOGRAPH_BINARY="$PWD/target/debug/exograph"
 python3 -B examples/memory-workflow/recovery_test.py
 ```
 

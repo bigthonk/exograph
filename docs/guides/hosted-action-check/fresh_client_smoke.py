@@ -773,8 +773,8 @@ def main(argv):
     parser = argparse.ArgumentParser(description="Replay the hosted action check guide as a fresh client, "
                                                  "on a disposable local service.", allow_abbrev=False)
     parser.add_argument("--binary", default=os.environ.get("EXOGRAPH") or str(
-        REPO / "rattle/rust/target/debug/exograph"),
-        help="the exograph that serves the disposable root (default: $EXOGRAPH, or the debug build of rattle/rust)")
+        REPO / "target/debug/exograph"),
+        help="the exograph that serves the disposable root (default: $EXOGRAPH, or the debug build of .)")
     parser.add_argument("--guide", default=str(GUIDE), help="replay this copy of the guide")
     parser.add_argument("--checkout", default=str(REPO),
                         help="start the companion of this source checkout (default: the one this script is in)")

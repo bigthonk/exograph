@@ -23,8 +23,8 @@ run the following commands. The demo creates a temporary home and a synthetic
 root, syncs without fetching, then calls the checker. No model or keys needed.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH=rattle/rust/target/debug/exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH=target/debug/exograph
 python3 examples/reproduction-check/routes.py --binary "$EXOGRAPH" --as person:alex
 python3 examples/reproduction-check/routes.py --binary "$EXOGRAPH" --as person:bob
 python3 -m unittest discover -s examples/reproduction-check -v

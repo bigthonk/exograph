@@ -7,8 +7,8 @@ was seen and what nobody can see. [report.md](report.md) is a recorded run.
 
 | Word | What it means here |
 |---|---|
-| **proved** | AnTT checked it for every snapshot and every read list. It holds for the native `Gate::notes` in `rattle/rt`, which Cargo does not build |
-| **seen** | One Cargo binary, built from `rattle/rust`, answered so on these roots. It says nothing about other vaults |
+| **proved** | AnTT checked it for every snapshot and every read list. It holds for the native `Gate::notes` in `rattle`, which Cargo does not build |
+| **seen** | One Cargo binary, built from `.`, answered so on these roots. It says nothing about other vaults |
 | **gap** | What the public operation adds, hides or cannot show |
 
 ## The proof
@@ -17,13 +17,13 @@ The [guarantee inventory](../../rattle/assurance/README.md) names it: since
 [PR #524](https://github.com/bigthonk/exograph/pull/524), `Gate::notes` lists every
 matching row of one admitted vault in the sealed snapshot, and no other row.
 
-- Contract: [`Gate::notes`](../../rattle/rt/crates/exo_notes_gate/src/gate.rt), an unnamed
+- Contract: [`Gate::notes`](../../rattle/crates/exo_notes_gate/src/gate.rt), an unnamed
   clause, `complete` and `member`.
 - Definitions: `all`, `NoteOf`, `Visible`, `admits`, `notes_from` and `In` in
-  [specs/Lib.antt](../../rattle/rt/crates/exo_notes_gate/specs/Lib.antt).
+  [specs/Lib.antt](../../rattle/crates/exo_notes_gate/specs/Lib.antt).
 - Proof: the invariant `gate-impl-Gate-notes`, the lemma `notes-member` and the answer
   `gate-impl-Gate-notes-returns-clause-member` in
-  [proofs/](../../rattle/rt/crates/exo_notes_gate/proofs). The default tactic does the rest.
+  [proofs/](../../rattle/crates/exo_notes_gate/proofs). The default tactic does the rest.
 
 [clauses.py](clauses.py) quotes the contract, these definitions and the names of the proofs. A
 run stops when one of the quoted texts has changed, so the map is not used for another
@@ -60,7 +60,7 @@ network but the loopback address once Cargo has its crates.
 
 ```sh
 python3 eval/vault_listing_parity/parity_test.py          # check the evaluation without a binary
-python3 eval/vault_listing_parity/run.py                  # build rattle/rust and judge it
+python3 eval/vault_listing_parity/run.py                  # build . and judge it
 python3 eval/vault_listing_parity/run.py --faults         # also build and judge four faulty copies
 python3 eval/vault_listing_parity/run.py --binary FILE    # judge a file as it is
 ```
@@ -84,7 +84,7 @@ To record a run, commit the sources first and save the output of `--faults` as `
   same path does not pass. A page that is cut, a count that differs and a refusal that is
   worded unlike that of a vault that never existed are problems too.
 - The checker is checked twice. It has to name the fault in real answers changed one way at
-  a time, and in binaries built with one line of `rattle/rust` changed.
+  a time, and in binaries built with one line of `.` changed.
 
 ## Not covered
 

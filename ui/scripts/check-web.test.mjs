@@ -94,14 +94,15 @@ it('check-web.sh runs what its part says, and hands Playwright the arguments', (
     'node --test ../site/*/*.test.mjs ../site/design/tests/*.test.mjs',
   ];
   const cargo = expect.stringMatching(/^cargo build .*--features ui /);
+  const scenarios = 'cargo test --locked --manifest-path ../tests/ui/Cargo.toml';
   const guide = 'node --test ../site/agents/guide.test.mjs';
   const playwright = 'npx playwright test -c e2e/playwright.config.ts';
   const report = 'node scripts/report-journeys.mjs 0';
 
   const passed = (/** @type {unknown[]} */ ran) => ({ status: 0, stderr: '', ran });
 
-  expect(check()).toEqual(passed([...tests, cargo, guide, playwright, report]));
-  expect(check('checks')).toEqual(passed([...tests, cargo, guide]));
+  expect(check()).toEqual(passed([...tests, cargo, scenarios, guide, playwright, report]));
+  expect(check('checks')).toEqual(passed([...tests, cargo, scenarios, guide]));
   expect(check('journeys', '--project=local', '--grep', 'a --reporter option')).toEqual(
     passed([
       'npx vitest run scripts/check-web.test.mjs',

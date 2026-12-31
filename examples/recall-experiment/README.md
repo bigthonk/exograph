@@ -6,8 +6,8 @@ wording. It is a prototype of a **client**. The server, the `search` tool, its r
 and its defaults are as they were, and nothing here runs unless you start it.
 
 ```sh
-cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-python3 examples/recall-experiment/recall.py --binary rattle/rust/target/release/exograph \
+cargo build --release --locked --manifest-path Cargo.toml -p exograph
+python3 examples/recall-experiment/recall.py --binary target/release/exograph \
     --root <root> --as person:alex --glossary examples/recall-experiment/glossary.json \
     "weekly rotation"
 ```
@@ -21,9 +21,9 @@ Run this check before sharing a glossary. From the repository root, use the bina
 built above.
 
 ```sh
-python3 examples/recall-experiment/scopes.py --binary rattle/rust/target/release/exograph
-python3 examples/recall-experiment/scopes_test.py --binary rattle/rust/target/release/exograph
-python3 examples/recall-experiment/recall_test.py --binary rattle/rust/target/release/exograph
+python3 examples/recall-experiment/scopes.py --binary target/release/exograph
+python3 examples/recall-experiment/scopes_test.py --binary target/release/exograph
+python3 examples/recall-experiment/recall_test.py --binary target/release/exograph
 ```
 
 Support means pager duty by “weekly rotation”. The keys team means changing signing
@@ -77,8 +77,8 @@ Only the support glossary finds Tuesday here.
 After the scope check above, compare those choices offline with the same binary.
 
 ```sh
-python3 examples/recall-experiment/reformulate.py --binary rattle/rust/target/release/exograph
-python3 examples/recall-experiment/reformulate_test.py --binary rattle/rust/target/release/exograph
+python3 examples/recall-experiment/reformulate.py --binary target/release/exograph
+python3 examples/recall-experiment/reformulate_test.py --binary target/release/exograph
 ```
 
 To try your own wording, copy [alternates.json](alternates.json), write one distinct
@@ -136,8 +136,8 @@ After the comparison above, run the same frozen questions and alternates with a
 deterministic reader. The JSON includes the choices, citations and scores.
 
 ```sh
-python3 examples/recall-experiment/decisions.py --binary rattle/rust/target/release/exograph
-python3 examples/recall-experiment/decisions_test.py --binary rattle/rust/target/release/exograph
+python3 examples/recall-experiment/decisions.py --binary target/release/exograph
+python3 examples/recall-experiment/decisions_test.py --binary target/release/exograph
 ```
 
 Each packet has **up to five hits** after merging, including titles. Each search

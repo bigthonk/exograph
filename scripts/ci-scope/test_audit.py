@@ -137,16 +137,16 @@ class Audit(unittest.TestCase):
         self.assertIn("site/copy.txt", self.audit(2))
 
     def test_rewrite_and_content_targets(self):
-        package = "rattle/rust/crates/exograph"
+        package = "crates/exograph"
         self.write(f"{package}/Cargo.toml", '[package]\nname = "exograph"\n')
-        self.write(f"{package}/tests/site.rs", 'include_str!("../../../../../README.md");')
+        self.write(f"{package}/tests/site.rs", 'include_str!("../../../README.md");')
         self.write("tests/site.rs", 'include_str!("../README.md");')
         self.write("ui/public/table.rs", "const VALUE: usize = 1;")
         self.write(f"{package}/src/lib.rs", '''
-            // include_bytes!("../../../../../README.md")
+            // include_bytes!("../../../README.md")
             const SAMPLE: &str = r#"include_str!("fake")"#;
             include!(concat!(
-                env!("CARGO_MANIFEST_DIR"), "/../../../../ui/public/table.rs"
+                env!("CARGO_MANIFEST_DIR"), "/../../ui/public/table.rs"
             ));
         ''')
         self.commit()
@@ -216,10 +216,10 @@ cargo::rerun-if-changed=README.md");
         self.audit(2)
 
     def test_generated_manifest_is_only_expected_in_the_asset_modules(self):
-        package = "rattle/rust/crates/exo_cli"
+        package = "crates/exo_cli"
         self.write(f"{package}/Cargo.toml", '[package]\nname = "exo_cli"')
         for source, prefix in (("src/mcp/api/assets.rs", ""),
-                               (f"{package}/src/api/assets.rs", "../../../../")):
+                               (f"{package}/src/api/assets.rs", "../../")):
             self.write(source, 'include!(concat!(env!("CARGO_MANIFEST_DIR"), '
                        f'"/{prefix}ui/dist/embed.rs"));')
         self.commit()
@@ -397,10 +397,10 @@ cargo::rerun-if-changed=README.md");
         self.assertNotIn("private marker", report)
 
     def test_missing_manifest_and_missing_script(self):
-        self.write("rattle/rust/platform/src/lib.rs", "")
+        self.write("platform/src/lib.rs", "")
         self.commit()
         self.assertIn("missing package manifest", self.audit(2))
-        self.write("rattle/rust/platform/Cargo.toml", '[package]\nname = "p"\nbuild = true')
+        self.write("platform/Cargo.toml", '[package]\nname = "p"\nbuild = true')
         self.commit()
         self.assertIn("missing Cargo sources", self.audit(2))
 

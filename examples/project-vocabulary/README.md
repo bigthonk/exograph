@@ -14,8 +14,8 @@ to open and check.
 You need Python 3.11 or later, Git and the portable build. From the repository root:
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-export EXOGRAPH=rattle/rust/target/debug/exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
+export EXOGRAPH=target/debug/exograph
 example=examples/project-vocabulary
 root=$(mktemp -d)
 cp -R "$example/development/." "$root/"

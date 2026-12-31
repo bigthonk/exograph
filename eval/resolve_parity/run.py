@@ -14,7 +14,7 @@ from cases import (ARRIVED, BEFORE, BOTH, CHAIN, CHANGED, CONFIG, LATE, PENDING,
 from checker import Missing, check_links, check_read, key, require
 from warm import warm_samples
 
-SPEC = Path(__file__).resolve().parents[2] / "rattle/rt/crates/exo_notes/specs/Resolve.antt"
+SPEC = Path(__file__).resolve().parents[2] / "rattle/crates/exo_notes/specs/Resolve.antt"
 DIGEST = "1e2343151091e6e41d0cd10cb67fefae0d636fa879220a8276b3706e57c17e22"
 READERS = {"ali": ["org", "person/ali", TEAM], "bo": ["org", "person/bo"]}
 

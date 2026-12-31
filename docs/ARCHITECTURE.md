@@ -3,13 +3,13 @@
 ## Portable release
 
 [Release CI](../.github/workflows/release.yml) packages the Cargo binary in
-[`rattle/rust/`](../rattle/rust/crates/exograph/cargo/main.rs) with the web UI.
+[the root workspace](../crates/exograph/cargo/main.rs) with the web UI.
 It reads the root configuration, Markdown vaults and Git mirrors directly.
 After `exograph sync`, look under `index/rattle-v1/` for the indexer lease
 (`sync.lock`), the notes index and its stamp (`vault/index`, `vault/stamp`),
 and each configured repository's state and per-ref indexes under `repos/`.
-See the [on-disk layout](../rattle/rust/crates/exo_tools/NOTES.md#the-index-on-disk)
-and [live activity store](../rattle/rust/crates/exo_cli/src/events/store.rs)
+See the [on-disk layout](../crates/exo_tools/NOTES.md#the-index-on-disk)
+and [live activity store](../crates/exo_cli/src/events/store.rs)
 (`index/events-v1.rattle`).
 
 The release builds its own index beside any existing SQLite files. Stop the
@@ -18,7 +18,7 @@ old server before switching. Notes are readable immediately. Run
 Leave the old files in place. [Package tests](../packaging/test_install.py)
 also exercise switching back.
 
-## Frozen original
+## Archived original
 
 The rest of this guide describes the [original Rust implementation](decisions/2026-12-23-freeze-the-original.md).
 Its module paths, SQL tables and locks are reference material.

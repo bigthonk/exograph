@@ -14,7 +14,7 @@ Exograph root under the configured caller identity.
 ## Run beside `search`
 
 Use Python 3.9+ (standard library only), Git, and a local Exograph binary
-(either the portable Rust build in `rattle/rust/` or `exograph` on `PATH`).
+(either the portable Rust build in `./` or `exograph` on `PATH`).
 
 Add `followup-mcp` as a separate stdio MCP server alongside your ordinary
 Exograph server. When launching from outside the repository root, use absolute
@@ -254,8 +254,8 @@ python3 -m unittest discover -s examples/followup-mcp -v
 To verify against a local portable Rust build:
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-EXOGRAPH=rattle/rust/target/debug/exograph python3 -m unittest discover -s examples/followup-mcp -v
+cargo build --manifest-path Cargo.toml --locked -p exograph
+EXOGRAPH=target/debug/exograph python3 -m unittest discover -s examples/followup-mcp -v
 ```
 
 All tests use public synthetic fixtures in temporary roots and run every

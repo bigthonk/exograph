@@ -81,10 +81,12 @@ def check_chains(notes, model):
     require(trailers.splitlines() == expected, "wrong Chain trailers, rebuild the plain workspace")
 
 
-def verify(work, arm, n=2, original_hash=HASHES["original"]):
+def verify(work, arm, n=2, original_hash=HASHES["original"], *,
+           candidate_hash=HASHES["candidate"], candidate_version="0.1.0"):
     binary = (work / BINS[arm]).resolve(strict=True)
-    pinned(binary, HASHES[arm] if arm == "candidate" else original_hash)
-    require(subprocess.check_output([binary, "--version"], text=True).strip() == "exograph 0.1.0",
+    pinned(binary, candidate_hash if arm == "candidate" else original_hash)
+    version = candidate_version if arm == "candidate" else "0.1.0"
+    require(subprocess.check_output([binary, "--version"], text=True).strip() == "exograph " + version,
             "unexpected version")
     run = work / (("pinned" if arm == "candidate" else "original") if n == 2 else f"set3-{arm}")
     _, model = dataset(n)
@@ -197,6 +199,10 @@ def compare(work, original_hash):
         report = summarize(list(replay(binary, run, replies[arm])))
         require(not report["differences"], f"{arm}: tool outcomes differ from archive")
         require(len(replies[arm]) == report["calls"], f"{arm}: incomplete responses")
+    yield from paired_replies(replies, events)
+
+
+def paired_replies(replies, events):
     # Compare exactly the calls from the archive, excluding fresh handle lookups.
     pairs = iter(zip(replies["candidate"], replies["original"]))
     for row in archive():

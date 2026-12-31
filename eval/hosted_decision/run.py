@@ -17,7 +17,7 @@ from local_root import CHAINS, VAULT, LocalRoot  # noqa: E402
 from mcp_http import Client, Failure, ToolError  # noqa: E402
 from score import PHASES, QUERY, TASK, exercise, grade, oracle  # noqa: E402
 
-BINARY = ROOT / "rattle/rust/target/debug/exograph"
+BINARY = ROOT / "target/debug/exograph"
 PATH = "bench/pools.md"
 TITLE = "Pool trial"
 PRIVATE = "person/ada"

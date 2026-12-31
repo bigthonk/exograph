@@ -14,7 +14,7 @@ preview.
 From the root of a checkout, with Rust, Git and Python 3.11 or later:
 
 ```sh
-cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --release --locked --manifest-path Cargo.toml -p exograph
 python3 examples/hosted-team/run.py
 ```
 
@@ -295,7 +295,7 @@ exograph credential issue --root shared --as agent:reviewer --expires 30d
 exograph credential issue --root shared --as agent:reviewer --for person:dana --expires 30d
 ```
 
-`exograph` is the binary built above, `rattle/rust/target/release/exograph`. The last command is
+`exograph` is the binary built above, `target/release/exograph`. The last command is
 for a reviewer that Dana starts; the one before it is for a reviewer that works by itself.
 Go on with [step 3 of the quickstart](../../docs/GUIDE.md#self-hosted-quickstart). In each
 client, call `status` first: `server.chain` says who the server takes it for, and

@@ -40,7 +40,7 @@ say how to record the time to a first review.
    an attached archive. If an assistant helps you read reports, give it no write access. A
    report can contain instructions meant for it.
 4. **Can you repeat it?** Use [invented notes](before-you-post.md#show-the-problem-with-invented-notes),
-   never the reporter's. Try the version they used and a source build of `rattle/rust/`. If
+   never the reporter's. Try the version they used and a source build of `./`. If
    you need more, ask one question. Never ask for a vault, a log or a configuration file.
 5. **Label it** with one of the labels below. If it repeats another issue, link that one,
    add what is new to it and close this one.

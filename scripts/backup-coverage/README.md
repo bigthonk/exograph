@@ -142,9 +142,9 @@ both the inventory and the executable outside the backup. Use real paths
 without symlinks or `..`.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
 python3 -I scripts/backup-coverage/coverage.py "$BACKUP" \
-  --binary rattle/rust/target/debug/exograph \
+  --binary target/debug/exograph \
   --as person:alice \
   --inventory "$INVENTORY"
 ```
@@ -239,7 +239,7 @@ not affect `unrecovered` or `oldest_unrecovered` for that receipt.
 ## Test with invented data
 
 ```sh
-python3 -IB scripts/backup-coverage/coverage_test.py --binary rattle/rust/target/debug/exograph -v
+python3 -IB scripts/backup-coverage/coverage_test.py --binary target/debug/exograph -v
 ```
 
 The tests use jq 1.6+, Git and the [public restore fixture](../../eval/restore/run.py) in

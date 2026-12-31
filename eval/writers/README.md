@@ -13,7 +13,7 @@ python3 eval/writers/writers_test.py          # skips the live race unless EXOGR
 
 The last line is `PASS` or `FAIL`, and a failure exits 1. `--binary` takes any binary with
 the same commands, such as the Rust rewrite (`cargo build --release -p exograph` in
-`rattle/rust`). `--keep DIR` leaves the root for you to look at.
+`.`). `--keep DIR` leaves the root for you to look at.
 
 ## What happens
 
@@ -43,8 +43,8 @@ portable binary and keep the synthetic root, run these commands from the reposit
 Use a fresh directory for `--keep`. The evaluation uses a temporary home.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH=rattle/rust/target/debug/exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH=target/debug/exograph
 python3 eval/writers/writers_test.py  # includes a live race when EXOGRAPH is set
 python3 eval/writers/run.py --binary "$EXOGRAPH" --notes 1 --out report.json --keep target/guard
 ```

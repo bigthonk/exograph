@@ -1,0 +1,20 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "exo_rsa_rt",
+    deps = [
+        "@rattle//library/std",
+        "//rattle/crates/exo_bignum:exo_bignum_rt",
+        "//rattle/crates/exo_hash:exo_hash_rt",
+        "//rattle/crates/exo_sha512:exo_sha512_rt",
+    ],
+    # The differential tests in src/tests.rt call the twin on the same inputs.
+    test_deps = ["//crates/exo_rsa"],
+    visibility = ["//visibility:public"],
+)
+
+rattle_test(
+    name = "exo_rsa_rt_test",
+    size = "small",
+    crate = ":exo_rsa_rt",
+)

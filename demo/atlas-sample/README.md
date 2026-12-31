@@ -32,7 +32,7 @@ To see that Exograph still gives these answers, build it and export the graph ag
 also needs git.
 
 ```sh
-cargo build --release --locked --manifest-path rattle/rust/Cargo.toml
+cargo build --release --locked --manifest-path Cargo.toml
 python3 demo/atlas-sample/seed.py
 python3 demo/atlas-sample/test_atlas_sample.py
 ```
@@ -46,7 +46,7 @@ CI does not run these yet.
 
 ```sh
 (cd ui && npm ci && npm run build)
-cargo build --release --locked --features ui --manifest-path rattle/rust/Cargo.toml
+cargo build --release --locked --features ui --manifest-path Cargo.toml
 python3 demo/atlas-sample/seed.py --keep target/kestrel
 ```
 

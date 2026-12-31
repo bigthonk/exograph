@@ -30,7 +30,7 @@ run('cargo', [
   'build',
   '--locked',
   '--manifest-path',
-  'rattle/rust/Cargo.toml',
+  'Cargo.toml',
   '-p',
   'exograph',
   '--bin',

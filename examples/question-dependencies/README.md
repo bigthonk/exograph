@@ -12,8 +12,8 @@ check after the deck has failed.
 From the checkout on Linux with Python 3.9+, Git and Cargo, run
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-export EXOGRAPH="${CARGO_TARGET_DIR:-$PWD/rattle/rust/target}/debug/exograph"
+cargo build --manifest-path Cargo.toml --locked -p exograph
+export EXOGRAPH="${CARGO_TARGET_DIR:-$PWD/target}/debug/exograph"
 python3 -IB examples/question-dependencies/demo.py --binary "$EXOGRAPH"
 python3 -B -m unittest discover -s examples/question-dependencies -v
 ```

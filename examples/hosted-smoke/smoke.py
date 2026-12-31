@@ -78,8 +78,8 @@ def arguments(argv):
     parser = Parser(description="Check a hosted Exograph with two independent MCP clients.",
                     allow_abbrev=False)
     parser.add_argument("--binary", default=os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "../../rattle/rust/target/debug/exograph"),
-        help="the exograph that serves the local root (default: the debug build of rattle/rust)")
+        os.path.dirname(os.path.abspath(__file__)), "../../target/debug/exograph"),
+        help="the exograph that serves the local root (default: the debug build of .)")
     parser.add_argument("--url", help="check this HTTPS endpoint instead of a local root")
     for name in "ab":
         parser.add_argument("--token-" + name, metavar="REFERENCE",

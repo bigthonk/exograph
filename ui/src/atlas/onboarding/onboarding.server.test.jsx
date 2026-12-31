@@ -1,6 +1,6 @@
 // The first memory against a real `exograph ui` server of the portable rewrite: an agent on
 // `exograph serve` writes, and the panel follows the server's own answers and live stream.
-// Opt in with EXOGRAPH_BIN=<path to an exograph binary built from rattle/rust>.
+// Opt in with EXOGRAPH_BIN=<path to an exograph binary built from .>.
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';

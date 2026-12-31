@@ -9,9 +9,9 @@ and a weekly digest. Neither search exposed the private exact match.
 From the repository root, with Python 3 and a local binary:
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph --release
+cargo build --manifest-path Cargo.toml --locked -p exograph --release
 python3 eval/paraphrase/run_test.py
-python3 eval/paraphrase/run.py --binary rattle/rust/target/release/exograph
+python3 eval/paraphrase/run.py --binary target/release/exograph
 ```
 
 The runner builds a temporary schema-2 root with only synthetic Markdown
@@ -31,7 +31,7 @@ It uses [question 01](questions.tsv#L2) and the same “weekly rotation” →
 “on-call rota” pair as the [cross-project experiment](../../examples/recall-experiment/#should-both-teams-use-the-same-alias).
 
 ```sh
-export EXOGRAPH=rattle/rust/target/release/exograph
+export EXOGRAPH=target/release/exograph
 python3 eval/paraphrase/dated_test.py
 python3 eval/paraphrase/dated.py --binary "$EXOGRAPH"
 ```

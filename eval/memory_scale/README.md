@@ -27,18 +27,18 @@ From a clean checkout, build the optimized portable binary and run the colocated
 tests and runner.
 
 ```sh
-cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --release --locked --manifest-path Cargo.toml -p exograph
 python3 eval/memory_scale/run_test.py
 python3 eval/memory_scale/run.py --revision "$(git rev-parse HEAD)"
 ```
 
-The existing [refresh regression check](../../rattle/rust/crates/exo_tools/NOTES.md)
+The existing [refresh regression check](../../crates/exo_tools/NOTES.md)
 uses the same release binary and fixtures. The first command checks the settled
 read budget and the second starts immediately.
 
 ```sh
-python3 rattle/rust/crates/exo_tools/tests/refresh.py rattle/rust/target/release/exograph
-python3 rattle/rust/crates/exo_tools/tests/refresh.py rattle/rust/target/release/exograph --young
+python3 crates/exo_tools/tests/refresh.py target/release/exograph
+python3 crates/exo_tools/tests/refresh.py target/release/exograph --young
 ```
 
 The default runs 20 notes with one trial pair for both `--start settled` and

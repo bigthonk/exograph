@@ -16,7 +16,7 @@ sys.path[:0] = [str(ROOT / "eval/integrity"), str(HERE.parent / "decision-policy
 import run as kitchen
 from evaluate import digest
 
-BINARY = os.environ.get("EXOGRAPH_BINARY", ROOT / "rattle/rust/target/debug/exograph")
+BINARY = os.environ.get("EXOGRAPH_BINARY", ROOT / "target/debug/exograph")
 PIN = digest({"action": "delivery", "revision": 1})
 DAY = "2098-01-01"
 

@@ -21,8 +21,8 @@ You need Node 22.18 or later and Rust. From the repository root:
 
 ```sh
 (cd ui && npm ci && npm run build && npx playwright install chromium-headless-shell ffmpeg)
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph --bin exograph --features ui
-node demo/atlas-film/record.mjs --binary rattle/rust/target/debug/exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph --bin exograph --features ui
+node demo/atlas-film/record.mjs --binary target/debug/exograph
 ```
 
 The files go to `target/atlas-film/`, which Git ignores. Each run copies the fixture to a
@@ -89,7 +89,7 @@ Keep the media out of the repository. Posting it is a separate decision.
 ## Test it
 
 ```sh
-EXOGRAPH_BIN=$PWD/rattle/rust/target/debug/exograph node --test demo/atlas-film/film.test.mjs
+EXOGRAPH_BIN=$PWD/target/debug/exograph node --test demo/atlas-film/film.test.mjs
 ```
 
 This films the fixture in both framings at 4 frames a second, and checks that a story the app

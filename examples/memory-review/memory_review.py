@@ -17,7 +17,7 @@ from urllib.parse import unquote
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "current-answer"))
 from endorsement import is_endorsement
 
-BINARY = Path(__file__).resolve().parents[2] / "rattle/rust/target/debug/exograph"
+BINARY = Path(__file__).resolve().parents[2] / "target/debug/exograph"
 
 # The kinds of finding, the most pressing first. The order of the queue is this order.
 KINDS = {

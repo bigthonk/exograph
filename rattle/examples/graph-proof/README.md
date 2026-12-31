@@ -41,7 +41,7 @@ bash rattle/examples/graph-proof/reproduce.sh ../rattle-toolchain
 
 The script creates a detached Git worktree and a private Bazel output
 directory under `$TMPDIR` (default `/tmp`). It builds
-`//rt/crates/exo_graph:exo_graph_rt` three times from the worktree's
+`//rattle/crates/exo_graph:exo_graph_rt` three times from the worktree's
 `rattle/` directory, applying and reversing the patch only there. It checks
 for a clean tracked tree before the last build and removes the temporary
 checkout and outputs on exit.

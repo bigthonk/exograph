@@ -16,7 +16,7 @@ or invalidates observations automatically.
 From the repository root, with Python 3.10+ and the portable Exograph binary:
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
 (
   export HOME="$(mktemp -d)"
   root="$HOME/root"
@@ -43,7 +43,7 @@ EOF
 ## Observations
 - [decision] Route priority parcels via ExpressCo [[Shipping Assumptions#^${line_id}]] #stated (by:alice 2026-01-02) (unsourced - owner fiat, ops) (2026-01-02)
 EOF
-  binary=rattle/rust/target/debug/exograph
+  binary=target/debug/exograph
   "$binary" sync --root "$root" --no-fetch
   python3 examples/expiry-review/expiry_review.py \
     --binary "$binary" --root "$root" --as person:alice \
@@ -212,8 +212,8 @@ by unique downstream decisions (`by_decision`):
 ## Verify offline
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-EXOGRAPH=rattle/rust/target/debug/exograph python3 -m unittest discover -s examples/expiry-review -v
+cargo build --manifest-path Cargo.toml --locked -p exograph
+EXOGRAPH=target/debug/exograph python3 -m unittest discover -s examples/expiry-review -v
 ```
 
 The test suite uses synthetic fixtures in isolated temporary homes and checks

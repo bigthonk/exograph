@@ -2,7 +2,7 @@
 """Checks the example: that it passes, that it fails when something is wrong, that a root which
 exists is never changed, and that what README.md says of the server is so.
 
-    python3 examples/hosted-team/test_hosted_team.py      # needs the release build in rattle/rust
+    python3 examples/hosted-team/test_hosted_team.py      # needs the release build in .
 
 EXOGRAPH_BINARY names another binary.
 """

@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT = ROOT / "rattle/rust/target/debug/exograph"
+DEFAULT = ROOT / "target/debug/exograph"
 sys.path.insert(0, str(ROOT / "examples/hosted-smoke"))
 sys.path.insert(0, str(ROOT / "eval/hosted_writers"))
 from local_root import CHAINS, CONFIG, STOP, VAULT, LocalRoot  # noqa: E402

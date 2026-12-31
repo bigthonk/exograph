@@ -60,7 +60,7 @@ function install({ archive, manifest, target }, home, env, report, step) {
     '--porcelain',
     '--',
     'ui',
-    'rattle/rust',
+    '.',
     'packaging',
     'install.sh',
     'eval/launch_archive',

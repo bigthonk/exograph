@@ -1,0 +1,61 @@
+//! exo_text_rt: the native Rattle rewrite of `//crates/exo_text` (issue #10).
+//!
+//! A query becomes a requirement on trigrams ([`plan`]), the trigram index ([`index`])
+//! gives the documents that meet it, each candidate's text is checked line by line with
+//! a matcher the caller supplies ([`verify`]), and the verified lines are ordered
+//! ([`rank`]). The index never decides a match on its own.
+//!
+//! | Module | Holds | Written in |
+//! |---|---|---|
+//! | [`ids`] | FNV-1a, varints, id lists, set operations on ascending lists | plain Rattle, contracts |
+//! | [`run`] | The sorted-run file format: encoding, decoding, merging | plain Rattle, `#[total]`, round trips |
+//! | [`fold`] | The case fold the index and the queries share | plain Rattle, contracts on ASCII |
+//! | [`keys`] | Trigram keys | plain Rattle, contracts |
+//! | [`verify`] | Which lines of a text match: the definition of a hit | plain Rattle |
+//! | [`paging`] | The page of a ranked list | plain Rattle, contracts |
+//! | [`current`] | `CURRENT` files and run file names | plain Rattle, round trip, canonical, name order |
+//! | [`found`] | How the parts of a trigram query combine | plain Rattle, contracts |
+//! | [`digits`] | The counts of a regex repetition | plain Rattle, contracts |
+//! | [`trigram`] | [`trigram::TrigramQuery`], and the keys again | plain Rattle, `#[total]` readers |
+//! | [`plan`] | From a pattern to the trigrams a match must contain | plain Rattle |
+//! | [`rank`] | Scores, order, paging, group counts | plain Rattle, `#[total]` |
+//! | [`store`] | Runs in files: positioned reads, stacks with tombstones, directories | plain Rattle, name order |
+//! | [`index`] | The trigram index | plain Rattle |
+//!
+//! Every module is plain Rattle; only the tests (`*_tests.rt`, `differential.rt`) are in
+//! the Rust dialect. NOTES.md lists what each contract proves and what is still open.
+#![targets("x86_64-linux")]
+
+pub mod current;
+pub mod digits;
+pub mod fold;
+pub mod found;
+pub mod ids;
+pub mod index;
+pub mod keys;
+pub mod paging;
+pub mod plan;
+pub mod rank;
+pub mod run;
+pub mod store;
+pub mod trigram;
+pub mod verify;
+
+#[cfg(test)]
+mod fold_tests;
+#[cfg(test)]
+mod run_tests;
+#[cfg(test)]
+mod verify_tests;
+#[cfg(test)]
+mod trigram_tests;
+#[cfg(test)]
+mod rank_tests;
+#[cfg(test)]
+mod plan_tests;
+#[cfg(test)]
+mod store_tests;
+#[cfg(test)]
+mod index_tests;
+#[cfg(test)]
+mod differential;

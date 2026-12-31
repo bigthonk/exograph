@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """How much context does it take to find out what holds after 1, 10 and 100 corrections?
 
-    python3 eval/resolution_cost/run.py --binary rattle/rust/target/release/exograph
+    python3 eval/resolution_cost/run.py --binary target/release/exograph
         [--revision <commit it was built from>] [--samples 3] [--jobs 4] [--out results.json]
 
 For each history of histories.py it answers one question by each route of routes.py, over MCP

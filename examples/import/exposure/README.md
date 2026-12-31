@@ -21,7 +21,7 @@ Run the exposure check between planning and copying:
 
 ```sh
 # 1. Build the existing planner and copy examples
-cargo build --locked --example import --example import-apply
+cargo build --locked --manifest-path examples/import/Cargo.toml --examples
 
 # 2. Local preview directly from the planner (no plan file written to disk; keep output private)
 examples/import/plan ~/private-notes ~/exograph/vaults/team/maps research \
@@ -36,7 +36,7 @@ python3 -B examples/import/exposure/exposure.py plan.json ~/private-notes ~/exog
 python3 -B examples/import/exposure/exposure.py plan.json ~/private-notes ~/exograph/vaults/team/maps --shareable --json
 
 # 4. Only after reviewing the exposure, preview and apply the copy:
-target/debug/examples/import-apply plan.json ~/private-notes ~/exograph/vaults/team/maps
+examples/import/target/debug/examples/import-apply plan.json ~/private-notes ~/exograph/vaults/team/maps
 ```
 
 Optional flags:
@@ -191,8 +191,8 @@ To also run the real planner integration and Rust differential parity tests
 binary and `examples/import/plan`):
 
 ```sh
-cargo build --locked --example import
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --locked --manifest-path examples/import/Cargo.toml --examples
+cargo build --locked --manifest-path Cargo.toml -p exograph
 python3 -B -m unittest discover -s examples/import/exposure -v
 ```
 

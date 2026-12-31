@@ -11,8 +11,8 @@ It never generates a reason for the decision.
 Run from the repository root with Python 3.9+, Git and the portable rewrite.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH=rattle/rust/target/debug/exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH=target/debug/exograph
 python3 examples/why/demo.py --binary "$EXOGRAPH"
 python3 examples/why/demo.py --binary "$EXOGRAPH" --as person:bob --markdown
 python3 examples/why/demo.py --binary "$EXOGRAPH" --then-and-now

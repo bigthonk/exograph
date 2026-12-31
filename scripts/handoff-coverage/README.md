@@ -109,7 +109,7 @@ count of hidden notes.
 
 ```sh
 python3 scripts/handoff-coverage/coverage_test.py     # no binary needed
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
 python3 scripts/handoff-coverage/rehearse.py          # a few seconds; ends in PASS
 ```
 

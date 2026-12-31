@@ -29,7 +29,7 @@ sys.path[:0] = [os.path.join(REPO, "eval"), os.path.join(REPO, "examples", "cont
 import mcp  # noqa: E402
 from context_export import MAX_READS, ExportError, is_cut, read_note, unseen, visible, write  # noqa: E402
 
-BINARY = os.path.join(REPO, "rattle", "rust", "target", "release", "exograph")
+BINARY = os.path.join(REPO, "target", "release", "exograph")
 
 # Why a line is held back. The first group cannot be accepted: change the selection, or write
 # the line anew in the shared vault. Your own note is never changed.
@@ -632,7 +632,7 @@ def main(argv=None):
     parser.add_argument("--out", metavar="FILE", help="write the manifest to this new file")
     parser.add_argument("--bind", metavar="FILE", help="with --out, also write a private record for rechecking the source")
     parser.add_argument("--skip-held", action="store_true", help="with --out: write it without the lines held back")
-    parser.add_argument("--binary", default=BINARY, help="default: the release build in rattle/rust")
+    parser.add_argument("--binary", default=BINARY, help="default: the release build in .")
     args = parser.parse_args(argv)
 
     def say(*lines):

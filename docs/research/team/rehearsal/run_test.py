@@ -4,7 +4,7 @@
 
 The first class needs only git. The second runs the whole rehearsal several times, each
 with one step done wrongly, and needs an Exograph binary: the one named by
-EXOGRAPH_BINARY, else rattle/rust/target/debug/exograph of this checkout. Without one
+EXOGRAPH_BINARY, else target/debug/exograph of this checkout. Without one
 those tests are skipped, and say so.
 """
 
@@ -23,7 +23,7 @@ import run
 REPOSITORY = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                           "..", "..", "..", ".."))
 BINARY = os.environ.get("EXOGRAPH_BINARY") or os.path.join(
-    REPOSITORY, "rattle", "rust", "target", "debug", "exograph")
+    REPOSITORY, "target", "debug", "exograph")
 
 
 def put(path, text):

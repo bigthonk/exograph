@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Put four questions to plain search and to ask, over real stdio, on a temporary studio.
 
-    python3 examples/ask-mcp/compare.py --binary rattle/rust/target/debug/exograph
+    python3 examples/ask-mcp/compare.py --binary target/debug/exograph
 """
 
 import argparse

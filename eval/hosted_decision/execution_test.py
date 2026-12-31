@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
-BINARY = os.environ.get("EXOGRAPH", HERE.parents[1] / "rattle/rust/target/debug/exograph")
+BINARY = os.environ.get("EXOGRAPH", HERE.parents[1] / "target/debug/exograph")
 
 
 def client(mode, state=None):

@@ -836,6 +836,8 @@ class Check:
             "repos": (self.list_of(lambda x, q: self.obj(x, q, {
                 "repo": (self.string, ""), "ref": (self.string, ""), "indexed": (self.oid, "?"),
                 "lag_seconds": (nullable_int, ""),
+                "sync_error": (lambda y, r: self.obj(y, r, {
+                    "message": (self.string, ""), "since": (self.time, "")}), "?"),
                 "indexed_at": (self.time, "d"), "remote": (self.oid, "d"), "checked_at": (self.time, "d"),
                 "blobs": (self.integer, "d"), "text_bytes": (self.integer, "d"),
                 "symbols": (self.integer, "d"), "commits": (self.integer, "d"),

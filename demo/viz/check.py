@@ -774,7 +774,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.path.join(REPO, "demo", ".root"))
     ap.add_argument("--exograph", "--binary", dest="exograph", default=os.environ.get("EXOGRAPH_BINARY") or
-                    os.path.join(REPO, "rattle", "rust", "target", "release", "exograph"))
+                    os.path.join(REPO, "target", "release", "exograph"))
     ap.add_argument("--chrome")
     ap.add_argument("--no-chrome", action="store_true")
     ap.add_argument("--require-chrome", action="store_true", help="fail, rather than skip, when no Chrome is found (CI)")

@@ -3,11 +3,10 @@
 What the original Rust implementation of Exograph (`src/`, frozen at the tag
 `legacy-rust-final`, see `docs/decisions/2026-12-23-freeze-the-original.md`) does, as
 data: command lines, MCP sessions over stdio and HTTP, `sync` and tool calls, each with
-what the original answered. The rewrite in `rattle/rust/` is compared with these files,
+what the original answered. The portable workspace is compared with these files,
 so the comparison needs no build of the original.
 
 ```sh
-cd rattle/rust
 cargo test --locked -p exo_cli -p exograph --test reference
 ```
 
@@ -51,7 +50,7 @@ original does:
 ```
 
 `why` is an id in `differences.json`: `exo_cli/8` is number 8 under "Deliberate
-differences" in `rattle/rust/crates/exo_cli/NOTES.md`. There, `kind` is `deliberate` for
+differences" in `crates/exo_cli/NOTES.md`. There, `kind` is `deliberate` for
 a difference that stays, and `gap` for something the rewrite still lacks, with the
 `issue` that adds it. A mark with `"only": "skeleton"` is about the skeleton binary of
 `exo_cli` alone, which lacks, as a Rattle build does, what only cargo's build can do.
@@ -91,20 +90,19 @@ rewrite has to say the version it was built with, in the fields that carry one:
 
 The id of an author who wrote through the web UI is a hash that takes in that name, so
 it is worked out for the built version. `0.1.0` in any other text, such as a note or a
-tag, has to stay. `rattle/rust/compat/src/version.rs` has the fields, and its tests go
+tag, has to stay. `compat/src/version.rs` has the fields, and its tests go
 through every fixture. `mark` writes `0.1.0` in those fields too.
 
 ## Recording
 
-The tool is the crate `rattle/rust/compat/`; the top of its `src/main.rs` lists
+The tool is the crate `compat/`; the top of its `src/main.rs` lists
 the commands. To build the original from its tag and record:
 
 ```sh
 git worktree add ../exograph-original legacy-rust-final
 (cd ../exograph-original && cargo build --release --locked)
 
-cd rattle/rust
-original=../../../exograph-original/target/release/exograph
+original=../exograph-original/target/release/exograph
 cargo run --release -p exo_compat -- check --original --binary $original
 cargo run --release -p exo_compat -- record --binary $original          # every group
 cargo run --release -p exo_compat -- record --binary $original init     # or one

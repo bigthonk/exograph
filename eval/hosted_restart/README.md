@@ -7,7 +7,7 @@ credentials. From the repository root on Linux or macOS, with Git and Python 3.9
 installed, run
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
 python3 examples/hosted-smoke/smoke.py
 python3 eval/hosted_restart/run.py
 python3 eval/hosted_restart/run_test.py

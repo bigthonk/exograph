@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "exo_smart",
+    deps = [
+        "@rattle//library/std",
+        "//crates/exo_tls",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_smart_test",
+    size = "medium",
+    crate = ":exo_smart",
+    # Its tests open loopback sockets (Rattle tags its own such tests so).
+    tags = ["needs_loopback"],
+)

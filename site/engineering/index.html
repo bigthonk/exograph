@@ -69,15 +69,13 @@
     <div>
       <p><strong>Release 0.1.0</strong> shipped the original Rust implementation.
         You can <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/README.md#the-handoff">follow a correction across
-        assistants</a> in that release. I keep the original as a compatibility
-        reference. <strong>Release 0.2.0</strong> is built from the portable Rust
+        assistants</a> in that release. The original is archived under <code>legacy-rust-final</code>. <strong>Release 0.2.0</strong> is built from the portable Rust
         rewrite below. The native rewrite is development work.</p>
-      <p><strong>Portable Rust.</strong> Ordinary Cargo builds the rewrite in
-        <code>rattle/rust/</code> for macOS and Linux. I want people to run Exograph
+      <p><strong>Portable Rust.</strong> Ordinary Cargo builds the repository root for macOS and Linux. I want people to run Exograph
         on an Apple silicon laptop without installing a proof toolchain.
         The shared Rust dialect also builds under Rattle, which can check it for
         undefined behavior. Bad indices can still panic.</p>
-      <p><strong>Native Rattle.</strong> In <code>rattle/rt/</code> I use explicit
+      <p><strong>Native Rattle.</strong> In <code>rattle/</code> I use explicit
         contracts for selected behaviors. The contracts state the assumptions and what a function must do.
         AnTT, Rattle’s proof assistant, checks the proof against that specification
         and the code. Each component documents its remaining proof goals.

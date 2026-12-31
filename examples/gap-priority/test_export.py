@@ -15,7 +15,7 @@ import demo as d
 import export_request
 import priority
 
-BINARY = Path(os.environ.get("EXOGRAPH", d.HERE.parents[1] / "rattle/rust/target/debug/exograph")).resolve()
+BINARY = Path(os.environ.get("EXOGRAPH", d.HERE.parents[1] / "target/debug/exograph")).resolve()
 
 
 class Export(unittest.TestCase):

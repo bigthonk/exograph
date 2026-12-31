@@ -35,7 +35,7 @@ class Routing(unittest.TestCase):
             self.assertEqual(scope.route([path, "site/a b\nc"]), "editorial", path)
         for path in ("ui/src/app.tsx", "ui/e2e/app.e2e.ts", "ui/public/logo.svg", "ui/index.html"):
             self.assertEqual(scope.route([path]), "ui", path)
-        for path in ("Cargo.lock", "src/lib.rs", "rattle/rt/a.rt", "rattle/rust/a.rs",
+        for path in ("Cargo.lock", "src/lib.rs", "rattle/a.rt", "a.rs",
                      ".github/workflows/ci.yml", "scripts/ci-scope/scope.py", "ui/scripts/x",
                      "ui/package-lock.json", "unknown.md", "docs/unknown.md", "docs/EVAL.md",
                      "docs/CONTRACT.md", "docs/ASSUMPTIONS.md", "docs/ui/DESIGN.md",
@@ -146,8 +146,7 @@ class Required(unittest.TestCase):
         self.assertIn("run: ui/scripts/check-web.sh checks\n", self.jobs["checks"])
         self.assertIn("run: ui/scripts/check-web.sh journeys --project=local "
                       "--grep 'the published quickstart'\n", self.jobs["checks"])
-        self.assertIn("run: cargo test --locked --test site\n", self.jobs["content"])
-        self.assertIn("run: cargo test --locked --manifest-path rattle/rust/Cargo.toml "
+        self.assertIn("run: cargo test --locked --manifest-path Cargo.toml "
                       "-p exograph -p exo_cli --test site --test first_prompt\n",
                       self.jobs["content"])
         for name in ("scope", "deny", "scripts", "comparison", "demo"):
@@ -334,7 +333,7 @@ class Placement(unittest.TestCase):
             self.assertEqual(placement.choose(env, read=broken), [])
 
     def test_follows_the_queue(self):
-        name = "Rattle rewrite (fmt, clippy, build, test)"
+        name = "Portable Rust (fmt, clippy, build, test)"
         busy = [self.job("other", "queued")] * 400
         self.assertEqual(set(self.choose([busy])), set(placement.ROUTES["full"]))
         self.assertEqual(self.choose([[self.job(name, "in_progress", True)] * 12]), [])

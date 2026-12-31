@@ -17,7 +17,7 @@ sys.path.insert(0, str(HERE.parents[1] / "examples/dev-memory"))
 from handoff import Handoff, PROJECT, TEAM
 from memory import Session
 
-BINARY = Path(os.environ.get("EXOGRAPH_BINARY", "rattle/rust/target/debug/exograph")).resolve()
+BINARY = Path(os.environ.get("EXOGRAPH_BINARY", "target/debug/exograph")).resolve()
 FILE = "src/map.py"
 DEPENDENT = "src/render.py"
 OTHER = "example.test/lantern/other"

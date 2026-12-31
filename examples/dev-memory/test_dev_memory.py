@@ -30,7 +30,7 @@ import save
 from memory import Session, Stop, REPO, REVIEWS
 
 HERE = Path(__file__).resolve().parent
-BINARY = os.environ.get("EXOGRAPH_BINARY") or str(REPO / "rattle/rust/target/release/exograph")
+BINARY = os.environ.get("EXOGRAPH_BINARY") or str(REPO / "target/release/exograph")
 PROJECT = "example.test/lantern/atlas"
 VAULT = "person/mara"
 NOTE = "vaults/person/mara/decisions/overview.md"

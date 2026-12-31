@@ -1,11 +1,15 @@
-# Cargo retirement benchmark, 2026-12-24
+# Cargo retirement benchmark
 
-**Keep the original available.** The packaged build reproduced the archived
+The [December 31 comparison](apple-silicon/README.md) checks the packaged portable build against the public SQLite archive for the cutover. Reproduce it without the former root workspace. The matched model experiment below is deferred and remains separate from offline replay.
+
+## Historical Linux run, 2026-12-24
+
+**Control retained in Git and release archives.** The packaged build reproduced the archived
 tool success and error flags. A [second replay](#response-comparison-2026-12-25)
 also compared the two binaries' responses. We have no new agent answers, token totals or
 paid cost measurements. The [199/199](../results/2026-12-18/README.md)
 belongs to the December 18 source build. [Issue #571](https://github.com/bigthonk/exograph/issues/571)
-remains open.
+tracks the comparison.
 
 ## What ran
 
@@ -186,7 +190,7 @@ python3.9 "$C/check.py" "$W/corpus3" "$W/control3" --set3
 clean_eval() { env -i HOME="$W/home" PATH=/usr/bin:/bin "$@"; }
 bin="$W/package/exograph"
 clean_eval python3 eval/rewrite/run.py --binary "$bin" --revision 51fc99ea220be5a67d2ab98da5c12a4ddf3eab7b
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exo_compat
+cargo build --locked -p exo_compat
 clean_eval target/debug/exo_compat check --binary "$bin" $(python3 -c 'import json; print(" ".join(g for g in json.load(open("fixtures/compat/manifest.json"))["groups"] if not g.startswith("ui")))')
 for arm in candidate original; do
   if [ "$arm" = candidate ]; then run="$W/pinned"; else run="$W/original"; bin="$run/exograph"; fi

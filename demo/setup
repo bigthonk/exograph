@@ -4,7 +4,7 @@ in demo/.twin, and one Claude Code folder per identity.
 
     demo/setup [--binary <exograph>] [--clones <dir>] [--fresh] [--full]
 
-  --binary   the exograph binary. Otherwise $EXOGRAPH_BINARY, then rattle/rust/target/release/exograph
+  --binary   the exograph binary. Otherwise $EXOGRAPH_BINARY, then target/release/exograph
              in this checkout, then `exograph` on PATH.
   --clones   a directory holding local clones (cobra/, pflag/, and for --full all eight
              repositories of eval set 2). Without it, repositories come over https.
@@ -61,7 +61,7 @@ def find_binary(given):
     tried = []
     # A --binary that does not work is an error, not a reason to try the next candidate.
     given = os.path.abspath(os.path.expanduser(given)) if given else None
-    portable = os.path.join(REPO, "rattle", "rust", "target", "release", "exograph")
+    portable = os.path.join(REPO, "target", "release", "exograph")
     for cand in [given, os.environ.get("EXOGRAPH_BINARY"), portable, shutil.which("exograph")]:
         if not cand:
             continue
@@ -74,7 +74,7 @@ def find_binary(given):
         if cand == given:
             break
     die("no exograph binary found (tried: %s). Build one with `cargo build --release --locked "
-        "--manifest-path rattle/rust/Cargo.toml -p exograph`, or pass "
+        "--manifest-path Cargo.toml -p exograph`, or pass "
         "--binary or set EXOGRAPH_BINARY." % (", ".join(tried) or "nothing"))
 
 

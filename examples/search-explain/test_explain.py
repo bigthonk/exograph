@@ -14,7 +14,7 @@ import explain
 
 HERE = Path(__file__).resolve().parent
 BINARY = Path(os.environ.get(
-    "EXOGRAPH", HERE.parents[1] / "rattle/rust/target/debug/exograph")).resolve()
+    "EXOGRAPH", HERE.parents[1] / "target/debug/exograph")).resolve()
 
 
 def retries(report):

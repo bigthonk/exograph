@@ -14,8 +14,8 @@ out whether a decision rests on something that has since changed.
 Use Linux or macOS with Python 3.10+, Git and the portable Rust build. From the repository root:
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH=rattle/rust/target/debug/exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH=target/debug/exograph
 python3 examples/ask-mcp/compare.py --binary "$EXOGRAPH"
 python3 examples/ask-mcp/studio.py target/ask-studio
 "$EXOGRAPH" sync --root target/ask-studio --no-fetch
@@ -29,7 +29,7 @@ to a new directory, for a client with this configuration:
   "mcpServers": {
     "ask": {
       "command": "python3",
-      "args": ["examples/ask-mcp/server.py", "--binary", "rattle/rust/target/debug/exograph",
+      "args": ["examples/ask-mcp/server.py", "--binary", "target/debug/exograph",
                "--root", "target/ask-studio", "--as", "person:alice"]
     }
   }

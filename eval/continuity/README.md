@@ -115,8 +115,8 @@ The checks cost nothing and need Python 3.9 or later. The chains in them are pla
 
 ```sh
 python3 eval/continuity/continuity_test.py
-cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-EXOGRAPH=rattle/rust/target/release/exograph python3 eval/continuity/continuity_test.py
+cargo build --release --locked --manifest-path Cargo.toml -p exograph
+EXOGRAPH=target/release/exograph python3 eval/continuity/continuity_test.py
 ```
 
 The trials call a model with the login or key that Claude Code finds, and **cost money**.

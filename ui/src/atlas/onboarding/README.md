@@ -103,7 +103,7 @@ from empty to saved to the map in about 6 seconds.
 With the portable rewrite, from the repository's root:
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml --package exograph --bin exograph \
+cargo build --locked --manifest-path Cargo.toml --package exograph --bin exograph \
   --target-dir target/portable
 cd ui && EXOGRAPH_BIN="$PWD/../target/portable/debug/exograph" \
   npx vitest run src/atlas/onboarding/onboarding.server.test.jsx

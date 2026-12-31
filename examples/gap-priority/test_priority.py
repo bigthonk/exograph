@@ -13,7 +13,7 @@ from unittest.mock import patch
 import demo as d
 import priority
 
-BINARY = Path(os.environ.get("EXOGRAPH", d.HERE.parents[1] / "rattle/rust/target/debug/exograph")).resolve()
+BINARY = Path(os.environ.get("EXOGRAPH", d.HERE.parents[1] / "target/debug/exograph")).resolve()
 
 
 class Alternatives(unittest.TestCase):

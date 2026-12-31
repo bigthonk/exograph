@@ -20,7 +20,7 @@ sys.path.insert(0, str(REPO / "examples/dev-memory"))
 from memory import Session, category, claim  # noqa: E402
 from recall import edges_of  # noqa: E402
 
-BINARY = os.environ.get("EXOGRAPH_BINARY", REPO / "rattle/rust/target/release/exograph")
+BINARY = os.environ.get("EXOGRAPH_BINARY", REPO / "target/release/exograph")
 PROJECT = "example.test/parcel/dispatch"
 FILE = "dispatch.py"
 VAULT = "person/mara"

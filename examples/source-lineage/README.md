@@ -103,8 +103,8 @@ and repeated `--for` flags. The server applies visibility. Keep reports within
 the same audience.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH=rattle/rust/target/debug/exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH=target/debug/exograph
 python3 examples/source-lineage/lineage.py --binary "$EXOGRAPH" --root "$ROOT" \
   --as person:alex --vault org --note "$NOTE" --line-id "$ID"
 ```

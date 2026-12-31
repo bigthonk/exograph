@@ -10,7 +10,7 @@ run the following commands. Building may require downloads. The replay itself
 uses only loopback and the Python standard library.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
 python3 eval/hosted_decision/run.py
 python3 eval/hosted_decision/run.py --seed 1
 python3 eval/hosted_decision/run.py --seed 2

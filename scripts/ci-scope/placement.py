@@ -39,8 +39,8 @@ COST = {
     "web4": (5.0, 4.5),
 }
 NAMES = {
-    "Rattle rewrite (fmt, clippy, build, test)": "rewrite",
-    "fmt, clippy, build, test": "rust",
+    "Portable Rust (fmt, clippy, build, test)": "rewrite",
+    "Default product and native layout": "rust",
     "property tests (audit P1 harness, 64 cases)": "props",
     "site and README contracts": "content",
     "web (editorial checks)": "checks",

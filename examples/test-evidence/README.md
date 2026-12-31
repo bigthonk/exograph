@@ -14,8 +14,8 @@ example uses synthetic data in a temporary home and needs no model or
 network.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH="$PWD/rattle/rust/target/debug/exograph"
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH="$PWD/target/debug/exograph"
 (
   set -eu
   home=$(mktemp -d)

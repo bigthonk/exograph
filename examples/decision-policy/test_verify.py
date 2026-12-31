@@ -15,7 +15,7 @@ from local_root import LocalRoot
 from test_policy import fixture
 import verify
 
-BINARY = os.environ.get("EXOGRAPH_BINARY", HERE.parents[1] / "rattle/rust/target/debug/exograph")
+BINARY = os.environ.get("EXOGRAPH_BINARY", HERE.parents[1] / "target/debug/exograph")
 CONFIG = """schema = 2
 organisation = "ferries"
 

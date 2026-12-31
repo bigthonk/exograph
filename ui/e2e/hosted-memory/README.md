@@ -14,7 +14,7 @@ From the repository root, on the portable Rust build:
 
 ```sh
 (cd ui && npm ci && npx playwright install chromium-headless-shell && npm run build)
-cargo build --locked --manifest-path rattle/rust/Cargo.toml --package exograph \
+cargo build --locked --manifest-path Cargo.toml --package exograph \
     --bin exograph --features ui --target-dir target/portable
 cd ui
 EXOGRAPH_BIN="$PWD/../target/portable/debug/exograph" E2E_STRICT=1 \

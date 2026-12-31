@@ -5,10 +5,10 @@ source-available code. Before a dependency is added, its licence is verified fro
 repository and recorded in this file. `cargo deny check` enforces the allowlist in
 `deny.toml` on every CI run.
 
-The [release workspace](../rattle/rust/Cargo.toml) uses
-[signal-hook](../rattle/rust/platform/Cargo.toml) for platform signals and
+The [release workspace](../Cargo.toml) uses
+[signal-hook](../platform/Cargo.toml) for platform signals and
 embeds the web UI in release archives. See the [cutover inventory](portable-cutover.md)
-for the release graph and the checks that still build the original.
+for the release graph and the archived original.
 
 ## Licence records by date
 
@@ -275,11 +275,11 @@ is not part of the repository.
 
 ### Added on 2026-12-23: signals for the Rattle-dialect rewrite (issue #349)
 
-The rewrite's workspace, `rattle/rust/`, had no dependency until now. The program cargo
+The rewrite's workspace, `./`, had no dependency until now. The program cargo
 builds from it must stop on SIGTERM and SIGINT as the original does (contract 7.4), and
 Rust's standard library cannot wait for a signal. Its cargo-only crate `exo_platform`
 uses `signal-hook`, the crate on top of the `signal-hook-registry` that tokio already
-brings into the original. `rattle/rust/Cargo.lock` gained six packages: the four below,
+brings into the original. `Cargo.lock` gained six packages: the four below,
 and `windows-sys` and `windows-link` (both MIT OR Apache-2.0 by their manifests), which
 `errno` names for Windows only. The Rattle build uses none of them.
 

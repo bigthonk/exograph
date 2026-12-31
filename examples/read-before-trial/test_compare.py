@@ -22,7 +22,7 @@ TEST = "retry_after_ack_loss"
 
 class Reader(unittest.TestCase):
     def setUp(self):
-        default = HERE.parents[1] / "rattle/rust/target/debug/exograph"
+        default = HERE.parents[1] / "target/debug/exograph"
         self.binary = Path(os.environ.get("EXOGRAPH", default)).resolve()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

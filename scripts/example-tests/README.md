@@ -6,13 +6,14 @@ own stay green. Build the portable binary and the import planner, and run
 all of them from the repository root.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-cargo build --locked --example import
-python3 scripts/example-tests/run.py --binary rattle/rust/target/debug/exograph
+cargo build --locked -p exograph
+cargo build --locked --manifest-path examples/import/Cargo.toml --examples
+cargo test --locked --manifest-path examples/import/Cargo.toml
+python3 scripts/example-tests/run.py --binary target/debug/exograph
 ```
 
-The second build is `target/debug/examples/import`, the planner of the root
-package that [examples/import/plan](../../examples/import/plan) starts. Three
+The second build is `examples/import/target/debug/examples/import`, the standalone
+planner that [examples/import/plan](../../examples/import/plan) starts. Three
 tests of `examples/import/exposure` give its plans to the exposure report.
 Without it they skip, and the runner fails their file for skips that are not
 listed.
@@ -172,6 +173,6 @@ hold the list to this checkout's files and the CI job to its steps.
 To run one file as the runner does and see its record:
 
 ```sh
-EXOGRAPH_BIN="$PWD/rattle/rust/target/debug/exograph" \
+EXOGRAPH_BIN="$PWD/target/debug/exograph" \
   python3 -B scripts/example-tests/one.py /dev/stdout examples/gap-priority/test_export.py
 ```

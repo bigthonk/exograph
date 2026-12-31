@@ -144,7 +144,7 @@ Keep files within the original review audience and delete them when done.
 With Git and OpenSSL installed, run these commands from the repository root.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
 python3 -B scripts/access-audit/test_audit.py -v
 ```
 

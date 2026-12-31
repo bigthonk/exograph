@@ -1,4 +1,4 @@
-# cargo-deny policy for both Cargo workspaces. CONTRIBUTING.md gives the two commands.
+# cargo-deny policy for the root Cargo workspace.
 #
 # Source of the policy: KICKOFF.md rule 4. The project is Apache-2.0. No AGPL, GPL or
 # LGPL code and no source-available code may be linked in. Licences work as an
@@ -33,7 +33,7 @@ exceptions = []
 [bans]
 multiple-versions = "warn"
 # A version requirement of "*" fails the check (the default is "allow").
-# The rewrite pins its path dependencies in rattle/rust/Cargo.toml.
+# The rewrite pins its path dependencies in Cargo.toml.
 wildcards = "deny"
 
 [sources]

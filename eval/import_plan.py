@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """#377. Which files in an existing folder would become searchable under sources/?
 
-Run after cargo build --bin exograph --example import. Python standard library only.
+Build the product and planner per examples/import/PLAN.md. Python standard library only.
 """
 
 import hashlib
@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -74,6 +73,22 @@ class Inventory(unittest.TestCase):
         ])
         self.assertEqual(plan, json.loads((IMPORT / "sample.json").read_bytes()))
 
+    def check_index(self, root, expected):
+        # This synthetic root has only the copied collection. An exact count
+        # and a read of every path also catch any unexpected extra entries.
+        result = json.loads(subprocess.check_output([BINARY, "sync", "--root", root, "--no-fetch"]))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["vault"]["notes"], len(expected))
+        for path, digest in expected.items():
+            reply = self.call(root, "read", {"note": path, "max_lines": 1})
+            self.assertEqual(reply["loc"]["note"], path)
+            self.assertEqual(reply["loc"]["checksum"], "sha256:" + digest)
+
+    @staticmethod
+    def call(root, name, arguments):
+        command = [BINARY, "call", "--root", root, "--as", "person:alex", name, json.dumps(arguments)]
+        return json.loads(subprocess.check_output(command))
+
     def test_against_loader(self):
         # Include both sides of the loader's size limit and a lossy UTF-8 note.
         self.vault = self.base / "empty"
@@ -99,17 +114,9 @@ class Inventory(unittest.TestCase):
             self.assertEqual(f["size"], (self.source / f["source"]).stat().st_size)
             expected[f["destination"]] = f["sha256"]
         for _ in range(2):
-            subprocess.run([BINARY, "sync", "--root", root, "--no-fetch"],
-                           check=True, stdout=subprocess.DEVNULL)
-            db = sqlite3.connect(root / "index/catalog-v1.sqlite")
-            try:
-                rows = db.execute("SELECT path, lower(hex(checksum)) FROM note WHERE layer='source'")
-                self.assertEqual(dict(rows), expected)
-                hits = db.execute("SELECT path FROM note JOIN note_text ON note.id=note_text.rowid "
-                                  "WHERE note_text MATCH 'orchard'")
-                self.assertEqual(list(hits), [("sources/notes/field/東京.md",)])
-            finally:
-                db.close()
+            self.check_index(root, expected)
+            hits = self.call(root, "search", {"query": "orchard", "scope": ["notes"]})
+            self.assertEqual([hit["loc"]["note"] for hit in hits["hits"]], ["sources/notes/field/東京.md"])
             read = [BINARY, "call", "--root", root, "--as", "person:alex", "read"]
             for title in ("Field trip", "field trip"):
                 answer = subprocess.run([*read, json.dumps({"note": title})], capture_output=True)
@@ -198,15 +205,8 @@ class Inventory(unittest.TestCase):
         plan = json.loads(subprocess.check_output([IMPORT / "plan", source, self.vault, "notes"]))
         self.assertEqual({i["source"]: i["reason"] for i in plan["ignored"]},
                          {"private": "unreadable", "locked.md": "unreadable"})
-        subprocess.run([BINARY, "sync", "--root", root, "--no-fetch"],
-                       check=True, stdout=subprocess.DEVNULL)
-        db = sqlite3.connect(root / "index/catalog-v1.sqlite")
-        try:
-            indexed = [row[0] for row in db.execute("SELECT path FROM note")]
-            self.assertEqual(indexed, ["sources/notes/ok.md"])
-            self.assertEqual(indexed, [f["destination"] for f in plan["files"]])
-        finally:
-            db.close()
+        self.assertEqual([f["destination"] for f in plan["files"]], ["sources/notes/ok.md"])
+        self.check_index(root, {"sources/notes/ok.md": hashlib.sha256(b"").hexdigest()})
 
     def test_invalid_roots_and_names(self):
         link = self.base / "linked"

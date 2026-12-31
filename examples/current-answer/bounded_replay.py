@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Asks a real server about decisions corrected 1, 10 and 100 times, with and without a byte budget.
 
-    python3 examples/current-answer/bounded_replay.py --binary rattle/rust/target/release/exograph
+    python3 examples/current-answer/bounded_replay.py --binary target/release/exograph
 
 The notes are those of eval/resolution_cost, in plain and in Unicode words, with endings of their
 own for a withdrawn change and a decision that is over. The expected lines come from the bytes

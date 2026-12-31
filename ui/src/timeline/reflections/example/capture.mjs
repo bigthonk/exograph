@@ -3,9 +3,9 @@
 // which this script works out as the contract does (4.4, and 7.5 for author ids). So the
 // answers are the same on every run, and need no model, network or key.
 //
-//   cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+//   cargo build --manifest-path Cargo.toml --locked -p exograph
 //   cd ui
-//   node src/timeline/reflections/example/capture.mjs ../rattle/rust/target/debug/exograph
+//   node src/timeline/reflections/example/capture.mjs ../target/debug/exograph
 //   npx prettier --write src/timeline/reflections/example/orchard.json
 //
 // With `--check` after the binary it writes nothing, and exits 1 when the answers differ.

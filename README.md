@@ -81,8 +81,8 @@ having to choose it for its memory.
 ## Install
 
 > [!WARNING]
-> **On Apple Silicon, use the macOS arm64 release below or build with Cargo in
-> [rattle/rust](rattle/rust/).** Skip native Rattle and `rattle/rt`. The toolchain
+> **On Apple Silicon, use the macOS arm64 release below or build with Cargo at
+> the repository root.** Skip native Rattle and `rattle`. The toolchain
 > needs x86-64 Linux with AVX2. I had poor results trying it in a VM on Apple Silicon.
 
 ```sh
@@ -167,12 +167,14 @@ The harder problem is knowing whether the system still behaves as intended as
 agents write more of it. [Why Rust and Rattle](https://exograph.ai/engineering/)
 explains what a proof can catch and how a useless function can still pass one.
 
-The [portable Rust workspace](rattle/rust/) builds Exograph 0.2.0 for macOS and
+The [portable Rust workspace](Cargo.toml) builds Exograph 0.2.0 for macOS and
 Linux with Cargo. It builds a [file index](docs/ARCHITECTURE.md) under
-`index/rattle-v1/`. The original 0.1.0 code in `src/` and its bundled SQLite
-store stay frozen for comparison.
+`index/rattle-v1/`. The SQLite implementation is archived at
+[`legacy-rust-final`](https://github.com/bigthonk/exograph/tree/legacy-rust-final).
+Build from this checkout with `cargo build --release --locked`, or use
+`packaging/build-ui.sh --release` for the embedded UI.
 
-I keep a [native Rattle implementation](rattle/rt/) to ask precise questions about
+I keep a [native Rattle implementation](rattle/) to ask precise questions about
 the code. For example, can a listing return a note from a vault outside the
 caller's allowed set? AnTT checks proofs against written specifications. Those
 [proofs](rattle/assurance/README.md) cover specific properties of the native

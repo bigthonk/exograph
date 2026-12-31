@@ -29,8 +29,8 @@ repository root in a subshell with an isolated temporary directory; neither root
 modified.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH=rattle/rust/target/debug/exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
+export EXOGRAPH=target/debug/exograph
 
 (
 set -eu
@@ -81,7 +81,7 @@ negative results, packets that name a path outside the vault, a recorded author 
 citation that the server does not confirm, and a note searched together with its siblings):
 
 ```sh
-EXOGRAPH=rattle/rust/target/debug/exograph \
+EXOGRAPH=target/debug/exograph \
   python3 -B -m unittest discover -s examples/dispatch-history -v
 ```
 

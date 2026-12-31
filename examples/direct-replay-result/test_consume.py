@@ -19,7 +19,7 @@ import consume  # noqa: E402
 import walkthrough as demo  # noqa: E402
 
 BINARY = Path(
-    os.environ.get("EXOGRAPH", HERE.parents[1] / "rattle/rust/target/debug/exograph")
+    os.environ.get("EXOGRAPH", HERE.parents[1] / "target/debug/exograph")
 ).resolve()
 PINNED_SOUTH_REQUEST_SHA256 = "60d4c09875ad4b94a6c6785f726617d90a2de7b066ab88f4cba1e16b4b3ad842"
 # Independent literal canonical Factory #463 artifact + receipt fixture (not generated via consume.canonical).

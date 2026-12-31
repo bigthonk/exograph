@@ -1,8 +1,7 @@
-# UI parity: the rewrite against the journeys of the original
+# UI parity for the portable Cargo product
 
-The rewrite (`rattle/rust/`) replaces the original only when a person can do with it what
-they do in the web UI today (issues 350 and 364). One command holds an installed
-`exograph` against the journeys in `docs/ui/ACCEPTANCE.md`. Its report counts what passed
+Check an installed `exograph` against the journeys in
+[ACCEPTANCE.md](ACCEPTANCE.md). Its report counts what passed
 in each area, names every journey of the matrix that failed or is known to be missing, and
 counts those the matrix does not list.
 
@@ -13,15 +12,16 @@ cd ui
 npm ci
 npx playwright install chromium-headless-shell      # once per machine
 npm run parity -- --binary "$(command -v exograph)"  # an installed build of the rewrite
-npm run parity -- --original                        # the original, built here from HEAD
+npm run parity -- --build                           # build a stamped binary from clean HEAD
 ```
 
 It needs Git, Node and npm, Python 3 (the Resume journey), and Cargo with the toolchain of
 `rust-toolchain.toml`, also for a binary that is already installed: the process scenarios
 are built here.
 
-The original is the reference on x86-64 Linux with glibc only; on another platform its run
-ends as an unknown target.
+The product lives in the root Cargo workspace. The eight process tests use a separate
+locked Cargo package in `tests/ui/` and require the executable under test. They never
+compile a server. The old reference reports below are historical.
 
 | Option | Does |
 |---|---|
@@ -29,9 +29,9 @@ ends as an unknown target.
 | `--accept-omissions` | Exits 0 although journeys recorded as omitted did not pass |
 | `--record` | Also writes the report to `docs/ui/parity/<target>.md`, to commit |
 
-Each run has a folder of its own, `target/ui-parity/original-*/` or `rewrite-*/`. A run
+Each run has a folder of its own, `target/ui-parity/rewrite-*/`. A run
 that gets as far as the journeys leaves `report.md` there, and the same in `report.json`.
-One that ends before them (no such binary, another commit, a UI or an original that does not build)
+One that ends before them (no such binary, another commit, a UI or a binary that does not build)
 prints why and leaves no report. Every run starts by building `ui/dist`, so do not start two at the
 same moment in one checkout.
 
@@ -73,7 +73,6 @@ set, it takes the commit checked out. To build directly with Cargo:
 
 ```sh
 (cd ui && npm ci && npm run build)   # the files the feature `ui` puts into the program
-cd rattle/rust
 EXOGRAPH_REVISION=$(git rev-parse HEAD) cargo build --release --locked -p exograph --features revision,ui
 ```
 
@@ -81,8 +80,7 @@ The
 stamp is what the builder said: a release has to be built from a clean checkout of that
 commit. The feature also writes the C library of a Linux build, `musl` or `gnu`, because
 the header of a static program does not name it: one that does not say is refused. No
-command prints either, so `exograph --version` stays what the original prints. The
-original carries no commit; `--original` builds it, from a checkout without changes. The
+command prints either. With `--build` the runner sets the revision to HEAD. The
 runner looks at the checkout before and after, so it does not see a change that was made
 and undone in between: leave the checkout alone while it runs.
 
@@ -109,11 +107,10 @@ The runner exits 0 only when every journey passed. It fails, and says why, when:
 
 `ui/e2e/parity.json` lists the targets, every journey with the areas it covers, and:
 
-- **`scenarios`**: the tests of `tests/ui_acceptance.rs`, which run the binary as a process.
+- **`scenarios`**: the tests of `tests/ui/ui_acceptance.rs` and its `review_actions` module, which run the binary as a process.
   The runner asks the built test program for its list. Each runs by
   itself, and gets in `EXOGRAPH_UI_TEST_BIN` a launcher that notes its start and becomes
-  the binary. The binary cargo builds for the tests is replaced by one that only notes its
-  start: a scenario that runs it, or never runs the given one, counts as not run.
+  the binary. A scenario that never runs the given executable counts as not run.
 - **`omissions`**: what a target is known to lack, why, and the issues that track it.
   `browser` and `process` cover every such check that could not run, never one that ran
   and failed; a list of names covers those checks however they ended. An
@@ -217,9 +214,8 @@ above, run these checks from the repository root.
   set -eu
   (cd ui && npm run parity -- --binary "$bin" --revision "$tag" --record)
   export EXOGRAPH_UI_TEST_BIN="$bin"
-  cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --features ui --test ui_package
-  cargo test --locked --features ui --no-fail-fast \
-    $(for t in tests/ui*.rs tests/live_events.rs; do printf ' --test %s' "$(basename "$t" .rs)"; done)
+  cargo test --locked -p exograph --features ui --test ui_package
+  cargo test --locked --manifest-path tests/ui/Cargo.toml
 )
 ```
 

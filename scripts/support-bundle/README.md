@@ -118,8 +118,8 @@ input or output errors exit nonzero. Share only the approved result.
 ## Offline test
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-EXOGRAPH="$PWD/rattle/rust/target/debug/exograph" \
+cargo build --locked --manifest-path Cargo.toml -p exograph
+EXOGRAPH="$PWD/target/debug/exograph" \
   python3 -m unittest discover -s scripts/support-bundle -p '*_test.py' -v
 ```
 

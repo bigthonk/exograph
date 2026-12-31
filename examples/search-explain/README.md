@@ -11,8 +11,8 @@ From the repository root with Python 3.11+ and the portable Rust build, use
 the [decision recall](../decision-recall/) example's synthetic memory.
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-export EXOGRAPH="$PWD/rattle/rust/target/debug/exograph"
+cargo build --manifest-path Cargo.toml --locked -p exograph
+export EXOGRAPH="$PWD/target/debug/exograph"
 example=examples/search-explain
 root=$(mktemp -d)
 cp -R examples/decision-recall/fixture/. "$root/"

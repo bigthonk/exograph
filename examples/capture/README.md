@@ -231,7 +231,7 @@ These are the rules issue #375 sets for quick capture in the web UI: a person al
 
 ```sh
 python3 examples/capture/test_capture.py --binary target/release/exograph                # the Rust implementation
-python3 examples/capture/test_capture.py --binary rattle/rust/target/release/exograph    # the portable rewrite
+python3 examples/capture/test_capture.py --binary target/release/exograph    # the portable rewrite
 ```
 
 119 tests. Eleven look at the record of a write by itself, where the disk or a lock fails

@@ -24,7 +24,7 @@ from local_root import LocalRoot
 from mcp_http import Client, ToolError, until
 from session import author_id
 
-BINARY = os.environ.get("EXOGRAPH_BINARY", HERE.parents[1] / "rattle/rust/target/debug/exograph")
+BINARY = os.environ.get("EXOGRAPH_BINARY", HERE.parents[1] / "target/debug/exograph")
 CONFIG = """schema = 2
 organisation = "ferries"
 

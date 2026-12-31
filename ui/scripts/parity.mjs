@@ -1,9 +1,9 @@
 // Checks an installed exograph against the UI's journeys: the browser journeys of
-// ui/e2e/, local and hosted, and the process scenarios of tests/ that ui/e2e/parity.json
+// ui/e2e/, local and hosted, and the process scenarios of tests/ui/ that ui/e2e/parity.json
 // lists. docs/ui/PARITY.md says how to use it and what the report means.
 //
 //   npm run parity -- --binary <path> [--revision <commit>]   a build of the rewrite
-//   npm run parity -- --original                              the reference, built here
+//   npm run parity -- --build                              the portable product, built here
 //
 //   --revision <commit>    the commit the binary must be built from (default: HEAD)
 //   --accept-omissions     exit 0 although journeys recorded as omitted did not pass
@@ -49,7 +49,7 @@ const UI = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = resolve(UI, '..');
 const OUT = join(REPO, 'target', 'ui-parity');
 /** What may differ from HEAD: the reports themselves, and what Bazel leaves behind. */
-const APART = ['docs/ui/parity', 'rattle/bazel-*', 'rattle/MODULE.bazel.lock'];
+const APART = ['docs/ui/parity', 'bazel-*', 'MODULE.bazel.lock'];
 
 /** @param {string} message @returns {never} */
 function fail(message) {
@@ -70,17 +70,17 @@ function options() {
     const { values } = parseArgs({
       options: {
         binary: { type: 'string' },
-        original: { type: 'boolean', default: false },
+        build: { type: 'boolean', default: false },
         revision: { type: 'string' },
         'accept-omissions': { type: 'boolean', default: false },
         record: { type: 'boolean', default: false },
       },
     });
-    if ((values.binary === undefined) !== values.original) {
-      fail('give either --binary <path> or --original');
+    if ((values.binary === undefined) !== values.build) {
+      fail('give either --binary <path> or --build');
     }
-    if (values.original && values.revision !== undefined) {
-      fail('--original is built from this checkout: check out the commit instead');
+    if (values.build && values.revision !== undefined) {
+      fail('--build is built from this checkout: check out the commit instead');
     }
     return values;
   } catch (error) {
@@ -93,12 +93,15 @@ const opts = options();
  * Where a build or a journey may take in a file although git ignores it, which is then of
  * no commit: a source, an asset, a setting, a note of a fixture.
  */
-const TAKEN = ['.cargo', 'src', 'tests', 'ui', 'eval', 'examples'];
+const TAKEN = ['.cargo', 'crates', 'platform', 'compat', 'tests', 'ui', 'eval', 'examples'];
 /** What the tools themselves leave there, where neither a build nor a journey takes it in. */
 const LEFT = [
   /^ui\/(node_modules|dist|coverage)\//,
+  /^tests\/ui\/target\//,
+  /^examples\/import\/(target|exposure\/__pycache__)\//,
+  /^crates\/exo_regex\/tools\/differential\/(target\/|Cargo\.lock$)/,
   // Finder's, but in ui/public, which the build copies, and in a fixture.
-  /^(\.cargo|src|tests|eval|examples|ui|ui\/(src|e2e|scripts)(\/.*)?)\/\.DS_Store$/,
+  /^(\.cargo|crates|platform|compat|tests|eval|examples|ui|ui\/(src|e2e|scripts)(\/.*)?)\/\.DS_Store$/,
   // Beside a script, and not in the folders below it, of which some are fixtures.
   /^(eval|examples|tests)\/([^/]+\/)?__pycache__\//,
 ];
@@ -131,7 +134,7 @@ if (opts.revision !== undefined) {
 
 mkdirSync(OUT, { recursive: true });
 /** This run's own folder. Two runs at once never read each other's files. */
-const RUN = mkdtempSync(join(OUT, opts.original ? 'original-' : 'rewrite-'));
+const RUN = mkdtempSync(join(OUT, 'rewrite-'));
 process.on('exit', () => {
   for (const name of ['cargo', 'exograph'])
     rmSync(join(RUN, name), { recursive: true, force: true });
@@ -179,7 +182,7 @@ async function cargoBuilt(args, env = {}) {
 }
 
 /**
- * Builds ui/dist: what the original embeds, and what a binary has to serve
+ * Builds ui/dist: what the portable build embeds, and what a binary has to serve
  * (ui/e2e/mode.setup.ts). The same sources give the same bytes.
  */
 async function buildUi() {
@@ -191,29 +194,40 @@ async function buildUi() {
   }
 }
 
-/** The original, built from HEAD here: the path cargo says it wrote. */
-async function buildOriginal() {
-  // It carries no commit of its own: it is known by being built from a clean checkout.
+/** The portable product, built from HEAD here: the path cargo says it wrote. */
+async function buildPortable() {
   if (before !== '') {
     keep('what differs from HEAD', before);
-    fail('--original needs a checkout without uncommitted changes');
+    fail('--build needs a checkout without uncommitted changes');
   }
   await buildUi();
-  console.error('parity: building the original');
+  console.error('parity: building the portable product');
   try {
-    const args = ['build', '--release', '--locked', '--features', 'ui', '--bin', 'exograph'];
-    const built = (await cargoBuilt(args, BUILD)).find((m) => m.target.name === 'exograph');
+    const args = [
+      'build',
+      '--release',
+      '--locked',
+      '--features',
+      'ui,revision',
+      '-p',
+      'exograph',
+      '--bin',
+      'exograph',
+    ];
+    const built = (await cargoBuilt(args, { ...BUILD, EXOGRAPH_REVISION: head })).find(
+      (m) => m.target.name === 'exograph',
+    );
     if (built) return String(built.executable);
   } catch (error) {
-    keep('building the original', error);
+    keep('building the portable product', error);
   }
-  return fail(`the original does not build: ${shown(RAW)}`);
+  return fail(`the portable product does not build: ${shown(RAW)}`);
 }
 
 /** The bytes under test: read once, and everything below is about them. */
 let bytes;
 if (opts.binary === undefined) {
-  bytes = readFileSync(await buildOriginal());
+  bytes = readFileSync(await buildPortable());
 } else {
   // npm runs this in ui/; a relative path is the caller's.
   // Joined as text: `..` after a symbolic link is the file system's to resolve.
@@ -232,7 +246,7 @@ if (triple === null) {
     'the binary is no 64-bit Linux or macOS program, or does not say for which libc it was built',
   );
 }
-if (opts.binary !== undefined) {
+{
   const built = revisionsOf(bytes);
   if (built.length !== 1) {
     fail(
@@ -262,8 +276,7 @@ if (started.status !== 0) {
 if (opts.binary !== undefined) await buildUi();
 
 // The scenarios are built in this run's folder. The binary under test goes to them as a
-// launcher that notes its start, and cargo's own binary, which a test may run instead,
-// becomes a program that only notes that. So the notes say what each scenario ran.
+// launcher that records each start. The test package has no binary of its own.
 const starts = join(RUN, 'starts');
 const launcher = join(RUN, 'launcher');
 const note = (/** @type {string} */ which, /** @type {string} */ then) =>
@@ -275,14 +288,20 @@ async function buildScenarios() {
   console.error('parity: building the process scenarios');
   let program = null;
   try {
-    const built = await cargoBuilt(['test', '--no-run', '--locked', '--test', ACCEPTANCE], BUILD);
+    const built = await cargoBuilt(
+      [
+        'test',
+        '--manifest-path',
+        'tests/ui/Cargo.toml',
+        '--no-run',
+        '--locked',
+        '--test',
+        ACCEPTANCE,
+      ],
+      BUILD,
+    );
     for (const m of built) {
       if (m.target.kind.includes('test')) program = String(m.executable);
-      // Removed first: cargo links it to another file it keeps.
-      else if (m.target.kind.includes('bin') && !m.profile.test) {
-        rmSync(m.executable);
-        writeFileSync(m.executable, note('other', 'exit 97'), { mode: 0o755 });
-      }
     }
   } catch (error) {
     keep('building the process scenarios', error);
@@ -318,7 +337,7 @@ const scenarioList =
 /** @type {import('./parity/judge.mjs').Raw['scenarioRuns']} */
 const scenarioRuns = new Map();
 for (const name of listedTests(scenarioList) ?? []) {
-  console.error(`parity: tests/${ACCEPTANCE}.rs: ${name}`);
+  console.error(`parity: tests/ui/${ACCEPTANCE}.rs: ${name}`);
   writeFileSync(starts, '');
   const done = await finish(name, String(scenarios), ['--exact', name], {
     ...SCENARIO,
@@ -376,7 +395,7 @@ closeSync(raw);
 /** @type {import('./parity/judge.mjs').Matrix} */
 const matrix = JSON.parse(readFileSync(join(UI, 'e2e', 'parity.json'), 'utf8'));
 const { ok, run, verdict, markdown } = assess(matrix, {
-  original: opts.original,
+  builtHere: opts.build,
   triple,
   revision,
   head,

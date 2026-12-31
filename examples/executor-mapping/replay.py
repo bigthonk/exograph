@@ -56,7 +56,7 @@ def default_binary():
     env_bin = os.environ.get("EXOGRAPH")
     if env_bin:
         return env_bin
-    local_debug = REPO_ROOT / "rattle/rust/target/debug/exograph"
+    local_debug = REPO_ROOT / "target/debug/exograph"
     if local_debug.exists():
         return str(local_debug)
     return shutil.which("exograph") or str(local_debug)

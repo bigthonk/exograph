@@ -3,7 +3,7 @@
 archives packaging/build.sh makes.
 
     python3 packaging/third_party_licenses.py --target <triple> \\
-        --manifest-path rattle/rust/crates/exograph/Cargo.toml --out THIRD-PARTY-LICENSES.txt
+        --manifest-path crates/exograph/Cargo.toml --out THIRD-PARTY-LICENSES.txt
 
 It asks `cargo metadata` for the dependency graph on that target, keeps the crates
 reached from exograph through normal dependencies (build scripts and proc macros run at

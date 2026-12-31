@@ -223,8 +223,8 @@ when the readings differ. That catches an edit that stays, not one that is undon
 
 ```sh
 python3 scripts/compare-roots/compare_roots_test.py
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-EXOGRAPH=rattle/rust/target/debug/exograph python3 scripts/compare-roots/compare_roots_test.py
+cargo build --locked --manifest-path Cargo.toml -p exograph
+EXOGRAPH=target/debug/exograph python3 scripts/compare-roots/compare_roots_test.py
 ```
 
 The first runs offline on the example and on 4000 random histories of a copied root. For each

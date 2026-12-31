@@ -21,8 +21,8 @@ conflicts before relying on it. The finder leaves normal search and the
 From the repository root with Python 3.11+, Git and the portable Rust build, run
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-export EXOGRAPH=rattle/rust/target/debug/exograph
+cargo build --manifest-path Cargo.toml --locked -p exograph
+export EXOGRAPH=target/debug/exograph
 example=examples/decision-recall
 root=$(mktemp -d)
 cp -R "$example/fixture/." "$root/"
@@ -79,7 +79,7 @@ initialism requires every other word on the same line.
 ### Where #874 lost a hit
 
 In [Slate](fixture/vaults/org/slate/rules.md), strict words finds line 14
-for `Lark blue badges`. [Notes search](../../rattle/rust/crates/exo_notes/src/search.rs)
+for `Lark blue badges`. [Notes search](../../crates/exo_notes/src/search.rs)
 checks for all words across a note, then can return lines holding only
 some of them. #874 required a complete match on one claim **before**
 looking at replacements. Line 12 lacks blue and badges. Lines 13 and 14

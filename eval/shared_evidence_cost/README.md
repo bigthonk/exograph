@@ -13,19 +13,19 @@ are required.
 
 ## Quick start
 
-Build the portable Rust rewrite binary (`rattle/rust/`) and run the colocated tests and
+Build the portable Rust rewrite binary (`./`) and run the colocated tests and
 benchmark from the repository root:
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --locked --manifest-path Cargo.toml -p exograph
 python3 eval/shared_evidence_cost/test_shared_evidence_cost.py --unit-only
 python3 eval/shared_evidence_cost/test_shared_evidence_cost.py
-python3 eval/shared_evidence_cost/run.py --binary rattle/rust/target/debug/exograph --sizes 1 10 100
+python3 eval/shared_evidence_cost/run.py --binary target/debug/exograph --sizes 1 10 100
 ```
 
 `run.py` also accepts `--out report.json` and `--revision "$(git rev-parse --short HEAD)"`.
 If `--binary` is omitted, it checks `EXOGRAPH_BINARY`, then
-`rattle/rust/target/release/exograph`, then `rattle/rust/target/debug/exograph`. Every run
+`target/release/exograph`, then `target/debug/exograph`. Every run
 creates isolated temporary roots and isolated temporary `HOME`/XDG test homes for `sync`
 and `serve` subprocesses, and removes them on exit.
 
@@ -46,7 +46,7 @@ from eval.shared_evidence_cost import (
     evaluate_batch,
 )
 
-with InstrumentedMcpSession("rattle/rust/target/release/exograph", root, ["--as", "person:alice"]) as session:
+with InstrumentedMcpSession("target/release/exograph", root, ["--as", "person:alice"]) as session:
     # Option 1: evaluate a batch of DecisionCheckSpec items directly (preserves
     # compatible per-spec scopes across consecutive decisions):
     outcomes, stats = evaluate_batch(
@@ -137,7 +137,7 @@ mismatch yields `missing_data` only after consecutive identical results on a sta
 ## Verification and measured results
 
 Measured with the portable Rust rewrite (`exograph 0.2.0`, built from `origin/main` commit
-`248b74f23` with `cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph`;
+`248b74f23` with `cargo build --locked --manifest-path Cargo.toml -p exograph`;
 identical call and payload byte counts verified on both debug and release builds) on
 isolated synthetic `harbor-ops` roots. Each decision cites 4 evidence references drawn from
 a small shared pool: by default 2 shared policy notes and 2 shared source logs, with mixed

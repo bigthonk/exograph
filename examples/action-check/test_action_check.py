@@ -17,7 +17,7 @@ CASE = HERE.parents[1] / "eval/handoff"
 sys.path.insert(0, str(CASE))
 import run as handoff  # noqa: E402
 
-BINARY = Path(os.environ.get("EXOGRAPH", "rattle/rust/target/debug/exograph")).resolve()
+BINARY = Path(os.environ.get("EXOGRAPH", "target/debug/exograph")).resolve()
 SCOPE = "schedule Juniper launch"
 VAULT = "team/juniper"
 READER = ["--as", "agent:codex", "--for", "person:alice"]

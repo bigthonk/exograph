@@ -258,7 +258,7 @@ class Run:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", default="rattle/rust/target/debug/exograph")
+    parser.add_argument("--binary", default="target/debug/exograph")
     parser.add_argument("--deadline", type=float, default=12, help="seconds after each acknowledgement")
     parser.add_argument("--out", type=Path, help="write the full JSON transcript")
     args = parser.parse_args()

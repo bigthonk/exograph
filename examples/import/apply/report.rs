@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use exograph::util::unsafe_in_a_line;
+use exo_write::chars::unsafe_in_a_line;
 
 use super::copy::{Outcome, Work, Written};
 use super::plan::Plan;

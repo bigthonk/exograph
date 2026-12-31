@@ -11,8 +11,8 @@ It never approves a release or edits the decision.
 From the checkout on Linux with Python 3.10+ and Cargo, run
 
 ```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-EXOGRAPH=rattle/rust/target/debug/exograph python3 examples/joint-evidence/test_joint.py -v
+cargo build --manifest-path Cargo.toml --locked -p exograph
+EXOGRAPH=target/debug/exograph python3 examples/joint-evidence/test_joint.py -v
 ```
 
 The [continuity question about rc3](../../eval/continuity/README.md) asks if
