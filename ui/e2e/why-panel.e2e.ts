@@ -269,15 +269,28 @@ test.describe('the Why panel', () => {
       const endorsement = page.getByRole('dialog', { name: /^Endorse line / });
       const words = endorsement.getByLabel('Text', { exact: true });
       await expect(words).toBeFocused();
+      const draft = `Confirmed at the desk: ${await words.inputValue()}`;
+      await words.fill(draft);
       await page.setViewportSize({ width: 1100, height: 800 });
       await expect(page.getByRole('complementary', { name: 'Why this line' })).toBeVisible();
+      await expect(words).toHaveValue(draft);
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(whyButton).toBeVisible();
+      await expect(words).toHaveValue(draft);
       await expect(words).toBeFocused();
       await endorsement.getByRole('button', { name: 'Cancel' }).tap();
       await expect(endorse).toBeFocused();
       await page.keyboard.press('Escape');
       // The wide layout removed the original drawer opener. Fall back to the list.
+      await expect(list).toBeFocused();
+
+      await page.setViewportSize({ width: 1100, height: 800 });
+      const sidebar = page.getByRole('complementary', { name: 'Why this line' });
+      await sidebar.getByRole('button', { name: /^Correct/ }).tap();
+      await expect(text).toBeFocused();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(whyButton).toBeVisible();
+      await dialog.getByRole('button', { name: 'Cancel' }).tap();
       await expect(list).toBeFocused();
 
       await whyButton.tap();

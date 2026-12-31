@@ -665,7 +665,8 @@ function WatchedNote({
   if (drawer === 'open' && lineAccessDenied) setDrawer('closed');
   // The drawer makes the app (including the composer) inert. Yield the modal
   // to the form, keeping the drawer's place for Cancel or Escape.
-  const effectiveDrawerShown = drawerShown && !lineAccessDenied && !request;
+  const drawerMounted = drawerShown && !lineAccessDenied;
+  const effectiveDrawerShown = drawerMounted && !request;
   // A sticky refusal must never cover rows with empty space from the previous warning.
   const stickyRefusal = lineAccessDenied || noteRefused;
   // With no bookmark, selecting a row never adds anything before the list. A refused
@@ -1570,8 +1571,9 @@ function WatchedNote({
       ) : null}
       {bar}
 
-      {effectiveDrawerShown ? (
+      {drawerMounted ? (
         <LineageDrawer
+          suspended={!!request}
           panel={drawerRef}
           onClose={closeDrawer}
           returnFocus={drawerOpener}
