@@ -146,8 +146,19 @@ class Required(unittest.TestCase):
         self.assertIn("run: ui/scripts/check-web.sh checks\n", self.jobs["checks"])
         self.assertIn("run: ui/scripts/check-web.sh journeys --project=local "
                       "--grep 'the published quickstart'\n", self.jobs["checks"])
-        self.assertIn("run: cargo test --locked --test site\n", self.jobs["content"])
-        self.assertIn("run: cargo test --locked --manifest-path rattle/rust/Cargo.toml "
+        # The base branch runs this test against the incoming workflow. Keep
+        # both site suites mandatory until #352 removes the nested workspace.
+        nested = (Path(__file__).resolve().parents[2] / "rattle/rust/Cargo.toml").exists()
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            inspected = Path(__file__).resolve().parents[3] / "inspected"
+            tree = subprocess.check_output(
+                ["git", "ls-tree", os.environ["GITHUB_SHA"], "--", "rattle/rust/Cargo.toml"],
+                cwd=inspected, text=True)
+            nested = bool(tree)
+        manifest = "rattle/rust/Cargo.toml" if nested else "Cargo.toml"
+        if nested:
+            self.assertIn("run: cargo test --locked --test site\n", self.jobs["content"])
+        self.assertIn(f"run: cargo test --locked --manifest-path {manifest} "
                       "-p exograph -p exo_cli --test site --test first_prompt\n",
                       self.jobs["content"])
         for name in ("scope", "deny", "scripts", "comparison", "demo"):
