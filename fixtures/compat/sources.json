@@ -819,6 +819,7 @@
    "git": true,
    "steps": [
     {"upstream":"web","at":"private/web"},
+    {"file":"home/.gitconfig","text":["[credential]","\thelper =",""]},
     {
      "file": "work/r/exograph.toml",
      "text": [
@@ -893,6 +894,7 @@
      "files": ".",
      "expect": {
       "home/": "",
+      "home/.gitconfig": ["[credential]","\thelper =",""],
       "work/": "",
       "work/r/": "",
       "work/r/exograph.toml": [
