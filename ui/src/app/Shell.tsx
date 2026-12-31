@@ -560,7 +560,8 @@ export function Shell() {
             </div>
           </header>
           <TabBar hrefOf={hrefOf} />
-          <main id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto">
+          {/* Keep absolutely positioned sr-only labels inside the view's scroll area. */}
+          <main id="main" tabIndex={-1} className="relative min-h-0 flex-1 overflow-y-auto">
             <Suspense
               fallback={
                 <div className="mx-auto w-full max-w-[1120px] p-4 md:p-6">

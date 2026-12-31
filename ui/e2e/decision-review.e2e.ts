@@ -423,6 +423,9 @@ test.describe('Decision review from Correction Impact', () => {
       await expect(panel).toContainText('Sell 80 tickets');
       await expect(panel).toContainText('Serve lentil soup');
       await expect(panel).toContainText('Book a string quartet');
+      expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBe(
+        0,
+      );
 
       // Independent review: Bob's Retain verdict on seating.md MUST stay hidden before Alice submits!
       const seatsCard: Locator = panel.locator(`[data-case-candidate="${desk.seatingHandle}"]`);
