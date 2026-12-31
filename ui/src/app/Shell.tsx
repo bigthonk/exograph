@@ -514,7 +514,7 @@ export function Shell() {
         >
           Skip to content
         </a>
-        <aside className="z-10 hidden w-60 shrink-0 flex-col border-r border-line bg-surface md:flex">
+        <aside className="z-10 hidden w-60 shrink-0 flex-col overflow-y-auto border-r border-line bg-surface md:flex">
           <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-5">
             <LogoMark size={22} className="text-accent" />
             <span className="text-lg font-semibold text-fg">Exograph</span>

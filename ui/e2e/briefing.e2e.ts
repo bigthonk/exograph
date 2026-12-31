@@ -179,19 +179,75 @@ test.describe('the briefing after a night of agent work', () => {
         for (const viewport of [
           { width: 1366, height: 768 },
           { width: 390, height: 844 },
+          { width: 844, height: 390 },
+          { width: 800, height: 360 },
         ]) {
           await page.setViewportSize(viewport);
-          const where = `${path} at ${String(viewport.width)}px`;
-          const scrolled = await page.getByRole('main').evaluate((main) => {
-            main.scrollTop = main.scrollHeight;
-            return main.scrollTop;
+          const where = `${path} at ${String(viewport.width)}x${String(viewport.height)}`;
+          const main = page.getByRole('main');
+          const scrolled = await main.evaluate((el) => {
+            el.scrollTop = el.scrollHeight;
+            return el.scrollTop;
           });
           expect(scrolled, where).toBeGreaterThan(0);
           // Even at the end of the list there must be no outer page to scroll.
           expect(await page.evaluate(() => document.documentElement.scrollHeight), where).toBe(
             viewport.height,
           );
+          const box = await main.boundingBox();
+          expect(box, where).not.toBeNull();
+          if (box) {
+            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+            await page.mouse.wheel(0, 600);
+          }
+          expect(await page.evaluate(() => window.scrollY), where).toBe(0);
+          expect(
+            await page.getByRole('banner').evaluate((el) => el.getBoundingClientRect().top),
+            where,
+          ).toBe(0);
+          if (viewport.width >= 768 && viewport.height < 480) {
+            const sidebar = page
+              .locator('aside')
+              .filter({ has: page.getByRole('navigation', { name: 'Views' }) });
+            const sidebarScroll = await sidebar.evaluate((aside) => {
+              aside.scrollTop = aside.scrollHeight;
+              const moved = aside.scrollTop;
+              const lastLink = aside.querySelector('nav a:last-of-type')?.getBoundingClientRect();
+              const footer = aside.querySelector('p')?.getBoundingClientRect();
+              const asideBox = aside.getBoundingClientRect();
+              return {
+                clientHeight: aside.clientHeight,
+                scrollHeight: aside.scrollHeight,
+                moved,
+                lastLinkVisible:
+                  lastLink !== undefined &&
+                  lastLink.top >= asideBox.top &&
+                  lastLink.bottom <= asideBox.bottom + 1,
+                footerVisible:
+                  footer !== undefined &&
+                  footer.top >= asideBox.top &&
+                  footer.bottom <= asideBox.bottom + 1,
+              };
+            });
+            expect(sidebarScroll.clientHeight, where).toBe(viewport.height);
+            expect(sidebarScroll.scrollHeight, where).toBeGreaterThan(viewport.height);
+            expect(sidebarScroll.moved, where).toBeGreaterThan(0);
+            expect(sidebarScroll.lastLinkVisible, where).toBe(true);
+            expect(sidebarScroll.footerVisible, where).toBe(true);
+            expect(await page.evaluate(() => document.documentElement.scrollHeight), where).toBe(
+              viewport.height,
+            );
+            expect(
+              await page.getByRole('banner').evaluate((el) => el.getBoundingClientRect().top),
+              where,
+            ).toBe(0);
+            await sidebar.evaluate((aside) => {
+              aside.scrollTop = 0;
+            });
+          }
         }
+        await page.setViewportSize({ width: 844, height: 390 });
+        await expectAccessible(page, `${path} at 844x390`);
       }
     });
   });
