@@ -28,8 +28,8 @@ curl -fsSL "$setup" | python3 -I - codex --root "$HOME/exograph" --as agent:code
 ```
 
 You can save and inspect `install.py` first and use `python3 -I install.py`
-in place of the pipeline. The installer checks SHA-256 for four Python files
-from the [pinned release](https://github.com/bigthonk/exograph/tree/8f98e09245db7552a2be5c3d8576f72434e62238/examples)
+in place of the pipeline. The installer checks SHA-256 for five Python files
+from the [pinned revision](https://github.com/bigthonk/exograph/tree/dda78987c8096cb23ca0f0ec3a1cc5dee71ed394/examples)
 and puts them in one private Python archive beside the client configuration.
 It records absolute paths. Use `--binary PATH` to select a different install.
 If you already have those exact files, `--source PATH_TO_EXAMPLES` works offline.
@@ -71,6 +71,10 @@ root, executable and identities if every request is incomplete. Setup checks
 paths. Exograph validates the caller when the child starts.
 
 ## Repeat or remove
+
+If you installed the original resolver for 0.2.0, remove it with the commands
+below and run setup again. The new resolver reads Review dismissals in existing
+notes without counting them as confirmations. The Exograph binary can stay at 0.2.0.
 
 An identical install is a no-op. To change the command, remove it first.
 Preview removal by omitting `--apply`. Use the same client home as at setup.
