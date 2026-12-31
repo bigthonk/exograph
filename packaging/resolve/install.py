@@ -23,11 +23,11 @@ LEGACY_FILES = {
     "current-answer/question_words.py": "c12056e82b43baf5ab21bd2ce21b59e1e21a4001c6032f6e3813dce7dddffcc6",
     "current-answer/tool_client.py": "56bf69300db0a384265e8e9a09aca2e441ac1e40b1364e090097f46ecb28066b",
 }
-REV = "9f4deee83db10684f26710e8d70c062d8c7ec453"
+REV = "31b247e11ef873b99a4f90993c4e75318c10c31b"
 FILES = {
     **LEGACY_FILES,
-    "current-answer/current_answer.py": "ebdadbd6bcbdff26c4f702486aa5b8b5db22fcd9baf9397c3ffc49dfc724c14c",
-    "current-answer/endorsement.py": "6b9f06466c4bd55854575d90fc130f9dd2bf841baefdf1fb10205938252930c3",
+    "current-answer/current_answer.py": "92b54bb3c283ca522f4a0eecdd0872626337e1fe4477d8d43a1ec6b05f6bb7db",
+    "current-answer/endorsement.py": "9d71760aaedd618aba2a16545d3cfcde8fedd75e3ed1132b316a565e252925be",
 }
 MAIN = b"""import sys
 sys.path.insert(0, sys.argv[0] + '/resolve-mcp')
