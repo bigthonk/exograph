@@ -40,6 +40,7 @@ import {
 
 /** The header that names the write session a call runs in. */
 export const SESSION_HEADER = 'Exograph-Session';
+const ROOT_HEADER = 'Exograph-Root-Id';
 
 // How a server words that refusal. Its status and code are those of a busy server too.
 const CONFIG_REFUSAL = /^(?:internal: )?the server's config cannot be read(?:: (.*))?$/s;
@@ -93,7 +94,15 @@ export class ApiError extends Error {
   }
 }
 
+/** A recovered dialog belongs to one authenticated session until it closes. */
+export interface SessionBinding {
+  token: string;
+  signal: AbortSignal;
+  accept: (session: SessionInfo) => boolean;
+}
+
 export interface ClientOptions {
+  binding?: SessionBinding;
   /** Where the server is; '' for the origin the page came from. */
   baseUrl?: string;
   /** The bearer token of this tab, read for every call. */
@@ -121,9 +130,14 @@ export interface CallOptions {
 /** The options of a call that runs in no write session. */
 export type PlainCallOptions = Omit<CallOptions, 'session'>;
 
+/** The optional identity is transport metadata, outside the API v1 JSON. */
+export type SessionInfo = Session & { rootId?: string | null };
+
 export interface ApiClient {
+  /** A separate client for the lifetime of one recovered dialog. */
+  bindSession?(binding: SessionBinding): ApiClient;
   /** GET /api/session: who the caller is and what it reaches. */
-  session(options?: PlainCallOptions): Promise<Session>;
+  session(options?: PlainCallOptions): Promise<SessionInfo>;
   /**
    * POST /api/session/new: a write session for one composer, its id to pass as
    * CallOptions.session. It ends when a note_append in it succeeds, on closeSession(), or
@@ -250,6 +264,8 @@ function isErrorBody(value: unknown): value is ErrorBody {
 
 export function createClient(options: ClientOptions): ApiClient {
   const baseUrl = options.baseUrl ?? '';
+  const binding = options.binding;
+  const refused = () => new ApiError(503, 'refused', 'Could not verify access to this memory.');
   const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
 
   async function request(
@@ -259,10 +275,29 @@ export function createClient(options: ClientOptions): ApiClient {
     call?: CallOptions,
   ): Promise<unknown> {
     const headers: Record<string, string> = { Accept: 'application/json' };
-    const token = options.getToken();
+    const token = binding ? binding.token : options.getToken();
+    const signal = binding
+      ? call?.signal
+        ? AbortSignal.any([binding.signal, call.signal])
+        : binding.signal
+      : call?.signal;
+    const current = () => !binding || (!!token && !signal?.aborted && token === options.getToken());
+    // The session request is itself the check. Every other route waits for
+    // its own check, including subsequent pages and write-session operations.
+    if (binding && path !== ROUTES.session) {
+      try {
+        await request('GET', ROUTES.session, undefined, plain(call));
+      } catch {
+        throw refused();
+      }
+    }
     if (token) headers['Authorization'] = `Bearer ${token}`;
     if (method === 'POST') headers['Content-Type'] = 'application/json';
+    if (path === ROUTES.session) headers[ROOT_HEADER] = 'request';
     if (call?.session) headers[SESSION_HEADER] = call.session;
+    // No asynchronous work between this last comparison and fetch. Always
+    // send the original token, even if session storage changes.
+    if (!current()) throw refused();
     let response: Response;
     try {
       response = await fetchImpl(baseUrl + path, {
@@ -271,7 +306,7 @@ export function createClient(options: ClientOptions): ApiClient {
         ...(method === 'POST' ? { body: JSON.stringify(body) } : {}),
         credentials: 'omit',
         cache: 'no-store',
-        ...(call?.signal ? { signal: call.signal } : {}),
+        ...(signal ? { signal } : {}),
       });
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === 'AbortError') throw cause;
@@ -279,6 +314,9 @@ export function createClient(options: ClientOptions): ApiClient {
     }
     let parsed: unknown = undefined;
     const text = await response.text();
+    // A fetch (or its body) can settle after cancellation. No stale callback
+    // may refresh the page or sign out a later session, even with the same token.
+    if (!current()) throw refused();
     if (text) {
       try {
         parsed = JSON.parse(text);
@@ -288,7 +326,18 @@ export function createClient(options: ClientOptions): ApiClient {
     }
     if (response.ok) {
       // Every answer of the API is a JSON object; anything else is not an answer.
-      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) return parsed;
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        if (path === ROUTES.session) {
+          const id = response.headers.get(ROOT_HEADER);
+          const session = {
+            ...parsed,
+            rootId: id && /^[0-9a-f]{32}$/.test(id) ? id : null,
+          } as SessionInfo;
+          if (binding && !binding.accept(session)) throw refused();
+          return session;
+        }
+        return parsed;
+      }
       throw new ApiError(response.status, 'internal', 'The server answered without JSON.');
     }
     if (response.status === 401) {
@@ -326,8 +375,11 @@ export function createClient(options: ClientOptions): ApiClient {
     call?.signal ? { signal: call.signal } : undefined;
 
   return {
+    ...(!binding && {
+      bindSession: (bound: SessionBinding) => createClient({ ...options, binding: bound }),
+    }),
     session: async (call) =>
-      (await request('GET', ROUTES.session, undefined, plain(call))) as Session,
+      (await request('GET', ROUTES.session, undefined, plain(call))) as SessionInfo,
     openSession: async (call) => {
       const opened = (await request('POST', ROUTES.session_new, {}, plain(call))) as WriteSession;
       if (typeof opened.session !== 'string' || opened.session === '') {

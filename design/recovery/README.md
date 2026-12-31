@@ -164,6 +164,8 @@ for the owner.
 | `.lock` | never | A restored root makes its own |
 | anything else | never, and named | Not part of a root. The manifest lists the name |
 
+This selective restore leaves out `.exograph-root-id`, so the restored root gets a new identity.
+
 **Credentials are never exported, and there is no switch for it.** `backup` also refuses a
 root in which a password or a token sits where a copy would carry it: in a URL of
 `exograph.toml`, in the `config` of a git directory, in a hook or in what else git keeps

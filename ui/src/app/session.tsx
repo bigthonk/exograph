@@ -2,6 +2,8 @@ import { createRef, useCallback, useEffect, useMemo, useState, type ReactNode } 
 
 import { ApiError, createClient, type ApiClient } from '../api/client';
 import { captureTokenFromLocation, clearToken, readToken, storeToken } from '../api/token';
+import { canRestore, draftOwner } from '../compose/access';
+import { requestCapture, type CaptureDraft } from '../compose/capture-request';
 import {
   SessionContext,
   type ActiveReview,
@@ -11,19 +13,48 @@ import {
 
 function createTabClient(setState: (state: SessionState) => void) {
   const activeReviewRef = createRef<ActiveReview>();
-  const onUnauthorized = (refused: string | null, write?: 'review') => {
-    // A call sent with an older token may come back after the tab has a new one
-    // (a link opened, a token pasted): that refusal says nothing of the new token.
-    if (refused !== readToken()) return;
+  const activeCaptureRef = createRef<CaptureDraft>();
+  // End the previous sign-in synchronously, even when the next link reuses
+  // its token. React may not have unmounted the old shell yet.
+  const signInRef = createRef<{ token: string | null; controller: AbortController }>();
+  const invalidate = () => {
+    signInRef.current?.controller.abort();
+    signInRef.current = null;
+  };
+  const interruptedRef = createRef<CaptureDraft>();
+  // Copy before the sign-in screen unmounts the form. A rejected sign-in
+  // or a late refusal from closing the write session must not erase it.
+  const keepDraft = () => {
+    if (activeCaptureRef.current) interruptedRef.current = activeCaptureRef.current;
+  };
+  const signOut = (reason?: 'rejected', write?: 'review') => {
+    invalidate();
     clearToken();
+    if (reason === 'rejected') keepDraft();
+    else interruptedRef.current = null;
     const active = activeReviewRef.current;
     setState({
       status: 'signed-out',
-      reason: 'rejected',
+      reason: reason ?? 'none',
+      hasDraft: !!interruptedRef.current,
       review: active ? (active.outcome ?? (write === 'review' ? 'refused' : 'unknown')) : undefined,
     });
   };
-  return { activeReviewRef, tabApi: createClient({ getToken: readToken, onUnauthorized }) };
+  const onUnauthorized = (refused: string | null, write?: 'review') => {
+    // A call sent with an older token may come back after the tab has a new one
+    // (a link opened, a token pasted): that refusal says nothing of the new token.
+    if (refused === readToken()) signOut('rejected', write);
+  };
+  return {
+    activeReviewRef,
+    activeCaptureRef,
+    interruptedRef,
+    signInRef,
+    invalidate,
+    keepDraft,
+    signOut,
+    tabApi: createClient({ getToken: readToken, onUnauthorized }),
+  };
 }
 
 export function SessionProvider({
@@ -42,23 +73,54 @@ export function SessionProvider({
       ? { status: 'loading' }
       : { status: 'signed-out', reason: 'none' },
   );
-  const [{ activeReviewRef, tabApi }] = useState(() => createTabClient(setState));
+  const [
+    {
+      activeReviewRef,
+      activeCaptureRef,
+      interruptedRef,
+      signInRef,
+      invalidate,
+      keepDraft,
+      signOut,
+      tabApi,
+    },
+  ] = useState(() => createTabClient(setState));
   const api = client ?? tabApi;
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!client && !readToken()) return;
     const controller = new AbortController();
-    api.session({ signal: controller.signal }).then(
+    const token = readToken();
+    signInRef.current = { token, controller };
+    const current = () => !controller.signal.aborted && token === readToken();
+    const load = async () => {
+      const session = await api.session({ signal: controller.signal });
+      const draft = interruptedRef.current;
+      // A second restart can overtake the answer to sign-in. Confirm a
+      // matching answer before mounting anything that can use the draft.
+      if (current() && draft && canRestore(session, draft)) {
+        return api.session({ signal: controller.signal });
+      }
+      return session;
+    };
+    load().then(
       (session) => {
         // An answer for a token the tab has moved on from is dropped.
-        if (controller.signal.aborted) return;
+        if (!current()) return;
+        if (interruptedRef.current && !canRestore(session, interruptedRef.current)) {
+          interruptedRef.current = null;
+        }
         setState({ status: 'ready', session });
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
         if (error instanceof ApiError && error.unauthorized) {
-          setState({ status: 'signed-out', reason: 'rejected' });
+          setState({
+            status: 'signed-out',
+            reason: 'rejected',
+            hasDraft: !!interruptedRef.current,
+          });
         } else {
           setState({
             status: 'unreachable',
@@ -70,13 +132,62 @@ export function SessionProvider({
     return () => {
       controller.abort();
     };
-  }, [api, client, attempt]);
+  }, [api, client, attempt, interruptedRef, signInRef]);
 
-  const signIn = useCallback((token: string) => {
-    storeToken(token);
+  const retry = useCallback(() => {
+    invalidate();
     setState({ status: 'loading' });
     setAttempt((n) => n + 1);
-  }, []);
+  }, [invalidate]);
+
+  // The signed-in shell and its capture listeners have mounted. Only the
+  // first successful sign-in can claim the draft, even if access changed.
+  useEffect(() => {
+    if (state.status !== 'ready') return;
+    const draft = interruptedRef.current;
+    interruptedRef.current = null;
+    const active = signInRef.current;
+    if (
+      !draft ||
+      !active?.token ||
+      active.controller.signal.aborted ||
+      active.token !== readToken() ||
+      !canRestore(state.session, draft)
+    )
+      return;
+    const { token, controller } = active;
+    const bound = api.bindSession?.({
+      token,
+      signal: controller.signal,
+      accept(fresh) {
+        if (canRestore(fresh, draft)) return true;
+        const changedRoot = fresh.rootId && fresh.rootId !== draft.rootId;
+        const changedCaller = !fresh.cut && !fresh.caller.cut && draftOwner(fresh) !== draft.owner;
+        // A missing marker disables recovery without clearing a valid token.
+        if (changedRoot || changedCaller) signOut();
+        else retry();
+        return false;
+      },
+    });
+    if (bound) {
+      requestCapture({
+        mode: 'add',
+        recovery: { draft, api: bound, close: () => controller.abort() },
+      });
+    }
+  }, [state, interruptedRef, signInRef, api, signOut, retry]);
+
+  const signIn = useCallback(
+    (token: string) => {
+      // A new link in this tab can arrive before the first refusal.
+      invalidate();
+      keepDraft();
+      storeToken(token);
+      setState({ status: 'loading' });
+      setAttempt((n) => n + 1);
+    },
+    [invalidate, keepDraft],
+  );
 
   // Mount the regular starting screen and hash listener while waiting. An
   // explicit sign-in always wins, even if it arrived before the listener.
@@ -112,23 +223,9 @@ export function SessionProvider({
     };
   }, [activeReviewRef, signIn]);
 
-  const signOut = useCallback(() => {
-    clearToken();
-    const active = activeReviewRef.current;
-    setState({
-      status: 'signed-out',
-      reason: 'none',
-      review: active ? (active.outcome ?? 'unknown') : undefined,
-    });
-  }, [activeReviewRef]);
-  const retry = useCallback(() => {
-    setState({ status: 'loading' });
-    setAttempt((n) => n + 1);
-  }, []);
-
   const value = useMemo<SessionValue>(
-    () => ({ state, api, signIn, signOut, retry, activeReviewRef }),
-    [activeReviewRef, state, api, signIn, signOut, retry],
+    () => ({ state, api, signIn, signOut, retry, activeReviewRef, activeCaptureRef }),
+    [activeReviewRef, activeCaptureRef, state, api, signIn, signOut, retry],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

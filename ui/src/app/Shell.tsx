@@ -239,7 +239,9 @@ function Identity() {
       {session.mode === 'hosted' ? (
         <button
           type="button"
-          onClick={signOut}
+          onClick={() => {
+            signOut();
+          }}
           title="Sign out of this tab"
           className="grid size-8 place-items-center rounded-md text-fg-muted hover:bg-surface-2 hover:text-fg"
         >
@@ -395,18 +397,10 @@ export function Shell() {
   // the frame hears that it opened. From the palette, it is what the palette opened over.
   const captureOpener = useRef<Element | null>(null);
   const captureOpenRef = useRef(false);
-  const [captureLoaded, setCaptureLoaded] = useState(false);
-  // A new key drops the request that was waiting for the code.
-  const [captureKey, setCaptureKey] = useState(0);
   const captureBox = useRef<HTMLDivElement>(null);
   useEffect(
     () =>
       onCaptureRequest(() => {
-        const loaded = () => {
-          setCaptureLoaded(true);
-        };
-        // The same code CaptureHost loads. A failure is CaptureHost's to report.
-        import('../compose/QuickCapture').then(loaded, loaded);
         if (captureOpenRef.current) return;
         captureOpener.current = overlayOpenRef.current ? opener.current : document.activeElement;
       }),
@@ -578,15 +572,8 @@ export function Shell() {
       {/* The palette can open over quick capture too, which keeps its draft. */}
       <div ref={captureBox} inert={frameOverlayOpen}>
         <KeyboardContext.Provider value={captureKeyboard}>
-          <CaptureHost key={captureKey} />
+          <CaptureHost Loading={CaptureLoading} />
         </KeyboardContext.Provider>
-        {captureOpen && !captureLoaded ? (
-          <CaptureLoading
-            onCancel={() => {
-              setCaptureKey((key) => key + 1);
-            }}
-          />
-        ) : null}
       </div>
       <CommandPalette
         open={paletteOpen}

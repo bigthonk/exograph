@@ -22,10 +22,12 @@ function Mark() {
 /** Asks for a token: the tab has none, or the server refused the one it had. */
 export function SignIn({
   review,
+  hasDraft,
   rejected,
   onSignIn,
 }: {
   review?: ReviewOutcome | undefined;
+  hasDraft?: boolean | undefined;
   rejected: boolean;
   onSignIn: (token: string) => void;
 }) {
@@ -43,6 +45,12 @@ export function SignIn({
         <code className="text-mono text-fg">exograph ui</code> printed, or paste your credential
         token.
       </p>
+      {hasDraft ? (
+        <p role="status" className="mt-4 text-md text-fg">
+          To recover your draft, paste the new link or token here. Sign in as the same person with
+          access to the same vault in the same memory root. Reloading this page discards the draft.
+        </p>
+      ) : null}
       {review ? (
         <p role="status" className="mt-4 text-md text-fg">
           {review === 'saved'

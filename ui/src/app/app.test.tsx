@@ -4,7 +4,9 @@ import { RouterProvider, createMemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ApiClient } from '../api/client';
-import { ApiError } from '../api/client';
+import { ApiError, createClient } from '../api/client';
+import type { ReadArgs, SearchArgs } from '../api/generated';
+import { readToken } from '../api/token';
 import { publishMemoryChange } from '../live/changes';
 import { SESSION, STATUS, fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
@@ -314,6 +316,273 @@ describe('the command palette', () => {
 });
 
 describe('quick capture', () => {
+  const original = { ...SESSION, rootId: 'a'.repeat(32) };
+  const other = { ...SESSION, rootId: 'b'.repeat(32) };
+  function recoveryClient(session = original) {
+    const client = fakeClient({ status: STATUS }, session);
+    // Exercise the real bound transport against the injected session and keep
+    // recording any draft requests in the same fake as the rest of the app.
+    client.bindSession = (binding) =>
+      createClient({
+        binding,
+        getToken: readToken,
+        fetch: async (url, init) => {
+          if (url === '/api/session') {
+            const session = await client.session();
+            return Response.json(session, {
+              headers: { 'Exograph-Root-Id': session.rootId ?? '' },
+            });
+          }
+          if (url === '/api/session/new')
+            return Response.json({ session: await client.openSession() });
+          if ((url === '/api/read' || url === '/api/search') && typeof init?.body === 'string') {
+            return Response.json(
+              await client.call(
+                url === '/api/read' ? 'read' : 'search',
+                JSON.parse(init.body) as ReadArgs | SearchArgs,
+              ),
+            );
+          }
+          throw new Error('Unexpected recovery request');
+        },
+      });
+    return client;
+  }
+
+  function openLink(token: string) {
+    window.history.replaceState(null, '', `/status#token=${token}`);
+    act(() => {
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+  }
+
+  it('recovers after a topic lookup rejects the token, asking for the source again', async () => {
+    const user = userEvent.setup();
+    const session = { ...original, vaults: { read: ['eng', 'shared'], write: ['eng', 'shared'] } };
+    const source = { title: 'Minutes', path: 'sources/minutes.md' };
+    const graph = { vaults: [{ id: 'shared', sources: [source] }] };
+    let rejected = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof globalThis.fetch>((url) => {
+        const path = typeof url === 'string' ? url.split('?')[0] : undefined;
+        if (path === '/api/session')
+          return Promise.resolve(
+            Response.json(session, { headers: { 'Exograph-Root-Id': original.rootId } }),
+          );
+        if (path === '/api/session/new')
+          return Promise.resolve(Response.json({ session: 'write' }));
+        if (path === '/api/graph') return Promise.resolve(Response.json(graph));
+        if (path === '/api/read' && !rejected) {
+          rejected = true;
+          return Promise.resolve(new Response(null, { status: 401 }));
+        }
+        return new Promise(() => undefined);
+      }),
+    );
+    try {
+      window.sessionStorage.setItem('exograph.token', 'original');
+      const router = createMemoryRouter(ROUTES, { initialEntries: ['/status'] });
+      render(
+        <ThemeProvider>
+          <SessionProvider>
+            <RouterProvider router={router} />
+          </SessionProvider>
+        </ThemeProvider>,
+      );
+      await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+      const label = 'What should be remembered?';
+      await user.type(await screen.findByLabelText(label), 'Friday');
+      await user.selectOptions(screen.getByLabelText('Who can see it'), 'shared');
+      await user.click(screen.getByRole('radio', { name: 'It is written in a source' }));
+      await user.selectOptions(await screen.findByLabelText('Source'), 'Minutes');
+      await user.type(screen.getByLabelText('Topic'), 'Launch');
+      expect(await screen.findByText(/To recover your draft/)).toBeVisible();
+      expect(window.sessionStorage.getItem('exograph.token')).toBeNull();
+      openLink('fresh');
+      expect(await screen.findByLabelText(label)).toHaveValue('Friday');
+      expect(screen.getByLabelText('Who can see it')).toHaveValue('shared');
+      expect(await screen.findByLabelText('Source')).toHaveValue('');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('forgets an open draft on explicit sign-out', async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient({ status: STATUS }, { ...original, mode: 'hosted' }), '/status');
+    const signOut = await screen.findByRole('button', { name: 'Sign out' });
+    await user.click(screen.getByRole('button', { name: 'Add a memory' }));
+    const label = 'What should be remembered?';
+    await user.type(await screen.findByLabelText(label), 'Private draft');
+    // Invoke the explicit action even though the dialog makes the frame inert.
+    act(() => {
+      signOut.click();
+    });
+    await screen.findByLabelText('Token');
+    expect(screen.queryByText(/To recover your draft/)).toBeNull();
+    openLink('fresh');
+    await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+    expect(await screen.findByLabelText(label)).toHaveValue('');
+  });
+
+  it('keeps typing through a rejected link and reopens only the interrupted draft', async () => {
+    const user = userEvent.setup();
+    const client = recoveryClient();
+    renderApp(client, '/status');
+    await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+    const label = 'What should be remembered?';
+    await user.type(await screen.findByLabelText(label), 'Private draft');
+    await user.click(screen.getByRole('radio', { name: 'Fact' }));
+    vi.spyOn(client, 'session').mockRejectedValueOnce(new ApiError(401, 'refused', 'unauthorized'));
+    openLink('expired');
+    expect(await screen.findByText(/To recover your draft/)).toBeVisible();
+    expect(document.body).not.toHaveTextContent('Private draft');
+    for (const storage of [window.sessionStorage, window.localStorage]) {
+      expect(JSON.stringify(storage)).not.toContain('Private draft');
+    }
+    openLink('fresh');
+    expect(await screen.findByLabelText(label)).toHaveValue('Private draft');
+    expect(screen.getByRole('radio', { name: 'Fact' })).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    openLink('another');
+    await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+    expect(await screen.findByLabelText(label)).toHaveValue('');
+  });
+
+  it.each([
+    ['another root', other],
+    ['no root identity', SESSION],
+    ['another caller', { ...original, caller: { ...SESSION.caller, actor: 'person:bob' } }],
+    ['lost access', { ...original, vaults: { read: ['shared'], write: ['shared'] } }],
+    ['read-only access', { ...original, vaults: { read: ['eng', 'shared'], write: ['shared'] } }],
+  ])('discards the draft on sign-in with %s', async (_, next) => {
+    const user = userEvent.setup();
+    const client = recoveryClient();
+    renderApp(client, '/status');
+    await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+    const label = 'What should be remembered?';
+    await user.type(await screen.findByLabelText(label), 'Private draft');
+    vi.spyOn(client, 'session').mockResolvedValueOnce(next);
+    openLink('replacement');
+    await screen.findByRole('heading', { name: 'Status', level: 1 });
+    expect(screen.queryByLabelText(label)).toBeNull();
+    openLink('original');
+    await screen.findByRole('heading', { name: 'Status', level: 1 });
+    expect(screen.queryByLabelText(label)).toBeNull();
+    expect(client.sessions.opened).toHaveLength(1);
+  });
+
+  it('does not recover between two servers that both omit the identity', async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient({ status: STATUS }), '/status');
+    await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+    const label = 'What should be remembered?';
+    await user.type(await screen.findByLabelText(label), 'Private draft');
+    openLink('replacement');
+    await screen.findByRole('heading', { name: 'Status', level: 1 });
+    expect(screen.queryByLabelText(label)).toBeNull();
+  });
+
+  it('checks again before mounting when another restart overtakes sign-in', async () => {
+    const user = userEvent.setup();
+    const client = recoveryClient();
+    renderApp(client, '/status');
+    await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+    const label = 'What should be remembered?';
+    await user.type(await screen.findByLabelText(label), 'Private draft');
+    await user.type(screen.getByLabelText('Topic'), 'Privatetopic');
+    client.calls.length = 0;
+    let resolve!: (value: typeof other) => void;
+    const check = new Promise<typeof other>((done) => {
+      resolve = done;
+    });
+    const session = vi
+      .spyOn(client, 'session')
+      .mockResolvedValueOnce(original)
+      .mockReturnValueOnce(check);
+    openLink('replacement');
+    await waitFor(() => expect(session).toHaveBeenCalledTimes(2));
+    expect(screen.queryByLabelText(label)).toBeNull();
+    resolve(other);
+    await screen.findByRole('heading', { name: 'Status', level: 1 });
+    expect(screen.queryByLabelText(label)).toBeNull();
+    expect(client.sessions.opened).toHaveLength(1);
+    expect(JSON.stringify(client.calls)).not.toContain('Privatetopic');
+  });
+
+  it('checks the root again after the delay before looking up a restored topic', async () => {
+    const user = userEvent.setup();
+    const client = recoveryClient();
+    renderApp(client, '/status');
+    await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+    await user.type(await screen.findByLabelText('Topic'), 'Privatetopic');
+    openLink('replacement');
+    expect(await screen.findByLabelText('Topic')).toHaveValue('Privatetopic');
+    client.calls.length = 0;
+    vi.spyOn(client, 'session').mockResolvedValue(other);
+    await screen.findByLabelText('Token');
+    expect(screen.queryByText(/To recover your draft/)).toBeNull();
+    expect(JSON.stringify(client.calls)).not.toContain('Privatetopic');
+  });
+
+  it('discards recovery without signing out when the marker becomes unavailable', async () => {
+    const user = userEvent.setup();
+    const client = recoveryClient();
+    renderApp(client, '/status');
+    await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+    await user.type(await screen.findByLabelText('Topic'), 'Privatetopic');
+    openLink('replacement');
+    expect(await screen.findByLabelText('Topic')).toHaveValue('Privatetopic');
+    client.calls.length = 0;
+    vi.spyOn(client, 'session').mockResolvedValue(SESSION);
+    await waitFor(() => expect(screen.queryByLabelText('Topic')).toBeNull());
+    expect(window.sessionStorage.getItem('exograph.token')).toBe('replacement');
+    expect(JSON.stringify(client.calls)).not.toContain('Privatetopic');
+    await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+    expect(await screen.findByLabelText('Topic')).toHaveValue('');
+  });
+
+  it.each(['correction search', 'vault change', 'topic edit', 'retry'])(
+    'checks the recovered draft before a %s',
+    async (action) => {
+      const user = userEvent.setup();
+      const session = {
+        ...original,
+        vaults: { read: ['eng', 'shared'], write: ['eng', 'shared'] },
+      };
+      const client = recoveryClient(session);
+      renderApp(client, '/status');
+      await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+      if (action === 'correction search') {
+        await user.type(await screen.findByLabelText('What should be remembered?'), 'Privatewords');
+      } else {
+        await user.type(await screen.findByLabelText('Topic'), 'Privatetopic');
+      }
+      openLink('replacement');
+      await screen.findByText(/Draft restored/);
+      if (action !== 'correction search') {
+        // The fake refuses the first lookup. Return to the same form behind the search.
+        await screen.findByRole('button', { name: 'Look it up again' });
+        await user.click(screen.getByRole('radio', { name: 'Correct a memory' }));
+        await user.click(screen.getByRole('radio', { name: 'Add a memory' }));
+      }
+      client.calls.length = 0;
+      vi.spyOn(client, 'session').mockResolvedValue(other);
+      if (action === 'correction search') {
+        await user.click(screen.getByRole('radio', { name: 'Correct a memory' }));
+      } else if (action === 'vault change') {
+        await user.selectOptions(screen.getByLabelText('Who can see it'), 'shared');
+      } else if (action === 'topic edit') {
+        await user.type(screen.getByLabelText('Topic'), ' edited');
+      } else {
+        await user.click(await screen.findByRole('button', { name: 'Look it up again' }));
+      }
+      await screen.findByLabelText('Token');
+      expect(JSON.stringify(client.calls)).not.toMatch(/private(words|topic)/i);
+    },
+  );
+
   it('opens from the top bar on any view, and gives focus back', async () => {
     const user = userEvent.setup();
     renderApp(fakeClient({ status: STATUS }), '/status');

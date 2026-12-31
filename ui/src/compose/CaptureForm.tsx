@@ -7,6 +7,7 @@ import {
   useEffect,
   useId,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -16,7 +17,7 @@ import {
 } from 'react';
 
 import type { AppendResult } from '../api/generated';
-import { useReadySession } from '../app/session-context';
+import { useReadySession, useSession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { Kbd } from '../components/Kbd';
 import { modKeyLabel } from '../components/keys';
@@ -29,6 +30,8 @@ import {
   replacementWords,
   type ComposeRequest,
 } from '../provenance';
+import { destinationVisible, draftOwner } from './access';
+import type { CaptureDraft } from './capture-request';
 import { Choice } from './Choice';
 import { DecisionCheck } from './DecisionCheck';
 import {
@@ -101,21 +104,25 @@ export interface FormHandle {
 }
 
 /** The composer's draft, as quick capture opens it: the person's words, plainly known. */
-function startWith(request: ComposeRequest, words: string) {
+function startWith(request: ComposeRequest, words: string, restored?: CaptureDraft) {
   return (draft: Draft): Draft => ({
     ...draft,
-    category: request.kind === 'new' ? 'decision' : draft.category,
+    vault: restored?.vault ?? draft.vault,
+    category: restored?.category ?? (request.kind === 'new' ? 'decision' : draft.category),
+    unsourced: restored?.unsourced ?? draft.unsourced,
     text: draftText(words, targetOf(request)),
     // An original line's sources are offered first; without any, the person's own word.
     evidence:
-      draft.evidence === 'sources' && !draft.sources.some((s) => s.original)
+      restored?.evidence ??
+      (draft.evidence === 'sources' && !draft.sources.some((s) => s.original)
         ? 'unsourced'
-        : draft.evidence,
+        : draft.evidence),
   });
 }
 
 export function CaptureForm({
   request,
+  initialDraft: restored,
   words: carried,
   onWords,
   active = true,
@@ -128,6 +135,7 @@ export function CaptureForm({
   onCancel,
 }: {
   request: ComposeRequest;
+  initialDraft?: CaptureDraft | undefined;
   /** Words typed in an earlier step; else a correction starts from the line's own. */
   words: string;
   onWords: (words: string) => void;
@@ -146,6 +154,7 @@ export function CaptureForm({
   onCancel: () => void;
 }) {
   const session = useReadySession();
+  const { activeCaptureRef } = useSession();
   const base = useId();
   const id = (part: string) => `${base}-${part}`;
   const isNew = request.kind === 'new';
@@ -156,13 +165,40 @@ export function CaptureForm({
   const parsed = request.raw === undefined ? undefined : parseLine(request.raw);
   const effective = parsed?.effective;
   const [words, setWords] = useState(() => {
+    if (restored) return restored.words;
     if (carried.trim() !== '') return carried;
     return parsed ? replacementWords(parsed) : '';
   });
-  const composer = useComposer(request, startWith(request, words));
+  const composer = useComposer(request, startWith(request, words, restored));
   const { draft, setDraft, phase, note, openProblem, writeProblem, change, sent, checkNote } =
     composer;
-  const [topic, setTopic] = useState('');
+  const [topic, setTopic] = useState(restored?.topic ?? '');
+  const [recovered] = useState(!!restored);
+  useLayoutEffect(() => {
+    if (
+      !activeCaptureRef ||
+      !session.rootId ||
+      !isNew ||
+      phase === 'done' ||
+      !destinationVisible(session, draft.vault)
+    )
+      return;
+    const { vault, category, evidence, unsourced } = draft;
+    if (!words && !topic && !unsourced) return;
+    activeCaptureRef.current = {
+      rootId: session.rootId,
+      owner: draftOwner(session),
+      words,
+      topic,
+      vault,
+      category,
+      evidence,
+      unsourced,
+    };
+    return () => {
+      activeCaptureRef.current = null;
+    };
+  }, [activeCaptureRef, isNew, phase, session, draft, words, topic]);
   const found = useTopic(draft.vault, topic, isNew);
   const [picked, setPicked] = useState<{ topic: string; vault: string; note: string } | null>(null);
   const listing = useVaultListing(draft.vault);
@@ -426,6 +462,12 @@ export function CaptureForm({
       }}
     >
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-4 pb-4">
+        {recovered ? (
+          <p role="status" className="text-md text-fg">
+            Draft restored. Check the destination and evidence again. If you tried to save, check
+            whether the memory was written before saving again.
+          </p>
+        ) : null}
         {summary !== undefined ? (
           <div
             ref={summaryRef}

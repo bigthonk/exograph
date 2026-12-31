@@ -37,6 +37,248 @@ async function withFreshRoot(run_: (root: string, ui: UiServer) => Promise<void>
   }
 }
 
+test('quick capture on an empty root keeps the draft across a local restart', async ({ page }) => {
+  await withFreshRoot(async (root, ui) => {
+    await open(page, ui, '/status');
+    await page.getByRole('button', { name: 'Add a memory' }).click();
+    const add = page.getByRole('dialog', { name: 'Add a memory' });
+    const words = add.getByLabel('What should be remembered?');
+    const topic = add.getByLabel('Topic');
+    const where = add.getByLabel('Where or when was this said?');
+    const save = add.getByRole('button', { name: 'Save' });
+    await words.fill('The launch is\non Friday');
+    await topic.fill('Launch date');
+    await where.fill('planning call');
+    await expect(save).toBeEnabled();
+    await ui.stop();
+    await save.click();
+    await expect(add.getByRole('alert')).toContainText('Your draft is kept');
+
+    const next = await startUi(root, 'person:alice', new URL(ui.origin).port);
+    try {
+      await expect(heading(page, 'Sign in to the inspector')).toBeVisible();
+      await expect(page.getByText(/To recover your draft/)).toBeVisible();
+      await expect(page.locator('body')).not.toContainText('planning call');
+      await page.getByLabel('Token').fill(next.link());
+      await page.getByRole('button', { name: 'Sign in' }).click();
+      await expect(words).toHaveValue('The launch is\non Friday');
+      await expect(words).toBeFocused();
+      await expect(add.getByText(/Draft restored/)).toBeVisible();
+      await expect(topic).toHaveValue('Launch date');
+      await expect(where).toHaveValue('planning call');
+      await expect(save).toBeEnabled();
+      await expect(add.getByRole('region', { name: 'Preview' })).toContainText(
+        'New topic: Launch date',
+      );
+      await save.click();
+      await expect(page.getByRole('dialog', { name: 'Memory saved' })).toBeVisible();
+      expect(observations(root)).toEqual([expect.stringContaining('The launch is on Friday')]);
+      // Another sign-in in this document must not resurrect the saved draft.
+      await page.goto(next.link('/status'));
+      await page.getByRole('banner').getByRole('button', { name: 'Add a memory' }).click();
+      await expect(words).toHaveValue('');
+    } finally {
+      await next.stop();
+    }
+  });
+});
+
+for (const same of [false, true]) {
+  test(`quick capture after a restart with ${same ? 'the same' : 'a different'} root at the same address`, async ({
+    page,
+  }) => {
+    await withFreshRoot(async (root, ui) => {
+      await open(page, ui, '/status');
+      await page.getByRole('button', { name: 'Add a memory' }).click();
+      const add = page.getByRole('dialog', { name: 'Add a memory' });
+      const words = add.getByLabel('What should be remembered?');
+      const topic = add.getByLabel('Topic');
+      await words.fill('Privatewords');
+      await topic.fill('Privatetopic');
+      await add.getByLabel('Where or when was this said?').fill('Privatecall');
+      await expect(add.getByRole('button', { name: 'Save' })).toBeEnabled();
+      await ui.stop();
+
+      const requests: string[] = [];
+      page.on('request', (request) => {
+        const sent = request.url() + (request.postData() ?? '');
+        if (/private(words|topic|call)/i.test(sent)) requests.push(new URL(request.url()).pathname);
+      });
+      const target = same ? root : tempRoot('second');
+      let next: UiServer | undefined;
+      try {
+        if (!same) run(['init', '--root', target, '--name', 'alice', '--no-clients']);
+        next = await startUi(target, 'person:alice', new URL(ui.origin).port);
+        expect(next.origin).toBe(ui.origin);
+        // A hosted credential can survive a restart. Follow the new link in this tab.
+        await page.goto(next.link('/status'));
+        if (same) {
+          await expect(words).toHaveValue('Privatewords');
+          await expect(topic).toHaveValue('Privatetopic');
+          await expect(add.getByRole('button', { name: 'Save' })).toBeEnabled();
+          expect(requests).toContain('/api/read');
+          await add.getByText('Correct a memory', { exact: true }).click();
+          const query = page.getByLabel('Which memory is wrong?');
+          await expect(query).toHaveValue('Privatewords');
+          await page.getByRole('dialog').getByText('Add a memory', { exact: true }).click();
+          await expect(topic).toHaveValue('Privatetopic');
+          await add.getByRole('button', { name: 'Save' }).click();
+          await page.getByRole('button', { name: 'Add another' }).click();
+          await expect(words).toHaveValue('');
+          await expect(topic).toHaveValue('');
+          await add.getByText('Correct a memory', { exact: true }).click();
+          await expect(query).toHaveValue('', { timeout: 1500 });
+        } else {
+          await expect(heading(page, 'Status')).toBeVisible();
+          await expect.soft(add).toHaveCount(0, { timeout: 1500 });
+          expect(requests).toEqual([]);
+          await page.getByRole('button', { name: 'Add a memory' }).click();
+          await expect(words).toHaveValue('');
+          await expect(topic).toHaveValue('');
+          await expect(add.getByLabel('Where or when was this said?')).toHaveValue('');
+          expect(requests).toEqual([]);
+        }
+      } finally {
+        await next?.stop();
+        if (!same) removeRoot(target);
+      }
+    });
+  });
+}
+
+test('the hidden Add form never sends its restored topic after another root takes over', async ({
+  page,
+}) => {
+  await withFreshRoot(async (root, ui) => {
+    await open(page, ui, '/status');
+    await page.getByRole('button', { name: 'Add a memory' }).click();
+    const add = page.getByRole('dialog', { name: 'Add a memory' });
+    const preview = add.getByRole('region', { name: 'Preview' });
+    await add.getByLabel('Topic').fill('Privatetopic');
+    await expect(preview).toContainText('New topic: Privatetopic');
+    const port = new URL(ui.origin).port;
+    await ui.stop();
+    const other = tempRoot('takeover');
+    let next: UiServer | undefined;
+    try {
+      next = await startUi(root, 'person:alice', port);
+      await page.goto(next.link('/status'));
+      await expect(add.getByText(/Draft restored/)).toBeVisible();
+      await expect(preview).toContainText('New topic: Privatetopic');
+      // Hold off live sign-out so switching modes always wins the race.
+      await page.route('**/api/events**', (route) => route.abort());
+      await next.stop();
+      run(['init', '--root', other, '--name', 'alice', '--no-clients']);
+      next = await startUi(other, 'person:alice', port);
+      expect(next.origin).toBe(ui.origin);
+      const leaks: string[] = [];
+      page.on('request', (request) => {
+        if (/privatetopic/i.test(request.url() + (request.postData() ?? ''))) {
+          leaks.push(new URL(request.url()).pathname);
+        }
+      });
+      await add.getByText('Correct a memory', { exact: true }).click();
+      await expect(page.getByLabel('Which memory is wrong?')).toBeVisible();
+      // A lookup scheduled by the hidden form would run after 250 ms.
+      await page.waitForTimeout(600);
+      expect(leaks).toEqual([]);
+      await page.getByRole('dialog').getByText('Add a memory', { exact: true }).click();
+      await add.getByLabel('Topic').fill('Privatetopic edited');
+      await expect(heading(page, 'Sign in to the inspector')).toBeVisible();
+      expect(leaks).toEqual([]);
+    } finally {
+      await next?.stop();
+      removeRoot(other);
+    }
+  });
+});
+
+for (const action of ['Show more', 'Save', 'Cancel']) {
+  test(`a delayed check for a restored draft cannot outlive the dialog or sign-in (${action})`, async ({
+    page,
+  }) => {
+    await withFreshRoot(async (root, ui) => {
+      if (action !== 'Save') {
+        const seeded = await ui.api('note_append', {
+          vault: VAULT,
+          note: 'meetings.md',
+          title: 'Meetings',
+          observations: Array.from({ length: 21 }, (_, n) => ({
+            category: 'fact',
+            text: `Privatewords meeting number ${n}`,
+            provenance: 'stated',
+            unsourced: 'minutes',
+          })),
+        });
+        expect(seeded.status).toBe(200);
+      }
+      await open(page, ui, '/status');
+      await page.getByRole('button', { name: 'Add a memory' }).click();
+      const dialog = page.getByRole('dialog');
+      const save = dialog.getByRole('button', { name: 'Save' });
+      await dialog.getByLabel('What should be remembered?').fill('Privatewords');
+      await dialog.getByLabel('Topic').fill('Privatetopic');
+      await dialog.getByLabel('Where or when was this said?').fill('Privatecall');
+      await expect(save).toBeEnabled();
+      const port = new URL(ui.origin).port;
+      await ui.stop();
+      const other = tempRoot('delayed');
+      let next: UiServer | undefined;
+      try {
+        next = await startUi(root, 'person:alice', port);
+        await page.goto(next.link('/status'));
+        await expect(dialog.getByText(/Draft restored/)).toBeVisible();
+        await expect(save).toBeEnabled();
+        if (action !== 'Save') {
+          await dialog.getByText('Correct a memory', { exact: true }).click();
+          await expect(dialog.getByRole('button', { name: 'Show more' })).toBeVisible();
+        }
+        // Keep a successful answer from the original server until the dialog is gone.
+        let release: (() => Promise<void>) | undefined;
+        await page.route(
+          '**/api/session',
+          async (route) => {
+            const response = await route.fetch();
+            expect(response.status()).toBe(200);
+            release = () => route.fulfill({ response });
+          },
+          { times: 1 },
+        );
+        await dialog
+          .getByRole('button', { name: action === 'Save' ? 'Save' : 'Show more' })
+          .click();
+        await expect.poll(() => !!release).toBe(true);
+        const leaks: string[] = [];
+        page.on('request', (request) => {
+          if (/private(words|topic|call)/i.test(request.url() + (request.postData() ?? ''))) {
+            leaks.push(new URL(request.url()).pathname);
+          }
+        });
+        if (action === 'Cancel') {
+          await dialog.getByRole('button', { name: 'Cancel' }).click();
+        } else {
+          await page.route('**/api/events**', (route) => route.abort());
+          await next.stop();
+          run(['init', '--root', other, '--name', 'alice', '--no-clients']);
+          next = await startUi(other, 'person:alice', port);
+          expect(next.origin).toBe(ui.origin);
+          await page.goto(next.link('/status'));
+        }
+        await expect(dialog).toHaveCount(0);
+        await expect(heading(page, 'Status')).toBeVisible();
+        if (!release) throw new Error('The session check did not start');
+        await release();
+        await page.waitForTimeout(500);
+        expect(leaks).toEqual([]);
+        await expect(heading(page, 'Status')).toBeVisible();
+      } finally {
+        await next?.stop();
+        removeRoot(other);
+      }
+    });
+  });
+}
+
 /** Fills the open Add dialog and saves it, by keyboard. */
 async function addLaunchDate(page: Page) {
   const add = page.getByRole('dialog', { name: 'Add a memory' });

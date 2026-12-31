@@ -3,12 +3,12 @@
 // dialog. Every write is the composer's: CaptureForm runs `useComposer`, and a step left
 // without saving ends its write session with nothing written.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { ApiError } from '../api/client';
 import type { AppendResult, Session } from '../api/generated';
-import { useApi, useReadySession } from '../app/session-context';
+import { SessionContext, useApi, useReadySession, useSession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { ServerError } from '../components/RetryLater';
@@ -18,7 +18,7 @@ import { newNoteBlocked } from '../inspector/new-note';
 import { useAsOf } from '../inspector/useAsOf';
 import { inspectHref, type ComposeRequest } from '../provenance';
 import { CaptureForm, type FormHandle } from './CaptureForm';
-import type { CaptureRequest } from './capture-request';
+import type { CaptureDraft, CaptureRequest } from './capture-request';
 import { Choice } from './Choice';
 import { FindMemory } from './FindMemory';
 import { loadComposeRequest, loadCurrentRequest, type LinePlace } from './request';
@@ -26,7 +26,7 @@ import { SavedMemory } from './SavedMemory';
 import { useReopen } from './useReopen';
 
 type Step =
-  | { at: 'add' }
+  | { at: 'add'; draft?: CaptureDraft | undefined }
   /** `kept`: a memory being added waits behind the search. */
   | { at: 'find'; kept: boolean }
   /** `current`: the line that holds now, when this one was replaced. `kept`: as above. */
@@ -35,7 +35,7 @@ type Step =
   | { at: 'saved'; result: AppendResult; from: ComposeRequest; title: string };
 
 function firstStep(request: CaptureRequest): Step {
-  if (request.mode === 'add') return { at: 'add' };
+  if (request.mode === 'add') return { at: 'add', draft: request.recovery?.draft };
   return request.line
     ? { at: 'load', line: request.line, current: false, kept: false }
     : { at: 'find', kept: false };
@@ -70,12 +70,19 @@ export default function QuickCapture({
     asOf,
     request.mode === 'correct' ? request.line?.vault : undefined,
   );
-  const [shut, setShut] = useState(blocked !== undefined);
+  const recovery = request.mode === 'add' ? request.recovery : undefined;
+  const restored = recovery?.draft;
+  const context = useSession();
+  const guarded = useMemo(
+    () => (recovery ? { ...context, api: recovery.api } : context),
+    [context, recovery],
+  );
+  const [shut, setShut] = useState(blocked !== undefined && !restored);
   if (shut && blocked === undefined) setShut(false);
   const [step, setStep] = useState<Step>(() => firstStep(request));
   // The words typed so far go along when the person finds they meant to correct: into
   // the search, and into the correction. Search words alone are never a draft.
-  const [words, setWords] = useState('');
+  const [words, setWords] = useState(restored?.words ?? '');
   const [query, setQuery] = useState('');
   const addField = useRef<HTMLElement>(null);
   const findField = useRef<HTMLElement>(null);
@@ -106,6 +113,8 @@ export default function QuickCapture({
   };
   const saved = (result: AppendResult, from: ComposeRequest, title: string) => {
     if (reopen.shows(result)) wrote.current = result;
+    // Add another starts a fresh form. Leave no carried search to run under it.
+    if (restored) setQuery('');
     setStep({ at: 'saved', result, from, title });
   };
 
@@ -127,7 +136,7 @@ export default function QuickCapture({
           </div>
         </div>
       ) : (
-        <>
+        <SessionContext.Provider value={guarded}>
           {step.at === 'add' || step.at === 'find' ? (
             <div className="px-6 pt-3">
               <Choice
@@ -150,6 +159,7 @@ export default function QuickCapture({
               className={step.at === 'add' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
             >
               <CaptureForm
+                initialDraft={step.at === 'add' ? step.draft : undefined}
                 request={{
                   kind: 'new',
                   vault: session.vaults.write[0] ?? '',
@@ -229,7 +239,7 @@ export default function QuickCapture({
               }}
             />
           ) : null}
-        </>
+        </SessionContext.Provider>
       )}
     </Dialog>
   );
