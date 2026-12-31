@@ -29,7 +29,7 @@ curl -fsSL "$setup" | python3 -I - codex --root "$HOME/exograph" --as agent:code
 
 You can save and inspect `install.py` first and use `python3 -I install.py`
 in place of the pipeline. The installer checks SHA-256 for five Python files
-from the [pinned revision](https://github.com/bigthonk/exograph/tree/47893f0858dd0c8590c7be965cd4e6c1ea16a6d1/examples)
+from the [pinned revision](https://github.com/bigthonk/exograph/tree/f4fa19ff16e0ff3014b1d3dd4824f726b851dbb5/examples)
 and puts them in one private Python archive beside the client configuration.
 It records absolute paths. Use `--binary PATH` to select a different install.
 If you already have those exact files, `--source PATH_TO_EXAMPLES` works offline.
