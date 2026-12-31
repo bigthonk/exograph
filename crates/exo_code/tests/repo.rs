@@ -162,7 +162,7 @@ fn this_repository_at_head() {
         assert!(!graph.references(&here, 10).is_empty());
     }
 
-    // An earlier commit, then HEAD on top of it: only the contents that are new are
+    // An earlier commit, then HEAD on top of it: only new or reclassified contents are
     // read, and the graph is the one of a first index, byte for byte.
     let mut cache = MemCache::default();
     let Ok(parent) = repo.resolve_rev("HEAD~1") else {
@@ -177,11 +177,14 @@ fn this_repository_at_head() {
         return;
     }
     check(&before);
-    let known = before.indexed.inputs.oids.clone();
+    // Identical bytes can need a different parser after a path move. Count
+    // changes against the fresh index independently of incremental cache hits.
+    let previous = &before.indexed.inputs;
     let new_contents = inputs
         .oids
         .iter()
-        .filter(|oid| known.binary_search(oid).is_err())
+        .zip(&inputs.metas)
+        .filter(|(oid, meta)| previous.blob_index(oid).map(|i| &previous.metas[i]) != Some(*meta))
         .count() as u64;
     let updated = index_commit(
         &mut repo,
