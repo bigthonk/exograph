@@ -219,6 +219,7 @@ fn each_action_adds_one_line_of_its_person_and_keeps_the_agents_line() {
     o.sync();
     let server = hosted(o.root());
     let token = issue(o.root(), "person:carol", None);
+    let harness = super::check_status(&server, &token);
     let listed = inbox(&server, &token, "acted/");
     assert_eq!(listed.len(), ACTIONS.len(), "{listed:?}");
     let mut written = Vec::new();
@@ -239,12 +240,18 @@ fn each_action_adds_one_line_of_its_person_and_keeps_the_agents_line() {
         let answer = got.json();
         assert_eq!(answer["author"]["kind"], "human", "{action}: {answer}");
         assert_eq!(answer["author"]["chain"], json!(["person:carol"]));
+        assert_eq!(answer["author"]["harness"], harness);
+        assert_eq!(answer["author"]["identity_trust"], "credential");
         assert!(answer["author"].get("model").is_none(), "{answer}");
         let author = answer["author"]["id"].as_str().unwrap();
         // The id the log keeps is that of the person's own record.
         let record = text_of(&o, &format!(".exograph/authors/{author}.md"));
         assert!(record.contains("person:carol"), "{record}");
         assert!(record.contains("kind: human"), "{record}");
+        assert!(
+            record.contains(&format!("harness: {harness}\n")),
+            "{record}"
+        );
         written.push((note.clone(), author.to_string()));
 
         // The one new line is the person's. Without it the note is what it was.

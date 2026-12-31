@@ -30,8 +30,13 @@ use serde_json::{Value, json};
 
 /// Never fall back to a binary compiled by the test harness.
 fn binary() -> std::ffi::OsString {
-    std::env::var_os("EXOGRAPH_UI_TEST_BIN")
-        .expect("Set EXOGRAPH_UI_TEST_BIN to the installed binary")
+    let path = std::env::var_os("EXOGRAPH_UI_TEST_BIN")
+        .expect("Set EXOGRAPH_UI_TEST_BIN to the installed binary");
+    assert!(
+        Path::new(&path).is_absolute(),
+        "EXOGRAPH_UI_TEST_BIN requires an absolute path"
+    );
+    path
 }
 
 fn sync(root: &Path) {
@@ -463,22 +468,29 @@ fn notes_indexed(server: &Server, token: &str) -> Option<u64> {
         .flatten()
 }
 
+/// Both the session and the write must name the exact program under test.
+fn check_status(ui: &Server, token: &str) -> String {
+    let version = output(Command::new(binary()).arg("--version"));
+    assert!(version.status.success());
+    let printed = String::from_utf8(version.stdout).unwrap();
+    let version = printed.trim().strip_prefix("exograph ").unwrap();
+    assert!(!version.is_empty() && !version.contains(char::is_whitespace));
+    let (status, info) = ui.api(token, "status", &json!({"verbosity": "detailed"}));
+    assert_eq!(status, 200);
+    assert_eq!(info["server"]["version"], version);
+    let harness = format!("exograph-ui {version}");
+    assert_eq!(info["author"]["harness"], harness);
+
+    harness
+}
+
 #[test]
 fn a_ui_write_and_an_agent_write_survive_deleting_the_index() {
     let (_tmp, root) = root();
     let ui = local(&root, "person:alice");
     let token = ui.token().to_string();
 
-    let version = output(Command::new(binary()).arg("--version"));
-    assert!(version.status.success());
-    let printed = String::from_utf8(version.stdout).unwrap();
-    let version = printed.trim().strip_prefix("exograph ").unwrap();
-    assert!(!version.is_empty());
-    let (status, info) = ui.api(&token, "status", &json!({"verbosity": "detailed"}));
-    assert_eq!(status, 200);
-    assert_eq!(info["server"]["version"], version);
-    let harness = format!("exograph-ui {version}");
-    assert_eq!(info["author"]["harness"], harness);
+    let harness = check_status(&ui, &token);
 
     // A person's write through the API, as the composer sends it.
     let (status, read) = ui.api(

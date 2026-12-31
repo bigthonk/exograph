@@ -133,8 +133,61 @@ matrix: `npm test` compares it with Playwright's own list. The runner compares b
 | `rewrite-x86_64-unknown-linux-gnu` | [report](parity/rewrite-x86_64-unknown-linux-gnu.md) |
 | `rewrite-x86_64-unknown-linux-musl` | [report](parity/rewrite-x86_64-unknown-linux-musl.md), the [published 0.2.0](#published-release-020-2026-12-26) |
 | `rewrite-aarch64-unknown-linux-musl` | [report](parity/rewrite-aarch64-unknown-linux-musl.md), the published 0.2.0 |
-| `rewrite-aarch64-apple-darwin` | [report](parity/rewrite-aarch64-apple-darwin.md), the published 0.2.0, **not passed** |
+| `rewrite-aarch64-apple-darwin` | [Apple silicon follow-up](parity/apple-silicon-v0.2.0-2026-12-31.md) and [earlier run](parity/rewrite-aarch64-apple-darwin.md), v0.2.0 |
 | `rewrite-x86_64-apple-darwin` | [report](parity/rewrite-x86_64-apple-darwin.md), the published 0.2.0, **not passed** |
+
+## Apple silicon follow-up for [#350](https://github.com/bigthonk/exograph/issues/350), 2026-12-31
+
+**Published archive.** On macOS 15.7.9 arm64, the published v0.2.0 installer in an isolated
+prefix installed the executable named in the table below. I checked the SHA-256 of both
+installer and archive against the published manifest, then verified the installed executable
+digest and commit. The archive was the input to every release test here. It was never
+recompiled. The local installer mirrored the GitHub download layout under a temporary
+`file://` URL. Rust 1.100.1, Node 26.13.1, Playwright 1.66.1 and Chromium headless shell
+were used on this Mac.
+
+- The isolated package test passed. The archived UI, API and live tests passed **81/81**,
+  including **21/21** in `ui_api`. To reproduce, check out `v0.2.0`, build the UI bundle
+  and replace only `tests/ui_api.rs` in the Rust tests with
+  [the corrected assertions](https://github.com/bigthonk/exograph/blob/f064211c4e0884f5aa300a6b6c71cb3402d2c85a/tests/ui_api.rs#L314-L328).
+  Set `EXOGRAPH_UI_TEST_BIN` to the installed binary and run the tag's `ui_package` with
+  the UI feature, then the tag's root `tests/ui*.rs` and `tests/live_events.rs` with that
+  feature. Some of these are in-process reference tests. The corrected checks still
+  require the exact version in local status, hosted harness and author records.
+- The eight independent [process scenarios](../../tests/ui) passed against the installed
+  archive. They exercise local and hosted status, human authorship, hidden vaults, review
+  actions after a stale draft or competing write, changed code anchors, pagination and
+  index rebuild. The historical reference package is unnecessary for these checks.
+- The unmodified v0.2.0 checkout's [strict run](parity/apple-silicon-v0.2.0-2026-12-31.md)
+  passed **275/286** with zero omissions and exited nonzero. The tag's UI was built
+  with `npm ci` and `E2E_WORKERS=2 npm run parity -- --binary "$bin"` in `ui/`.
+  All three timing checks that failed on the virtual Macs passed locally and hosted.
+  Ten failures were axe contrast scans. I repeated the affected tests in a second
+  checkout of the same tag, changing only `ui/e2e/support/test.ts` in the browser
+  tests to [the helper that waits for fades](https://github.com/bigthonk/exograph/blob/701e93a9/ui/e2e/support/test.ts).
+  The quick capture, Setup keyboard, light and dark overlay and Welcome checks passed
+  (12/12 including setup), as did the first-run keyboard reset (4/4 including setup).
+  The remaining failure timed out comparing the hosted Atlas canvas with the drawing
+  before search. It passed three consecutive retries on the unchanged tag with one
+  worker. These reruns leave the original strict result intact.
+
+**Development build, checked separately.** The ARM64 Cargo build at
+[`f064211c`](https://github.com/bigthonk/exograph/commit/f064211c4e0884f5aa300a6b6c71cb3402d2c85a)
+with the UI embedded (executable SHA-256
+`a128510c2406912e9f5b1353b3657de110dc8b4eb14cf691e0b11cf427728327`) passed all eight
+process tests. Two focused Playwright runs passed 20/20 and 6/6 respectively, including
+mode setup. These exercised the Atlas frame budget, keyboard palette and drawer timings,
+first note on phone and desktop, draft retention, Setup, light and dark accessibility scans,
+welcome and restored pan/zoom. This selection supplements the full tagged run.
+
+**Cutover build.** The unstamped local root-workspace release build with SHA-256
+`17de0d17a898d53fa6714a1065629e91c846f66139786e338c2f6423f0900e8a` passed
+the eight process tests. Against its embedded UI, the same focused browser checks
+passed 24/24 together, plus 4/4 for first-run keyboard reset including setup.
+
+**Limits.** This follow-up used one physical Apple silicon Mac. There was no physical
+Intel Mac run here. The Intel timing limits in the earlier report remain unverified on
+physical hardware. These results do not certify a rebuilt release archive.
 
 ## Published release 0.2.0, 2026-12-26
 
