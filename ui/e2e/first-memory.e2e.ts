@@ -83,6 +83,58 @@ test('quick capture on an empty root keeps the draft across a local restart', as
   });
 });
 
+for (const same of [false, true]) {
+  test(`quick capture after a restart with ${same ? 'the same' : 'a different'} root at the same address`, async ({
+    page,
+  }) => {
+    await withFreshRoot(async (root, ui) => {
+      await open(page, ui, '/status');
+      await page.getByRole('button', { name: 'Add a memory' }).click();
+      const add = page.getByRole('dialog', { name: 'Add a memory' });
+      const words = add.getByLabel('What should be remembered?');
+      const topic = add.getByLabel('Topic');
+      await words.fill('Privatewords');
+      await topic.fill('Privatetopic');
+      await add.getByLabel('Where or when was this said?').fill('Privatecall');
+      await expect(add.getByRole('button', { name: 'Save' })).toBeEnabled();
+      await ui.stop();
+
+      const requests: string[] = [];
+      page.on('request', (request) => {
+        const sent = request.url() + (request.postData() ?? '');
+        if (/private(words|topic|call)/i.test(sent)) requests.push(new URL(request.url()).pathname);
+      });
+      const target = same ? root : tempRoot('second');
+      let next: UiServer | undefined;
+      try {
+        if (!same) run(['init', '--root', target, '--name', 'alice', '--no-clients']);
+        next = await startUi(target, 'person:alice', new URL(ui.origin).port);
+        expect(next.origin).toBe(ui.origin);
+        // A hosted credential can survive a restart. Follow the new link in this tab.
+        await page.goto(next.link('/status'));
+        if (same) {
+          await expect(words).toHaveValue('Privatewords');
+          await expect(topic).toHaveValue('Privatetopic');
+          await expect(add.getByRole('button', { name: 'Save' })).toBeEnabled();
+          expect(requests).toContain('/api/read');
+        } else {
+          await expect(heading(page, 'Status')).toBeVisible();
+          await expect.soft(add).toHaveCount(0, { timeout: 1500 });
+          expect(requests).toEqual([]);
+          await page.getByRole('button', { name: 'Add a memory' }).click();
+          await expect(words).toHaveValue('');
+          await expect(topic).toHaveValue('');
+          await expect(add.getByLabel('Where or when was this said?')).toHaveValue('');
+          expect(requests).toEqual([]);
+        }
+      } finally {
+        await next?.stop();
+        if (!same) removeRoot(target);
+      }
+    });
+  });
+}
+
 /** Fills the open Add dialog and saves it, by keyboard. */
 async function addLaunchDate(page: Page) {
   const add = page.getByRole('dialog', { name: 'Add a memory' });

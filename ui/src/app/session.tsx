@@ -2,7 +2,7 @@ import { createRef, useCallback, useEffect, useMemo, useState, type ReactNode } 
 
 import { ApiError, createClient, type ApiClient } from '../api/client';
 import { captureTokenFromLocation, clearToken, readToken, storeToken } from '../api/token';
-import { destinationVisible, draftOwner } from '../compose/access';
+import { canRestore } from '../compose/access';
 import { requestCapture, type CaptureDraft } from '../compose/capture-request';
 import {
   SessionContext,
@@ -71,10 +71,25 @@ export function SessionProvider({
   useEffect(() => {
     if (!client && !readToken()) return;
     const controller = new AbortController();
-    api.session({ signal: controller.signal }).then(
+    const token = readToken();
+    const current = () => !controller.signal.aborted && token === readToken();
+    const load = async () => {
+      const session = await api.session({ signal: controller.signal });
+      const draft = interruptedRef.current;
+      // A second restart can overtake the answer to sign-in. Confirm a
+      // matching answer before mounting anything that can use the draft.
+      if (current() && draft && canRestore(session, draft)) {
+        return api.session({ signal: controller.signal });
+      }
+      return session;
+    };
+    load().then(
       (session) => {
         // An answer for a token the tab has moved on from is dropped.
-        if (controller.signal.aborted) return;
+        if (!current()) return;
+        if (interruptedRef.current && !canRestore(session, interruptedRef.current)) {
+          interruptedRef.current = null;
+        }
         setState({ status: 'ready', session });
       },
       (error: unknown) => {
@@ -104,11 +119,7 @@ export function SessionProvider({
     if (state.status !== 'ready') return;
     const draft = interruptedRef.current;
     interruptedRef.current = null;
-    if (
-      draft &&
-      draft.owner === draftOwner(state.session) &&
-      destinationVisible(state.session, draft.vault)
-    ) {
+    if (draft && canRestore(state.session, draft)) {
       requestCapture({ mode: 'add', draft });
     }
   }, [state, interruptedRef]);

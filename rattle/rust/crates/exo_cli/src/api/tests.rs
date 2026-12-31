@@ -466,3 +466,33 @@ fn a_config_that_cannot_be_read_is_explained_to_the_local_person_alone() {
     local.write_config(None);
     assert_eq!(local.send("GET", "/api/session", TAB, &[], "").status, 200);
 }
+
+#[test]
+fn only_a_signed_in_session_identifies_its_root() {
+    let local = Fixture::local();
+    let hosted = Fixture::hosted();
+    let issued = hosted.token("person:alice");
+    let mut ids = Vec::new();
+    for (f, token) in [(&local, TAB), (&hosted, issued.as_str())] {
+        let session = |token| f.send("GET", "/api/session", token, &[], "");
+        let header = "exograph-root-id";
+        assert_eq!(session("").header(header), None);
+        let first = session(token);
+        let id = first.header(header).unwrap();
+        assert_eq!(id.len(), 32);
+        assert!(exo_hash::is_lower_hex(id));
+        assert_eq!(session(token).header(header), Some(id));
+        assert_eq!(session("").header(header), None);
+        ids.push(id.to_string());
+
+        // An invalid marker must not be served or silently replaced.
+        let marker = f.root().join(".exograph-root-id");
+        std::fs::write(&marker, "unrelated contents").unwrap();
+        assert_eq!(session(token).header(header), None);
+        assert_eq!(
+            std::fs::read_to_string(marker).unwrap(),
+            "unrelated contents"
+        );
+    }
+    assert_ne!(ids[0], ids[1]);
+}

@@ -1,7 +1,6 @@
 import { createContext, useContext, type RefObject } from 'react';
 
-import type { ApiClient } from '../api/client';
-import type { Session } from '../api/generated';
+import type { ApiClient, SessionInfo } from '../api/client';
 import type { CaptureDraft } from '../compose/capture-request';
 
 // Only a non-sensitive outcome may follow the reviewer to the sign-in screen.
@@ -22,7 +21,7 @@ export type SessionState =
     }
   /** No session: no answer came, or the server answered with an error. */
   | { status: 'unreachable'; error: Error }
-  | { status: 'ready'; session: Session };
+  | { status: 'ready'; session: SessionInfo };
 
 export interface SessionValue {
   state: SessionState;
@@ -53,7 +52,7 @@ export function useApi(): ApiClient {
 }
 
 /** The session, inside the signed-in shell, where it is always ready. */
-export function useReadySession(): Session {
+export function useReadySession(): SessionInfo {
   const { state } = useSession();
   if (state.status !== 'ready') throw new Error('useReadySession outside the signed-in shell');
   return state.session;

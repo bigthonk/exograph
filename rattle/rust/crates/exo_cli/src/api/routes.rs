@@ -1,5 +1,9 @@
 //! API v1 methods, content types, query parameters and response shapes.
-use exo_access::Caller;
+use std::fs;
+use std::io::{ErrorKind, Write};
+use std::path::Path;
+
+use exo_access::{Caller, OsRandom};
 use exo_config::Config;
 use exo_http::{Body, Framing, Head, Request, Response, policy};
 use exo_json::{Map, ObjectBuilder, Value};
@@ -9,6 +13,33 @@ use super::{Access, Inspector, Reply, Stream, answer, error, json, session};
 use crate::events;
 use crate::serve::{Log, SERVER_NAME};
 use crate::{SessionTools, ToolSource, VERSION, status};
+
+/// A root can move, or be replaced at the same path. Keep a random marker
+/// with it, outside the disposable index. A copy including it is the same root.
+/// Failure (including a concurrent partial creation) disables recovery only.
+fn root_id(root: &Path) -> Option<String> {
+    let path = root.join(".exograph-root-id");
+    match exo_write::fsio::new_private_file(&path) {
+        Ok(mut file) => {
+            let id = exo_write::fsio::random_hex(&mut OsRandom, 16).ok()?;
+            file.write_all(id.as_bytes()).ok()?;
+            Some(id)
+        }
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            let meta = fs::symlink_metadata(&path).ok()?;
+            if !meta.is_file() || meta.len() != 32 {
+                return None;
+            }
+            let id = fs::read_to_string(path).ok()?;
+            if id.len() == 32 && exo_hash::is_lower_hex(&id) {
+                Some(id)
+            } else {
+                None
+            }
+        }
+        Err(_) => None,
+    }
+}
 
 fn session_info(config: &Config, caller: &Caller, mode: &str) -> Value {
     let strings = |items: Vec<String>| Value::Array(items.into_iter().map(Value::String).collect());
@@ -174,7 +205,13 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
         let create = || host.ui_tools(&config);
         if name == "session" {
             return match head.method.as_str() {
-                "GET" | "HEAD" => json(200, &session_info(&config, caller, mode)),
+                "GET" | "HEAD" => {
+                    let reply = json(200, &session_info(&config, caller, mode));
+                    match root_id(&host.root_dir) {
+                        Some(id) => reply.header("exograph-root-id", &id),
+                        None => reply,
+                    }
+                }
                 _ => not_allowed("GET, HEAD"),
             };
         }

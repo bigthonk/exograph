@@ -177,6 +177,7 @@ export function CaptureForm({
   useLayoutEffect(() => {
     if (
       !activeCaptureRef ||
+      !session.rootId ||
       !isNew ||
       phase === 'done' ||
       !destinationVisible(session, draft.vault)
@@ -185,6 +186,7 @@ export function CaptureForm({
     const { vault, category, evidence, unsourced } = draft;
     if (!words && !topic && !unsourced) return;
     activeCaptureRef.current = {
+      rootId: session.rootId,
       owner: draftOwner(session),
       words,
       topic,
@@ -197,7 +199,7 @@ export function CaptureForm({
       activeCaptureRef.current = null;
     };
   }, [activeCaptureRef, isNew, phase, session, draft, words, topic]);
-  const found = useTopic(draft.vault, topic, isNew);
+  const found = useTopic(draft.vault, topic, isNew, restored);
   const [picked, setPicked] = useState<{ topic: string; vault: string; note: string } | null>(null);
   const listing = useVaultListing(draft.vault);
   const [attempted, setAttempted] = useState(false);

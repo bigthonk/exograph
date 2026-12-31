@@ -121,9 +121,12 @@ export interface CallOptions {
 /** The options of a call that runs in no write session. */
 export type PlainCallOptions = Omit<CallOptions, 'session'>;
 
+/** The optional identity is transport metadata, outside the API v1 JSON. */
+export type SessionInfo = Session & { rootId?: string | null };
+
 export interface ApiClient {
   /** GET /api/session: who the caller is and what it reaches. */
-  session(options?: PlainCallOptions): Promise<Session>;
+  session(options?: PlainCallOptions): Promise<SessionInfo>;
   /**
    * POST /api/session/new: a write session for one composer, its id to pass as
    * CallOptions.session. It ends when a note_append in it succeeds, on closeSession(), or
@@ -288,7 +291,13 @@ export function createClient(options: ClientOptions): ApiClient {
     }
     if (response.ok) {
       // Every answer of the API is a JSON object; anything else is not an answer.
-      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) return parsed;
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        if (path === ROUTES.session) {
+          const id = response.headers.get('Exograph-Root-Id');
+          return { ...parsed, rootId: id && /^[0-9a-f]{32}$/.test(id) ? id : null };
+        }
+        return parsed;
+      }
       throw new ApiError(response.status, 'internal', 'The server answered without JSON.');
     }
     if (response.status === 401) {
@@ -327,7 +336,7 @@ export function createClient(options: ClientOptions): ApiClient {
 
   return {
     session: async (call) =>
-      (await request('GET', ROUTES.session, undefined, plain(call))) as Session,
+      (await request('GET', ROUTES.session, undefined, plain(call))) as SessionInfo,
     openSession: async (call) => {
       const opened = (await request('POST', ROUTES.session_new, {}, plain(call))) as WriteSession;
       if (typeof opened.session !== 'string' || opened.session === '') {

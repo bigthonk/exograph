@@ -6,6 +6,7 @@ import type { LinePlace } from './request';
 
 /** Only the person's inputs travel across sign-in. Look up the topic and sources anew. */
 export interface CaptureDraft extends Pick<Draft, 'vault' | 'category' | 'evidence' | 'unsourced'> {
+  rootId: string;
   owner: string;
   words: string;
   topic: string;

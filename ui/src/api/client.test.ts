@@ -43,6 +43,15 @@ describe('the API client', () => {
     expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json');
   });
 
+  it('accepts only a root marker from the session response header', async () => {
+    const rootId = 'a'.repeat(32);
+    for (const marker of [rootId, '', 'invalid', rootId.toUpperCase()]) {
+      const fetch = respond(200, { api: 1, rootId }, { 'Exograph-Root-Id': marker });
+      const client = createClient({ getToken: () => 't', fetch });
+      expect((await client.session()).rootId).toBe(marker === rootId ? rootId : null);
+    }
+  });
+
   it('gets the session without a body', async () => {
     const fetch = respond(200, { api: 1 });
     const client = createClient({ getToken: () => null, fetch, baseUrl: 'http://127.0.0.1:4747' });

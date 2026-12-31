@@ -48,7 +48,7 @@ export function SignIn({
       {hasDraft ? (
         <p role="status" className="mt-4 text-md text-fg">
           To recover your draft, paste the new link or token here. Sign in as the same person with
-          access to the same vault. Reloading this page discards the draft.
+          access to the same vault in the same memory root. Reloading this page discards the draft.
         </p>
       ) : null}
       {review ? (

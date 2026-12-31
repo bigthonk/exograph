@@ -100,8 +100,15 @@ paste the new link or credential into the sign-in form in that tab.
 The tab keeps the text, topic, kind, vault, evidence choice and where
 it was said in memory until the next successful sign-in. It reopens
 the form only for the same caller with read and write access to that
-vault. A page reload, including following a link that loads a new page,
-loses the draft.
+vault in the same memory root. A page reload, including following a link
+that loads a new page, loses the draft.
+
+The signed-in session response carries an optional `Exograph-Root-Id`
+header. The server stores a random identifier in `.exograph-root-id`
+at the root. Moving, restoring or copying the root with this file keeps
+its identity. Without the file a new identity is created. If either
+session lacks the identifier, including on older servers, the tab cannot
+recover the draft.
 
 The restored form looks up the topic again in a new write session.
 Choose any source or ambiguous note again and repeat any comparisons.
