@@ -51,7 +51,7 @@ def selected(body, line_id, role, today):
         raise Failure("decision", "wrong_category", "a selected line has the wrong category for its role")
 
     if role == "endorsement":
-        require(is_endorsement(text, line_id))
+        require(is_endorsement(text, line_id, row.get("pointers", [])))
 
     replaced = row.get("superseded_by", [])
     summary = body.get("superseded", [])

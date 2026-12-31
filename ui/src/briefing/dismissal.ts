@@ -1,12 +1,10 @@
 import type { ObsLine } from '../api/generated';
-import { lineBody, linkTarget, pointerText, textParts } from '../provenance';
+import { lineBody, lineLinks, linkTarget, pointerText, textParts } from '../provenance';
 
 /** Bind the review's own words and pointers to the observation while loading the note. */
 export async function verifiedReview(line: ObsLine, raw: string | undefined) {
   if (!raw || !line.loc.line_id || raw.includes('\uFFFD')) return false;
-  const links = textParts(lineBody(raw)).flatMap((part) =>
-    part.kind === 'link' ? [linkTarget(part.target)] : [],
-  );
+  const links = lineLinks(raw).map(linkTarget);
   if (
     line.pointers.some(
       (p) =>
@@ -31,13 +29,11 @@ export async function verifiedReview(line: ObsLine, raw: string | undefined) {
 export const readableEndorsement = (raw: string, line: string) =>
   !raw.includes('\uFFFD') &&
   /^\s*- \[endorsed\]\s/.test(raw) &&
-  textParts(lineBody(raw)).some(
-    (part) =>
-      part.kind === 'link' &&
-      part.target
-        .split('|')[0]
-        ?.trim()
-        .endsWith('#^' + line),
+  lineLinks(raw).some((link) =>
+    link
+      .split('|')[0]
+      ?.trim()
+      .endsWith('#^' + line),
   );
 
 // `review/dismiss` appends an `[endorsed]` line whose text starts with Dismissed: a

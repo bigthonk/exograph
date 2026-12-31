@@ -307,7 +307,7 @@ def settle(claims, on):
 def endorses(line, on):
     """A person stated this endorsement, and it holds on the day."""
     return (line.provenance == "stated" and line.author["kind"] == "human"
-            and not line.cut and not line.unread and is_endorsement(line.text, line.id)
+            and not line.cut and not line.unread and is_endorsement(line.text, line.id, line.pointers)
             and line.start is not None and line.start <= on
             and not (line.end and line.end <= on) and not line.replaced_on(on))
 

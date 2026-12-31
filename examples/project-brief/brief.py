@@ -138,7 +138,7 @@ class Line:
         self.key = (loc["note"], loc["line_id"])
         self.id = "%s#^%s" % self.key
         self.category = obs["category"]
-        self.review_only = self.category == "endorsed" and not is_endorsement(quote, loc["line_id"])
+        self.review_only = self.category == "endorsed" and not is_endorsement(quote, loc["line_id"], obs["pointers"])
         self.actor = obs["author"]["actor"]
         self.written = obs.get("written")
         valid = obs.get("valid") or {}

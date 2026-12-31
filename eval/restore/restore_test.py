@@ -13,8 +13,8 @@ import run
 
 class Decision(unittest.TestCase):
     def setUp(self):
-        self.original = dict(category="decision", loc=dict(line_id="old"), write_id="rule.1")
-        self.correction = dict(category="supersedes", loc=dict(line_id="new"), write_id="rule.2")
+        self.original = dict(category="decision", loc=dict(line_id="111111111111"), write_id="rule.1")
+        self.correction = dict(category="supersedes", loc=dict(line_id="222222222222"), write_id="rule.2")
         self.original["superseded_by"] = [self.correction["loc"]]
         self.approval = dict(category="endorsed", author=dict(actor="person:bob"), write_id="bob.1",
                              pointers=[run.pointer("endorses", self.original)])

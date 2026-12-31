@@ -946,7 +946,8 @@ def verify_review_and_disputes(client, obs, endorser_keys, dispute_keys, cache, 
         e_matches, texts = read_observation(client, ekey, cache, revisions)
         for e_obs, text in zip(e_matches, texts):
             collect_obs_identifiers(ekey, e_obs, cache, forbidden_substrings, forbidden_words, raw_ids)
-            if (e_obs.get("category") == "endorsed" and is_endorsement(text, ekey[2])
+            if (e_obs.get("category") == "endorsed"
+                    and is_endorsement(text, ekey[2], e_obs.get("pointers", []))
                     and e_obs.get("provenance") == "stated"
                     and is_direct_human_author(e_obs)
                     and not e_obs.get("superseded_by")

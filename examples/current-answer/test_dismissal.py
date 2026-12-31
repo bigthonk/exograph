@@ -22,7 +22,7 @@ import brief
 import investigate
 import mcp
 import server as resolve
-from endorsement import is_endorsement
+from endorsement import endorsement_in, is_endorsement
 
 BINARY = os.environ.get("EXOGRAPH", EXAMPLES.parent / "rattle/rust/target/debug/exograph")
 WHO = ["--as", "person:alice"]
@@ -61,6 +61,18 @@ def review(root, action, **more):
 
 
 class Dismissal(unittest.TestCase):
+    def test_shared_reviews(self):
+        for case in json.loads(Path(__file__).with_name("review_cases.json").read_text()):
+            with self.subTest(case=case["name"]):
+                target_id = "abcdefabcdef"
+                raw = case["raw"].replace("{id}", target_id)
+                digest = id_of(raw + " changed" if case.get("badDigest") else raw)
+                pointer = dict(type="endorses", target=case["target"], line_id=target_id, resolved=True)
+                line = dict(loc=dict(lines=[1, 1], line_id=digest), pointers=[pointer])
+                if "extraTarget" in case:
+                    line["pointers"].append(dict(pointer, target=case["extraTarget"]))
+                self.assertEqual(endorsement_in(dict(text=raw), line), case["result"] == "approved")
+
     def test_metadata_does_not_hide_a_dismissal(self):
         raw = ("- [endorsed] (unsourced - owner fiat, see [[Notes (old)]]) Dismissed "
                "[[Launch#^abcdefabcdef]] #stated (by:alice 2026-10-02) (2026-10-02)")

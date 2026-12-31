@@ -351,6 +351,34 @@ test('the inferred reason is unconfirmed, and is not a decision or part of this 
   assert.ok(!data.decisions.some((d) => d.lines.includes(reason)));
 });
 
+const reviewCases = new URL('../../../examples/current-answer/review_cases.json', import.meta.url);
+for (const c of JSON.parse(readFileSync(reviewCases, 'utf8'))) {
+  test(`shared review: ${c.name}`, async () => {
+    const answers = structuredClone(/** @type {any} */ (story.states['after']));
+    const read = answers.reads[NOTE];
+    const raw = c.raw.replaceAll('{id}', idOf(reason));
+    const id = await lineId(raw.slice(2) + (c.badDigest ? ' changed' : ''));
+    const review = like(friday, {
+      category: 'endorsed',
+      pointers: [{ type: 'endorses', target: c.target, line_id: idOf(reason), resolved: true }],
+    }, id);
+    if (c.extraTarget) review.pointers.push({
+      type: 'endorses', target: c.extraTarget, line_id: idOf(reason), resolved: true,
+    });
+    read.lines.push(review);
+    read.text = read.text.trimEnd() + '\n' + raw + '\n';
+    const n = read.text.trimEnd().split('\n').length;
+    review.loc.lines = [n, n];
+    const memory = new Memory(answers, []);
+    await memory.verifyReviews();
+    const path = c.target.endsWith('.md') ? c.target : NOTE;
+    const claim = like(reason, { loc: { ...reason.loc, note: path } });
+    const support = supportOf(claim, NOW, memory.lines, [{ path, title: 'Harbor shipping' }],
+      (line) => memory.raw.get(memory.key(line)));
+    assert.equal(support, c.result === 'approved' ? 'confirmed' : 'unconfirmed');
+  });
+}
+
 test('a review must carry the id of its own words', async () => {
   const answers = structuredClone(/** @type {any} */ (story.states['after']));
   const read = answers.reads[NOTE];

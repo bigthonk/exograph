@@ -173,35 +173,72 @@ export function supportOf(line, day, lines, notes, raw) {
           p.resolved &&
           !p.cut &&
           p.line_id === idOf(line) &&
-          pointsHere(p.target) &&
-          isEndorsement(raw(other), p.target, idOf(line)),
-      ),
+          pointsHere(p.target),
+      ) &&
+      isEndorsement(raw(other), other.pointers),
   );
   return endorsed ? 'confirmed' : 'unconfirmed';
 }
 
-/** Review also writes a dismissal as [endorsed].
- * @param {string | undefined} raw @param {string} title @param {string} line */
-function isEndorsement(raw, title, line) {
+/** @param {RegExpExecArray} match */
+function realDates(match) {
+  return match.slice(1).every((date) => {
+    if (!date) return true;
+    const day = (date + '-01-01').slice(0, 10);
+    const time = Date.parse(day);
+    return Number.isFinite(time) && new Date(time).toISOString().startsWith(day);
+  });
+}
+
+/** Review also writes a dismissal as [endorsed]. As in parseLine and endorsement.py,
+ * find the tokens on a mask and remove them only after all boundaries are known.
+ * @param {string | undefined} raw @param {ObsLine['pointers']} pointers */
+function isEndorsement(raw, pointers) {
   if (!raw || raw.includes('\uFFFD') || !/^\s*- \[endorsed\] /.test(raw)) return false;
-  // As in parseLine, protect code paths and wiki titles while removing metadata.
-  // Keep the target only if it survives as an ordinary link rather than a citation.
-  const words = raw
-    .replace(/^\s*- \[endorsed\] /, '')
-    .replace(/(?<![\p{L}\p{N}])code:\/\/\S+@[0-9a-f]{7,64}(?![0-9a-f])/gu, 'anchor')
-    .replace(/\[\[[^[\]]+\]\]/g, (link) => {
-      const target = link.slice(2, -2).split('|')[0]?.trim() ?? '';
+  const text = raw.replace(/^\s*- \[endorsed\] /, '');
+  // String offsets in matchAll refer to UTF-16 code units.
+  const mask = text.split('');
+  const words = text.split('');
+  /** @type {{ start: number, end: number, title: string, line: string }[]} */
+  const targets = [];
+  for (const m of text.matchAll(/(?<![\p{L}\p{N}])code:\/\/(\S+)@[0-9a-f]{7,64}(?![0-9a-f])/gu)) {
+    if (m[1].split('#')[0].split('/').every(Boolean)) mask.fill(' ', m.index, m.index + m[0].length);
+  }
+  for (const m of text.matchAll(/\[\[([^\[\]]+)\]\]/g)) {
+    let start = m.index;
+    let end = start + m[0].length;
+    const target = m[1].split('|')[0].trim();
+    if (!target || mask.slice(start, end).join('') !== m[0]) continue;
+    if (/(?<![\p{L}\p{N}_])src:$/u.test(text.slice(0, start))) {
+      start -= 4;
+      const at = /^ (?:@m\d+\b|@(\d{4}(?:-\d{2}){0,2})\b|p\.\d+\b)/.exec(text.slice(end));
+      if (at && realDates(at)) end += at[0].length;
+      words.fill('', start, end);
+    } else {
       const hash = target.lastIndexOf('#^');
-      return hash >= 0 && target.slice(0, hash).trim() === title && target.slice(hash + 2) === line
-        ? '[[target]]' : '[[link]]';
-    })
-    .replace(/(?<![\p{L}\p{N}_])src:\[\[(?:target|link)\]\](?: (?:@m\d+|@\d{4}(?:-\d{2}){0,2}|p\.\d+)\b)?/gu, '')
-    .replace(/@effective(?::\d{4}(?:-\d{2}){0,2}\b|\[\d{4}(?:-\d{2}){0,2},[ \t]*(?:\d{4}(?:-\d{2}){0,2})?\))/g, '')
-    .replace(/(?<!\S)#(?:stated|inferred|hunch)(?![\p{L}\p{N}_-])/gu, '')
-    .replace(/\(by:[a-z0-9][A-Za-z0-9-]*(?:@[0-9a-f]{8})? \d{4}(?:-\d{2}){0,2}\)/g, '')
-    .replace(/\(unsourced - owner fiat, [^)]*\)/g, '')
-    .trim();
-  return words.includes('[[target]]') && !words.startsWith('Dismissed');
+      if (hash >= 0 && /^[0-9a-f]{12}$/.test(target.slice(hash + 2))) {
+        targets.push({ start, end, title: target.slice(0, hash).trim(), line: target.slice(hash + 2) });
+      }
+    }
+    mask.fill(' ', start, end);
+  }
+
+  const masked = mask.join('');
+  for (const pattern of [
+    /@effective(?::(\d{4}(?:-\d{2}){0,2})\b|\[(\d{4}(?:-\d{2}){0,2}),[ \t]*(\d{4}(?:-\d{2}){0,2})?\))/g,
+    /\(by:[a-z0-9][A-Za-z0-9-]*(?:@[0-9a-f]{8})? (\d{4}(?:-\d{2}){0,2})\)/g,
+    /(?<!\S)#(?:stated|inferred|hunch)(?![\p{L}\p{N}_-])/gu,
+    /\(unsourced - owner fiat, (?=[^)]*[^\s)])[^)]*\)/g,
+    /\((\d{4}(?:-\d{2}){0,2})\)(?=\s*$)/g,
+  ]) {
+    for (const m of masked.matchAll(pattern)) {
+      if (realDates(m)) words.fill('', m.index, m.index + m[0].length);
+    }
+  }
+  if (words.join('').trimStart().startsWith('Dismissed')) return false;
+  const links = targets.filter(({ start, end }) => !words.slice(start, end).includes(''));
+  return pointers.every((p) => p.type !== 'endorses' ||
+    links.some(({ title, line }) => title === p.target && line === p.line_id));
 }
 
 /**

@@ -2,11 +2,13 @@ import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import reviewCases from '../../../../examples/current-answer/review_cases.json';
 import { ApiError, type ApiClient } from '../../api/client';
 import type { ObsLine } from '../../api/generated';
 import { quietCanvas, renderApp } from '../../atlas/test-helpers';
 import { readSeen, viewerOf } from '../../recap/morning/seen';
 import { compare } from '../effective-changes/compare';
+import { refreshFollowups } from '../followups/refresh';
 import { loadProject } from '../load';
 import { STORAGE_KEY, resetMemory } from '../memory';
 import { briefingHref, topFolder } from '../scope';
@@ -386,6 +388,78 @@ function dismissal(line: ObsLine, rewrite: (line: ObsLine, raw: string) => void)
   line.sources = [];
   line.unsourced = 'review inbox';
 }
+
+// Both readers must see the original review through the same verification at load.
+it.each(reviewCases)(
+  'shared review $name',
+  async ({ target, raw, badDigest, result, extraTarget }) => {
+    const vault = PROJECT.vault;
+    const note = target.endsWith('.md') ? target : SHIPPING;
+    const renamed = <T,>(value: T): T =>
+      JSON.parse(JSON.stringify(value).replaceAll(SHIPPING, note)) as T;
+    async function load(line: string) {
+      const { approval, rewrite, reviews } = fixture();
+      dismissal(approval, rewrite);
+      const text = raw.replaceAll('{id}', line);
+      rewrite(approval, text);
+      if (badDigest) approval.loc.line_id = hash(text + ' changed');
+      approval.pointers = [{ type: 'endorses', target, line_id: line, resolved: true }];
+      if (extraTarget)
+        approval.pointers.push({
+          type: 'endorses',
+          target: extraTarget,
+          line_id: line,
+          resolved: true,
+        });
+      const api = harborClient({
+        override: ({ route, args }) => {
+          if (route === 'graph') return renamed(HARBOR.vaults[vault]?.[0]);
+          if (route === 'read') {
+            const path = (args as { note: string }).note;
+            if (path === REFUNDS) return reviews;
+            if (path === note) return renamed(harborRead(SHIPPING));
+          }
+          return undefined;
+        },
+      });
+      return loadProject(api, { vault, folder: null });
+    }
+
+    const project = await load(LINE.scheduled);
+    const { upcoming } = compare(project, TODAY, TODAY);
+    const checks = approvalChecks(project, upcoming, TODAY);
+    const change = upcoming.find((entry) => entry.line === LINE.scheduled);
+    if (!change) throw new Error('Missing upcoming decision');
+    const status = {
+      approved: 'covered',
+      dismissal: undefined,
+      ambiguous: 'confirm',
+      invalid: 'unknown',
+    };
+    expect.soft(checks.get(change)?.status).toBe(status[result as keyof typeof status]);
+
+    const [answer] = refreshFollowups({
+      project: await load(LINE.inference),
+      asOf: TODAY,
+      kept: [
+        {
+          kind: 'question',
+          original: { vault, note, line: LINE.question },
+          answer: { vault, note, line: LINE.inference },
+          approvals: [],
+          disposition: 'deferred',
+        },
+      ],
+    });
+    expect([answer?.status, answer?.reason]).toEqual(
+      result === 'approved'
+        ? ['answered', 'endorsed']
+        : result === 'dismissal'
+          ? ['unresolved', 'no-approval']
+          : ['inaccessible', 'approval'],
+    );
+  },
+);
 
 it.each(['words', 'note'])('does not approve with mismatched review %s', async (fault) => {
   const { approval, rewrite, reviews, open } = fixture();

@@ -366,7 +366,8 @@ class Line:
         self.obs = obs
         self.quote = quote
         self.key = key_of(obs["loc"])
-        self.review_only = obs["category"] == "endorsed" and not is_endorsement(quote, obs["loc"]["line_id"])
+        self.review_only = obs["category"] == "endorsed" and not is_endorsement(
+            quote, obs["loc"]["line_id"], obs["pointers"])
         self.source_notes = []
         # The links leave out a citation of a line (`#^`) that its file does not hold.
         self.cites_line = any(at and cites for _, at, cites, _ in links_of(quote))

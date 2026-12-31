@@ -468,6 +468,9 @@ class ReplayClient:
 class ObsRecord:
     """One verified observation line read from an Exograph note."""
 
+    def is_endorsement(self):
+        return is_endorsement(self.raw_line, self.line_id, self.obs.get("pointers", []))
+
     def __init__(self, vault, note, checksum, obs, raw_line, text):
         self.vault = vault
         self.note = note
@@ -835,7 +838,7 @@ def evaluate_all_states(all_records, records_by_id, edge_set, day):
     endorse_edges = {}  # target_key -> list[endorser_key]
     for fk, rel, tk in sorted(edge_set):
         if (rel == "endorses" and fk in all_records and tk in all_records
-                and is_endorsement(all_records[fk].raw_line, all_records[fk].line_id)):
+                and all_records[fk].is_endorsement()):
             endorse_edges.setdefault(tk, []).append(fk)
 
     # Start with no confirmed human endorsements; iteratively compute active endorsements
@@ -1382,7 +1385,7 @@ def build_packet_data(
         adj = {}
         for fk, rel, tk in edge_set:
             # Keep the edge in the record without joining claims through a dismissal.
-            if rel == "endorses" and not is_endorsement(all_records[fk].raw_line, all_records[fk].line_id):
+            if rel == "endorses" and not all_records[fk].is_endorsement():
                 continue
             adj.setdefault(fk, set()).add(tk)
             adj.setdefault(tk, set()).add(fk)
@@ -1492,7 +1495,7 @@ def build_packet_data(
     related_actions = []
     reviews = review_history(
         (k for k, rec in all_records.items()
-         if rec.category == "endorsed" and not is_endorsement(rec.raw_line, rec.line_id)),
+         if rec.category == "endorsed" and not rec.is_endorsement()),
         supersedes_out)
     raw_claim_pool = set()
     upcoming_count = 0
