@@ -22,6 +22,36 @@ const supplies = paint.responses.find((r) => 'max_lines' in r.args && r.args.max
 const href = '/inspect?vault=org&note=policies%2Fsupplies.md&line=';
 const day = '&as_of=2026-04-20';
 
+it('keeps the selected comparison when a correction is cancelled in the drawer', async () => {
+  setViewportWidth(390);
+  const user = userEvent.setup();
+  const client = scriptedClient((tool) =>
+    tool === 'read' ? supplies : { edges: [], more: false },
+  );
+  client.session = () => Promise.resolve({ ...SESSION, vaults: { read: ['org'], write: ['org'] } });
+  client.openSession = () => Promise.resolve('correction');
+  client.closeSession = () => Promise.resolve();
+  const router = createMemoryRouter(ROUTES, { initialEntries: [href + '49a6b7a52d64'] });
+  render(
+    <ThemeProvider>
+      <SessionProvider client={client}>
+        <RouterProvider router={router} />
+      </SessionProvider>
+    </ThemeProvider>,
+  );
+  await user.click(await screen.findByRole('button', { name: 'Why this line' }));
+  await user.click(await screen.findByRole('button', { name: 'Compare corrections' }));
+  const second = await screen.findByRole('combobox', { name: 'Second correction' });
+  await user.selectOptions(second, within(second).getByRole('option', { name: /Cedar —/ }));
+  await screen.findByText('Last shared observation');
+  await user.click(screen.getByRole('button', { name: /^Correct/ }));
+  await screen.findByRole('dialog', { name: /^Correct line / });
+  await user.keyboard('{Escape}');
+  await screen.findByRole('dialog', { name: 'Why this line' });
+  expect(screen.getByRole('combobox', { name: 'First correction' })).toHaveDisplayValue(/Birch/);
+  expect(screen.getByRole('combobox', { name: 'Second correction' })).toHaveDisplayValue(/Cedar/);
+});
+
 it.each([
   new ApiError(0, 'network', 'Offline'),
   new ApiError(429, 'internal', 'Rate limited'),

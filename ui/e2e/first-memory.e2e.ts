@@ -345,13 +345,15 @@ test('correction drafts on an empty root survive a local restart in quick captur
       expect(afterQc[1]).toContain('[supersedes] Kestrel launches on Saturday');
 
       // 2. Inspector "Correct line …": Append while stopped, then restart and recover.
+      await page.setViewportSize({ width: 390, height: 844 });
       await page.getByRole('link', { name: 'Open this memory' }).click();
       await expect(page.locator('[role="option"][aria-selected="true"]')).toContainText(
         'Kestrel launches on Saturday',
       );
+      await page.getByRole('button', { name: 'Why this line' }).click();
       await page
-        .getByRole('button', { name: /Correct/ })
-        .first()
+        .getByRole('dialog', { name: 'Why this line' })
+        .getByRole('button', { name: /^Correct/ })
         .click();
       const inspectorDialog = page.getByRole('dialog', { name: /^Correct line / });
       const text = inspectorDialog.getByLabel('Text', { exact: true });

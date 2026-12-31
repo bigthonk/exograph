@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 
 import type { Locator, Page } from '@playwright/test';
 
+import { noteLines } from './support/disk.ts';
 import {
   StdioAgent,
   type UiServer,
@@ -236,6 +237,79 @@ test.describe('the Why panel', () => {
           await expect(marked).toContainText(text);
           await page.clock.resume();
         });
+  });
+
+  test('corrects a line by touch from Why this line on a phone', async ({ browser }) => {
+    const context = await newContext(browser, {
+      hasTouch: true,
+      viewport: { width: 390, height: 844 },
+    });
+    try {
+      const page = await context.newPage();
+      await open(page, server(), href('rows.md'));
+      const list = page.getByRole('listbox', { name: 'Lines of Rows' });
+      await list.getByRole('option', { name: ROWS[0] }).tap();
+      const drawer = page.getByRole('dialog', { name: 'Why this line' });
+      await drawer.getByRole('button', { name: 'Close' }).tap();
+      const whyButton = page.getByRole('button', { name: 'Why this line' });
+      await whyButton.tap();
+      const correct = drawer.getByRole('button', { name: /^Correct/ });
+      await correct.tap();
+      const dialog = page.getByRole('dialog', { name: /^Correct line / });
+      const text = dialog.getByLabel('Text', { exact: true });
+      await expect(text).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(correct).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(whyButton).toBeFocused();
+
+      await whyButton.tap();
+      const endorse = drawer.getByRole('button', { name: /^Endorse/ });
+      await endorse.tap();
+      const endorsement = page.getByRole('dialog', { name: /^Endorse line / });
+      const words = endorsement.getByLabel('Text', { exact: true });
+      await expect(words).toBeFocused();
+      const draft = `Confirmed at the desk: ${await words.inputValue()}`;
+      await words.fill(draft);
+      await page.setViewportSize({ width: 1100, height: 800 });
+      await expect(page.getByRole('complementary', { name: 'Why this line' })).toBeVisible();
+      await expect(words).toHaveValue(draft);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(whyButton).toBeVisible();
+      await expect(words).toHaveValue(draft);
+      await expect(words).toBeFocused();
+      await endorsement.getByRole('button', { name: 'Cancel' }).tap();
+      await expect(endorse).toBeFocused();
+      await page.keyboard.press('Escape');
+      // The wide layout removed the original drawer opener. Fall back to the list.
+      await expect(list).toBeFocused();
+
+      await page.setViewportSize({ width: 1100, height: 800 });
+      const sidebar = page.getByRole('complementary', { name: 'Why this line' });
+      await sidebar.getByRole('button', { name: /^Correct/ }).tap();
+      await expect(text).toBeFocused();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(whyButton).toBeVisible();
+      await dialog.getByRole('button', { name: 'Cancel' }).tap();
+      await expect(list).toBeFocused();
+
+      await whyButton.tap();
+      await correct.tap();
+      await expect(text).toBeFocused();
+      await text.tap();
+      const corrected = (await text.inputValue()).replace('nine', 'eight');
+      await text.fill(corrected);
+      await dialog.getByText('Unsourced', { exact: true }).tap();
+      await dialog.getByLabel('Where the owner stated it').fill('staff meeting');
+      await dialog.getByRole('button', { name: 'Append' }).tap();
+      await expect(list).toBeFocused();
+      await expect(list.getByRole('option', { selected: true })).toContainText('opens at eight');
+      expect(
+        noteLines(root, VAULT, 'rows.md').filter((line) => line.includes('[supersedes]')),
+      ).toEqual([expect.stringContaining(`[supersedes] ${corrected}`)]);
+    } finally {
+      await context.close();
+    }
   });
 
   for (const theme of ['light', 'dark'] as const) {

@@ -1074,6 +1074,11 @@
     },
     {
       "file": "why-panel.e2e.ts",
+      "title": "the Why panel › corrects a line by touch from Why this line on a phone",
+      "areas": ["editing", "keyboard"]
+    },
+    {
+      "file": "why-panel.e2e.ts",
       "title": "the Why panel › passes axe beside the note and in the drawer, light, and Tab reaches every part",
       "areas": ["accessibility", "keyboard"]
     },

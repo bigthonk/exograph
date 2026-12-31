@@ -34,12 +34,15 @@ const FOCUSABLE =
   'a[href], summary, button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function LineageDrawer({
+  suspended,
   panel,
   onClose,
   returnFocus,
   fallbackFocus,
   children,
 }: {
+  /** Keep the comparison mounted while the composer owns the focus. */
+  suspended: boolean;
   panel: RefObject<HTMLDivElement | null>;
   onClose: () => void;
   /** What gets the focus back on close: the line list, or the button that opened it. */
@@ -48,12 +51,13 @@ export function LineageDrawer({
   children: ReactNode;
 }) {
   // The frame's keys (g chords, /, ?) go quiet behind it, as the view's own do.
-  useOverlay(true);
+  useOverlay(!suspended);
   const [host] = useState(() => document.createElement('div'));
 
   // First in, last out: the app turns inert before the panel takes the focus, and comes
   // back before the focus goes back to it.
   useEffect(() => {
+    if (suspended) return;
     document.body.append(host);
     const behind = [...document.body.children].filter(
       (el) => el !== host && !el.hasAttribute('inert'),
@@ -63,9 +67,10 @@ export function LineageDrawer({
       for (const el of behind) el.removeAttribute('inert');
       host.remove();
     };
-  }, [host]);
+  }, [host, suspended]);
 
   useEffect(() => {
+    if (suspended) return;
     const back = returnFocus.current;
     panel.current?.focus();
     return () => {
@@ -76,11 +81,12 @@ export function LineageDrawer({
         fallbackFocus();
       }
     };
-  }, [panel, returnFocus, fallbackFocus]);
+  }, [panel, returnFocus, fallbackFocus, suspended]);
 
   // A link or Retry verification can disappear on any render. Keep Escape and Tab
   // working when the focused control is removed and the page behind is inert.
   useEffect(() => {
+    if (suspended) return;
     if (document.activeElement === document.body) panel.current?.focus({ preventScroll: true });
   });
 
