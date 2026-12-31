@@ -206,7 +206,7 @@ export class AtlasEngine {
     });
     themes.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-theme', 'data-motion'],
+      attributeFilter: ['data-theme', 'data-motion', 'style'],
     });
     this.cleanups.push(() => {
       themes.disconnect();
@@ -596,6 +596,7 @@ export class AtlasEngine {
         asOf: p.asOf,
         extraEdges: p.extraEdges,
         openGroup: p.openGroup ?? null,
+        textScale: pal.textScale ?? 1,
       });
       this.drawn = p.scene.world.groups ? new Set(plan.discs.map((n) => n.key)) : null;
       const kinds = new Map<string, VaultKind>(p.scene.world.islands.map((i) => [i.id, i.kind]));

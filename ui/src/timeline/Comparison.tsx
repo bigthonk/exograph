@@ -135,7 +135,7 @@ export function CompareToggle() {
       <Button
         id={TOGGLE_ID}
         variant={open ? 'primary' : 'secondary'}
-        className="h-8 aria-disabled:cursor-not-allowed aria-disabled:border-line-control aria-disabled:bg-surface-2 aria-disabled:text-fg-subtle"
+        className="min-h-8 aria-disabled:cursor-not-allowed aria-disabled:border-line-control aria-disabled:bg-surface-2 aria-disabled:text-fg-subtle"
         aria-expanded={open}
         aria-controls={open ? PANEL_ID : undefined}
         aria-disabled={!selected || undefined}
@@ -1667,7 +1667,7 @@ function OpenComparison({
               here.
             </span>
             <Button
-              className="h-7 text-sm"
+              className="min-h-7 text-sm"
               onClick={() => {
                 // The button goes with the answer: the heading takes the focus.
                 pointed.retry();
@@ -1691,7 +1691,7 @@ function OpenComparison({
         {changes.length > 0 ? (
           <p>
             <Button
-              className="h-8 text-sm"
+              className="min-h-8 text-sm"
               onClick={() => {
                 // The button goes with what it replaces: the heading takes the focus.
                 set({ compare: compareValue(changes[0] ?? null), source: null });
@@ -1740,7 +1740,7 @@ function OpenComparison({
           <div className="flex items-center gap-2">
             <Button
               variant="ghost"
-              className="h-7 text-sm aria-disabled:cursor-not-allowed aria-disabled:text-fg-subtle aria-disabled:hover:bg-transparent"
+              className="min-h-7 text-sm aria-disabled:cursor-not-allowed aria-disabled:text-fg-subtle aria-disabled:hover:bg-transparent"
               aria-disabled={index === 0 || undefined}
               onClick={() => {
                 step(index - 1);
@@ -1753,7 +1753,7 @@ function OpenComparison({
             </span>
             <Button
               variant="ghost"
-              className="h-7 text-sm aria-disabled:cursor-not-allowed aria-disabled:text-fg-subtle aria-disabled:hover:bg-transparent"
+              className="min-h-7 text-sm aria-disabled:cursor-not-allowed aria-disabled:text-fg-subtle aria-disabled:hover:bg-transparent"
               aria-disabled={index === changes.length - 1 || undefined}
               onClick={() => {
                 step(index + 1);
@@ -1765,7 +1765,7 @@ function OpenComparison({
         ) : null}
         <Button
           variant="ghost"
-          className="ml-auto h-7 text-sm"
+          className="ml-auto min-h-7 text-sm"
           onClick={() => {
             set({ compare: null, source: null });
             document.getElementById(TOGGLE_ID)?.focus();
@@ -1798,7 +1798,7 @@ function OpenComparison({
             source.
           </span>
           <Button
-            className="h-7 text-sm"
+            className="min-h-7 text-sm"
             onClick={() => {
               // The button goes with the answer: the heading takes the focus.
               retry();

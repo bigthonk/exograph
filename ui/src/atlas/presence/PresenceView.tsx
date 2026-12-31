@@ -11,7 +11,7 @@ export type ProjectTarget = (target: FiringPlace) => { x: number; y: number } | 
 
 function Badge({ number }: { number: number }) {
   return (
-    <span className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full border border-surface bg-fg px-1 font-mono text-xs text-surface">
+    <span className="inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded-full border border-surface bg-fg px-1 font-mono text-xs text-surface">
       {number}
     </span>
   );

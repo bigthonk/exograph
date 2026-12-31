@@ -6,6 +6,7 @@ import type { MapChild } from '../../api/generated';
 import { useToolQuery } from '../../api/hooks';
 import { inspectHref } from '../../provenance';
 import { hashString, seeded } from '../hash';
+import { useTextScale } from '../textScale';
 import type { Anchor } from './anchors';
 import { baseName } from './place';
 import './ink.css';
@@ -40,8 +41,21 @@ type BranchProps = {
   radius: number;
   large: boolean;
   dim: boolean;
+  textScale: number;
 };
-function Branch({ item, pos, active, inspect, repo, open, k, radius, large, dim }: BranchProps) {
+function Branch({
+  item,
+  pos,
+  active,
+  inspect,
+  repo,
+  open,
+  k,
+  radius,
+  large,
+  dim,
+  textScale,
+}: BranchProps) {
   const { data } = useToolQuery(
     'map',
     item.kind === 'dir' && large && (item.files <= 128 || active || k > 1)
@@ -100,7 +114,12 @@ function Branch({ item, pos, active, inspect, repo, open, k, radius, large, dim 
             />
             <circle cx={p.x} cy={p.y} r={Math.max(3, 6 / k)} fill="transparent" />
             {k > 1.65 && idx < Math.min(12, Math.floor(k * 2)) && (
-              <text x={p.x} y={p.y - 6} fontSize={12 / k} className="ink-label">
+              <text
+                x={p.x}
+                y={p.y - 6 * textScale}
+                fontSize={(12 * textScale) / k}
+                className="ink-label"
+              >
                 {short(baseName(child.node))}
               </text>
             )}
@@ -135,8 +154,8 @@ function Branch({ item, pos, active, inspect, repo, open, k, radius, large, dim 
         {large && (
           <text
             x={pos.x}
-            y={pos.y + r + 16 / Math.sqrt(k)}
-            fontSize={14 / Math.max(1, k ** 0.86)}
+            y={pos.y + r + (16 * textScale) / Math.sqrt(k)}
+            fontSize={(14 * textScale) / Math.max(1, k ** 0.86)}
             fontWeight="600"
             className="ink-label"
           >
@@ -161,6 +180,7 @@ export function Structure({
   open: (s: string) => void;
 }) {
   const navigate = useNavigate();
+  const textScale = useTextScale();
   const matches = useContext(Mentions);
   const [showIdeas, setShowIdeas] = useState(true);
   const [page, setPage] = useState(0);
@@ -255,7 +275,8 @@ export function Structure({
     .filter((m) => m !== undefined);
   const space = showIdeas && ideas.length ? Math.min(300, Math.floor(size.w * 0.295)) : 0;
   const w = size.w - space;
-  const per = Math.max(3, Math.floor((h - 58) / 38));
+  const rowStep = Math.round(38 * textScale);
+  const per = Math.max(3, Math.floor((h - 58) / rowStep));
   const start = page * per >= ideas.length ? 0 : page * per;
   const mentions = ideas.slice(start, start + per).map((m, i) => {
     const id = 'mention:' + m.vault + '/' + m.note;
@@ -266,7 +287,7 @@ export function Structure({
       .replace(/[-_]+/g, ' ');
     const pos = {
       x: -w / 2 + space / 2 - 25 + Math.cos(i * 0.78) * 12,
-      y: (i - (Math.min(per, ideas.length - start) - 1) / 2) * 38,
+      y: (i - (Math.min(per, ideas.length - start) - 1) / 2) * rowStep,
     };
     const target = source
       ? inspectHref({ vault: m.vault, note: m.note, line: m.line_id })
@@ -459,22 +480,22 @@ export function Structure({
                       strokeWidth="1.1"
                     />
                     <text
-                      y="-1"
+                      y={-1 * textScale}
                       x="-12"
                       textAnchor="end"
-                      fontSize="12"
+                      fontSize={12 * textScale}
                       className="fill-map-ink"
                       fontWeight={focus?.id === m.id ? 650 : 450}
                     >
-                      {short(m.title, Math.max(5, Math.floor((space - 65) / 6.8)))}
+                      {short(m.title, Math.max(5, Math.floor((space - 65) / (6.8 * textScale))))}
                     </text>
                     <text
-                      y="11"
+                      y={11 * textScale}
                       x="-12"
                       textAnchor="end"
                       fontFamily="Georgia,serif"
                       fontStyle="italic"
-                      fontSize="11"
+                      fontSize={11 * textScale}
                       className="fill-map-ink-muted"
                     >
                       {m.source
@@ -516,7 +537,17 @@ export function Structure({
               {hubs.map(({ item, pos, large }) => (
                 <Branch
                   key={item.node}
-                  {...{ item, pos, large, repo, open, radius, inspect: setFocus, k: view.k }}
+                  {...{
+                    item,
+                    pos,
+                    large,
+                    repo,
+                    open,
+                    radius,
+                    inspect: setFocus,
+                    k: view.k,
+                    textScale,
+                  }}
                   active={focus?.id === item.node}
                   dim={!!focus && !related.has(item.node)}
                 />
@@ -526,8 +557,8 @@ export function Structure({
               <circle r="2.6" className="fill-map" />
               <text
                 className="ink-label"
-                y="-19"
-                fontSize={17 / Math.sqrt(view.k)}
+                y={-19 * textScale}
+                fontSize={(17 * textScale) / Math.sqrt(view.k)}
                 fontFamily="Georgia,serif"
                 fontStyle="italic"
               >
@@ -562,7 +593,11 @@ export function Structure({
                     strokeWidth="1.6"
                   />
                   {view.k > 1.45 && (
-                    <text y="-10" className="ink-label" fontSize={12 / view.k}>
+                    <text
+                      y={-10 * textScale}
+                      className="ink-label"
+                      fontSize={(12 * textScale) / view.k}
+                    >
                       {short(baseName(m.name), 23)}
                     </text>
                   )}

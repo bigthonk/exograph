@@ -81,7 +81,7 @@ export function LineRow({
         {superseded > 0 ? <SupersededMark count={superseded} /> : null}
         {drift && drift !== 'none' ? <DriftChip drift={drift} compact /> : null}
         {defect ? (
-          <span className="inline-flex h-6 items-center rounded-sm border border-warning bg-warning-soft px-2 text-sm font-medium text-warning">
+          <span className="inline-flex min-h-6 items-center rounded-sm border border-warning bg-warning-soft px-2 text-sm font-medium text-warning">
             defect
           </span>
         ) : null}

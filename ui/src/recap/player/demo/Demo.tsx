@@ -60,7 +60,7 @@ function Choice<T extends string>(props: {
         onChange={(event) => {
           props.onChange(event.target.value as T);
         }}
-        className="h-9 rounded-md border border-line-control bg-surface-2 px-2 text-md text-fg"
+        className="min-h-9 rounded-md border border-line-control bg-surface-2 px-2 py-1 text-md text-fg"
       >
         {props.options.map((option) => (
           <option key={option}>{option}</option>

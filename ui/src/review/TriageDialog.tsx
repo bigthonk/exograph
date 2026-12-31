@@ -418,7 +418,7 @@ function TriageForm({
     <div className="text-md text-fg-muted">
       <p>
         Writing as <span className="font-mono text-mono text-fg">{signed.caller.actor}</span>
-        <span className="ml-2 inline-flex h-6 items-center rounded-sm border border-line px-2 text-sm">
+        <span className="ml-2 inline-flex min-h-6 items-center rounded-sm border border-line px-2 text-sm">
           trust {signed.caller.identity_trust}
         </span>
       </p>
@@ -527,7 +527,7 @@ function TriageForm({
                   Where the owner stated it
                   <input
                     id={`${id}-where`}
-                    className="h-9 rounded-md border border-line-control bg-surface px-3 text-md font-normal"
+                    className="min-h-9 rounded-md border border-line-control bg-surface px-3 py-1 text-md font-normal"
                     value={unsourced}
                     onChange={(event) => {
                       setUnsourced(event.target.value);
@@ -543,7 +543,7 @@ function TriageForm({
                   Source title
                   <input
                     id={`${id}-source`}
-                    className="h-9 rounded-md border border-line-control bg-surface px-3 text-md font-normal"
+                    className="min-h-9 rounded-md border border-line-control bg-surface px-3 py-1 text-md font-normal"
                     value={source}
                     onChange={(event) => {
                       setSource(event.target.value);

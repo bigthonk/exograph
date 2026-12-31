@@ -616,6 +616,11 @@
       "areas": ["accessibility"]
     },
     {
+      "file": "motion-a11y.e2e.ts",
+      "title": "browser font size setting (issue 1552) › text grows proportionally at defaultFontSize=24 without clipping or sideways scroll",
+      "areas": ["accessibility"]
+    },
+    {
       "file": "note-panel.e2e.ts",
       "title": "the panel of a note on the Atlas › its current sentence is in sight in windows of many sizes, with nothing scrolled",
       "areas": ["graph"]

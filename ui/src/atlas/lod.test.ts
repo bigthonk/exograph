@@ -491,7 +491,7 @@ describe('a painted frame', () => {
     vi.unstubAllGlobals();
   });
 
-  function paint(scene: Scene, camera: Camera, s: FrameState) {
+  function paint(scene: Scene, camera: Camera, s: FrameState, palette: Palette = PALETTE) {
     withPath2D();
     const recorded = recordingContext();
     drawFrame(recorded.ctx, {
@@ -499,7 +499,7 @@ describe('a painted frame', () => {
       camera,
       viewport,
       dpr: 1,
-      palette: PALETTE,
+      palette,
       selected: s.selected,
       hovered: null,
       treeFocus: null,
@@ -611,6 +611,39 @@ describe('a painted frame', () => {
     expect(outside.every((n) => (alpha(n) ?? 1) < 0.5)).toBe(true);
     expect(recorded.ctx.globalAlpha).toBe(1);
   });
+
+  it('scales canvas label fonts and boxes when the root font size grows (issue 1552)', () => {
+    const { scene } = sceneOf(1000);
+    const fit = fitBounds(scene.world.bounds, viewport);
+    const scaled = paint(scene, fit, state({ textScale: 1.5 }), { ...PALETTE, textScale: 1.5 });
+    const vaultFont = scaled.calls.find((c) => c.name === 'fillText' && c.args[0] === 'org')?.font;
+    const countFont = scaled.calls.find(
+      (c) => c.name === 'fillText' && /^\d[\d,]* notes$/.test(String(c.args[0])),
+    )?.font;
+    expect(vaultFont).toBe('600 22.5px system-ui');
+    expect(countFont).toBe('500 18px system-ui');
+    const island = scene.world.byId.get('org') as Island;
+    const zoomed = planFrame(
+      scene,
+      { x: island.cx, y: island.cy, zoom: 1 },
+      viewport,
+      state({ textScale: 1.5 }),
+    );
+    expect(zoomed.titles.length).toBeGreaterThan(0);
+    expect(zoomed.titles.every((t) => t.label.height === 24)).toBe(true);
+    const labels: Label[] = zoomed.titles.map((t) => t.label);
+    for (let i = 0; i < labels.length; i++) {
+      for (let j = i + 1; j < labels.length; j++) {
+        const a = labels[i];
+        const b = labels[j];
+        if (!a || !b) continue;
+        const collides =
+          Math.abs(a.x - b.x) * 2 < a.width + b.width + 8 &&
+          Math.abs(a.y - b.y) * 2 < a.height + b.height + 2;
+        expect(collides).toBe(false);
+      }
+    }
+  });
 });
 
 describe('the palette', () => {
@@ -618,9 +651,11 @@ describe('the palette', () => {
     const page = document.createElement('div');
     document.body.append(page);
     const colours = () => {
-      return Object.entries<string | Record<string, string>>({ ...readPalette(page) })
-        .filter(([key]) => key !== 'font')
-        .flatMap(([, v]) => (typeof v === 'string' ? [v] : Object.values(v)));
+      return Object.entries<string | number | Record<string, string>>({ ...readPalette(page) })
+        .filter(([key]) => key !== 'font' && key !== 'textScale')
+        .flatMap(([, v]) =>
+          typeof v === 'string' ? [v] : typeof v === 'object' ? Object.values(v) : [],
+        );
     };
     // Each theme gives every token a value of its own, so a fixed colour would show.
     for (const theme of ['light', 'dark']) {
@@ -642,6 +677,12 @@ describe('the palette', () => {
         },
       });
     }
+    page.style.fontSize = '24px';
+    expect(readPalette(page).textScale).toBe(1.5);
+    page.style.fontSize = '20px';
+    expect(readPalette(page).textScale).toBe(1.25);
+    page.style.fontSize = '16px';
+    expect(readPalette(page).textScale).toBe(1);
     page.remove();
   });
 });

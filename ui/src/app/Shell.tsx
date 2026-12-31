@@ -265,7 +265,7 @@ function AddMemory() {
       }}
       aria-haspopup="dialog"
       title="Add a memory"
-      className="flex h-8 min-w-8 items-center justify-center gap-2 rounded-md border border-line-control bg-surface px-2 text-md font-medium text-fg hover:bg-surface-2"
+      className="flex min-h-8 min-w-8 items-center justify-center gap-2 rounded-md border border-line-control bg-surface px-2 py-1 text-md font-medium text-fg hover:bg-surface-2"
     >
       <PlusIcon size={16} />
       {/* Hidden from sight where the bar is short, never from assistive technology. */}
@@ -519,7 +519,7 @@ export function Shell() {
           Skip to content
         </a>
         <aside className="z-10 hidden w-60 shrink-0 flex-col overflow-y-auto border-r border-line bg-surface md:flex">
-          <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-5">
+          <div className="flex min-h-14 shrink-0 items-center gap-3 border-b border-line px-5 py-2">
             <LogoMark size={22} className="text-accent" />
             <span className="text-lg font-semibold text-fg">Exograph</span>
           </div>
@@ -529,13 +529,13 @@ export function Shell() {
           </p>
         </aside>
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="z-10 flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-4 md:px-6">
+          <header className="z-10 flex min-h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-4 py-2 md:px-6">
             <button
               type="button"
               onClick={togglePalette}
               aria-haspopup="dialog"
               aria-keyshortcuts="Meta+K Control+K"
-              className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md border border-line-control bg-surface-2 px-3 text-md text-fg-subtle transition-colors duration-(--duration-fast) hover:text-fg-muted md:max-w-md"
+              className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md border border-line-control bg-surface-2 px-3 py-1 text-md text-fg-subtle transition-colors duration-(--duration-fast) hover:text-fg-muted md:max-w-md"
             >
               <SearchIcon size={16} className="shrink-0" />
               <span className="flex-1 truncate text-left">Search or jump to…</span>

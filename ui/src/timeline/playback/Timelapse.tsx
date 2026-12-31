@@ -76,7 +76,7 @@ function Body({ ticks, onDay, onEvidence, onTop }: TimelapseProps) {
   );
 }
 
-const FIELD = 'h-8 rounded-md border border-line-control bg-surface px-2 text-md text-fg';
+const FIELD = 'min-h-8 rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg';
 
 /** The range, how to read time, and the notes: asked for together, by Show. */
 function Range({
@@ -161,7 +161,7 @@ function Range({
             ))}
           </select>
         </Field>
-        <Button type="submit" variant="primary" className="h-8">
+        <Button type="submit" variant="primary" className="min-h-8">
           Show
         </Button>
       </div>

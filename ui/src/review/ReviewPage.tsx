@@ -145,7 +145,7 @@ function ItemCard({
       >
         <div className="flex flex-wrap items-center gap-2">
           <span
-            className={`inline-flex h-6 items-center rounded-sm border px-2 text-xs tracking-wide uppercase ${BADGE[item.kind]}`}
+            className={`inline-flex min-h-6 items-center rounded-sm border px-2 text-xs tracking-wide uppercase ${BADGE[item.kind]}`}
           >
             {KIND_WORDS[item.kind].one}
           </span>
@@ -212,7 +212,7 @@ function ItemCard({
           {pending?.stalled ? <Button onClick={onRetry}>Retry</Button> : null}
           <Link
             to={inspectHref({ vault: item.vault, note: item.note, line: item.line_id })}
-            className="inline-flex h-9 items-center rounded-md px-3 text-md font-medium text-fg-muted hover:bg-surface-2 hover:text-fg"
+            className="inline-flex min-h-9 items-center rounded-md px-3 py-1 text-md font-medium text-fg-muted hover:bg-surface-2 hover:text-fg"
             aria-label={`Open ${noteName(item.note)}, line ${item.line_id}, in the Inspector`}
           >
             Open

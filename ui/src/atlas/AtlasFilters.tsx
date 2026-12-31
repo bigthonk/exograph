@@ -102,7 +102,7 @@ export function AtlasFilters(props: AtlasFiltersProps) {
             onChange={(event) => {
               set({ folder: event.target.value === ALL_FOLDERS ? null : event.target.value });
             }}
-            className="h-8 rounded-md border border-line-control bg-surface-2 px-2 text-md text-fg"
+            className="min-h-8 rounded-md border border-line-control bg-surface-2 px-2 py-1 text-md text-fg"
           >
             <option value={ALL_FOLDERS}>All folders</option>
             {props.folders.map((f) => (
@@ -200,7 +200,7 @@ export function FilterSummary({
           : `${held.toLocaleString()} of ${total.toLocaleString()} notes loaded`}
       </span>
       {active > 0 ? (
-        <Button variant="ghost" className="h-7" onClick={onClear}>
+        <Button variant="ghost" className="min-h-7" onClick={onClear}>
           Clear filters
         </Button>
       ) : null}

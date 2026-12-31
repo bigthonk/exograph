@@ -56,14 +56,18 @@ export function placeFocus(
   nodes: readonly FocusNode[],
   edges: readonly FocusEdge[],
   room: number,
+  textScale = 1,
 ): FocusLayout {
   const compact = room < 560;
   const lane = compact ? 44 : 112;
+  const cardHeight = Math.round(CARD_HEIGHT * textScale);
+  const rowGap = Math.round(ROW_GAP * textScale);
+  const apartLabel = Math.round(APART_LABEL * textScale);
   // Room for the bent lines is taken only when two matches connect to each other.
   const matches = new Set(nodes.filter((n) => n.kind === 'match').map((n) => n.key));
   const bent = edges.some((e) => matches.has(e.from) && matches.has(e.to)) ? BEND : 0;
   const width = compact ? Math.max(80, Math.min(200, (room - 2 * PAD - lane - bent) / 2)) : 200;
-  const step = CARD_HEIGHT + ROW_GAP;
+  const step = cardHeight + rowGap;
   const groups = groupsOf(nodes, edges);
   const joined = groups.filter((g) => g.length > 1);
   const alone = groups.filter((g) => g.length === 1).flat();
@@ -103,7 +107,7 @@ export function placeFocus(
       .map(({ node }) => node);
     const bends = edges.some((e) => rows.has(e.from) && rows.has(e.to)) ? BEND : 0;
     const tallest = Math.max(left.length, right.length);
-    const at = put(bends + width + (right.length ? lane + width : 0), tallest * step - ROW_GAP);
+    const at = put(bends + width + (right.length ? lane + width : 0), tallest * step - rowGap);
     const column = (list: readonly FocusNode[], cx: number) => {
       const top = at.y + ((tallest - list.length) * step) / 2;
       list.forEach((node, i) => cards.push({ node, x: cx, y: top + i * step }));
@@ -119,19 +123,19 @@ export function placeFocus(
       y += rowHeight + GROUP_GAP;
       rowHeight = 0;
       apart = { x: PAD, y };
-      y += APART_LABEL;
+      y += apartLabel;
     }
     for (const node of alone) {
-      const at = put(width, CARD_HEIGHT);
+      const at = put(width, cardHeight);
       cards.push({ node, ...at });
     }
   }
   return {
     cards,
     byKey: new Map(cards.map((c) => [c.node.key, c])),
-    card: { width, height: CARD_HEIGHT },
+    card: { width, height: cardHeight },
     width: Math.max(...cards.map((c) => c.x + width), apart ? PAD + APART_WIDTH : 0) + PAD,
-    height: Math.max(...cards.map((c) => c.y + CARD_HEIGHT), 0) + PAD,
+    height: Math.max(...cards.map((c) => c.y + cardHeight), 0) + PAD,
     apart,
   };
 }

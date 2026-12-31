@@ -24,10 +24,11 @@ import { noteName } from './scope';
 import { CHANGE_WORDS, appliesText } from './time';
 
 const ACTION =
-  'inline-flex h-9 items-center rounded-md px-3 text-md font-medium text-fg-muted hover:bg-surface-2 hover:text-fg';
+  'inline-flex min-h-9 items-center rounded-md px-3 py-1 text-md font-medium text-fg-muted hover:bg-surface-2 hover:text-fg';
 const PRIMARY =
-  'inline-flex h-9 items-center rounded-md border border-line-control bg-surface px-3 text-md font-medium text-fg hover:bg-surface-2';
-const BADGE = 'inline-flex h-6 items-center rounded-sm border px-2 text-xs tracking-wide uppercase';
+  'inline-flex min-h-9 items-center rounded-md border border-line-control bg-surface px-3 py-1 text-md font-medium text-fg hover:bg-surface-2';
+const BADGE =
+  'inline-flex min-h-6 items-center rounded-sm border px-2 text-xs tracking-wide uppercase';
 
 /** The words of each group's badge, for an item that carries no kind of its own. */
 const GROUP_WORDS: Record<Group, string> = {

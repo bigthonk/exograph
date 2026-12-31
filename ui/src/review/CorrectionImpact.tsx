@@ -23,7 +23,8 @@ import {
 import { INDEX_POLL_MS, INDEX_WAIT_MS } from './indexed';
 
 const LINK = 'font-medium text-accent underline underline-offset-2';
-const BADGE = 'inline-flex h-6 items-center rounded-sm border px-2 text-xs tracking-wide uppercase';
+const BADGE =
+  'inline-flex min-h-6 items-center rounded-sm border px-2 text-xs tracking-wide uppercase';
 
 const STATUS_BADGE: Record<DependentStatus, { label: string; tone: string }> = {
   inspected: { label: 'Inspected', tone: 'border-success bg-success-soft text-success' },

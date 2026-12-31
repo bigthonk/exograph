@@ -107,7 +107,7 @@ export function SignIn({
             setInput(event.target.value);
             setInvalidLink(false);
           }}
-          className="h-9 w-full rounded-md border border-line-control bg-surface px-3 font-mono text-mono text-fg"
+          className="min-h-9 w-full rounded-md border border-line-control bg-surface px-3 py-1 font-mono text-mono text-fg"
         />
         <div className="flex justify-end">
           <Button type="submit" variant="primary" disabled={!input.trim()}>

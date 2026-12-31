@@ -1,7 +1,7 @@
 // Reduced motion (design spec 10) and an axe-core WCAG 2.2 AA check of every view and
 // overlay, in light and dark (design spec 3.6, 11).
 
-import type { Locator, Page } from '@playwright/test';
+import { chromium, type Locator, type Page } from '@playwright/test';
 
 import {
   type World,
@@ -260,5 +260,126 @@ test.describe('axe-core, WCAG 2.2 AA', () => {
     await tell('release');
     await settled(page, 'the map again');
     await expect(graph).toBeHidden();
+  });
+});
+
+/** Median computed font-size (in px) of visible text nodes on the page. */
+function medianVisibleFontSize(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const sizes: number[] = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.textContent?.trim()) continue;
+      const el = node.parentElement;
+      if (!el) continue;
+      const style = getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 1 || rect.height <= 1) continue;
+      const px = Number.parseFloat(style.fontSize);
+      if (Number.isFinite(px) && px > 0) sizes.push(px);
+    }
+    sizes.sort((a, b) => a - b);
+    const mid = Math.floor(sizes.length / 2);
+    return sizes.length % 2 === 1
+      ? (sizes[mid] ?? 0)
+      : ((sizes[mid - 1] ?? 0) + (sizes[mid] ?? 0)) / 2;
+  });
+}
+
+test.describe('browser font size setting (issue 1552)', () => {
+  test('text grows proportionally at defaultFontSize=24 without clipping or sideways scroll', async ({
+    page,
+    world,
+  }) => {
+    const views = [
+      ['/briefing', 'Briefing'],
+      ['/search', 'Search'],
+      ['/inspect', 'Inspector'],
+      ['/setup', 'Setup'],
+      ['/atlas', 'Atlas'],
+      ['/status', 'Status'],
+      ['/review', 'Review'],
+      ['/activity', 'Activity'],
+    ] as const;
+
+    // Baseline at the default 16px browser font size.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const baseline = new Map<string, number>();
+    for (const [path, heading] of views) {
+      await open(page, world.alice, path);
+      await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
+      baseline.set(path, await medianVisibleFontSize(page));
+    }
+
+    // Real Chromium started with the browser's "Very large" (24px) default font size.
+    const largeBrowser = await chromium.launch({
+      args: ['--blink-settings=defaultFontSize=24'],
+    });
+    try {
+      const context = await newContext(largeBrowser, { viewport: { width: 1280, height: 800 } });
+      const largePage = await context.newPage();
+      for (const [path, heading] of views) {
+        await open(largePage, world.alice, path);
+        await expect(largePage.getByRole('heading', { level: 1, name: heading })).toBeVisible();
+        const rootPx = await largePage.evaluate(() =>
+          Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+        );
+        expect(rootPx, `${path} root font size`).toBe(24);
+        const median = await medianVisibleFontSize(largePage);
+        const base = baseline.get(path) ?? 13;
+        expect(
+          median,
+          `${path} median font size at 24px (base ${String(base)}px)`,
+        ).toBeGreaterThanOrEqual(base * 1.4);
+        expect(
+          await largePage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+          `${path} has no horizontal scroll at 1280x800`,
+        ).toBe(true);
+        // Header grows to fit its text instead of clipping at 56px.
+        const headerFits = await largePage.getByRole('banner').evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return (
+            el.scrollHeight <= el.clientHeight + 1 &&
+            [...el.querySelectorAll('p, button')].every((child) => {
+              const r = child.getBoundingClientRect();
+              return r.width === 0 || (r.top >= box.top - 1 && r.bottom <= box.bottom + 1);
+            })
+          );
+        });
+        expect(headerFits, `${path} header fits its text at 24px`).toBe(true);
+      }
+
+      // Atlas subgraph CSS scales too (18px at 24px root instead of fixed 12px).
+      await open(largePage, world.alice, `/atlas?vault=${HANDBOOK.vault}&note=${HANDBOOK.path}`);
+      await largePage.getByRole('button', { name: 'Subgraph', exact: true }).click();
+      const graph = largePage.getByRole('region', { name: 'Selected note connections' });
+      await expect(graph).toBeVisible();
+      const subgraphPx = await graph
+        .locator('header button')
+        .first()
+        .evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
+      expect(subgraphPx).toBeCloseTo(18, 1);
+
+      // Narrow mobile viewport at 24px default font size stays free of sideways scroll and passes axe.
+      await largePage.setViewportSize({ width: 390, height: 844 });
+      for (const [path, heading] of [
+        ['/briefing', 'Briefing'],
+        ['/search', 'Search'],
+        ['/inspect', 'Inspector'],
+        ['/setup', 'Setup'],
+      ] as const) {
+        await open(largePage, world.alice, path);
+        await expect(largePage.getByRole('heading', { level: 1, name: heading })).toBeVisible();
+        expect(
+          await largePage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+          `${path} has no horizontal scroll at 390x844`,
+        ).toBe(true);
+        await expectAccessible(largePage, `${path} at 24px default font (390x844)`);
+      }
+      await context.close();
+    } finally {
+      await largeBrowser.close();
+    }
   });
 });

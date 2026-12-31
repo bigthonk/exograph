@@ -1258,7 +1258,7 @@ function WatchedNote({
             Viewing lines valid on <span className="font-medium tabular-nums">{asOf}</span>. Edges
             are current. Writes are off.
           </span>
-          <Button variant="secondary" className="h-8" onClick={() => setAsOf(undefined)}>
+          <Button variant="secondary" className="min-h-8" onClick={() => setAsOf(undefined)}>
             Return to Now
           </Button>
         </div>
@@ -1290,7 +1290,7 @@ function WatchedNote({
               action={
                 <RouterLink
                   to="/search"
-                  className="inline-flex h-9 items-center rounded-md border border-line-control bg-surface px-3 text-md font-medium text-fg hover:bg-surface-2"
+                  className="inline-flex min-h-9 items-center rounded-md border border-line-control bg-surface px-3 py-1 text-md font-medium text-fg hover:bg-surface-2"
                 >
                   Open Search
                 </RouterLink>
@@ -1616,7 +1616,7 @@ function NoteError({
           action={
             <RouterLink
               to="/search"
-              className="inline-flex h-9 items-center rounded-md border border-line-control bg-surface px-3 text-md font-medium text-fg hover:bg-surface-2"
+              className="inline-flex min-h-9 items-center rounded-md border border-line-control bg-surface px-3 py-1 text-md font-medium text-fg hover:bg-surface-2"
             >
               Open Search
             </RouterLink>

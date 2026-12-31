@@ -52,6 +52,8 @@ export interface FrameState {
   extraEdges?: readonly SceneEdge[];
   /** The group whose notes are shown at any zoom: the folder in view. */
   openGroup?: string | null;
+  /** Root font size relative to 16px, so label boxes scale with drawn text. */
+  textScale?: number;
 }
 
 export interface Label {
@@ -179,7 +181,12 @@ function planGroups(
   viewport: Viewport,
   state: FrameState,
   part: ReadonlySet<string>,
+  scale: number,
 ): GroupPlan[] {
+  const charVault = CHAR.vault * scale;
+  const charTitle = CHAR.title * scale;
+  const headingH = Math.round(20 * scale);
+  const labelH = Math.round(16 * scale);
   const slots: Array<{ plan: GroupPlan; of: 'name' | 'count'; slot: Slot }> = [];
   const plans = groups.map(({ group, region }): GroupPlan => {
     const open =
@@ -197,14 +204,20 @@ function planGroups(
     const counted = shown === group.count ? total : `${shown.toLocaleString()} of ${total}`;
     const middle = worldToScreen(camera, viewport, group.cx, group.cy);
     const r = group.r * camera.zoom;
-    const y = open ? middle.y - r : middle.y - 9;
+    const y = open ? middle.y - r : middle.y - Math.round(9 * scale);
     const at = { x: middle.x, room: r * 2 };
     slots.push(
-      { plan, of: 'name', slot: { ...at, text: group.name, y, char: CHAR.vault, height: 20 } },
+      { plan, of: 'name', slot: { ...at, text: group.name, y, char: charVault, height: headingH } },
       {
         plan,
         of: 'count',
-        slot: { ...at, text: counted, y: y + 18, char: CHAR.title, height: 16 },
+        slot: {
+          ...at,
+          text: counted,
+          y: y + Math.round(18 * scale),
+          char: charTitle,
+          height: labelH,
+        },
       },
     );
     return plan;
@@ -241,6 +254,14 @@ export function planFrame(
   viewport: Viewport,
   state: FrameState,
 ): FramePlan {
+  const scale = state.textScale ?? 1;
+  const char = {
+    vault: CHAR.vault * scale,
+    folder: CHAR.folder * scale,
+    title: CHAR.title * scale,
+  };
+  const headingH = Math.round(20 * scale);
+  const labelH = Math.round(16 * scale);
   const groups = scene.world.groups;
   // Groups take the place of the islands-only view.
   const lod = groups ? (Math.max(1, lodFor(camera.zoom)) as Lod) : lodFor(camera.zoom);
@@ -272,13 +293,13 @@ export function planFrame(
       island.cx,
       atTop ? island.cy - island.r * 0.9 : island.cy,
     );
-    const width = island.id.length * CHAR.vault + 8;
+    const width = island.id.length * char.vault + 8;
     const label: Label = {
       text: island.id,
       x: keptInside(anchor.x, width, viewport.width),
-      y: atTop ? anchor.y + 14 : anchor.y - 10,
+      y: atTop ? anchor.y + Math.round(14 * scale) : anchor.y - Math.round(10 * scale),
       width,
-      height: 20,
+      height: headingH,
     };
     islands.push({ island, label, muted: state.filters.hiddenVaults.has(island.id) });
   }
@@ -300,6 +321,7 @@ export function planFrame(
     viewport,
     state,
     part ?? new Set(),
+    scale,
   );
   for (const { name, count } of groupPlans)
     for (const label of [name, count]) if (label) taken.push(label);
@@ -316,15 +338,15 @@ export function planFrame(
     const { reef } = planned;
     const at = worldToScreen(camera, viewport, reef.x, reef.y);
     const text = state.repoName?.(reef.repo) ?? reef.repo;
-    const width = text.length * CHAR.title + 8;
-    const away = Math.max(reef.r * camera.zoom, REEF_MIN) + 12;
+    const width = text.length * char.title + 8;
+    const away = Math.max(reef.r * camera.zoom, REEF_MIN) + Math.round(12 * scale);
     // Under its mark, or over it where another name is in the way.
     const [below, above] = [away, -away].map((dy): Label => ({
       text,
       x: keptInside(at.x, width, viewport.width),
       y: at.y + dy,
       width,
-      height: 16,
+      height: labelH,
     }));
     const place = [below, above].find((label) => label && free(label, taken));
     planned.label = place ?? (pointedAt(planned) === 0 ? (below ?? null) : null);
@@ -367,8 +389,8 @@ export function planFrame(
           text: region.path.toUpperCase(),
           x: at.x,
           y: at.y,
-          width: region.path.length * CHAR.folder + 8,
-          height: 16,
+          width: region.path.length * char.folder + 8,
+          height: labelH,
         };
         if (free(candidate, taken)) {
           taken.push(candidate);
@@ -534,17 +556,21 @@ export function planFrame(
       note.x,
       note.y + (plan.discs.find((d) => d.key === note.key)?.r ?? note.r),
     );
+    const titleYOff = Math.round(10 * scale);
     const label: Label = {
       text: note.note.title,
       x: at.x,
-      y: at.y + 10,
-      width: Math.min(220, note.note.title.length * CHAR.title) + 6,
-      height: 16,
+      y: at.y + titleYOff,
+      width: Math.min(Math.round(220 * scale), note.note.title.length * char.title) + 6,
+      height: labelH,
     };
     if (state.repoName && plan.groups.length) {
       const center = worldToScreen(camera, viewport, note.x, note.y);
-      const offset = (plan.discs.find((d) => d.key === note.key)?.r ?? note.r) * camera.zoom + 12;
+      const offset =
+        (plan.discs.find((d) => d.key === note.key)?.r ?? note.r) * camera.zoom +
+        Math.round(12 * scale);
       const dx = label.width / 2 + offset;
+      const edgeY = Math.round(11 * scale);
       const choices: [number, number][] = [
         [0, offset],
         [0, -offset],
@@ -556,12 +582,12 @@ export function planFrame(
       for (const [x, y] of choices) {
         const alt = { ...label, x: center.x + x, y: center.y + y };
         if (alt.x + alt.width / 2 > viewport.width - 160 && alt.y > viewport.height - 56) continue;
-        if (plan.outside && alt.y < 46 && alt.x - alt.width / 2 < 280) continue;
+        if (plan.outside && alt.y < Math.round(46 * scale) && alt.x - alt.width / 2 < 280) continue;
         if (
           alt.x - alt.width / 2 < 3 ||
           alt.x + alt.width / 2 > viewport.width - 3 ||
-          alt.y < 11 ||
-          alt.y > viewport.height - 11 ||
+          alt.y < edgeY ||
+          alt.y > viewport.height - edgeY ||
           !free(alt, titleTaken) ||
           !clearOfDiscs(alt, note.key)
         )
@@ -573,9 +599,9 @@ export function planFrame(
       }
       if (!force) return;
       label.x = keptInside(center.x, label.width, viewport.width);
-      label.y = Math.max(11, Math.min(viewport.height - 12, label.y));
+      label.y = Math.max(edgeY, Math.min(viewport.height - Math.round(12 * scale), label.y));
     }
-    if (endpoint && !free(label, titleTaken)) label.y -= 2 * (note.r * camera.zoom + 10);
+    if (endpoint && !free(label, titleTaken)) label.y -= 2 * (note.r * camera.zoom + titleYOff);
     if (force || (free(label, titleTaken) && (endpoint || clearOfDiscs(label, note.key)))) {
       titled.add(note.key);
       titleTaken.push(label);
@@ -587,13 +613,13 @@ export function planFrame(
   // The sources with an edge, and the notes citing the chosen one.
   for (const cell of new Set(plan.edges.flatMap((e) => (e.toShelf ? [e.toShelf] : [])))) {
     const at = worldToScreen(camera, viewport, cell.x + cell.w / 2, cell.y + cell.h);
-    const text = cutTo(cell.title, 220, CHAR.title) ?? cell.title;
+    const text = cutTo(cell.title, Math.round(220 * scale), char.title) ?? cell.title;
     const label = {
       text,
       x: at.x,
-      y: at.y + 12,
-      width: text.length * CHAR.title + 8,
-      height: 16,
+      y: at.y + Math.round(12 * scale),
+      width: text.length * char.title + 8,
+      height: labelH,
     };
     const clear = free(label, titleTaken);
     if (clear) titleTaken.push(label);
@@ -644,7 +670,8 @@ export function planFrame(
     const dx = to.x - e.from.x;
     const dy = to.y - e.from.y;
     let best: FramePlan['edgeLabels'][number] | undefined;
-    positions: for (const offset of [0, -20, 20, -40, 40]) {
+    positions: for (const rawOffset of [0, -20, 20, -40, 40]) {
+      const offset = Math.round(rawOffset * scale);
       for (const t of [0.5, 0.4, 0.6, 0.3, 0.7]) {
         const bend = 2 * t * (1 - t) * 0.12;
         const at = worldToScreen(
@@ -657,15 +684,15 @@ export function planFrame(
           x: at.x,
           y: at.y + offset,
           text,
-          width: text.length * CHAR.title + 8,
-          height: 16,
+          width: text.length * char.title + 8,
+          height: labelH,
           ...(offset ? { leader: at } : {}),
         };
         if (
           at.x < label.width / 2 ||
           at.x > viewport.width - label.width / 2 ||
-          label.y < 8 ||
-          label.y > viewport.height - 8
+          label.y < Math.round(8 * scale) ||
+          label.y > viewport.height - Math.round(8 * scale)
         )
           continue;
         if (!free(label, titleTaken)) continue;

@@ -108,7 +108,14 @@ export class RecordingPath {
 
 export interface Recorded {
   /** Each call, with the globalAlpha it was made at. */
-  calls: Array<{ name: string; args: unknown[]; alpha: number; stroke: unknown; fill: unknown }>;
+  calls: Array<{
+    name: string;
+    args: unknown[];
+    alpha: number;
+    stroke: unknown;
+    fill: unknown;
+    font: unknown;
+  }>;
   ctx: CanvasRenderingContext2D;
   texts: () => string[];
   /** Arcs filled or stroked through paths, by fill style. */
@@ -123,6 +130,7 @@ export function recordingContext(): Recorded {
     alpha: number;
     stroke: unknown;
     fill: unknown;
+    font: unknown;
   }> = [];
   const state: Record<string | symbol, unknown> = {};
   const ctx = new Proxy(state, {
@@ -139,6 +147,7 @@ export function recordingContext(): Recorded {
           alpha,
           stroke: target['strokeStyle'],
           fill: target['fillStyle'],
+          font: target['font'],
         });
       };
     },

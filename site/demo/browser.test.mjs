@@ -238,3 +238,55 @@ test('an incomplete copy shows recovery instructions', async t => {
   assert.ok(await page.locator('#reset').isHidden());
   assert.deepEqual(errors, []);
 });
+
+test('text grows with the browser default font size setting (issue 1552)', { timeout: 30_000 }, async t => {
+  const measure = async (defaultFontSize) => {
+    const browser = await chromium.launch({
+      args: defaultFontSize ? [`--blink-settings=defaultFontSize=${defaultFontSize}`] : [],
+    });
+    try {
+      const results = [];
+      for (const viewport of [
+        { width: 1280, height: 800 },
+        { width: 390, height: 844 },
+      ]) {
+        const context = await browser.newContext({ offline: true, viewport });
+        const page = await context.newPage();
+        await page.goto(demo.href);
+        await page.getByText('Inspect evidence').click();
+        const metrics = await page.evaluate(() => {
+          const px = (sel) => Number.parseFloat(getComputedStyle(document.querySelector(sel)).fontSize);
+          return {
+            root: px('html'),
+            switchButton: px('.switch button'),
+            label: px('.label'),
+            reason: px('.reason'),
+            memoryHeading: px('.memory h2'),
+            evidence: px('#evidence'),
+            footer: px('footer'),
+            overflows: document.documentElement.scrollWidth > innerWidth,
+          };
+        });
+        const { violations } = await new AxeBuilder({ page }).analyze();
+        results.push({ viewport, metrics, violations: violations.map(v => v.id) });
+        await context.close();
+      }
+      return results;
+    } finally {
+      await browser.close();
+    }
+  };
+  const [baseDesktop] = await measure(0);
+  const large = await measure(24);
+  for (const { viewport, metrics, violations } of large) {
+    assert.equal(metrics.root, 24);
+    assert.equal(metrics.overflows, false, `no overflow at ${viewport.width}x${viewport.height}`);
+    assert.deepEqual(violations, [], `axe clean at ${viewport.width}x${viewport.height}`);
+    for (const key of ['switchButton', 'label', 'reason', 'memoryHeading', 'evidence', 'footer']) {
+      assert.ok(
+        metrics[key] >= baseDesktop.metrics[key] * 1.45,
+        `${key} at ${viewport.width}px should scale with 24px root (got ${metrics[key]}, base ${baseDesktop.metrics[key]})`,
+      );
+    }
+  }
+});

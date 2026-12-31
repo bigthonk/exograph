@@ -42,7 +42,7 @@ function Findings({ report }: { report: ImpactReport }) {
           <label className="flex items-center gap-2 text-sm text-fg-muted">
             Evidence type
             <select
-              className="h-9 rounded-md border border-line-control bg-surface px-2 text-md text-fg"
+              className="min-h-9 rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg"
               value={kind}
               onChange={(event) => {
                 const next = new URLSearchParams(params);

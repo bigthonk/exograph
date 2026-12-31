@@ -486,14 +486,14 @@ function DateBar({
         onChange={(event) => {
           if (event.target.value) onChange(event.target.value);
         }}
-        className="h-8 rounded-md border border-line-control bg-surface px-2 text-sm text-fg"
+        className="min-h-8 rounded-md border border-line-control bg-surface px-2 py-1 text-sm text-fg"
       />
       {asOf === null ? (
         <span className="text-fg-muted">Now. Pick a date to search the memory as it was.</span>
       ) : (
         <>
           <Button
-            className="h-8"
+            className="min-h-8"
             onClick={() => {
               onChange(null);
             }}

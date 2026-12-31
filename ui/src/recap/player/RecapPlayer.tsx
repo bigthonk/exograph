@@ -189,7 +189,7 @@ function Playback({ plan, summary }: { plan: RecapPlan; summary: RecapSummary })
                 onChange={(event) => {
                   clock.setSpeed(Number(event.target.value) as Speed);
                 }}
-                className="h-9 rounded-md border border-line-control bg-surface-2 px-2 text-md text-fg"
+                className="min-h-9 rounded-md border border-line-control bg-surface-2 px-2 py-1 text-md text-fg"
               >
                 {SPEEDS.map((choice) => (
                   <option key={choice} value={choice}>
