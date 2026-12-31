@@ -433,7 +433,7 @@ jobs:
   # to the exposure report. Without it they skip, and the runner fails their file.
   examples:
     name: examples and evaluations (their own tests)
-    needs: [scope, place]
+    needs: scope
     if: needs.scope.outputs.route == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 60

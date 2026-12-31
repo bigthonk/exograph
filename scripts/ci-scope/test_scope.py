@@ -161,7 +161,12 @@ class Required(unittest.TestCase):
             "props": "== 'full'",
             "examples": "== 'full'",
         }.items():
-            self.assertIn("    needs: [scope, place]\n", self.jobs[name])
+            if name == "examples":
+                # The examples job stays on GitHub-hosted runners and is pinned to
+                # "needs: scope" by scripts/example-tests/test_run.py.
+                self.assertIn("    needs: scope\n", self.jobs[name])
+            else:
+                self.assertIn("    needs: [scope, place]\n", self.jobs[name])
             self.assertIn(f"    if: needs.scope.outputs.route {selector}\n", self.jobs[name])
 
     def test_workflow_cancels_superseded_pull_request_and_main_runs(self):
