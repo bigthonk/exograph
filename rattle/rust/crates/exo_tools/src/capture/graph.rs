@@ -299,10 +299,49 @@ fn events(
     Ok(out)
 }
 
+const MAX_ROWS: usize = 100_000;
+
+// Check one captured occurrence under the write lock. Resolve pointers across
+// the entire scoped vault: another note can replace this decision without
+// changing its bytes. The current graph never supplies evidence or handles.
+pub(crate) fn current_decision(
+    root: &Root<'_>,
+    files: Notes,
+    path: &str,
+    line: u32,
+    id: &str,
+) -> Result<bool> {
+    let mut world = World::new(root.config);
+    let scope = root.vault_id().to_string();
+    let mut left = MAX_ROWS;
+    for (name, bytes) in files {
+        left = left.checked_sub(rows(&bytes)).ok_or(LIMIT)?;
+        world.set_note(&scope, &name, bytes).map_err(|_| MISSING)?;
+    }
+    let t = world.tables().map_err(|_| MISSING)?;
+    let Some(note) = t.notes.iter().position(|n| n.path == path) else {
+        return Ok(false);
+    };
+    let note = note as u32;
+    let present = t
+        .obs
+        .iter()
+        .any(|o| o.note == note && o.line == line && o.line_id == id && o.category == "decision");
+    // As in detailed read, only supersedes pointers from observations count.
+    let mut sources = BTreeSet::new();
+    for r in &t.rels {
+        if r.type_ == "supersedes" && r.to_note == Some(note) && r.to_line_id.as_deref() == Some(id)
+        {
+            sources.insert((r.note, r.line));
+        }
+    }
+    Ok(present && !t.obs.iter().any(|o| sources.contains(&(o.note, o.line))))
+}
+
 // Dense input can expand far beyond the file size when parsed into two
 // graphs. Charge each line and potential link before constructing either.
 fn check_rows(files: &Notes, note: &str, plan: &Plan) -> Result<()> {
-    let mut left = 100_000usize;
+    let mut left = MAX_ROWS;
     for (path, bytes) in files {
         if path != note {
             left = left.checked_sub(rows(bytes)).ok_or(LIMIT)?;

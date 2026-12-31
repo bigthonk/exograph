@@ -107,6 +107,10 @@ has case read access (`readers`) and vault read access to the configured `scope`
   **Uncertain**). **Skip** defers a candidate locally without submitting a verdict.
   Viewing a page, following links, marking inspected, or skipping never submits a
   verdict and never edits graph notes.
+- **Decision freshness.** A detailed read must confirm the same note, line number
+  and line ID with no supersession. An unrelated append leaves that decision
+  reviewable. Unavailable cards cannot start a judgment or amendment and do
+  not add to the unreviewed count. Earlier verdicts and exact retries remain.
 - **Explicit evidence and confirmation.** Choosing **Record judgment** or
   **Amend judgment** requires selecting a verdict, selecting or looking up an explicit
   evidence reference (a captured handle or a pre-change `{ project, vault, note, checksum }`

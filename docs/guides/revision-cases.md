@@ -238,8 +238,21 @@ get_case_json "/api/cases/reviews?event=$event"
 
 `POST /api/cases/review` accepts exactly those five fields plus optional
 `amends` and `verifies` review IDs. Choose `revise`, `retain` or `uncertain`.
-The candidate must be a decision handle from this event and still have the
-same note checksum. As evidence use the correction line handle, a captured
+Use the decision handle captured for this event, even after later appends.
+The decision must still have its captured line ID at the same line number
+in the same note. The correction itself and unrelated appends can change
+the note checksum without preventing review. A supersession of that decision
+anywhere in the scoped vault prevents new judgments and amendments. The
+service checks the current scoped notes under the write lock, with the same
+100,000-row budget as capture. Saved judgments keep their original handles.
+
+The review page shows the decision text only when it can verify that
+occurrence. Until then, or if the decision was replaced, the card cannot
+start a judgment or amendment. Unavailable decisions without a judgment
+are counted separately from work still to do. Refresh the case to check
+again after the index catches up.
+
+As evidence use the correction line handle, a captured
 pre-change line or note handle, or an exact pre-change note reference.
 For the last form, take the checksum from a note read, for example
 

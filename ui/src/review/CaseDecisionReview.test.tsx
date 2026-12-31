@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +16,7 @@ import type {
 import { ApiError } from '../api/client';
 import type { ReadResult, Session } from '../api/generated';
 import { SessionContext } from '../app/session-context';
+import { publishMemoryChange } from '../live/changes';
 import { KeyboardContext } from '../keyboard/context';
 import { appendResult, fakeApi, signedIn, WRITER } from '../compose/testing';
 import { CHECKSUM, noteLoc, obsLine } from '../provenance/testing';
@@ -266,6 +267,7 @@ function defaultReads(
       text: '\n\n\n\n- [decision] Set out 80 chairs.',
       lines: [
         obsLine({
+          category: 'decision',
           loc: { ...noteLoc(5, '111111111111', 'org', 'seating.md'), checksum: CHECKSUM_SEATS },
         }),
       ],
@@ -276,6 +278,7 @@ function defaultReads(
       text: '\n\n\n\n- [decision] Sell 80 tickets.',
       lines: [
         obsLine({
+          category: 'decision',
           loc: { ...noteLoc(5, '222222222222', 'org', 'tickets.md'), checksum: CHECKSUM_TICKETS },
         }),
       ],
@@ -286,6 +289,7 @@ function defaultReads(
       text: '\n\n\n\n- [decision] Serve lentil soup.',
       lines: [
         obsLine({
+          category: 'decision',
           loc: { ...noteLoc(5, '333333333333', 'org', 'lunch.md'), checksum: CHECKSUM_LUNCH },
         }),
       ],
@@ -296,6 +300,7 @@ function defaultReads(
       text: '\n\n\n\n- [decision] Book a string quartet.',
       lines: [
         obsLine({
+          category: 'decision',
           loc: { ...noteLoc(5, '444444444444', 'org', 'music.md'), checksum: CHECKSUM_MUSIC },
         }),
       ],
@@ -1417,6 +1422,37 @@ describe('CaseDecisionReview inside CorrectionImpact', () => {
     truncRun.unmount();
   });
 
+  it('reads the captured occurrence beyond the initial 2,000 lines of an appended note', async () => {
+    const revision = { ...seatsRev, line: 2017 };
+    const item = { ...itemSeats, candidate: { ...itemSeats.candidate, revision } };
+    setupCaseUi({
+      cases: { readCase: () => Promise.resolve(makeDetailPage({ items: [item] })) },
+      onRoute: (route, args) => {
+        const read = args as { note?: string; lines?: [number, number] };
+        if (route !== 'read' || read.note !== 'seating.md') return undefined;
+        const [first, last] = read.lines ?? [1, 2000];
+        if (first > revision.line || last < revision.line)
+          return new ApiError(400, 'invalid_argument', 'missing decision');
+        const loc = { vault: 'org', note: revision.note, checksum: CHECKSUM_SEATS_NEW };
+        return {
+          loc: { ...loc, lines: [first, revision.line + 1] },
+          text:
+            '\n'.repeat(revision.line - first) +
+            '- [decision] Set out 80 chairs.\n- [fact] Chairs are blue.',
+          lines: [
+            obsLine({
+              category: 'decision',
+              loc: { ...loc, line_id: revision.line_id, lines: [revision.line, revision.line] },
+            }),
+          ],
+          truncated: false,
+        };
+      },
+    });
+    await screen.findByText('Set out 80 chairs.');
+    expect(screen.getByRole('button', { name: /Record judgment/ })).toBeEnabled();
+  });
+
   it('handles stale candidates and preserves assigned presentation order across interruptions with fresh client recovery', async () => {
     const staleReads = defaultReads({
       'seating.md': {
@@ -1425,32 +1461,13 @@ describe('CaseDecisionReview inside CorrectionImpact', () => {
         truncated: false,
       },
     });
-    const staleRun = setupCaseUi({
-      reads: staleReads,
-      cases: {
-        submitReview: () =>
-          Promise.reject(
-            new ApiError(
-              409,
-              'review_conflict',
-              'check the revision, request ID and latest reviews',
-            ),
-          ),
-      },
-    });
-    await screen.findByText(/Stale candidate · note changed/);
+    const staleRun = setupCaseUi({ reads: staleReads, cases: {} });
+    await screen.findByText(/Stale candidate/);
     const seatsCard = document.querySelector(`[data-case-candidate="${SEATS_H}"]`) as HTMLElement;
     expect(seatsCard).not.toHaveTextContent(/Set out 40 chairs/);
-    await staleRun.user.click(within(seatsCard).getByRole('button', { name: /Record judgment/ }));
-    await staleRun.user.click(within(seatsCard).getByRole('radio', { name: 'Revise' }));
-    await staleRun.user.click(within(seatsCard).getByRole('radio', { name: /Correction line/ }));
-    await staleRun.user.click(
-      within(seatsCard).getByRole('button', { name: 'Review and confirm' }),
-    );
-    await staleRun.user.click(
-      within(seatsCard).getByRole('button', { name: 'Confirm and save judgment' }),
-    );
-    expect(await within(seatsCard).findByRole('alert')).toHaveTextContent(/Conflict \(409\)/);
+    expect(within(seatsCard).getByRole('button', { name: /Record judgment/ })).toBeDisabled();
+    expect(within(seatsCard).queryByText('Unreviewed')).toBeNull();
+    expect(screen.getByText(/0 judged · 3 unreviewed · 1 unavailable/)).toBeInTheDocument();
     staleRun.unmount();
 
     window.localStorage.clear();
@@ -1816,17 +1833,18 @@ describe('CaseDecisionReview inside CorrectionImpact', () => {
   });
 
   it('guards note freshness sequencing, reconnects exposure tracking after revalidation, hides cross-session CaseList data, and shows replacement warnings on explicit-event routes', async () => {
-    // S4: Delayed initial note read (fresh A) must NOT overwrite a newer 409 conflict read (stale B)!
-    let resolveInitialSeatsRead: ((r: ReadResult) => void) | undefined;
+    // S4: Delayed background note read (fresh A) must NOT overwrite a newer 409 conflict read (stale B)!
+    let resolveBackgroundSeatsRead: ((r: ReadResult) => void) | undefined;
     let seatsReadCount = 0;
     const seqRun = setupCaseUi({
       url: `/review?event=${EVENT}`,
       onRead: (note) => {
         if (note === 'seating.md') {
           seatsReadCount += 1;
-          if (seatsReadCount === 1) {
+          if (seatsReadCount === 1) return defaultReads()['seating.md'] as ReadResult;
+          if (seatsReadCount === 2) {
             return new Promise<ReadResult>((resolve) => {
-              resolveInitialSeatsRead = resolve;
+              resolveBackgroundSeatsRead = resolve;
             });
           }
           return Promise.resolve({
@@ -1847,18 +1865,25 @@ describe('CaseDecisionReview inside CorrectionImpact', () => {
     await seqRun.user.click(within(seatsCard).getByRole('radio', { name: 'Revise' }));
     await seqRun.user.click(within(seatsCard).getByRole('radio', { name: /Correction line/ }));
     await seqRun.user.click(within(seatsCard).getByRole('button', { name: 'Review and confirm' }));
+    publishMemoryChange('look');
+    await waitFor(() => expect(seatsReadCount).toBe(2), { timeout: 2000 });
     await seqRun.user.click(
       within(seatsCard).getByRole('button', { name: 'Confirm and save judgment' }),
     );
-    await within(seatsCard).findByText(/Stale candidate · note changed/);
-    // Release the OLD initial read with fresh checksum A -> stale warning MUST remain!
+    await within(seatsCard).findByText(/Stale candidate/);
+    expect(await within(seatsCard).findByRole('alert')).toHaveTextContent(/Conflict \(409\)/);
+    expect(within(seatsCard).getByRole('button', { name: 'Review and confirm' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    // Release the OLD background read with fresh checksum A -> stale warning MUST remain!
     const oldSeatsRead = defaultReads()['seating.md'];
     await act(async () => {
-      if (oldSeatsRead) resolveInitialSeatsRead?.(oldSeatsRead);
+      if (oldSeatsRead) resolveBackgroundSeatsRead?.(oldSeatsRead);
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(within(seatsCard).getByText(/Stale candidate · note changed/)).toBeInTheDocument();
+    expect(within(seatsCard).getByText(/Stale candidate/)).toBeInTheDocument();
     seqRun.unmount();
 
     // S5: Successful 404 access revalidation reconnects IntersectionObserver to newly mounted cards!
@@ -2138,6 +2163,7 @@ describe('CaseDecisionReview inside CorrectionImpact', () => {
     const s2Card = document.querySelector(`[data-case-candidate="${SEATS_H}"]`) as HTMLElement;
     expect(within(s2Card).queryByText(/Set out 80 chairs/)).toBeNull();
     expect(within(s2Card).getByText(/open in Inspector/i)).toBeInTheDocument();
+    expect(within(s2Card).getByRole('button', { name: /Record judgment/ })).toBeDisabled();
     await act(async () => {
       resolveRefreshedSeating?.({
         loc: { vault: 'org', note: 'seating.md', checksum: CHECKSUM_SEATS_NEW },
@@ -2147,7 +2173,7 @@ describe('CaseDecisionReview inside CorrectionImpact', () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    await within(s2Card).findByText(/Stale candidate · note changed/);
+    await within(s2Card).findByText(/Stale candidate/);
     s2Run.unmount();
 
     // S3: Delayed lookup must NOT overwrite a manually typed checksum!

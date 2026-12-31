@@ -12,6 +12,7 @@ import { CHECKSUM, noteLoc, obsLine } from '../provenance/testing';
 import {
   candidateDependentKey,
   caseGapMessages,
+  checkCandidateFreshness,
   checkRevisionFreshness,
   evidenceOptionsForCandidate,
   findMatchingCase,
@@ -257,6 +258,35 @@ describe('caseReview helpers', () => {
     expect(stale.status).toBe('stale');
     expect(stale.lineText).toBeUndefined();
     expect(stale.currentChecksum).toBe(OTHER_CHECKSUM);
+  });
+
+  it('requires the exact standing decision even after appends and with duplicate IDs', () => {
+    const decision = (line: number) =>
+      obsLine({
+        loc: { ...noteLoc(line, '111111111111', 'org', 'seating.md'), checksum: OTHER_CHECKSUM },
+        category: 'decision',
+      });
+    const read: ReadResult = {
+      loc: { vault: 'org', note: 'seating.md', checksum: OTHER_CHECKSUM },
+      text: '\n\n\n\n- [decision] Set out 80 chairs.\n- [fact] Chairs are blue.',
+      lines: [decision(5)],
+      truncated: false,
+    };
+    expect(checkCandidateFreshness(seatsRev, read).lineText).toBe('Set out 80 chairs.');
+    const moved = { ...read, lines: [decision(6)] };
+    expect(checkCandidateFreshness(seatsRev, moved).status).toBe('stale');
+    const changed = { ...decision(5), loc: { ...decision(5).loc, line_id: '222222222222' } };
+    expect(
+      checkCandidateFreshness(seatsRev, { ...read, lines: [changed, decision(6)] }).lineText,
+    ).toBeUndefined();
+    const replaced = {
+      ...decision(5),
+      superseded_by: [noteLoc(2, 'feedfacecafe', 'org', 'capacity.md')],
+    };
+    expect(checkCandidateFreshness(seatsRev, { ...read, lines: [replaced] }).status).toBe('stale');
+    expect(checkCandidateFreshness(seatsRev, { ...read, lines: [], truncated: true }).status).toBe(
+      'unknown',
+    );
   });
 
   it('matches duplicate line_id occurrences by exact physical line and disambiguates inspection keys', () => {

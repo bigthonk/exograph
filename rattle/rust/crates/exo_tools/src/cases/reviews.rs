@@ -8,13 +8,15 @@ use exo_json::{Map, ObjectBuilder, Value, parse_bytes, to_vec};
 use exo_mcp::{ToolError, ToolResult, error::ANSWER_MAX_BYTES};
 use exo_write::{Clock, Root, UtcClock, WriteLock};
 
-use super::graph::{Batch, BatchEvent, LineObs, NoteVersion, line_handle, note_handle};
+use super::graph::{Batch, BatchEvent, LineObs, line_handle, note_handle};
 use super::{
     CLAMP_WAIT, Standing, absent, case_expired, case_unavailable, event_line_json, line_rev_json,
     load_store, lookup, note_rev_json, open_store_dir, standing_now,
 };
 use crate::Ctx;
-use crate::capture::{REVIEW_PREFIX, clamp_locked, pin_name, read_private, review_versions, save};
+use crate::capture::{
+    REVIEW_PREFIX, clamp_locked, current_decision, pin_name, read_private, review_versions, save,
+};
 use crate::err::{Result, invalid};
 
 // Leave room for the response envelope. Never truncate an amendment chain.
@@ -82,8 +84,12 @@ pub(crate) fn answer(ctx: &Ctx<'_>, args: &Map, write: bool) -> ToolResult {
     let path = store_dir.join(format!("{REVIEW_PREFIX}{}", pin.id));
     let mut history = load(&path, &pin.id)?;
     let pending = if write {
-        let input = Submission::resolve(args, batch, event, &pin.id, caller)?;
-        let fresh = current.get(&input.note.path) == Some(&input.note.checksum);
+        let (input, line) = Submission::resolve(args, batch, event, &pin.id, caller)?;
+        let note = &batch.before.notes[line.note as usize];
+        // A known request can only acknowledge an exact retry or conflict.
+        let fresh = !history.iter().any(|r| r["id"].as_str() == Some(&input.id))
+            && current_decision(&scoped, current, &note.path, line.line, &line.line_id)
+                .map_err(|_| unavailable())?;
         Some((input, fresh))
     } else {
         None
@@ -225,7 +231,6 @@ struct Submission<'a> {
     id: String,
     event: &'a str,
     candidate: &'a str,
-    note: &'a NoteVersion,
     evidence: Value,
     verdict: &'a str,
     amends: Option<&'a str>,
@@ -250,7 +255,7 @@ impl<'a> Submission<'a> {
         event: &'a BatchEvent,
         pin: &str,
         caller: &Caller,
-    ) -> Result<Self> {
+    ) -> Result<(Self, &'a LineObs)> {
         for key in args.keys() {
             if !matches!(
                 key,
@@ -291,18 +296,18 @@ impl<'a> Submission<'a> {
             .ok_or_else(|| invalid("evidence", "required"))?;
         let reviewer = &caller.chain;
         let trust = caller.trust;
-        Ok(Self {
+        let input = Self {
             id: sha256_hex(
                 format!("case-review/1\0{pin}\0{reviewer}\0{trust}\0{request}").as_bytes(),
             ),
             event: &event.event,
             candidate,
-            note: &batch.before.notes[line.note as usize],
             evidence: evidence(batch, event, reference)?,
             verdict,
             amends: link(args, "amends")?,
             verifies: link(args, "verifies")?,
-        })
+        };
+        Ok((input, line))
     }
 
     fn same_target(&self, record: &Value) -> bool {
@@ -396,15 +401,10 @@ mod tests {
     fn local_attestation_cannot_verify_or_replace_a_stale_target() {
         let org = OrgBuilder::new().finish().unwrap();
         let caller = Caller::local(Chain::parse("person:bea").unwrap());
-        let note = NoteVersion {
-            path: "seating.md".to_string(),
-            checksum: "old".to_string(),
-        };
         let mut input = Submission {
             id: "one".to_string(),
             event: "hall",
             candidate: "seats",
-            note: &note,
             evidence: Value::from("plan"),
             verdict: "retain",
             amends: None,
