@@ -11,9 +11,10 @@ import {
   type SessionValue,
 } from './session-context';
 
-function createTabClient(setState: (state: SessionState) => void) {
+function createTabClient(setState: (state: SessionState) => void, onDropCompose: () => void) {
   const activeReviewRef = createRef<ActiveReview>();
   const activeCaptureRef = createRef<CaptureDraft>();
+  const activeUrlComposerRef = createRef<boolean>();
   // End the previous sign-in synchronously, even when the next link reuses
   // its token. React may not have unmounted the old shell yet.
   const signInRef = createRef<{ token: string | null; controller: AbortController }>();
@@ -22,6 +23,9 @@ function createTabClient(setState: (state: SessionState) => void) {
     signInRef.current = null;
   };
   const interruptedRef = createRef<CaptureDraft>();
+  const clearUrlComposer = () => {
+    if (activeUrlComposerRef.current) onDropCompose();
+  };
   // Copy before the sign-in screen unmounts the form. A rejected sign-in
   // or a late refusal from closing the write session must not erase it.
   const keepDraft = () => {
@@ -30,6 +34,7 @@ function createTabClient(setState: (state: SessionState) => void) {
   const signOut = (reason?: 'rejected', write?: 'review') => {
     invalidate();
     clearToken();
+    clearUrlComposer();
     if (reason === 'rejected') keepDraft();
     else interruptedRef.current = null;
     const active = activeReviewRef.current;
@@ -48,9 +53,11 @@ function createTabClient(setState: (state: SessionState) => void) {
   return {
     activeReviewRef,
     activeCaptureRef,
+    activeUrlComposerRef,
     interruptedRef,
     signInRef,
     invalidate,
+    clearUrlComposer,
     keepDraft,
     signOut,
     tabApi: createClient({ getToken: readToken, onUnauthorized }),
@@ -73,18 +80,25 @@ export function SessionProvider({
       ? { status: 'loading' }
       : { status: 'signed-out', reason: 'none' },
   );
+  const [dropCompose, setDropCompose] = useState(0);
   const [
     {
       activeReviewRef,
       activeCaptureRef,
+      activeUrlComposerRef,
       interruptedRef,
       signInRef,
       invalidate,
+      clearUrlComposer,
       keepDraft,
       signOut,
       tabApi,
     },
-  ] = useState(() => createTabClient(setState));
+  ] = useState(() =>
+    createTabClient(setState, () => {
+      setDropCompose((n) => n + 1);
+    }),
+  );
   const api = client ?? tabApi;
   const [attempt, setAttempt] = useState(0);
 
@@ -136,9 +150,10 @@ export function SessionProvider({
 
   const retry = useCallback(() => {
     invalidate();
+    clearUrlComposer();
     setState({ status: 'loading' });
     setAttempt((n) => n + 1);
-  }, [invalidate]);
+  }, [invalidate, clearUrlComposer]);
 
   // The signed-in shell and its capture listeners have mounted. Only the
   // first successful sign-in can claim the draft, even if access changed.
@@ -170,10 +185,20 @@ export function SessionProvider({
       },
     });
     if (bound) {
-      requestCapture({
-        mode: 'add',
-        recovery: { draft, api: bound, close: () => controller.abort() },
-      });
+      const close = () => {
+        controller.abort();
+      };
+      if (draft.kind === 'add') {
+        requestCapture({ mode: 'add', recovery: { draft, api: bound, close } });
+      } else if (draft.kind === 'correct') {
+        requestCapture({
+          mode: 'correct',
+          line: draft.line,
+          recovery: { draft, api: bound, close },
+        });
+      } else {
+        requestCapture({ mode: 'composer', recovery: { draft, api: bound, close } });
+      }
     }
   }, [state, interruptedRef, signInRef, api, signOut, retry]);
 
@@ -181,12 +206,13 @@ export function SessionProvider({
     (token: string) => {
       // A new link in this tab can arrive before the first refusal.
       invalidate();
+      clearUrlComposer();
       keepDraft();
       storeToken(token);
       setState({ status: 'loading' });
       setAttempt((n) => n + 1);
     },
-    [invalidate, keepDraft],
+    [invalidate, clearUrlComposer, keepDraft],
   );
 
   // Mount the regular starting screen and hash listener while waiting. An
@@ -224,8 +250,28 @@ export function SessionProvider({
   }, [activeReviewRef, signIn]);
 
   const value = useMemo<SessionValue>(
-    () => ({ state, api, signIn, signOut, retry, activeReviewRef, activeCaptureRef }),
-    [activeReviewRef, activeCaptureRef, state, api, signIn, signOut, retry],
+    () => ({
+      state,
+      api,
+      signIn,
+      signOut,
+      retry,
+      activeReviewRef,
+      activeCaptureRef,
+      activeUrlComposerRef,
+      dropCompose,
+    }),
+    [
+      activeReviewRef,
+      activeCaptureRef,
+      activeUrlComposerRef,
+      dropCompose,
+      state,
+      api,
+      signIn,
+      signOut,
+      retry,
+    ],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

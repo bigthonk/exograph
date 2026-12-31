@@ -30,8 +30,12 @@ export interface SessionValue {
   signIn: (token: string) => void;
   /** An incoming sign-in link may interrupt a review. Sign-out always wins. */
   activeReviewRef?: RefObject<ActiveReview | null>;
-  /** Inputs from the open Add form, only while it is mounted. */
+  /** Inputs from an open capture or composer form, only while it is mounted. */
   activeCaptureRef?: RefObject<CaptureDraft | null>;
+  /** True while an Inspector composer opened from the URL `compose` param is mounted. */
+  activeUrlComposerRef?: RefObject<boolean | null>;
+  /** Incremented when a sign-out or sign-in interrupts an open URL composer. */
+  dropCompose?: number;
   /** Only an involuntary sign-out can keep an open draft. */
   signOut: (reason?: 'rejected') => void;
   /** Asks the server again, after it could not be reached or answered with an error. */

@@ -31,7 +31,7 @@ import {
   type ComposeRequest,
 } from '../provenance';
 import { destinationVisible, draftOwner } from './access';
-import type { CaptureDraft } from './capture-request';
+import type { AddCaptureDraft, CorrectCaptureDraft } from './capture-request';
 import { Choice } from './Choice';
 import { DecisionCheck } from './DecisionCheck';
 import {
@@ -104,11 +104,20 @@ export interface FormHandle {
 }
 
 /** The composer's draft, as quick capture opens it: the person's words, plainly known. */
-function startWith(request: ComposeRequest, words: string, restored?: CaptureDraft) {
+function startWith(
+  request: ComposeRequest,
+  words: string,
+  restored?: AddCaptureDraft | CorrectCaptureDraft,
+) {
   return (draft: Draft): Draft => ({
     ...draft,
-    vault: restored?.vault ?? draft.vault,
-    category: restored?.category ?? (request.kind === 'new' ? 'decision' : draft.category),
+    vault: restored?.kind === 'add' ? restored.vault : draft.vault,
+    category:
+      request.kind === 'new'
+        ? restored?.kind === 'add'
+          ? restored.category
+          : 'decision'
+        : draft.category,
     unsourced: restored?.unsourced ?? draft.unsourced,
     text: draftText(words, targetOf(request)),
     // An original line's sources are offered first; without any, the person's own word.
@@ -135,7 +144,7 @@ export function CaptureForm({
   onCancel,
 }: {
   request: ComposeRequest;
-  initialDraft?: CaptureDraft | undefined;
+  initialDraft?: AddCaptureDraft | CorrectCaptureDraft | undefined;
   /** Words typed in an earlier step; else a correction starts from the line's own. */
   words: string;
   onWords: (words: string) => void;
@@ -172,39 +181,84 @@ export function CaptureForm({
   const composer = useComposer(request, startWith(request, words, restored));
   const { draft, setDraft, phase, note, openProblem, writeProblem, change, sent, checkNote } =
     composer;
-  const [topic, setTopic] = useState(restored?.topic ?? '');
+  const [topic, setTopic] = useState(restored?.kind === 'add' ? restored.topic : '');
   const [recovered] = useState(!!restored);
-  useLayoutEffect(() => {
-    if (
-      !activeCaptureRef ||
-      !session.rootId ||
-      !isNew ||
-      phase === 'done' ||
-      !destinationVisible(session, draft.vault)
-    )
-      return;
-    const { vault, category, evidence, unsourced } = draft;
-    if (!words && !topic && !unsourced) return;
-    activeCaptureRef.current = {
-      rootId: session.rootId,
-      owner: draftOwner(session),
-      words,
-      topic,
-      vault,
-      category,
-      evidence,
-      unsourced,
-    };
-    return () => {
-      activeCaptureRef.current = null;
-    };
-  }, [activeCaptureRef, isNew, phase, session, draft, words, topic]);
   const found = useTopic(draft.vault, topic, isNew);
   const [picked, setPicked] = useState<{ topic: string; vault: string; note: string } | null>(null);
   const listing = useVaultListing(draft.vault);
   const [attempted, setAttempted] = useState(false);
   const [focusSummary, setFocusSummary] = useState(0);
   const summaryRef = useRef<HTMLDivElement>(null);
+  const defaultWords = parsed ? replacementWords(parsed) : '';
+  const defaultEvidence: EvidenceMode =
+    (request.line?.sources.length ?? 0) > 0
+      ? 'sources'
+      : anchorsIn(draftText(defaultWords, target)).length > 0
+        ? 'anchors'
+        : 'unsourced';
+  const lineId = request.line?.loc.line_id;
+  useLayoutEffect(() => {
+    if (
+      !activeCaptureRef ||
+      !session.rootId ||
+      phase === 'done' ||
+      !destinationVisible(session, draft.vault)
+    )
+      return;
+    if (isNew) {
+      const { vault, category, evidence, unsourced } = draft;
+      if (!words && !topic && !unsourced) return;
+      activeCaptureRef.current = {
+        kind: 'add',
+        rootId: session.rootId,
+        owner: draftOwner(session),
+        words,
+        topic,
+        vault,
+        category,
+        evidence,
+        unsourced,
+      };
+    } else {
+      if (!lineId) return;
+      const { vault, evidence, unsourced } = draft;
+      const changed =
+        recovered ||
+        attempted ||
+        words !== defaultWords ||
+        unsourced !== '' ||
+        evidence !== defaultEvidence;
+      if (!changed) return;
+      activeCaptureRef.current = {
+        kind: 'correct',
+        rootId: session.rootId,
+        owner: draftOwner(session),
+        vault,
+        line: { vault: request.vault, note: request.note, line_id: lineId },
+        words,
+        evidence,
+        unsourced,
+      };
+    }
+    return () => {
+      activeCaptureRef.current = null;
+    };
+  }, [
+    activeCaptureRef,
+    isNew,
+    phase,
+    session,
+    draft,
+    words,
+    topic,
+    lineId,
+    recovered,
+    attempted,
+    defaultWords,
+    defaultEvidence,
+    request.vault,
+    request.note,
+  ]);
 
   useEffect(() => {
     first.current?.focus();

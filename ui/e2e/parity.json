@@ -342,6 +342,27 @@
     },
     {
       "file": "first-memory.e2e.ts",
+      "title": "correction drafts on an empty root survive a local restart in quick capture and the inspector",
+      "mode": "local",
+      "areas": ["editing", "sign-in"]
+    },
+    {
+      "file": "first-memory.e2e.ts",
+      "title": "correction draft after a restart with a different root at the same address (quick capture)",
+      "areas": ["editing", "sign-in", "access"]
+    },
+    {
+      "file": "first-memory.e2e.ts",
+      "title": "correction draft after a restart with a different root at the same address (inspector)",
+      "areas": ["editing", "sign-in", "access"]
+    },
+    {
+      "file": "first-memory.e2e.ts",
+      "title": "a delayed check for a restored inspector correction cannot outlive sign-in",
+      "areas": ["editing", "sign-in", "access"]
+    },
+    {
+      "file": "first-memory.e2e.ts",
       "title": "a first-time user goes from an empty root to a decision, why it holds and what it replaced",
       "mode": "local",
       "areas": ["editing", "attribution", "graph"]

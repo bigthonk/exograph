@@ -1,4 +1,12 @@
-import { Suspense, lazy, useEffect, useLayoutEffect, useState, type ComponentType } from 'react';
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type ComponentType,
+} from 'react';
 
 import { useReadySession } from '../app/session-context';
 import { draftOwner } from './access';
@@ -6,6 +14,7 @@ import { useOverlay } from '../keyboard/useOverlay';
 import { onCaptureRequest, type CaptureRequest } from './capture-request';
 
 const QuickCapture = lazy(() => import('./QuickCapture'));
+const RecoveredComposer = lazy(() => import('./RecoveredComposer'));
 
 interface CaptureProps {
   Loading?: ComponentType<{ onCancel: () => void }>;
@@ -29,16 +38,20 @@ function CallerCapture({ Loading }: CaptureProps) {
   // From the moment it is asked for, not once its code has arrived: what the person types
   // meanwhile must not reach the view's own keys.
   useOverlay(request !== null);
-  const recovery = request?.mode === 'add' ? request.recovery : undefined;
+  const recovery = request?.recovery;
   useLayoutEffect(() => recovery?.close, [recovery]);
-  if (!request) return null;
-  const close = () => {
+  const close = useCallback(() => {
     recovery?.close();
     setRequest(null);
-  };
+  }, [recovery]);
+  if (!request) return null;
   return (
     <Suspense fallback={Loading ? <Loading onCancel={close} /> : null}>
-      <QuickCapture request={request} onClose={close} />
+      {request.mode === 'composer' ? (
+        <RecoveredComposer recovery={request.recovery} onClose={close} />
+      ) : (
+        <QuickCapture request={request} onClose={close} />
+      )}
     </Suspense>
   );
 }
