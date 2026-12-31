@@ -619,6 +619,11 @@ test.describe('human writes from the browser', () => {
       const append = dialog.getByRole('button', { name: 'Append' });
       const correction = `${await text.inputValue()} Discussed on Friday.`;
       await text.fill(correction);
+      const source = dialog.getByRole('checkbox', { name: /Vendor call 2026-12-04/ });
+      if (action === 'Supersede') {
+        await source.check();
+        await dialog.getByRole('radio', { name: 'Unsourced' }).check();
+      }
       await where.fill('planning call');
       await desk.alice.stop();
       await append.click();
@@ -639,15 +644,31 @@ test.describe('human writes from the browser', () => {
         await expect(dialog.getByText(/Draft restored/)).toBeVisible();
         await expect(text).toHaveValue(correction);
         await expect(where).toHaveValue('planning call');
+        if (action === 'Supersede') {
+          await expect(source).not.toBeChecked();
+          await expect(dialog.getByText(/Draft restored/)).toContainText('Vendor call 2026-12-04');
+        }
         await page.goBack();
         await expect(page).toHaveURL(/\/status$/);
         await expect(text).toHaveValue(correction);
         await page.goForward();
         await expect(page).toHaveURL(/\/review$/);
         await expect(where).toHaveValue('planning call');
+        if (action === 'Dismiss') {
+          // Finish away from Review. Returning must fetch a fresh inbox even before sync.
+          await page.goBack();
+          await expect(page).toHaveURL(/\/status$/);
+        }
         expect(sessions.writes).toHaveLength(0);
         await append.click();
-        await expect(page.getByText(/^Appended 1 line to /)).toBeAttached();
+        if (action === 'Dismiss') {
+          await expect(dialog).toHaveCount(0);
+          await page.goForward();
+          await expect(page.getByRole('list', { name: 'Review inbox' })).toBeVisible();
+          await expect(card(page, line)).toHaveCount(0);
+        } else {
+          await expect(page.getByText(/^Appended 1 line to /)).toBeAttached();
+        }
         if (route === 'correct') await expect(page).toHaveURL(/[?&]correction=[0-9a-f]+/);
         await expectWriteSession(next, sessions, `/api/review/${route}`);
         expectHumanLine(desk.root, vault, path, before, {

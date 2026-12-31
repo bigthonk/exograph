@@ -276,8 +276,13 @@ describe('an interrupted Review draft', () => {
 
   it('marks a recovered correction as pending and opens its correction check', async () => {
     const { user, router } = await start('Correct');
+    await user.type(screen.getByRole('textbox', { name: /^Text/ }), ' on Friday');
     signIn('fresh');
     await screen.findByText(/Draft restored/);
+    expect(screen.getByRole('textbox', { name: /^Text/ })).toHaveValue(
+      `${draftOf(DEFECT).text} on Friday`,
+    );
+    expect(screen.getByLabelText('Where the owner stated it')).toHaveValue('team meeting');
     await user.click(screen.getByRole('button', { name: 'Append' }));
     expect(await screen.findByText('Superseded (indexing…)')).toBeVisible();
     expect(new URLSearchParams(router.state.location.search).get('correction')).toBe(
