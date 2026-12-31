@@ -165,6 +165,37 @@ async function inSight(where: string, parts: Record<string, Locator>) {
 }
 
 test.describe('the briefing after a night of agent work', () => {
+  test('scrolling to the end of Briefing and Activity leaves the shell in place', async ({
+    page,
+  }) => {
+    await withNight('briefing-scroll', async (night) => {
+      await sleep(page, night);
+      for (const [path, list, count] of [
+        ['/briefing', recap(page), 3],
+        ['/activity', page.getByRole('list', { name: 'Agent writes' }), 5],
+      ] as const) {
+        await open(page, night.alice, path);
+        await expect(list.getByRole('article')).toHaveCount(count);
+        for (const viewport of [
+          { width: 1366, height: 768 },
+          { width: 390, height: 844 },
+        ]) {
+          await page.setViewportSize(viewport);
+          const where = `${path} at ${String(viewport.width)}px`;
+          const scrolled = await page.getByRole('main').evaluate((main) => {
+            main.scrollTop = main.scrollHeight;
+            return main.scrollTop;
+          });
+          expect(scrolled, where).toBeGreaterThan(0);
+          // Even at the end of the list there must be no outer page to scroll.
+          expect(await page.evaluate(() => document.documentElement.scrollHeight), where).toBe(
+            viewport.height,
+          );
+        }
+      }
+    });
+  });
+
   test('says what changed and by whom, plays it, leads to the source, and waits to be marked as seen', async ({
     page,
   }) => {

@@ -95,6 +95,11 @@
     },
     {
       "file": "briefing.e2e.ts",
+      "title": "the briefing after a night of agent work › scrolling to the end of Briefing and Activity leaves the shell in place",
+      "areas": ["accessibility"]
+    },
+    {
+      "file": "briefing.e2e.ts",
       "title": "the briefing after a night of agent work › says what changed and by whom, plays it, leads to the source, and waits to be marked as seen",
       "areas": ["attribution"]
     },
