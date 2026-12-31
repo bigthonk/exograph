@@ -136,6 +136,49 @@ const button = (page: Page, name: string) => recap(page).getByRole('button', { n
 /** The four counts, in the order shown. */
 const counts = (page: Page) => recap(page).locator('dl').first().locator('dt + dd').allInnerTexts();
 
+/** A label can wrap between words, but each word must fit on one line inside its tile. */
+async function expectWholeWords(page: Page) {
+  const tiles = recap(page).locator('dl').first();
+  const viewport = page.viewportSize();
+  const widths = [320, 360, 390, 683, 767, 768, 800, 820, 834, 844, 900, 932, 1000, 1440];
+  // The type in the tiles stays the same size even with a smaller root font.
+  for (const font of ['', '14px']) {
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size;
+    }, font);
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 1180 });
+      const broken = await tiles.evaluate((list) => {
+        const problems: string[] = [];
+        if (list.querySelectorAll('dt + dd').length !== 4) problems.push('missing tile');
+        const range = document.createRange();
+        for (const field of list.querySelectorAll('dt, dd')) {
+          const text = field.firstChild;
+          const tile = field.parentElement?.getBoundingClientRect();
+          if (!(text instanceof Text) || !text.data.trim() || !tile) return ['missing tile text'];
+          const box = field.getBoundingClientRect();
+          for (const { 0: word, index } of text.data.matchAll(/\S+/g)) {
+            range.setStart(text, index);
+            range.setEnd(text, index + word.length);
+            const [rect, second] = range.getClientRects();
+            if (
+              !rect ||
+              second ||
+              rect.left < Math.max(box.left, tile.left) ||
+              rect.right > Math.min(box.right, tile.right)
+            )
+              problems.push(word);
+          }
+        }
+        return problems;
+      });
+      expect.soft(broken, `recap at ${String(width)}px, root ${font || 'default'}`).toEqual([]);
+    }
+  }
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
+  if (viewport) await page.setViewportSize(viewport);
+}
+
 /** Alice marks the evening's recap as seen; the agents work; ten hours pass. */
 async function sleep(page: Page, night: Night) {
   await open(page, night.alice, '/briefing');
@@ -293,6 +336,7 @@ test.describe('the briefing after a night of agent work', () => {
       // A first visit: a day of writes, and nothing old passed off as new.
       await expect(recap(page)).toContainText('The 24 hours up to');
       expect(await counts(page)).toEqual(['Unknown', '3', 'Unknown', '1']);
+      await expectWholeWords(page);
 
       await sleep(page, night);
       await page.reload();
@@ -302,6 +346,7 @@ test.describe('the briefing after a night of agent work', () => {
         await expect(recap(page).getByRole('article')).toHaveCount(3);
       };
       await whole();
+      await expectWholeWords(page);
       for (const [who, words] of [
         [SCOUT, LINES.scout],
         [LEDGER, LINES.ledger],

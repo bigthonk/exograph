@@ -733,7 +733,8 @@ function Recap({
           : `From ${when(window.since)}, the last recap you marked as seen, to ${when(window.until)}.`}
       </p>
       {says ? <p className="mt-3 text-lg text-fg">{says}</p> : null}
-      <dl className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+      {/* Leave at least 128px for “Unknown” after gaps and padding. The type uses px too. */}
+      <dl className="mt-4 grid grid-cols-1 gap-3 @min-[320px]:grid-cols-2 @min-[672px]:grid-cols-4">
         <Tile label="New notes" count={counts.newNotes} />
         <Tile
           label="Observations"
@@ -1000,7 +1001,7 @@ export function MorningRecap({ morning }: { morning: Morning }) {
     <section
       aria-labelledby={heading}
       data-morning-recap
-      className="mb-8 rounded-lg border border-line bg-surface p-4 shadow-sm wrap-anywhere"
+      className="@container mb-8 rounded-lg border border-line bg-surface p-4 shadow-sm wrap-anywhere"
     >
       <h2 ref={title} id={heading} tabIndex={-1} className="text-lg text-fg">
         While you were away
