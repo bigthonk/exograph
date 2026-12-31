@@ -37,6 +37,65 @@ duplicate keys and reports the first mismatch without echoing supplied values.
 This is a single-case oracle for normalized test data. It cannot authenticate
 a producer or validate the producer's mapping from private IDs.
 
+## Live capture
+
+Run the [portable service capture](../../docs/guides/revision-cases.md)
+part of `hall-before-v1` in an isolated home with loopback HTTP and stdio.
+
+```sh
+cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --test revision_cases
+cargo build --manifest-path rattle/rust/Cargo.toml --locked --release -p exograph
+python3 eval/revision_cases/capture.py --binary rattle/rust/target/release/exograph --measure 30
+python3 eval/revision_cases/capture.py --binary rattle/rust/target/release/exograph --limits
+```
+
+[The check](capture.py) reads the private capture files as a test operator.
+It checks the actual scoped graph, revisions, dates and evidence across two
+commits and an index rebuild. It also exercises competing writers, duplicate
+occurrences, retries, scan limits, gaps and the on-disk states on either
+side of the note rename. On a non-root account the test also makes a note
+unreadable, then forces a write to fail between logging and note replacement.
+The measurement accepts 1 through 126 calls.
+It times corrections and ordinary stdio appends on a growing hall fixture,
+excluding process startup, and sums retained file lengths immediately after
+the corrections. At 126 calls it probes one more correction at capacity.
+Five subsequent syncs include startup and index maintenance. The separate `--limits` run exercises the event, parsing, batch size and retained byte
+limits with larger synthetic notes. It checks recovery with the journal
+at and over both scan limits.
+
+## Live case reader
+
+Run the [authorized paginated case reader](../../docs/guides/revision-cases.md#read-captured-cases)
+for `hall-before-v1` against a real `exograph serve --http --ui` instance
+before and after the backdated later edit, server restart and index rebuild.
+
+```sh
+cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --test revision_cases
+python3 eval/revision_cases/read.py --binary rattle/rust/target/debug/exograph
+```
+
+[The reader check](read.py) compares a fresh authorized client against the
+original client, normalizes the paginated service responses through
+[the hand-written oracle](check.py), validates responses against
+[the cases-v1 schema](../../docs/contract/cases-v1.json), verifies that the
+v2 MCP tool list (`tools/list`) stays unchanged,
+and tests unauthorized denials, cross-identity cursor replay, mid-page policy,
+team-vault and credential revocation, cycles, duplicated origins, distinct edge
+kinds, incomplete captures, missing pins, damaged manifests and expiry.
+The [review check](../../docs/guides/revision-cases.md#review-a-decision) in
+the same script reads an empty history after inspecting Tickets. It submits
+the two explicit judgments, checks their server-issued identities and times,
+and uses actual records in the oracle on both sides of restart and index
+deletion. It also tests disagreement, concurrent amendment retries, proof,
+revocation, lost evidence, a stale candidate, damaged history and cleanup.
+Run it against the reader-only service at the merge of #1077 to see it fail
+at the first history lookup (expected 200, got 404).
+
+For the expiry step the check holds the indexer lease of the portable build
+(`index/rattle-v1/sync.lock`) and requires `status` to report the server as a
+`reader`. A reader runs no maintenance, so the expired pins are still in the
+store when the case is looked up, and the `410` is the reader's own answer.
+
 ## Live baseline on main
 
 ```sh
@@ -108,8 +167,10 @@ and review order by recording time. Reject unknown references, extra fields
 and broken chains before normalization. Never fill gaps from the example,
 discard unexpected pages or use the current files to identify an old revision.
 
-Capture, reading and review integration belong to
+Capture, reading, review and replay export belong to
 [#1076](https://github.com/bigthonk/exograph/issues/1076),
-[#1077](https://github.com/bigthonk/exograph/issues/1077) and
-[#1078](https://github.com/bigthonk/exograph/issues/1078).
+[#1077](https://github.com/bigthonk/exograph/issues/1077),
+[#1078](https://github.com/bigthonk/exograph/issues/1078) and
+[#1080](https://github.com/bigthonk/exograph/issues/1080)
+([replay export and offline benchmark](replay/README.md)).
 The [impact example](../impact/README.md) tests reachability alone.

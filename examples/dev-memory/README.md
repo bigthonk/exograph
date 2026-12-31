@@ -302,5 +302,6 @@ cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograp
 python3 examples/dev-memory/test_dev_memory.py
 ```
 
-70 tests in about sixty seconds, on invented code and notes, against a real server. CI does not
-run them.
+The tests use invented code and notes against a real server. CI runs them in the
+[examples and evaluations job](../../scripts/example-tests/README.md#in-ci) on
+every push to `main` and on pull requests that take the full route.

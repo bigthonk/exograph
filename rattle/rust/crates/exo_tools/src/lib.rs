@@ -28,6 +28,8 @@
 
 pub mod activity;
 pub mod call;
+mod capture;
+pub mod cases;
 pub mod commits;
 pub mod cursor;
 pub mod drift;
@@ -326,6 +328,14 @@ impl Tools {
             "graph" => return Some(graph::answer(&mut ctx, args)),
             "activity" => return Some(activity::answer(&mut ctx, args)),
             "review" => return Some(review::answer(&mut ctx, args)),
+            "cases" => return Some(cases::answer(&mut ctx, args)),
+            "cases/reviews" | "cases/review" => {
+                let mut result = cases::reviews::answer(&ctx, args, name == "cases/review");
+                if let Ok(body) = &mut result {
+                    body.sort_all_keys();
+                }
+                return Some(result);
+            }
             "review/draft" | "review/accept" | "review/correct" | "review/dismiss" => {
                 return Some(triage::answer(&mut ctx, name, args));
             }

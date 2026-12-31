@@ -19,7 +19,9 @@ import { Button } from '../../components/Button';
 import { ServerError } from '../../components/RetryLater';
 import { LoadingState } from '../../components/states';
 import { isSinglePerson } from '../../inspector/gate';
+import { liveAccess } from '../../live/bus';
 import type { StreamStatus } from '../../live/types';
+import { useLiveAccess } from '../../live/useLiveAccess';
 import type { AtlasSnapshot } from '../data';
 import { CopyPrompt } from './CopyPrompt';
 import { FirstPlace } from './FirstPlace';
@@ -419,6 +421,9 @@ export function Onboarding(props: OnboardingProps) {
   const readable = session.vaults.read;
   const seen = useFirstWrite(readable);
   const { write, late } = props.firstWrite ?? seen;
+  // A write is given under the access it was heard under (live/bus.ts). What this panel
+  // keeps of it has that number, and is let go of once the trace has let go of its calls.
+  const access = useLiveAccess();
   // An empty map at Now was shown; then notes came, and that is said once.
   const [waited, setWaited] = useState(false);
   const [arrival, setArrival] = useState<{
@@ -429,6 +434,8 @@ export function Onboarding(props: OnboardingProps) {
      */
     only: string | null | undefined;
     told: boolean;
+    /** The access under which the write in `first` was heard, while `first` names a note. */
+    access: number;
   } | null>(null);
   const onMap = hasNotes(snapshot);
   // Once a note was there, a write seen before it is no longer awaited.
@@ -441,7 +448,12 @@ export function Onboarding(props: OnboardingProps) {
         (props.waited ?? waited) && snapshot.asOf === null ? firstMemoryOf(snapshot, write) : null,
       only: undefined,
       told: false,
+      access,
     });
+  } else if (arrival?.first?.note !== undefined && arrival.access !== access) {
+    // The trace let go of the call that named the note, and so does this: the map's own
+    // answer is left, as it is told when no call was seen. No later call names the note.
+    setArrival({ ...arrival, first: firstMemoryOf(snapshot, null), only: null });
   } else if (!waited && (stage.kind === 'first-write' || (stage.kind === 'empty' && !stage.cut))) {
     setWaited(true);
   }
@@ -460,7 +472,7 @@ export function Onboarding(props: OnboardingProps) {
     ) {
       setArrival({ ...unnamed, only: null });
     } else if (now.note !== undefined && write?.vault === now.vault && write.note === now.note) {
-      setArrival({ ...unnamed, first: write });
+      setArrival({ ...unnamed, first: write, access });
     } else if (now.note !== undefined && unnamed.only === undefined) {
       setArrival({ ...unnamed, only: now.note });
     }
@@ -472,9 +484,16 @@ export function Onboarding(props: OnboardingProps) {
     report.current = onFirstMemory;
   });
   const first = arrival?.first ?? null;
+  const firstHeard = arrival?.access;
+  const reported = useRef(false);
   useEffect(() => {
-    if (first) report.current?.(first);
-  }, [first]);
+    if (!first) return;
+    // An effect can run after a discard that came since its render: a name from before it
+    // is not handed on. Nor is the vault told once more when a discard has taken the name.
+    if (first.note === undefined ? reported.current : firstHeard !== liveAccess()) return;
+    reported.current = true;
+    report.current?.(first);
+  }, [first, firstHeard]);
   // An event that is still not there is not waited for: a later write is no first note. One that
   // came in time can wait for the listing.
   const waiting = unnamed !== null && write === null;

@@ -2,7 +2,17 @@
 // incomplete, unavailable or left something out.
 
 import { timeOf } from './records';
-import type { FeedName, Gap, Miss, Reason, Role, Unread, ValueId } from './types';
+import type {
+  FeedName,
+  Gap,
+  Miss,
+  Reason,
+  Role,
+  UnclassifiedReason,
+  UnresolvedReason,
+  Unread,
+  ValueId,
+} from './types';
 
 interface Words {
   title: string;
@@ -122,6 +132,8 @@ export function reasonText(reason: Reason): string {
       return 'The relations were read after this window ended, so a relation may be newer than the window.';
     case 'undecided':
       return 'The records do not settle some cases. They are listed, and not counted.';
+    case 'unclassified':
+      return 'Some citation destinations could not be classified as decisions or non-decisions.';
     case 'no-basis':
       return 'Nobody confirmed one in this window, and there is no checked comparison to estimate from.';
     case 'not-validated':
@@ -140,7 +152,11 @@ export const MISSES: Record<Miss, string> = {
   'no-write': 'No write on record shows that its writer had been served the other note.',
   'only-read': 'Served to the other agent. No line of theirs uses it.',
   'time-unknown': 'The records do not say precisely enough when it was written.',
+  'session-unknown':
+    'The session identity of a line is missing, so cross-session reuse cannot be verified.',
   'line-missing': 'One of its lines was not read.',
+  'evidence-unplaced':
+    'The records do not say which writing of a line was served this or names it: an edge could not be matched to one writing of the line.',
   'not-served': 'A line names it, but no record shows that the writer was served it.',
   'not-in-baseline': 'Its vault was not read when the window began, so it may be older.',
 };
@@ -159,3 +175,29 @@ export const ROLES: Record<Role, string> = {
   to: 'Links to',
   write: 'Written in',
 };
+
+export const UNCLASSIFIED_REASONS: Record<UnclassifiedReason, string> = {
+  'missing-category': 'Destination observation line has no category.',
+  'cut-destination': 'Destination observation line was shortened by the server.',
+};
+
+export const UNRESOLVED_REASONS: Record<UnresolvedReason, string> = {
+  'missing-identity':
+    'Destination has no visible observation line identity, so read-set, session and timing cannot be verified.',
+  'missing-line':
+    'Destination observation line was not read, so its current state and category could not be verified.',
+  'missing-write':
+    'The log lists a write of this line that the read did not return, so which session wrote it first is not settled.',
+  'cut-destination':
+    'Destination observation line was shortened by the server and lacks confirmed session or timing.',
+  'line-missing': 'The cited source line was not read or was shortened by the server.',
+  'time-unknown': 'The records do not establish the order or window timing precisely enough.',
+  'session-unknown':
+    'The session identity of a line is missing, so cross-session reuse cannot be verified.',
+  'evidence-unplaced':
+    'An edge could not be matched to one writing of this line, so the records do not say which writing the evidence belongs to. The note changed while it was read, an edge or the line gives no version or no lines, or two writes stand at the same lines.',
+};
+
+export function citationCountText(count: number): string {
+  return `${String(count)} ${count === 1 ? 'citation' : 'citations'}`;
+}

@@ -159,6 +159,7 @@ class Required(unittest.TestCase):
             "rust": "== 'full'",
             "rewrite": "== 'full'",
             "props": "== 'full'",
+            "examples": "== 'full'",
         }.items():
             self.assertIn("    needs: [scope, place]\n", self.jobs[name])
             self.assertIn(f"    if: needs.scope.outputs.route {selector}\n", self.jobs[name])
@@ -195,9 +196,10 @@ class Required(unittest.TestCase):
 
     def test_every_required_result_counts(self):
         always = {"scope", "deny", "scripts", "comparison"}
-        jobs = always | {"rust", "rewrite", "props", "demo", "content", "checks", "web"}
+        jobs = always | {"rust", "rewrite", "props", "demo", "content", "checks", "web",
+                         "examples"}
         for route, selected in [
-            ("full", {"rust", "rewrite", "props", "demo", "web"}),
+            ("full", {"rust", "rewrite", "props", "demo", "web", "examples"}),
             ("ui", {"content", "web"}),
             ("editorial", {"content", "checks"}),
         ]:

@@ -108,6 +108,17 @@ fn with_note(e: Error, note: &str) -> Error {
 }
 
 fn answer(ctx: &mut Ctx, call: &Call<'_>) -> Result<StatusResult> {
+    answer_with_catalog(ctx, call, |views, root| views.catalog_if_present(root))
+}
+
+fn answer_with_catalog(
+    ctx: &mut Ctx,
+    call: &Call<'_>,
+    open_catalog: impl for<'a> FnOnce(
+        &'a mut crate::mcp::Views,
+        &'a Root,
+    ) -> Result<Option<&'a Connection>>,
+) -> Result<StatusResult> {
     let patterns = call.strings("repo");
     let session = Session {
         role: ctx.role,
@@ -117,9 +128,9 @@ fn answer(ctx: &mut Ctx, call: &Call<'_>) -> Result<StatusResult> {
     // A catalog that is not built yet is a state to report, not a failure of `status`.
     // One that is there and cannot be read, or waits to be rebuilt, is: its counts are
     // not known, and an empty vault would be a false answer.
-    let catalog = match ctx.views.catalog(&ctx.root) {
-        Ok(conn) => Some(conn),
-        Err(e) if not_built_yet(&ctx.root, &e) => None,
+    let catalog = match open_catalog(&mut ctx.views, &ctx.root) {
+        Ok(conn) => conn,
+        Err(e) if is_uninitialized_schema(&e) => None,
         Err(e) => return Err(e),
     };
     let mut result = status(
@@ -137,18 +148,16 @@ fn answer(ctx: &mut Ctx, call: &Call<'_>) -> Result<StatusResult> {
     Ok(result)
 }
 
-/// True when opening the catalog failed because it is not built yet: there is no file,
-/// or the file is an empty database whose schema is still being written (SQLite's
-/// generic error, "no such table: meta"; `Catalog::open_rw` writes the schema and its
-/// `meta` rows in one transaction).
-fn not_built_yet(root: &Root, e: &Error) -> bool {
-    match e {
-        Error::NotIndexed(_) => !root.catalog_path().exists(),
-        Error::Sqlite(rusqlite::Error::SqliteFailure(failure, _)) => {
-            failure.code == rusqlite::ErrorCode::Unknown
-        }
-        _ => false,
-    }
+/// True when SQLite reported its generic error (`SQLITE_ERROR`, e.g. "no such table:
+/// meta" on an empty database whose schema has not been written yet). Preserves the
+/// pre-existing `ErrorCode::Unknown` handling without changing any deterministic
+/// answer in the frozen original package.
+fn is_uninitialized_schema(e: &Error) -> bool {
+    matches!(
+        e,
+        Error::Sqlite(rusqlite::Error::SqliteFailure(failure, _))
+            if failure.code == rusqlite::ErrorCode::Unknown
+    )
 }
 
 /// The author of this session's writes, as the vault would record it.
@@ -1009,6 +1018,101 @@ mod tests {
         remove_side_files();
         std::fs::write(&catalog, vec![0x5a; 8192]).unwrap();
         assert_eq!(ask(), Err("not_indexed"));
+    }
+
+    /// Issue #1509 (deterministic): when `catalog-v1.sqlite` does not exist during the
+    /// open attempt and is linked into place immediately afterwards, `status` still
+    /// succeeds with zero vault counts instead of returning `not_indexed`, and the next
+    /// call on the same context observes the newly created catalog.
+    #[test]
+    fn status_succeeds_when_the_catalog_appears_right_after_absence_is_observed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let t = TestRoot::new(tmp.path().join("root"), &[]);
+        t.write_note("projects/p.md", "# P\n\nText.\n");
+        let mut ctx =
+            crate::store::testkit::open(t.root.clone(), Some(AGENT.to_string()), false).unwrap();
+        let empty = serde_json::Map::new();
+        let call = Call {
+            tool: crate::mcp::ToolName::Status,
+            args: &empty,
+            given: &empty,
+            verbosity: crate::mcp::types::Verbosity::Concise,
+        };
+        let during_race = answer_with_catalog(&mut ctx, &call, |views, root| {
+            let opened = views.catalog_if_present(root)?;
+            assert!(opened.is_none(), "no catalog exists yet");
+            // Publish the catalog immediately after absence was observed.
+            sync_vault_with(&t);
+            assert!(t.root.catalog_path().exists());
+            Ok(opened)
+        })
+        .expect("status must not turn an observed absence into not_indexed");
+        assert_eq!(during_race.vault.notes, 0);
+
+        let after = crate::mcp::call_tool(&mut ctx, "status", &serde_json::json!({}))
+            .expect("status observes the completed catalog on the next call");
+        assert_eq!(after["vault"]["notes"], 1);
+    }
+
+    /// Issue #1509 (probabilistic concurrent stress test): `status` called repeatedly
+    /// alongside the first creation of the catalog across fresh roots never fails with
+    /// `not_indexed` ("catalog-v1.sqlite does not exist yet"), and sees the completed
+    /// catalog once the first sync finishes.
+    #[test]
+    fn status_succeeds_while_the_catalog_is_created_concurrently() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct SetOnDrop(Arc<AtomicBool>);
+        impl Drop for SetOnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        for round in 0..25 {
+            let t = TestRoot::new(tmp.path().join(format!("root-{round}")), &[]);
+            t.write_note("projects/p.md", "# P\n\nText.\n");
+            let mut ctx =
+                crate::store::testkit::open(t.root.clone(), Some(AGENT.to_string()), false)
+                    .unwrap();
+            let root_for_writer = t.root.clone();
+            let lease = t.lease();
+            let reader_running = Arc::new(AtomicBool::new(false));
+            let done = Arc::new(AtomicBool::new(false));
+            let _release_writer = SetOnDrop(reader_running.clone());
+            let writer_wait = reader_running.clone();
+            let writer_done = done.clone();
+            let writer = std::thread::spawn(move || {
+                let _guard = SetOnDrop(writer_done);
+                while !writer_wait.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+                crate::store::sync_vault(&root_for_writer, &lease).unwrap();
+            });
+            let mut calls = 0u64;
+            loop {
+                if calls == 0 {
+                    reader_running.store(true, Ordering::Release);
+                }
+                let answer = crate::mcp::call_tool(&mut ctx, "status", &serde_json::json!({}))
+                    .unwrap_or_else(|e| {
+                        panic!("round {round} status failed on call {calls}: {e:?}")
+                    });
+                let notes = answer["vault"]["notes"].as_u64().unwrap();
+                assert!(notes == 0 || notes == 1, "unexpected vault notes: {answer}");
+                calls += 1;
+                if done.load(Ordering::Acquire) {
+                    break;
+                }
+            }
+            writer.join().unwrap();
+
+            let after = crate::mcp::call_tool(&mut ctx, "status", &serde_json::json!({}))
+                .expect("status after first catalog creation");
+            assert_eq!(after["vault"]["notes"], 1);
+        }
     }
 
     fn sync_vault_with(t: &TestRoot) {

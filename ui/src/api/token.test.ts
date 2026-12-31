@@ -33,6 +33,16 @@ describe('the tab token', () => {
     expect(readToken()).toBeNull();
   });
 
+  it('scrubs a declined session link without replacing the current token', () => {
+    storeToken('original');
+    const { location, history, replaceState } = at('http://localhost/#token=next&view=map');
+    expect(
+      captureTokenFromLocation(location, history, window.sessionStorage, () => false),
+    ).toBeNull();
+    expect(readToken()).toBe('original');
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/#view=map');
+  });
+
   it('stores, reads and forgets', () => {
     storeToken('  exg_1  ');
     expect(readToken()).toBe('exg_1');

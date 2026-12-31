@@ -37,11 +37,27 @@ Still.displayName = 'Still';
  * than move does not wait: any other key, or the pointer or the focus being here, draws
  * the new children first.
  */
-export function AtRest({ about, children }: { about: string | undefined; children: ReactNode }) {
+export function AtRest({
+  about,
+  onShown,
+  status,
+  children,
+}: {
+  about: string | undefined;
+  /** Called whenever the settled selection changes. */
+  onShown?: ((shown: string | undefined) => void) | undefined;
+  /** Shown immediately. Entering the status also brings the controls below it up to date. */
+  status: ReactNode;
+  children: ReactNode;
+}) {
   const [shown, setShown] = useState(about);
   const held = about !== undefined && about !== shown;
   const box = useRef<HTMLDivElement>(null);
   const pointed = useRef(false);
+
+  useEffect(() => {
+    onShown?.(shown);
+  }, [onShown, shown]);
 
   const showNow = () => {
     if (!held) return;
@@ -98,6 +114,7 @@ export function AtRest({ about, children }: { about: string | undefined; childre
         pointed.current = false;
       }}
     >
+      {status}
       <div inert={held}>
         <Still still={held}>{children}</Still>
       </div>

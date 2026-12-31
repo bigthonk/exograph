@@ -1,0 +1,12 @@
+schema = 2
+organisation = "loftguild"
+
+[people.sonel]
+[people.ruvan]
+[agents.spindlefin]
+kind = "ai"
+owner = "person:sonel"
+
+[legacy]
+sonel = "human"
+ruvan = "human"

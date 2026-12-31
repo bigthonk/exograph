@@ -159,9 +159,84 @@
       "areas": ["performance"]
     },
     {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › a phone bookmark shows the warning actions with only the page to scroll",
+      "areas": ["attribution", "accessibility"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › Back from a successor in another note restores the warning and its link on a phone",
+      "areas": ["attribution", "accessibility"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › the historical badge clears the date bar at 1280x380",
+      "areas": ["attribution", "accessibility"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › the historical badge clears the date bar at 1280x360",
+      "areas": ["attribution", "accessibility"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › from 1100px, a clicked line stays under the pointer while its status is checked and shown beside the note",
+      "areas": ["attribution", "accessibility"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › from 1100px, a bookmarked line has its status in sight beside the note, and the next line chosen does not move",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › the arrow keys move the mark and never the list, beside the note and below 1100px",
+      "areas": ["attribution", "keyboard"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › a line far down a long note stays in place when clicked, with its status in sight",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › below 1100px, a clicked line has its status in its drawer and is where it was when the drawer closes",
+      "areas": ["attribution", "keyboard", "accessibility"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › below 1100px, a bookmarked line still has its status above the note, in sight with no drawer open",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › opening a search hit or link far down a long note brings it into view from 1100px, and below that quotes it next to its status with Show in note",
+      "areas": ["attribution", "search", "accessibility"]
+    },
+    {
       "file": "coming-replacement.e2e.ts",
       "title": "a decision that still holds is not called superseded in any view, and the day it is replaced is given",
       "areas": ["graph", "search"]
+    },
+    {
+      "file": "decision-review.e2e.ts",
+      "title": "Decision review from Correction Impact › clears prior judgments on sign-out during a stalled save and explains a refused token",
+      "areas": ["review", "access"]
+    },
+    {
+      "file": "decision-review.e2e.ts",
+      "title": "Decision review from Correction Impact › preserves a confirmed judgment through write contention and a failed cursor restart",
+      "areas": ["review", "access"]
+    },
+    {
+      "file": "decision-review.e2e.ts",
+      "title": "Decision review from Correction Impact › records, retries, amends, isolates independent reviews, handles stale candidates and revoked access, and recovers on a fresh client",
+      "areas": ["review", "attribution", "access", "accessibility"]
+    },
+    {
+      "file": "decision-review.e2e.ts",
+      "title": "Decision review from Correction Impact › passes the faithful hall-before-v1 browser evaluation across backdated seating supersession, index rebuild, and page-size-1 cursor recovery",
+      "areas": ["review", "attribution", "access"]
     },
     {
       "file": "disposable-index.e2e.ts",
@@ -630,6 +705,16 @@
     },
     {
       "file": "review-compose.e2e.ts",
+      "title": "Review triage › triage dialogs align margins with the title, scroll in short windows, and keep Append in sight",
+      "areas": ["review", "accessibility"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
+      "title": "Review triage › dialogs stay reachable by sight or wheel in a short window",
+      "areas": ["editing", "accessibility"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
       "title": "human writes from the browser › Supersede on an AI #inferred line appends one #stated [supersedes] line under alice",
       "areas": ["review", "editing", "attribution"]
     },
@@ -680,6 +765,11 @@
       "areas": ["graph"]
     },
     {
+      "file": "saved-views.e2e.ts",
+      "title": "a checkpoint shows a late correction on every return, and closed notes as closed",
+      "areas": ["graph", "access", "accessibility"]
+    },
+    {
       "file": "search-inspect.e2e.ts",
       "title": "Cmd+K, Search and the Inspector › the first and last of seven open tabs both answer a search",
       "areas": ["search", "live activity"]
@@ -708,6 +798,16 @@
       "file": "search-inspect.e2e.ts",
       "title": "Cmd+K, Search and the Inspector › the Inspector shows the lineage of an AI line: who, for whom, on what evidence, when",
       "areas": ["attribution"]
+    },
+    {
+      "file": "search-origins.e2e.ts",
+      "title": "search results by recorded origin › fold ten copies under one and show the other sources, 1440 pixels wide",
+      "areas": ["search", "accessibility"]
+    },
+    {
+      "file": "search-origins.e2e.ts",
+      "title": "search results by recorded origin › fold ten copies under one and show the other sources, 390 pixels wide",
+      "areas": ["search", "accessibility"]
     },
     {
       "file": "setup.e2e.ts",
@@ -767,6 +867,11 @@
     },
     {
       "file": "welcome.e2e.ts",
+      "title": "the welcome sample keeps the next action in sight after each step",
+      "areas": ["accessibility"]
+    },
+    {
+      "file": "welcome.e2e.ts",
       "title": "first run by keyboard, reset leaves real vaults alone, existing memory opens as usual",
       "areas": ["keyboard", "access", "accessibility"]
     },
@@ -784,6 +889,36 @@
       "file": "welcome.e2e.ts",
       "title": "a note copied with Bring notes is found and read on a phone",
       "areas": ["search", "accessibility"]
+    },
+    {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › five citations are two origins, asked for only when a person does",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › one origin cited three ways is one, and a trace that stopped says where",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › a title that two sources have does not pass for a whole answer",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › two pins of one file are one origin, which opens at the pinned revision",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › is reached and read by keyboard, beside the note and on a phone, light",
+      "areas": ["accessibility", "keyboard"]
+    },
+    {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › is reached and read by keyboard, beside the note and on a phone, dark",
+      "areas": ["accessibility", "keyboard"]
     },
     {
       "file": "why-panel.e2e.ts",

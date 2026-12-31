@@ -1,0 +1,12 @@
+schema = 2
+organisation = "guildring"
+
+[people.nema]
+[people.viko]
+[agents.spindle]
+kind = "ai"
+owner = "person:nema"
+
+[legacy]
+nema = "human"
+viko = "human"
