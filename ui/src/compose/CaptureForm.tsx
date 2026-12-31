@@ -31,14 +31,13 @@ import {
   type ComposeRequest,
 } from '../provenance';
 import { destinationVisible, draftOwner } from './access';
+import type { AddCaptureDraft, CorrectCaptureDraft } from './capture-request';
 import {
   hasSourceEdits,
   restoreSources,
   serializeSources,
   unconfirmedOriginalSources,
-  type AddCaptureDraft,
-  type CorrectCaptureDraft,
-} from './capture-request';
+} from './saved-sources';
 import { Choice } from './Choice';
 import { DecisionCheck } from './DecisionCheck';
 import {

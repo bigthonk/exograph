@@ -36,13 +36,13 @@ import {
   pointerText,
 } from '../provenance';
 import { DecisionCheck } from './DecisionCheck';
+import type { ComposerDraft } from './capture-request';
 import {
   hasSourceEdits,
   restoreSources,
   serializeSources,
   unconfirmedOriginalSources,
-  type ComposerDraft,
-} from './capture-request';
+} from './saved-sources';
 import {
   MAX_TEXT,
   anchorsIn,

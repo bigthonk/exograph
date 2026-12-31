@@ -19,12 +19,8 @@ import { useAsOf } from '../inspector/useAsOf';
 import { inspectHref, type ComposeRequest } from '../provenance';
 import { destinationVisible } from './access';
 import { CaptureForm, type FormHandle } from './CaptureForm';
-import {
-  formatSavedSources,
-  type AddCaptureDraft,
-  type CaptureRequest,
-  type CorrectCaptureDraft,
-} from './capture-request';
+import type { AddCaptureDraft, CaptureRequest, CorrectCaptureDraft } from './capture-request';
+import { formatSavedSources } from './saved-sources';
 import { Choice } from './Choice';
 import { FindMemory } from './FindMemory';
 import { loadComposeRequest, loadCurrentRequest, type LinePlace } from './request';

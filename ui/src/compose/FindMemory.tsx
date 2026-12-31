@@ -9,7 +9,8 @@ import { useApi, useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { ServerError } from '../components/RetryLater';
 import { AuthorChip, ProvenanceChip } from '../provenance';
-import { formatSavedSources, type CorrectCaptureDraft } from './capture-request';
+import type { CorrectCaptureDraft } from './capture-request';
+import { formatSavedSources } from './saved-sources';
 import { plainText, scopeOf } from './plain';
 import type { LinePlace } from './request';
 
