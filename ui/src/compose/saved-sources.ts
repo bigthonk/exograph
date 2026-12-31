@@ -6,11 +6,19 @@ export function hasSourceEdits(sources: readonly DraftSource[]): boolean {
   return sources.some((s) => (s.original ? s.checked : s.title !== '' || s.at !== ''));
 }
 
-/** Keeps only the person's source inputs (checked originals and non-empty added rows). */
-export function serializeSources(sources: readonly DraftSource[]): SavedDraftSource[] {
-  return sources
-    .filter((s) => (s.original ? s.checked : s.title !== '' || s.at !== ''))
-    .map(({ title, at, checked, original }) => ({ title, at, checked, original }));
+/** Carry reminders through further restarts, but take editable rows only from the live form. */
+export function serializeSources(
+  sources: readonly DraftSource[],
+  previous: readonly SavedDraftSource[] = [],
+): SavedDraftSource[] {
+  const saved = previous.filter((s) => s.original);
+  for (const { title, at, checked, original } of sources) {
+    if (original) {
+      if (!checked || saved.some((s) => s.original && s.title === title && s.at === at)) continue;
+    } else if (!title && !at) continue;
+    saved.push({ title, at, original });
+  }
+  return saved;
 }
 
 /**
@@ -46,5 +54,5 @@ export function formatSavedSources(sources?: readonly SavedDraftSource[]): strin
 
 /** Previously checked original sources that must be confirmed again after recovery. */
 export function unconfirmedOriginalSources(sources?: readonly SavedDraftSource[]): string {
-  return formatSavedSources((sources ?? []).filter((s) => s.original && s.checked));
+  return formatSavedSources((sources ?? []).filter((s) => s.original));
 }

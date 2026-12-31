@@ -196,7 +196,13 @@ function realDay(date: string): boolean {
 export function withNoteChange(before: Draft, after: Draft): Draft {
   if (after.kind !== 'new') return after;
   if (after.vault === before.vault && after.note.trim() === before.note.trim()) return after;
-  return { ...after, noteMode: 'unknown', checksum: '' };
+  return {
+    ...after,
+    noteMode: 'unknown',
+    checksum: '',
+    // The same source title can name different documents in different vaults.
+    sources: after.vault === before.vault ? after.sources : [blankSource()],
+  };
 }
 const CATEGORY = /^[a-z][a-z0-9_-]*$/;
 const AT = /^(?:m\d+|\d{4}-\d{2}-\d{2}|p\.\d+)$/;

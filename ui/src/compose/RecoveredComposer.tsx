@@ -82,7 +82,7 @@ export default function RecoveredComposer({
       {loaded ? (
         <Composer
           request={loaded}
-          initialDraft={draft}
+          initialDraft={loaded.vault === draft.vault ? draft : { ...draft, sources: undefined }}
           asOf={asOf}
           onDone={done}
           onCancel={cancel}

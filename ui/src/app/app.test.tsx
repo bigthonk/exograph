@@ -1301,6 +1301,95 @@ describe('quick capture', () => {
       expect(screen.getByLabelText('Where or when was this said?')).toHaveValue('ops call');
     });
 
+    it.each(['New schedule', 'Release minutes'])(
+      'drops carried citations on a recovered vault switch and appends only the new selection (%s)',
+      async (selection) => {
+        const user = userEvent.setup();
+        const vaults = ['eng', 'shared'];
+        const answers = {
+          ...kestrelAnswers(),
+          graph: {
+            ...KESTREL_GRAPH,
+            vaults: vaults.map((id) => ({
+              id,
+              notes: 1,
+              sources: [
+                { title: 'Release minutes', path: `sources/${id}-minutes.md` },
+                { title: 'New schedule', path: 'sources/schedule.md' },
+              ],
+            })),
+          },
+          note_append: { ...KESTREL_APPEND, vault: 'shared' },
+        };
+        const client = recoveryClient(
+          { ...original, vaults: { read: vaults, write: vaults } },
+          answers,
+        );
+        renderApp(client, '/inspect?compose=new');
+        const form = within(await screen.findByRole('dialog', { name: 'New observation' }));
+        await user.type(form.getByLabelText('Category'), 'decision');
+        await user.type(form.getByLabelText('Text'), 'Ship on Monday');
+        await user.type(form.getByLabelText('Source 1 title'), 'Release minutes');
+        await user.type(form.getByLabelText('Source 1 place'), 'p.41');
+        vi.spyOn(client, 'session').mockRejectedValueOnce(
+          new ApiError(401, 'refused', 'unauthorized'),
+        );
+        openLink('expired');
+        expect(await screen.findByText(/To recover your draft/)).toBeVisible();
+        openLink('fresh');
+        await screen.findByText(/Draft restored/);
+        const restored = within(screen.getByRole('dialog', { name: 'New observation' }));
+        expect(restored.getByLabelText('Source 1 title')).toHaveValue('Release minutes');
+        await user.selectOptions(restored.getByLabelText('Vault'), 'shared');
+        expect(restored.getByLabelText('Source 1 title')).toHaveValue('');
+        expect(restored.getByLabelText('Source 1 place')).toHaveValue('');
+        answers.read = {
+          ...KESTREL_READ,
+          loc: { vault: 'shared', note: 'notes/kestrel.md', checksum: KESTREL_CHECKSUM },
+        };
+        await user.type(restored.getByLabelText('Note'), 'notes/kestrel.md');
+        const append = restored.getByRole('button', { name: 'Append' });
+        expect(append).toHaveAttribute('aria-disabled', 'true');
+        await user.type(restored.getByLabelText('Source 1 title'), selection);
+        await waitFor(() => expect(append).not.toHaveAttribute('aria-disabled'));
+        await user.click(append);
+        await waitFor(() =>
+          expect(client.calls.find((c) => c.tool === 'note_append')?.args).toMatchObject({
+            vault: 'shared',
+            observations: [{ sources: [{ title: selection }] }],
+          }),
+        );
+      },
+    );
+
+    it('drops carried citations when the recovered Inspector line resolves to another vault', async () => {
+      const user = userEvent.setup();
+      const vaults = ['eng', 'shared'];
+      const answers = kestrelAnswers();
+      const client = recoveryClient(
+        { ...original, vaults: { read: vaults, write: vaults } },
+        answers,
+      );
+      renderApp(
+        client,
+        `/inspect?vault=eng&note=notes%2Fkestrel.md&line=${KESTREL_LINE_ID}&compose=replace`,
+      );
+      await user.type(await screen.findByLabelText('Source 1 title'), 'Release minutes');
+      vi.spyOn(client, 'session').mockRejectedValueOnce(
+        new ApiError(401, 'refused', 'unauthorized'),
+      );
+      openLink('expired');
+      expect(await screen.findByText(/To recover your draft/)).toBeVisible();
+      answers.read = {
+        ...KESTREL_READ,
+        loc: { vault: 'shared', note: 'notes/kestrel.md', checksum: KESTREL_CHECKSUM },
+        lines: [{ ...KESTREL_OBS, loc: { ...KESTREL_OBS.loc, vault: 'shared' } }],
+      };
+      openLink('fresh');
+      await screen.findByText(/Draft restored/);
+      expect(screen.getByLabelText('Source 1 title')).toHaveValue('');
+    });
+
     it('keeps a recovered New observation alive when switching vaults and losing access to the original vault', async () => {
       const user = userEvent.setup();
       const twoVaults = {
@@ -1930,6 +2019,70 @@ describe('quick capture', () => {
         cleanup();
       }
     });
+
+    it.each(['Quick Capture', 'Inspector'])(
+      'keeps only the selected original as a reminder across repeated %s recoveries',
+      async (form) => {
+        const user = userEvent.setup();
+        const answers = kestrelAnswers();
+        answers.read = {
+          ...KESTREL_READ,
+          text: KESTREL_READ.text.replace(
+            '(unsourced - owner fiat, planning call)',
+            'src:[[Agenda]] src:[[Release minutes]] p.41',
+          ),
+          lines: [
+            {
+              ...KESTREL_OBS,
+              sources: [
+                { target: 'Agenda', resolved: true },
+                { target: 'Release minutes', at: 'p.41', resolved: true },
+              ],
+            },
+          ],
+        };
+        const client = recoveryClient(original, answers);
+        if (form === 'Quick Capture') {
+          renderApp(client, '/status');
+          await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+          await user.click(await screen.findByRole('radio', { name: 'Correct a memory' }));
+          await user.type(await screen.findByLabelText('Which memory is wrong?'), 'Kestrel');
+          await user.click(
+            await screen.findByRole('button', { name: /Kestrel launches on Friday/ }),
+          );
+        } else {
+          renderApp(
+            client,
+            `/inspect?vault=eng&note=notes%2Fkestrel.md&line=${KESTREL_LINE_ID}&compose=replace`,
+          );
+        }
+        await user.click(await screen.findByRole('checkbox', { name: /Release minutes/ }));
+
+        const restart = async (attempt: number) => {
+          vi.spyOn(client, 'session').mockRejectedValueOnce(
+            new ApiError(401, 'refused', 'unauthorized'),
+          );
+          openLink(`expired-${attempt}`);
+          expect(await screen.findByText(/To recover your draft/)).toBeVisible();
+          openLink(`fresh-${attempt}`);
+        };
+        for (const attempt of [1, 2]) {
+          await restart(attempt);
+          const reminder = await screen.findByText(/Draft restored/);
+          expect(reminder).toHaveTextContent(
+            'Confirm previously checked original sources again: Release minutes (p.41).',
+          );
+          expect(reminder).not.toHaveTextContent('Agenda');
+          expect(screen.getByRole('checkbox', { name: /Release minutes/ })).not.toBeChecked();
+          expect(screen.getByRole('checkbox', { name: /Agenda/ })).not.toBeChecked();
+        }
+        answers.read = { ...KESTREL_READ, lines: [] };
+        await restart(3);
+        const fallback = await screen.findByRole('region', { name: 'Recovered draft' });
+        expect(fallback).toHaveTextContent('Sources: Release minutes (p.41)');
+        expect(fallback).not.toHaveTextContent('Agenda');
+      },
+    );
 
     it('keeps original line sources unchecked after recovery so they require renewed confirmation', async () => {
       const user = userEvent.setup();

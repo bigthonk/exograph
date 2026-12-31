@@ -221,8 +221,8 @@ export function CaptureForm({
     draft.unsourced !== '' ||
     draft.evidence !== defaultEvidence ||
     hasSourceEdits(draft.sources);
-  const priorOriginals =
-    restored?.kind === 'correct' ? unconfirmedOriginalSources(restored.sources) : '';
+  const priorSources = restored?.kind === 'correct' ? restored.sources : undefined;
+  const priorOriginals = unconfirmedOriginalSources(priorSources);
   useLayoutEffect(() => {
     if (
       !activeCaptureRef ||
@@ -257,7 +257,7 @@ export function CaptureForm({
         ...(wordsChanged ? { words } : {}),
         evidence,
         unsourced,
-        sources: serializeSources(sources),
+        sources: serializeSources(sources, priorSources),
       };
     }
     return () => {
@@ -274,6 +274,7 @@ export function CaptureForm({
     topic,
     lineId,
     correctionChanged,
+    priorSources,
     request.vault,
     request.note,
   ]);
@@ -440,7 +441,7 @@ export function CaptureForm({
       ...(wordsChanged ? { words } : {}),
       evidence: draft.evidence,
       unsourced: draft.unsourced,
-      sources: serializeSources(draft.sources),
+      sources: serializeSources(draft.sources, priorSources),
     };
   };
 
@@ -830,8 +831,7 @@ export function CaptureForm({
                   aria-describedby={described('scope')}
                   onChange={(e) => {
                     const vault = e.target.value;
-                    // Sources belong to a vault: another vault's are not offered there.
-                    setDraft((d) => ({ ...d, vault, note: '', sources: [blankSource()] }));
+                    setDraft((d) => ({ ...d, vault, note: '' }));
                   }}
                 >
                   {session.vaults.write.map((v) => (

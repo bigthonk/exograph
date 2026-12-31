@@ -9,7 +9,7 @@ import type { LinePlace } from './request';
 export interface SavedDraftSource {
   title: string;
   at: string;
-  checked: boolean;
+  /** An original is a reminder only. Consent belongs to the live form. */
   original: boolean;
 }
 

@@ -194,7 +194,8 @@ function DraftForm({
   const session = useReadySession();
   const { activeCaptureRef, activeUrlComposerRef } = useSession();
   const [recovered] = useState(!!restored);
-  const priorOriginals = restored ? unconfirmedOriginalSources(restored.sources) : '';
+  const priorSources = restored?.sources;
+  const priorOriginals = unconfirmedOriginalSources(priorSources);
   const composer = useComposer(request, startWithComposer(request, restored));
   const { draft, setDraft, phase, note, openProblem, writeProblem } = composer;
   const sources = useVaultSources(draft.vault);
@@ -273,7 +274,7 @@ function DraftForm({
       category: draft.category,
       text: draft.text,
       evidence: draft.evidence,
-      sources: serializeSources(draft.sources),
+      sources: serializeSources(draft.sources, priorSources),
       unsourced: draft.unsourced,
       date: draft.date,
       effectiveFrom: draft.effectiveFrom,
@@ -292,6 +293,7 @@ function DraftForm({
     noteName,
     baseText,
     baseEvidence,
+    priorSources,
     recovered,
     attempted,
   ]);
