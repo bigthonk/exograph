@@ -4,8 +4,8 @@
 //!
 //! A reference model (notes per vault as lists of lines, who may read and write which
 //! vault, what the index last saw) runs side by side with a real root in a temporary
-//! directory: real files, real `git init` for each new vault, and the real tools through
-//! `exograph::mcp::call_tool`, the one entry point every surface goes through. Seven
+//! directory: real files and portable tools through
+//! `exo_mcp::session::run_tool`, including schema validation and session defaults. Seven
 //! sessions over six chains (a person twice, as two processes of one person would be;
 //! a person's agent; a team's agent acting for a member, under a ceiling; that agent as
 //! itself) are open at once, all of them readers of the index.
@@ -22,18 +22,18 @@
 //! - **idempotent write**: a retry of a landed write is refused and the note keeps one
 //!   copy of the lines; after a lost write, the retry lands and the index credits its
 //!   lines to the retry's write id (contract 5.2 and rule 73);
-//! - **index equals scan**: at each sync the files hold what the model holds; while no
-//!   file changed since that sync, a `search` answers exactly the lines a brute-force
+//! - **index equals scan**: at each sync the files hold what the model holds. Each
+//!   `search` answers exactly the lines a brute-force
 //!   scan of the files found, in the caller's reach, each with the write id the model
 //!   credits, and a `read` at `detailed` credits each line to the same write as the
-//!   model. (After a file changed, `search` checks each candidate against the file as
-//!   it is now, so only its reach is checked then.)
+//!   model. Portable note searches refresh from the files even before the first sync,
+//!   after a write, and after the on-disk index is deleted.
 //! - **path containment**: no file or directory under the temporary directory changes
 //!   outside the vault written (plus `.lock`, and the read lines contract 5.2 puts in
 //!   the logs of vaults the session was served); a refused call and every read change
 //!   nothing.
 //!
-//! Session ids are fixed (12 hex digits, as the server draws them) instead of random,
+//! Session ids come from the server and are assigned to sessions in sorted order,
 //! and the model draws which of alice's two sessions sorts first, so that a failure
 //! shrinks and replays the same way. A run whose calls straddle a second boundary can
 //! still differ, because the write log orders entries by second, then session id.
@@ -53,10 +53,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use exograph::access::{Caller, Chain};
-use exograph::mcp::{Ctx, call_tool};
-use exograph::store::testkit::{TestRoot, wait_for_lease};
-use exograph::store::{SyncOptions, sync_all};
+use exo_access::{Caller, Chain};
+use exo_cli::{SessionTools, ToolSet};
+use exo_config::Config;
+use exo_mcp::{CallContext, Catalog, RequestId, ToolError};
+use exo_tools::{
+    Tools,
+    sync::{SyncOptions, sync},
+};
 use proptest::prelude::*;
 use proptest::strategy::Union;
 use proptest::test_runner::FileFailurePersistence;
@@ -281,8 +285,6 @@ enum Expect {
     },
     /// A read: `Ok(vault, lines)` or an error code.
     Read(Result<(String, Vec<(usize, String)>), Code>),
-    /// A search: `None` when there is no index.
-    Search(Option<()>),
 }
 
 #[derive(Clone, Debug)]
@@ -293,12 +295,8 @@ struct Model {
     alice_swapped: bool,
     notes: BTreeMap<Key, Note>,
     seq: [u32; SESSIONS.len()],
-    /// The notes as the last sync saw them; `None` with no index.
-    indexed: Option<BTreeMap<Key, Note>>,
-    /// A note changed since the last sync. `search` verifies each candidate the index
-    /// gives against the file as it is now, so its answer is compared with the scan
-    /// only while no file changed.
-    dirty: bool,
+    /// Whether to exercise detailed reads against a freshly synced index.
+    synced: bool,
     last_sent: Option<Sent>,
     undo: Option<(Key, Option<Note>)>,
     /// The vaults each session was served a note from, before the transition.
@@ -356,7 +354,7 @@ impl Model {
             });
         }
         self.undo = Some((key, before));
-        self.dirty = true;
+        self.synced = false;
         seq
     }
 }
@@ -427,8 +425,7 @@ impl<const NARROW: bool> ReferenceStateMachine for Props<NARROW> {
                 alice_swapped,
                 notes: BTreeMap::new(),
                 seq: [0; SESSIONS.len()],
-                indexed: None,
-                dirty: false,
+                synced: false,
                 last_sent: None,
                 undo: None,
                 served: vec![BTreeSet::new(); SESSIONS.len()],
@@ -633,7 +630,7 @@ impl<const NARROW: bool> ReferenceStateMachine for Props<NARROW> {
             }
             Transition::LoseLastWrite => {
                 let (key, before) = state.undo.take().expect("precondition");
-                state.dirty = true;
+                state.synced = false;
                 match before {
                     Some(note) => {
                         state.notes.insert(key, note);
@@ -675,26 +672,18 @@ impl<const NARROW: bool> ReferenceStateMachine for Props<NARROW> {
             }
             Transition::Search { session, word } => {
                 let chain = SESSIONS[*session];
-                state.expect = Expect::Search(state.indexed.as_ref().map(|_| ()));
-                if let Some(indexed) = &state.indexed {
-                    for ((vault, _), n) in indexed {
-                        if can_read(chain, vault)
-                            && n.lines
-                                .iter()
-                                .any(|l| l.text.split(' ').any(|w| w == WORDS[*word]))
-                        {
-                            state.served[*session].insert(vault.clone());
-                        }
+                for ((vault, _), n) in &state.notes {
+                    if can_read(chain, vault)
+                        && n.lines
+                            .iter()
+                            .any(|l| l.text.split(' ').any(|w| w == WORDS[*word]))
+                    {
+                        state.served[*session].insert(vault.clone());
                     }
                 }
             }
-            Transition::Sync => {
-                state.indexed = Some(state.notes.clone());
-                state.dirty = false;
-            }
-            Transition::DeleteIndex => {
-                state.indexed = None;
-            }
+            Transition::Sync => state.synced = true,
+            Transition::DeleteIndex => state.synced = false,
         }
         state
     }
@@ -729,13 +718,40 @@ enum Entry {
     Link(PathBuf),
 }
 
+struct Session {
+    caller: Caller,
+    session: String,
+    tools: SessionTools<Tools>,
+}
+
+type Response = Result<Value, ToolError>;
+
+fn call_tool(session: &mut Session, name: &str, args: &Value) -> Response {
+    let exo_json::Value::Object(given) = exo_json::parse(&args.to_string()).unwrap() else {
+        panic!("expected tool arguments")
+    };
+    let context = CallContext {
+        given: &given,
+        client: None,
+        protocol_version: None,
+        request_id: &RequestId::Number(0),
+    };
+    let value = exo_mcp::session::run_tool(
+        &mut session.tools,
+        name,
+        &given,
+        Some(&session.caller),
+        &context,
+    )?;
+    Ok(serde_json::from_str(&exo_json::to_string(&value)).unwrap())
+}
+
 struct Sut {
     tmp: tempfile::TempDir,
-    t: TestRoot,
-    sessions: Vec<Ctx>,
+    config: Config,
+    sessions: Vec<Session>,
     last_args: Option<Value>,
     undo: Option<(PathBuf, Option<Vec<u8>>)>,
-    scan: Option<Vec<Scanned>>,
     files: BTreeMap<PathBuf, Entry>,
 }
 
@@ -832,10 +848,10 @@ fn scan(root: &Path) -> Vec<Scanned> {
     lines
 }
 
-fn code_of(result: &exograph::Result<Value>) -> &'static str {
+fn code_of(result: &Response) -> &str {
     match result {
         Ok(_) => "ok",
-        Err(e) => e.code(),
+        Err(e) => e.code.as_str(),
     }
 }
 
@@ -892,7 +908,7 @@ fn write_counts() {
 
 impl Sut {
     fn root_dir(&self) -> PathBuf {
-        self.t.root.dir().to_path_buf()
+        self.tmp.path().join("root")
     }
 
     fn write_id(&self, (session, seq): (usize, u32)) -> String {
@@ -915,7 +931,7 @@ impl Sut {
         self.files = now;
     }
 
-    fn append(&mut self, session: usize, args: &Value) -> exograph::Result<Value> {
+    fn append(&mut self, session: usize, args: &Value) -> Response {
         let vault = args["vault"]
             .as_str()
             .map(str::to_string)
@@ -933,7 +949,7 @@ impl Sut {
         result
     }
 
-    fn check_write(&mut self, result: exograph::Result<Value>, session: usize, ref_state: &Model) {
+    fn check_write(&mut self, result: Response, session: usize, ref_state: &Model) {
         let served_before = ref_state.served_before[session].clone();
         match &ref_state.expect {
             Expect::Wrote {
@@ -983,33 +999,32 @@ impl<const NARROW: bool> StateMachineTest for Props<NARROW> {
     fn init_test(ref_state: &Model) -> Sut {
         count(0, 1);
         let tmp = tempfile::tempdir().unwrap();
-        let t = TestRoot::with_config(tmp.path().join("root"), CONFIG);
+        let root = tmp.path().join("root");
+        std::fs::create_dir_all(root.join("vaults")).unwrap();
+        std::fs::write(root.join("exograph.toml"), CONFIG).unwrap();
+        let config = Config::load(&root).unwrap();
+        let catalog = std::sync::Arc::new(Catalog::contract().unwrap());
+        let mut tools = SESSIONS.map(|_| Tools::new());
+        tools.sort_by(|a, b| a.session_id().cmp(&b.session_id()));
+        if ref_state.alice_swapped {
+            tools.swap(0, 1);
+        }
         let sessions = SESSIONS
-            .iter()
-            .enumerate()
-            .map(|(i, c)| {
-                let caller = Caller::local(Chain::parse(CHAINS[*c]).unwrap());
-                let mut ctx = Ctx::open_as(t.root.clone(), Some(caller), false).unwrap();
-                // A fixed id of the server's form (12 lowercase hex digits) in place of
-                // the random one, so that a case replays: the ids sort in session
-                // order, with alice's two swapped when the model says so.
-                let rank = match (i, ref_state.alice_swapped) {
-                    (0, true) => 1,
-                    (1, true) => 0,
-                    _ => i,
-                };
-                ctx.session = format!("5e55{rank:08x}");
-                ctx
+            .into_iter()
+            .zip(tools)
+            .map(|(c, tools)| Session {
+                caller: Caller::local(Chain::parse(CHAINS[c]).unwrap()),
+                session: tools.session_id().unwrap().to_owned(),
+                tools: SessionTools::new(catalog.clone(), &root, config.clone(), tools),
             })
             .collect();
         let files = snapshot(tmp.path());
         Sut {
             tmp,
-            t,
+            config,
             sessions,
             last_args: None,
             undo: None,
-            scan: None,
             files,
         }
     }
@@ -1053,7 +1068,7 @@ impl<const NARROW: bool> StateMachineTest for Props<NARROW> {
                                 args["expected_checksum"] = r["loc"]["checksum"].clone();
                             }
                             Err(e) => {
-                                assert_eq!(e.code(), "not_found", "guarded read: {e:?}");
+                                assert_eq!(e.code.as_str(), "not_found", "guarded read: {e:?}");
                                 args["title"] = json!(title_of(note));
                             }
                         }
@@ -1106,7 +1121,7 @@ impl<const NARROW: bool> StateMachineTest for Props<NARROW> {
                 }
                 // While the index matches the files, read at `detailed`, which annotates
                 // each line from the index with the write it credits.
-                let fresh = ref_state.indexed.is_some() && !ref_state.dirty;
+                let fresh = ref_state.synced;
                 if fresh {
                     args["verbosity"] = json!("detailed");
                 }
@@ -1165,87 +1180,63 @@ impl<const NARROW: bool> StateMachineTest for Props<NARROW> {
                     "search",
                     &json!({"query": WORDS[word], "scope": ["notes"], "verbosity": "detailed", "limit": 200}),
                 );
-                match (&ref_state.indexed, &sut.scan) {
-                    (None, _) => {
-                        assert_eq!(code_of(&result), "not_indexed", "{result:?}");
+                let scan = scan(&sut.root_dir());
+                count(9, 1);
+                let answer = result.unwrap_or_else(|e| {
+                    panic!("index equals scan: search {} failed: {e:?}", WORDS[word])
+                });
+                assert_eq!(answer["vaults"], json!(readable(chain)), "{answer}");
+                assert_eq!(answer["more"], json!(false), "{answer}");
+                // What the scan of the files finds now, in reach.
+                let mut want: Vec<(String, String, u64, String, String)> = Vec::new();
+                for s in &scan {
+                    if !can_read(chain, &s.vault) || !s.text.split(' ').any(|w| w == WORDS[word]) {
+                        continue;
                     }
-                    (Some(_), Some(_)) if ref_state.dirty => {
-                        // Files changed since the sync: only the reach is checked.
-                        let answer = result
-                            .unwrap_or_else(|e| panic!("search {} failed: {e:?}", WORDS[word]));
-                        assert_eq!(answer["vaults"], json!(readable(chain)), "{answer}");
-                        for h in answer["hits"].as_array().unwrap() {
-                            let v = h["loc"]["vault"].as_str().unwrap();
-                            assert!(can_read(chain, v), "cross-scope hit {h}");
-                        }
-                    }
-                    (Some(indexed), Some(scan)) => {
-                        count(9, 1);
-                        let answer = result.unwrap_or_else(|e| {
-                            panic!("index equals scan: search {} failed: {e:?}", WORDS[word])
-                        });
-                        assert_eq!(answer["vaults"], json!(readable(chain)), "{answer}");
-                        assert_eq!(answer["more"], json!(false), "{answer}");
-                        // What the scan of the files found at the last sync, in reach.
-                        let mut want: Vec<(String, String, u64, String, String)> = Vec::new();
-                        for s in scan {
-                            if !can_read(chain, &s.vault)
-                                || !s.text.split(' ').any(|w| w == WORDS[word])
-                            {
-                                continue;
-                            }
-                            // The k-th observation of the note is the model's k-th line.
-                            let k = scan
-                                .iter()
-                                .filter(|o| {
-                                    o.vault == s.vault && o.note == s.note && o.line < s.line
-                                })
-                                .count();
-                            let line = &indexed[&(s.vault.clone(), s.note.clone())].lines[k];
-                            want.push((
-                                s.vault.clone(),
-                                s.note.clone(),
-                                s.line,
-                                s.raw.clone(),
-                                sut.write_id(line.write),
-                            ));
-                        }
-                        want.sort();
-                        let mut got: Vec<(String, String, u64, String, String)> = answer["hits"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .map(|h| {
-                                (
-                                    h["loc"]["vault"].as_str().unwrap().to_string(),
-                                    h["loc"]["note"].as_str().unwrap().to_string(),
-                                    h["loc"]["lines"][0].as_u64().unwrap(),
-                                    h["text"][0].as_str().unwrap_or("").to_string(),
-                                    h["line"]["write_id"].as_str().unwrap_or("").to_string(),
-                                )
-                            })
-                            .collect();
-                        got.sort();
-                        count(10, got.len());
-                        assert_eq!(
-                            got, want,
-                            "index equals scan: search {:?} as session {session}",
-                            WORDS[word]
-                        );
-                    }
-                    (Some(_), None) => panic!("harness: an index without a scan"),
+                    // The k-th observation of the note is the model's k-th line.
+                    let k = scan
+                        .iter()
+                        .filter(|o| o.vault == s.vault && o.note == s.note && o.line < s.line)
+                        .count();
+                    let line = &ref_state.notes[&(s.vault.clone(), s.note.clone())].lines[k];
+                    want.push((
+                        s.vault.clone(),
+                        s.note.clone(),
+                        s.line,
+                        s.raw.clone(),
+                        sut.write_id(line.write),
+                    ));
                 }
+                want.sort();
+                let mut got: Vec<(String, String, u64, String, String)> = answer["hits"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|h| {
+                        (
+                            h["loc"]["vault"].as_str().unwrap().to_string(),
+                            h["loc"]["note"].as_str().unwrap().to_string(),
+                            h["loc"]["lines"][0].as_u64().unwrap(),
+                            h["text"][0].as_str().unwrap_or("").to_string(),
+                            h["line"]["write_id"].as_str().unwrap_or("").to_string(),
+                        )
+                    })
+                    .collect();
+                got.sort();
+                count(10, got.len());
+                assert_eq!(
+                    got, want,
+                    "index equals scan: search {:?} as session {session}",
+                    WORDS[word]
+                );
                 sut.contained("a search", &|_| false);
             }
             Transition::Sync => {
                 count(11, 1);
-                let lease = wait_for_lease(&sut.t.root);
-                let report = sync_all(&sut.t.root, &lease, &SyncOptions::default()).unwrap();
-                drop(lease);
+                let report = sync(&sut.root_dir(), &sut.config, &SyncOptions::default()).unwrap();
                 assert!(report.ok(), "{report:?}");
                 let scanned = scan(&sut.root_dir());
                 // The files hold what the model holds.
-                let indexed = ref_state.indexed.as_ref().unwrap();
                 let mut from_files: BTreeMap<Key, Vec<(String, String)>> = BTreeMap::new();
                 for s in &scanned {
                     from_files
@@ -1253,12 +1244,12 @@ impl<const NARROW: bool> StateMachineTest for Props<NARROW> {
                         .or_default()
                         .push((s.actor.clone(), s.text.clone()));
                 }
-                let from_model: BTreeMap<Key, Vec<(String, String)>> = indexed
+                let from_model: BTreeMap<Key, Vec<(String, String)>> = ref_state
+                    .notes
                     .iter()
                     .map(|(k, n)| (k.clone(), model_lines(&n.key().1)))
                     .collect();
                 assert_eq!(from_files, from_model, "round trip: the files at a sync");
-                sut.scan = Some(scanned);
                 sut.contained("a sync", &|_| false);
             }
             Transition::DeleteIndex => {
@@ -1266,7 +1257,6 @@ impl<const NARROW: bool> StateMachineTest for Props<NARROW> {
                 if index.exists() {
                     std::fs::remove_dir_all(&index).unwrap();
                 }
-                sut.scan = None;
                 sut.contained("rm -rf index/", &|_| false);
             }
         }

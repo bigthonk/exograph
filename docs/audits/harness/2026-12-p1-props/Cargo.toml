@@ -15,7 +15,12 @@ license = "Apache-2.0"
 [dependencies]
 
 [dev-dependencies]
-exograph = { path = "../../../.." }
+exo_access = { path = "../../../../crates/exo_access" }
+exo_cli = { path = "../../../../crates/exo_cli" }
+exo_config = { path = "../../../../crates/exo_config" }
+exo_json = { path = "../../../../crates/exo_json" }
+exo_mcp = { path = "../../../../crates/exo_mcp" }
+exo_tools = { path = "../../../../crates/exo_tools" }
 # proptest-rs/proptest, MIT OR Apache-2.0.
 proptest = "=1.12.0"
 proptest-state-machine = "=0.9.0"
