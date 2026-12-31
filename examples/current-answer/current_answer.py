@@ -21,7 +21,7 @@ import sys
 import time
 import unicodedata
 
-from endorsement import is_endorsement
+from endorsement import is_endorsement, review_history
 from question_words import words_of, written
 from tool_client import Replay, Session
 
@@ -1061,18 +1061,23 @@ class Answer:
         todo = [(line, True) for line in seeds]
         while todo:
             line, back = todo.pop()
-            # A withdrawal of a dismissal is not a competing answer to the decision.
-            if line.review_only or (line.key, back) in seen:
+            if (line.key, back) in seen:
                 continue
             seen.add((line.key, back))
             out[line.key] = line
+            if line.review_only:
+                continue
             if back:
                 self.reader.followed.add(line.key)
                 todo += [(x, True) for x in self.reader.read_all(
                     line.replaces + line.contradicts + line.endorses)]
             todo += [(x, x.started(self.on)) for x in self.reader.read_all(line.replaced_by + line.contradicted_by)]
             todo += [(x, False) for x in self.reader.read_all(line.endorsed_by)]
-        return out
+        # A withdrawal can match the query in its own right, including by note title.
+        history = review_history(
+            (k for k, x in out.items() if x.review_only),
+            {k: map(key_of, x.replaces) for k, x in out.items() if x.replaces})
+        return {k: x for k, x in out.items() if k not in history}
 
     def sole(self, line, targets):
         """`targets`, if a confirmed line was written about just one other line, however often it
@@ -1084,7 +1089,6 @@ class Answer:
         """The keys of the lines that can answer alone: the matches, the one line that a
         match endorses or that one of these replaced, and every replacement of any of them.
         Any other line can keep an answer back, and cannot be one."""
-        seeds = [x for x in seeds if not x.review_only]
         endorsed = [x for line in seeds if self.holds(line)
                     for x in self.reader.read_all(self.sole(line, line.endorses))]
         back = self.closure(seeds + endorsed, lambda x: self.sole(x, x.replaces))
@@ -1116,7 +1120,7 @@ class Answer:
                  if x.obs["category"] != "endorsed"}   # a review of a line, not an answer
         holding = {k: x for k, x in lines.items() if self.holds(x)}
         claims = {k for k, x in holding.items() if self.confirmed(x)}
-        self.answers = self.answerable(self.seeds)
+        self.answers = self.answerable([x for x in self.seeds if x.key in related])
         # the confirmed lines that hold and that the matches lead to, and all these go back to
         self.history = self.closure([holding[k] for k in claims & self.answers], lambda x: x.replaces)
         self.rival = self.rivals()

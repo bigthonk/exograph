@@ -30,7 +30,7 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "current-answer"))
-from endorsement import is_endorsement
+from endorsement import is_endorsement, review_history
 
 PACKET_VERSION = 1
 DEFAULT_MD_BUDGET = 8192
@@ -1487,6 +1487,10 @@ def build_packet_data(
     recorded_questions = []
     authority_requirements = []
     related_actions = []
+    reviews = review_history(
+        (k for k, rec in all_records.items()
+         if rec.category == "endorsed" and not is_endorsement(rec.raw_line, rec.line_id)),
+        supersedes_out)
     raw_claim_pool = set()
     upcoming_count = 0
     unsafe_line_break_count = 0
@@ -1520,7 +1524,7 @@ def build_packet_data(
                 related_actions.append((rec, is_disputed_ctx))
             if not is_disputed_ctx:
                 continue
-        elif rec.category == "endorsed" and not is_disputed_ctx:
+        elif (rec.category == "endorsed" or key in reviews) and not is_disputed_ctx:
             continue
         elif rec.category in CHALLENGE_CATEGORIES and not is_disputed_ctx:
             continue

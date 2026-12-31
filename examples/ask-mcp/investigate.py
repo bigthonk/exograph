@@ -290,7 +290,7 @@ def standing(client, record, day):
     if alone.seeds and alone.seeds[0].obs["category"] == "endorsed" and found["reason"] != "incomplete":   # no answer by itself
         seed = alone.seeds[0]
         # It confirms as much as it does for the line it endorses: only if a human stated it, and it holds.
-        human = seed.human_endorsement()
+        human = seed.human_endorsement() and bool(seed.endorses)
         return ("holds" if human else "unconfirmed") if alone.holds(seed) else "unsettled", [alone.receipt(seed)] + receipts
     if record.key not in lines:
         return "unread", []

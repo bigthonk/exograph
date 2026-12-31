@@ -1,5 +1,6 @@
 """The text check shared by readers of Review's [endorsed] lines."""
 
+from collections import defaultdict
 import hashlib
 import re
 
@@ -28,7 +29,9 @@ def is_endorsement(raw, line_id):
     text = raw.strip().removeprefix("- ")
     if not text.startswith("[endorsed] ") or hashlib.sha256(text.encode()).hexdigest()[:12] != line_id:
         return False
-    # Parentheses in a wiki title cannot end the surrounding unsourced marker.
+    # Neither a code path nor a wiki title can close the surrounding unsourced marker.
+    text = re.sub(r"(?<![^\W_])code://\S+@[0-9a-f]{7,64}(?![0-9a-f])", "anchor", text)
+    text = re.sub(rf"\({DATE}\)$", "", text)
     text = re.sub(r"\[\[[^\[\]]+\]\]", "[[link]]", text)
     start = len("[endorsed] ")
     while start < len(text):
@@ -39,6 +42,29 @@ def is_endorsement(raw, line_id):
         else:
             return not text.startswith("Dismissed", start)
     return False
+
+
+def review_history(reviews, replacements):
+    """A correction only of review history is itself review history.
+
+    Keep corrections that also replace a substantive claim in the decision pool.
+    """
+    history = set(reviews)
+    todo = list(history)
+    newer = defaultdict(list)
+    remaining = {}
+    for key, targets in replacements.items():
+        targets = set(targets)
+        remaining[key] = len(targets)
+        for target in targets:
+            newer[target].append(key)
+    while todo:
+        for key in newer[todo.pop()]:
+            remaining[key] -= 1
+            if not remaining[key] and key not in history:
+                history.add(key)
+                todo.append(key)
+    return history
 
 
 def endorsement_in(note, line):

@@ -1838,7 +1838,7 @@ class LiveExographTests(unittest.TestCase):
         inf_compact_json.write_text(built_inf_compact["json_text"], encoding="utf-8")
         self.assertEqual(dp.check_freshness(client, str(inf_compact_json), check_day="2026-12-03")["status"], "fresh")
 
-        self.append({
+        dismissal = self.append({
             "vault": sc["vault"], "note": "reviews/set-aside.md", "title": "Set Aside",
             "observations": [dict(category="endorsed", text=f"Dismissed [[Cooling Limit#^{inf_id}]]",
                                   provenance="stated", unsourced="review", date="2026-12-03")],
@@ -1867,6 +1867,15 @@ class LiveExographTests(unittest.TestCase):
         # Round 3 Finding #16: status-accurate factual_resolution.notice (not "remains open")!
         self.assertIn("superseded", built_endorsed["json_obj"]["factual_resolution"]["notice"].lower())
         self.assertNotIn("remains open", built_endorsed["json_obj"]["factual_resolution"]["notice"].lower())
+
+        # Correcting review history adds no competing claim, even in a focused packet.
+        self.append({
+            "vault": sc["vault"], "note": "reviews/set-aside.md", "expected_checksum": dismissal["checksum"],
+            "observations": [dict(category="supersedes", text=f"Withdrawn [[Set Aside#^{dismissal['written'][0]['line_id']}]]",
+                                  provenance="stated", unsourced="review", date="2026-12-03")],
+        }, actor="person:maya")
+        focus = dp.build_bounded_packet(client, sc["note"], vault=sc["vault"], line_id=inf_id, day="2026-12-03")
+        self.assertEqual(focus["json_obj"]["dispute_status"], "resolved_by_supersession")
 
         # 3. Later stated line withdraws that human endorsement (Finding #7):
         #    original claims MUST become active/unresolved again (withdrawn endorsement never confirms)!

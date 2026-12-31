@@ -65,6 +65,14 @@ class Dismissal(unittest.TestCase):
         raw = ("- [endorsed] (unsourced - owner fiat, see [[Notes (old)]]) Dismissed "
                "[[Launch#^abcdefabcdef]] #stated (by:alice 2026-10-02) (2026-10-02)")
         self.assertFalse(is_endorsement(raw, id_of(raw)))
+        anchor = raw.replace("[[Notes (old)]]", "code://demo/src/foo(old).rs@0123456789abcdef")
+        self.assertFalse(is_endorsement(anchor, id_of(anchor)))
+
+    def test_a_date_is_not_a_review(self):
+        raw = "- [endorsed] #stated (by:alice 2026-10-02) (unsourced - owner fiat, review) (2026-10-02)"
+        self.assertFalse(is_endorsement(raw, id_of(raw)))
+        approval = raw.replace("#stated", "[[Launch#^abcdefabcdef]] #stated")
+        self.assertTrue(is_endorsement(approval, id_of(approval)))
 
     def test_only_surviving_approvals_count_in_either_order(self):
         guess = "- [decision] Falcon ships #inferred (by:scout 2026-10-01) (2026-10-01)"
@@ -98,6 +106,13 @@ class Dismissal(unittest.TestCase):
                 self.assertEqual(answer["state"], "current" if expected else "unknown")
                 claim, = answer["current" if expected else "unconfirmed"]
                 self.assertEqual([e["actor"] for e in claim["endorsed_by"]], expected)
+                if withdrawn in reviews and expected:
+                    with self.subTest(query="Falcon"), resolve.Session(BINARY, root, WHO) as client:
+                        self.assertEqual(resolve.current_answer(client, "Falcon", last, settle=0)["state"],
+                                         "current")
+                    with self.subTest(reader="brief"), brief.Session(BINARY, root, WHO) as client:
+                        result = brief.project_brief(client, NOTE["vault"], last, last)
+                        self.assertNotIn("lead", result)
                 if expected and dismissal in reviews and withdrawn not in reviews:
                     with self.subTest(query="Dismissed"), resolve.Session(BINARY, root, WHO) as client:
                         # No word of the decision or of the independent approval matched.

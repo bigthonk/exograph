@@ -19,7 +19,7 @@ import sys
 from client import Session, ToolError, Unavailable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "current-answer"))
-from endorsement import is_endorsement
+from endorsement import is_endorsement, review_history
 
 # Line categories. Every other category is counted, never read.
 GOALS = ("goal", "mission", "rule", "policy")
@@ -216,6 +216,10 @@ class Record:
             self.lines[line.key] = line
         for line in self.lines.values():
             self.tie(line)
+        for key in review_history(
+                (x.key for x in self.lines.values() if x.review_only),
+                {x.key: [y.key for y in x.replaces] for x in self.lines.values() if x.replaces}):
+            self.lines[key].review_only = True
 
     def tie(self, line):
         for loc in line.obs.get("superseded_by", []):
@@ -553,6 +557,8 @@ class Brief:
         self.changes, self.unconfirmed, self.coming = [], [], []
         self.steps_replaced, self.unplaced = [], 0
         for line in inside:
+            if line.review_only:
+                continue
             state = r.now.state(line)
             if state == "upcoming":
                 if r.place(line.written) == "within" or r.confirmed_on(line) or r.kind_of(line) == "lapsed":
