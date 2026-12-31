@@ -599,6 +599,43 @@ const writes = test.extend<{ desk: { root: string; alice: UiServer } }>({
 });
 
 test.describe('human writes from the browser', () => {
+  writes('Review keeps a Supersede draft through a server restart', async ({ page, desk }) => {
+    await open(page, desk.alice, '/review?kind=inference');
+    await card(page, AI_LINES.vendor).getByRole('button', { name: 'Supersede' }).click();
+    const dialog = page.getByRole('dialog', { name: /Supersede line/ });
+    const text = dialog.getByRole('textbox', { name: /^Text/ });
+    const where = dialog.getByLabel('Where the owner stated it');
+    const append = dialog.getByRole('button', { name: 'Append' });
+    const correction = `Second choice. ${await text.inputValue()}`;
+    await text.fill(correction);
+    await where.fill('planning call');
+    await desk.alice.stop();
+    await append.click();
+    await expect(dialog.getByRole('alert')).toContainText('Your draft is kept');
+    const sessions = watchSessions(page);
+    const next = await startUi(desk.root, 'person:alice', new URL(desk.alice.origin).port);
+    try {
+      if (identityTrust() === 'local') {
+        await expect(page.getByText(/To recover your draft/)).toBeVisible();
+        await page.getByLabel('Token').fill(next.link());
+        await page.getByRole('button', { name: 'Sign in' }).click();
+      } else {
+        // The old hosted credential still works. Open the new link in the same tab.
+        await page.goto(next.link('/review?kind=inference'));
+      }
+      await expect(dialog.getByText(/Draft restored/)).toBeVisible();
+      await expect(text).toHaveValue(correction);
+      await expect(where).toHaveValue('planning call');
+      expect(sessions.writes).toHaveLength(0);
+      await append.click();
+      await expect(page.getByText('Appended 1 line to Vendor shortlist.')).toBeAttached();
+      await expectWriteSession(next, sessions, '/api/review/correct');
+      await expect(card(page, AI_LINES.vendor)).toHaveCount(0, { timeout: 20_000 });
+    } finally {
+      await next.stop();
+    }
+  });
+
   writes(
     'Supersede on an AI #inferred line appends one #stated [supersedes] line under alice',
     async ({ page, desk }) => {

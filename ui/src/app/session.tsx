@@ -204,6 +204,19 @@ export function SessionProvider({
           ...(draft.line ? { line: draft.line } : {}),
           recovery: { draft, api: bound, close },
         });
+      } else if (draft.kind === 'triage') {
+        // Review owns the inbox's pending marks and the correction check after a write.
+        const triage = {
+          draft,
+          api: bound,
+          close() {
+            close();
+            setState((current) =>
+              current.status === 'ready' && current.triage === triage ? state : current,
+            );
+          },
+        };
+        setState((current) => (current === state ? { ...state, triage } : current));
       } else {
         requestCapture({ mode: 'composer', recovery: { draft, api: bound, close } });
       }

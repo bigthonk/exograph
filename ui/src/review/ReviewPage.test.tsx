@@ -4,6 +4,8 @@ import { Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
+import { SessionProvider } from '../app/session';
+import { useSession } from '../app/session-context';
 import type {
   CorrectionDraft,
   Lines,
@@ -187,6 +189,118 @@ function delayedReply() {
   });
   return { pending, release };
 }
+
+describe('an interrupted Review draft', () => {
+  function Inbox() {
+    const { state } = useSession();
+    return state.status === 'ready' ? <ReviewPage /> : null;
+  }
+
+  function signIn(token: string) {
+    window.history.replaceState(null, '', `/review#token=${token}`);
+    act(() => {
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+  }
+
+  async function start(action: string) {
+    const user = userEvent.setup();
+    const api = inboxApi(() => review([DEFECT]));
+    const bound = inboxApi(() => review([]));
+    api.session = () => Promise.resolve({ ...WRITER, rootId: 'a'.repeat(32) });
+    api.bindSession = () => bound;
+    vi.spyOn(api, 'post').mockResolvedValueOnce({
+      ...draftOf(DEFECT),
+      offered_sources: [{ title: 'Minutes' }],
+    });
+    render(
+      signedIn(
+        <SessionProvider client={api}>
+          <Inbox />
+        </SessionProvider>,
+      ),
+    );
+    await user.click(await screen.findByRole('button', { name: action }));
+    await user.type(await screen.findByLabelText('Where the owner stated it'), 'team meeting');
+    return { user, api, bound };
+  }
+
+  it.each([
+    ['Endorse', 'review_accept'],
+    ['Dismiss', 'review_dismiss'],
+  ])(
+    'restores %s with both evidence inputs, asks again about original sources and waits for Append',
+    async (action, route) => {
+      const { user, bound } = await start(action);
+      const text = screen.getByRole<HTMLTextAreaElement>('textbox', { name: /^Text/ });
+      await user.type(text, ' private words');
+      const words = text.value;
+      await user.click(screen.getByLabelText('Minutes'));
+      await user.type(screen.getByLabelText('Source title'), 'Decision log');
+      const checksum = `sha256:${'2'.repeat(64)}`;
+      const calls = vi.spyOn(bound, 'post').mockResolvedValueOnce({
+        ...draftOf(DEFECT),
+        title: 'New title',
+        expected_checksum: checksum,
+        offered_sources: [{ title: 'Minutes' }],
+      });
+      signIn('fresh');
+      expect(await screen.findByText(/Draft restored/)).toHaveTextContent('Minutes');
+      expect(screen.getByRole('dialog')).toHaveAccessibleName(`${action} line ${DEFECT.line_id}`);
+      expect(screen.getByRole('textbox', { name: /^Text/ })).toHaveValue(
+        words.replace('Refund window', 'New title'),
+      );
+      expect(screen.getByLabelText('Minutes')).not.toBeChecked();
+      expect(screen.getByLabelText('Source title')).toHaveValue('Decision log');
+      await user.click(screen.getByRole('radio', { name: 'Unsourced' }));
+      expect(screen.getByLabelText('Where the owner stated it')).toHaveValue('team meeting');
+      expect(calls).toHaveBeenCalledExactlyOnceWith(
+        'review_draft',
+        { vault: VAULT, note: NOTE, line_id: DEFECT.line_id },
+        expect.objectContaining({ session: 'w1' }),
+      );
+      await user.click(screen.getByRole('button', { name: 'Append' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(bound.calls[0]).toMatchObject({
+        tool: route,
+        session: 'w1',
+        args: { unsourced: 'team meeting', expected_checksum: checksum },
+      });
+      signIn('again');
+      await screen.findByRole('button', { name: action });
+      expect(screen.queryByRole('dialog')).toBeNull();
+    },
+  );
+
+  it('keeps text available after the draft read fails, through retry and another restart', async () => {
+    const { user, bound } = await start('Correct');
+    vi.spyOn(bound, 'post').mockRejectedValueOnce(new ApiError(404, 'not_found', 'Missing line'));
+    signIn('fresh');
+    expect(await screen.findByRole('region', { name: 'Recovered draft' })).toHaveTextContent(
+      'team meeting',
+    );
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText(/Draft restored/);
+    await user.type(screen.getByLabelText('Where the owner stated it'), ' edited');
+    signIn('again');
+    expect(await screen.findByLabelText('Where the owner stated it')).toHaveValue(
+      'team meeting edited',
+    );
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    signIn('last');
+    await screen.findByRole('button', { name: 'Correct' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('discards a Review draft without redrafting on another root', async () => {
+    const { api, bound } = await start('Dismiss');
+    vi.spyOn(api, 'session').mockResolvedValueOnce({ ...WRITER, rootId: 'b'.repeat(32) });
+    signIn('different');
+    await screen.findByRole('button', { name: 'Dismiss' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(bound.opened).toEqual([]);
+  });
+});
 
 describe('the review inbox', () => {
   it('lists defects, drift and unreviewed inferences with the line, the reason and Open', async () => {

@@ -5,11 +5,11 @@
 // the vault is writable. A write leaves the item in place, marked, until the index
 // catches up (spec 8.4): the queue is read again once a second for up to 15 seconds.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
 import type { ReviewItem, ReviewKind } from '../api/generated';
-import { useApi, useReadySession } from '../app/session-context';
+import { useApi, useReadySession, useSession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { InboxIcon } from '../components/icons';
 import { Page } from '../components/Page';
@@ -230,9 +230,21 @@ export default function ReviewPage() {
   const kind = isReviewKind(raw) ? raw : undefined;
   const fetchPage = useMemo(() => reviewPages(api), [api]);
   const query = useMemo(() => (kind ? { kind } : {}), [kind]);
-  const [triage, setTriage] = useState<{ key: string; item: ReviewItem; kind: TriageKind } | null>(
-    null,
-  );
+  const [selection, setTriage] = useState<{
+    key: string;
+    item: ReviewItem;
+    kind: TriageKind;
+  } | null>(null);
+  const { state } = useSession();
+  const recovery = state.status === 'ready' ? state.triage : undefined;
+  useLayoutEffect(() => recovery?.close, [recovery]);
+  const triage = recovery
+    ? { item: recovery.draft.item, key: itemKey(recovery.draft.item), kind: recovery.draft.action }
+    : selection;
+  const closeTriage = () => {
+    recovery?.close();
+    setTriage(null);
+  };
   const [hasDecisionCases, setHasDecisionCases] = useState(false);
   const queue = usePagedList(query, fetchPage, { keyOf: itemKey, pageSize: PAGE });
   const {
@@ -435,15 +447,14 @@ export default function ReviewPage() {
 
       {triage ? (
         <TriageDialog
+          recovery={recovery}
           item={triage.item}
           kind={triage.kind}
           label={replacementAction(triage.item.provenance)}
-          onCancel={() => {
-            setTriage(null);
-          }}
+          onCancel={closeTriage}
           onDone={(result, title) => {
             const { key, item, kind } = triage;
-            setTriage(null);
+            closeTriage();
             const label =
               kind === 'replace' ? 'Superseded' : kind === 'dismiss' ? 'Dismissed' : 'Endorsed';
             setPending((prev) => ({
