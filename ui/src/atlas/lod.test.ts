@@ -891,7 +891,8 @@ describe('a painted frame', () => {
       expect(entry.label.y + entry.label.height / 2).toBeLessThanOrEqual(narrow.height);
     }
 
-    // Simultaneous selected at screen (160, 445) and hovered at screen (160, 470).
+    // Simultaneous selected at screen (160, 445) and hovered at screen (160, 470),
+    // with a folder label blocking (160, 418) so the first two upward retries collide.
     const pairSample = { ...sample, r: 8 };
     const pairSecond = { ...second, x: sample.x, y: sample.y + 25, r: 8 };
     const pairVault = multi.vaults.get('org');
@@ -905,8 +906,17 @@ describe('a painted frame', () => {
           'org',
           {
             ...pairVault,
-            folders: pairVault.folders.map((f) => ({
+            folders: pairVault.folders.map((f, fi) => ({
               ...f,
+              ...(fi === 0
+                ? {
+                    path: 'blocker',
+                    cx: sample.x,
+                    cy: sample.y - 27,
+                    labelX: sample.x,
+                    labelY: sample.y - 27,
+                  }
+                : {}),
               notes: f.notes.map((n) =>
                 n.key === sample.key ? pairSample : n.key === second.key ? pairSecond : n,
               ),
@@ -923,12 +933,60 @@ describe('a painted frame', () => {
     );
     const selTitle = pairPlan.titles.find((t) => t.note.key === sample.key);
     const hovTitle = pairPlan.titles.find((t) => t.note.key === second.key);
+    const blockerFolder = pairPlan.folders.find((f) => f.label?.text === 'BLOCKER')?.label;
     expect(selTitle).toBeDefined();
     expect(hovTitle).toBeDefined();
-    if (!selTitle || !hovTitle) throw new Error('expected both forced titles');
+    expect(blockerFolder).toBeDefined();
+    if (!selTitle || !hovTitle || !blockerFolder)
+      throw new Error('expected forced titles and blocking folder label');
     expect(overlaps(selTitle.label, hovTitle.label)).toBe(false);
+    expect(overlaps(hovTitle.label, blockerFolder)).toBe(false);
     expect(selTitle.label.y + selTitle.label.height / 2).toBeLessThanOrEqual(narrow.height);
     expect(hovTitle.label.y + hovTitle.label.height / 2).toBeLessThanOrEqual(narrow.height);
+
+    // Repository and folder labels stay horizontally bounded inside a 320px canvas at 24px root.
+    const longRepo = 'W'.repeat(32);
+    const reefWorld = buildWorld([{ id: 'org', notes: 5 }], [longRepo]);
+    const r0 = reefWorld.reefs[0];
+    const i0 = reefWorld.islands[0];
+    if (!r0 || !i0) throw new Error('expected reef and island');
+    const longFolderScene = buildScene(
+      {
+        ...reefWorld,
+        islands: [{ ...i0, cx: 0, cy: 0, r: 120 }],
+        reefs: [{ ...r0, x: 0, y: 180, r: 20 }],
+      },
+      [
+        {
+          ...org,
+          folders: [
+            {
+              path: 'folder/' + 'W'.repeat(30),
+              notes: [{ ...sample.note, path: 'folder/n.md', title: 'Note' }],
+            },
+          ],
+          edges: [],
+          sources: [],
+        },
+      ],
+    );
+    const rfPlan = planFrame(
+      longFolderScene,
+      { x: 0, y: 0, zoom: 0.7 },
+      narrow,
+      state({ repo: longRepo, textScale: 1.5 }),
+    );
+    const repoLabel = rfPlan.reefs[0]?.label;
+    expect(repoLabel).toBeDefined();
+    expect(repoLabel).not.toBeNull();
+    if (!repoLabel) throw new Error('expected repo label');
+    expect(repoLabel.x - repoLabel.width / 2).toBeGreaterThanOrEqual(4);
+    expect(repoLabel.x + repoLabel.width / 2).toBeLessThanOrEqual(narrow.width - 4);
+    const folderLabel = rfPlan.folders.find((f) => f.label !== null)?.label;
+    expect(folderLabel).toBeDefined();
+    if (!folderLabel) throw new Error('expected folder label');
+    expect(folderLabel.x - folderLabel.width / 2).toBeGreaterThanOrEqual(4);
+    expect(folderLabel.x + folderLabel.width / 2).toBeLessThanOrEqual(narrow.width - 4);
   });
 
   it('keeps outside-view pills clear of selected titles, group labels, and growth pills, and preserves wide-screen titles', () => {
@@ -1013,7 +1071,17 @@ describe('a painted frame', () => {
       if (g.count) expect(hits(g.count)).toBe(false);
     }
 
-    // Live growth pill uses the shared offset below outsideBounds so the two pills never overlap.
+    // Live growth pill uses the shared offset below outsideBounds AND planFrame reserves it
+    // so forced selected titles sit clear of BOTH outside-view and growth pills.
+    const growthPlan = planFrame(
+      scene,
+      camera,
+      narrow,
+      state({ selected: key, repoName: (id) => id, hasGrowth: true, textScale: 1.5 }),
+    );
+    const growthTitle = growthPlan.titles.find((t) => t.note.key === key);
+    expect(growthTitle).toBeDefined();
+    if (!growthTitle) throw new Error('expected selected title under growth');
     withPath2D();
     const growthRec = recordingContext();
     drawGrowth(
@@ -1029,7 +1097,50 @@ describe('a painted frame', () => {
     );
     const growthRect = growthRec.calls.find((c) => c.name === 'roundRect');
     expect(growthRect).toBeDefined();
-    expect(Number(growthRect?.args[1])).toBeGreaterThanOrEqual(box.y + box.height + 8);
+    const growthY = Number(growthRect?.args[1]);
+    const growthH = Number(growthRect?.args[3]);
+    expect(growthY).toBeGreaterThanOrEqual(box.y + box.height + 8);
+    expect(growthTitle.label.y - growthTitle.label.height / 2).toBeGreaterThanOrEqual(
+      growthY + growthH,
+    );
+
+    // Planner and renderer share one content and width decision: on 550px at scale 1.5,
+    // a 42-char title whose planner estimate overflows falls back in BOTH planner and renderer,
+    // so the painted pill never exceeds the planned reservation.
+    const mid = { width: 550, height: 480 };
+    const midOutside = { sources: 1, links: 0, title: 'a'.repeat(42) };
+    const midBox = outsideBounds(mid.width, 1.5, midOutside);
+    expect(midBox.citation).toBe(false);
+    const midRec = recordingContext();
+    midRec.ctx.measureText = ((text: string) => ({
+      width: text === 'a'.repeat(42) ? 450 : text.length * 9,
+    })) as CanvasRenderingContext2D['measureText'];
+    drawFrame(midRec.ctx, {
+      plan: { ...plan, outside: midOutside },
+      camera,
+      viewport: mid,
+      dpr: 1,
+      palette: { ...PALETTE, textScale: 1.5 },
+      selected: key,
+      hovered: null,
+      treeFocus: null,
+      neighbourhood: null,
+      asOf: null,
+      lineMarks: null,
+      pulses: [],
+      counts: new Map(scene.world.islands.map((i) => [i.id, i.count])),
+      kinds: new Map(scene.world.islands.map((i) => [i.id, i.kind])),
+    });
+    const midRect = midRec.calls.find(
+      (c) => c.name === 'roundRect' && c.args[0] === midBox.x && c.args[1] === midBox.y,
+    );
+    expect(midRect).toBeDefined();
+    expect(Number(midRect?.args[2])).toBeLessThanOrEqual(midBox.width);
+    const midTexts = midRec.calls
+      .filter((c) => c.name === 'fillText')
+      .map((c) => String(c.args[0]));
+    expect(midTexts).toContain('1 source outside view');
+    expect(midTexts).not.toContain('a'.repeat(42));
 
     // On a wide 1280px screen at 16px default, a 300px single offscreen citation displays its title.
     const wide = { width: 1280, height: 800 };

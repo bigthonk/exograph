@@ -24,13 +24,13 @@ export function subscribeTextScale(listener: () => void): () => void {
   listeners.add(listener);
   if (listeners.size === 1) {
     last = readTextScale();
-    const probe = typeof ResizeObserver < 'u' ? document.createElement('span') : null;
-    const ro = probe ? new ResizeObserver(notify) : null;
-    if (probe && ro) {
+    let ro: ResizeObserver | undefined, probe: HTMLSpanElement | undefined;
+    if (typeof ResizeObserver < 'u') {
+      probe = document.createElement('span');
       probe.ariaHidden = 'true';
       Object.assign(probe.style, { position: 'fixed', width: '10rem', visibility: 'hidden' });
       document.body.append(probe);
-      ro.observe(probe);
+      (ro = new ResizeObserver(notify)).observe(probe);
     }
     const mo = typeof MutationObserver < 'u' ? new MutationObserver(notify) : null;
     mo?.observe(document.documentElement, {

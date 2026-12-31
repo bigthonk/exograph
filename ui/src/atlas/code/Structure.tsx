@@ -6,6 +6,7 @@ import type { MapChild } from '../../api/generated';
 import { useToolQuery } from '../../api/hooks';
 import { inspectHref } from '../../provenance';
 import { hashString, seeded } from '../hash';
+import { graphemes } from '../lod';
 import { useTextScale } from '../textScale';
 import type { Anchor } from './anchors';
 import { baseName } from './place';
@@ -14,7 +15,10 @@ import './ink.css';
 type Pt = { x: number; y: number };
 const home = { x: 0, y: 0, k: 1 };
 const tau = Math.PI * 2;
-const short = (s: string, n = 18) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+const short = (s: string, n = 18) => {
+  const g = graphemes(s);
+  return g.length > n ? g.slice(0, n - 1).join('') + '…' : s;
+};
 function at(p: Pt, a: number, d: number): Pt {
   return { x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d };
 }
@@ -277,7 +281,8 @@ export function Structure({
   const w = size.w - space;
   const rowStep = Math.round(38 * textScale);
   const per = Math.max(3, Math.floor((h - 58) / rowStep));
-  const start = page * per >= ideas.length ? 0 : page * per;
+  const currentPage = page * per >= ideas.length ? 0 : page;
+  const start = currentPage * per;
   const mentions = ideas.slice(start, start + per).map((m, i) => {
     const id = 'mention:' + m.vault + '/' + m.note;
     const source = m.note.startsWith('sources/');
@@ -382,7 +387,7 @@ export function Structure({
         {space > 0 && ideas.length > per && (
           <button
             onClick={() => {
-              setPage(start + per >= ideas.length ? 0 : page + 1);
+              setPage(start + per >= ideas.length ? 0 : currentPage + 1);
               setView(home);
             }}
           >

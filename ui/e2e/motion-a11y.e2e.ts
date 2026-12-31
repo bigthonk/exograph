@@ -300,26 +300,27 @@ test.describe('browser font size setting (issue 1552)', () => {
           if (s.display === 'none' || s.visibility === 'hidden') continue;
           const rect = el.getBoundingClientRect();
           if (rect.width <= 1 || rect.height <= 1) continue;
-          // Nested horizontal scrollers outside intentional code/table wrappers.
+          // Nested horizontal scrollers outside direct code/table scroll wrappers.
           if (
             (s.overflowX === 'auto' || s.overflowX === 'scroll') &&
             !el.matches('pre, code, table, [role="table"]') &&
-            !el.querySelector('table, pre') &&
+            !el.querySelector(':scope > table, :scope > pre, :scope > [role="table"]') &&
             el.scrollWidth > el.clientWidth + 1
           ) {
             nestedSpill.push(
               `${el.tagName.toLowerCase()}(${String(el.scrollWidth)}>${String(el.clientWidth)})`,
             );
           }
-          // Text-bearing controls should not clip vertically when text grows.
+          // Non-truncating controls should not clip vertically or horizontally when text grows.
           if (
             el.matches('button, input, select') &&
             !el.classList.contains('truncate') &&
             s.textOverflow !== 'ellipsis' &&
-            el.scrollHeight > el.clientHeight + 2
+            (el.scrollHeight > el.clientHeight + 2 ||
+              (!el.matches('input') && el.scrollWidth > el.clientWidth + 2))
           ) {
             clippedControls.push(
-              `${el.tagName.toLowerCase()}(${String(el.scrollHeight)}>${String(el.clientHeight)})`,
+              `${el.tagName.toLowerCase()}(${String(el.scrollWidth)}x${String(el.scrollHeight)}>${String(el.clientWidth)}x${String(el.clientHeight)})`,
             );
           }
         }
@@ -563,9 +564,10 @@ test.describe('browser font size setting (issue 1552)', () => {
             overlayBaseline.get(`${String(vp.width)}:palette`) ?? 13,
             minFactor,
           );
-          if (fontSize === 24) {
-            await expectAccessible(scaledPage, `command palette at 24px (${String(vp.width)}px)`);
-          }
+          await expectAccessible(
+            scaledPage,
+            `command palette at ${String(fontSize)}px (${String(vp.width)}px)`,
+          );
           await scaledPage.keyboard.press('Escape');
 
           await scaledPage.getByRole('heading', { level: 1 }).focus();
@@ -578,10 +580,26 @@ test.describe('browser font size setting (issue 1552)', () => {
             overlayBaseline.get(`${String(vp.width)}:map`) ?? 13,
             minFactor,
           );
-          if (fontSize === 24) {
-            await expectAccessible(scaledPage, `keyboard map at 24px (${String(vp.width)}px)`);
-          }
+          await expectAccessible(
+            scaledPage,
+            `keyboard map at ${String(fontSize)}px (${String(vp.width)}px)`,
+          );
           await scaledPage.keyboard.press('Escape');
+        }
+
+        // Key views pass axe-core at 390x844 at both 20px and 24px default font size.
+        await scaledPage.setViewportSize({ width: 390, height: 844 });
+        for (const [path, heading] of [
+          ['/briefing', 'Briefing'],
+          ['/search?q=kestrel', 'Search'],
+          [`/inspect?vault=${HANDBOOK.vault}&note=${HANDBOOK.path}`, 'Inspector'],
+          ['/setup', 'Setup'],
+        ] as const) {
+          await openReady(scaledPage, path, heading);
+          await expectAccessible(
+            scaledPage,
+            `${path} at ${String(fontSize)}px default font (390x844)`,
+          );
         }
 
         if (fontSize === 24) {
@@ -630,18 +648,6 @@ test.describe('browser font size setting (issue 1552)', () => {
             .first()
             .evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
           expect(subgraphPx).toBeCloseTo(18, 1);
-
-          // Key views pass axe-core at 390x844 and 24px default font size.
-          await scaledPage.setViewportSize({ width: 390, height: 844 });
-          for (const [path, heading] of [
-            ['/briefing', 'Briefing'],
-            ['/search?q=kestrel', 'Search'],
-            [`/inspect?vault=${HANDBOOK.vault}&note=${HANDBOOK.path}`, 'Inspector'],
-            ['/setup', 'Setup'],
-          ] as const) {
-            await openReady(scaledPage, path, heading);
-            await expectAccessible(scaledPage, `${path} at 24px default font (390x844)`);
-          }
         }
         await context.close();
       } finally {

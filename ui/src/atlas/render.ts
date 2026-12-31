@@ -5,15 +5,7 @@
 import { edgeValidOn, passes, type Scene } from './model';
 import type { Camera, Viewport } from './camera';
 import type { Group, Island, PlacedNote, VaultKind } from './layout';
-import {
-  countWord,
-  edgeEnd,
-  outsideMessage,
-  overlaps,
-  REEF_MIN,
-  type FramePlan,
-  type Label,
-} from './lod';
+import { edgeEnd, outsideBounds, overlaps, REEF_MIN, type FramePlan, type Label } from './lod';
 import type { SceneEdgeKind } from './model';
 import { readTextScale } from './textScale';
 
@@ -811,23 +803,20 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     // A vault the filter hides keeps a name that can be read, without its colour.
     const ink = muted ? p.fgMuted : p.vault[island.kind];
     paintLabel(label, `600 ${px(plan.lod === 0 ? 15 : 14)} ${sans}`, ink, p.land);
-    if (plan.lod === 0) {
-      const text = pill?.text ?? countWord(input.counts.get(island.id) ?? island.count, 'note');
+    if (pill) {
+      const { x, y, height, text } = pill;
       ctx.font = f12;
       const padX = sc(16);
-      const pillH = pill?.height ?? sc(20);
-      const width = Math.min(pill?.width ?? Infinity, ctx.measureText(text).width + padX);
-      const cx = pill?.x ?? label.x;
-      const cy = pill?.y ?? label.y + sc(16) + pillH / 2;
+      const width = Math.min(pill.width, ctx.measureText(text).width + padX);
       ctx.fillStyle = p.surface;
       ctx.strokeStyle = p.line;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.roundRect(cx - width / 2, cy - pillH / 2, width, pillH, pillH / 2);
+      ctx.roundRect(x - width / 2, y - height / 2, width, height, height / 2);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = p.fgMuted;
-      ctx.fillText(text, cx, cy + 0.5, Math.max(1, width - padX + sc(4)));
+      ctx.fillText(text, x, y + 0.5, Math.max(1, width - padX + sc(4)));
     }
   }
   for (const { name, count, muted } of plan.groups) {
@@ -874,30 +863,28 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
   }
   for (const label of plan.edgeLabels) paintLabel(label, f12, p.fg, p.land);
   if (plan.outside && pivot) {
-    const { sources, links, title } = plan.outside;
-    const message = outsideMessage(plan.outside);
     ctx.font = `${px(12)} ${sans}`;
-    const h = sc(27);
-    const maxW = Math.max(120, viewport.width - 20);
-    const cy = 10 + Math.round(h / 2);
-    const citation =
-      sources === 1 && !links && title && ctx.measureText(title).width + sc(40) <= maxW
-        ? title
-        : null;
+    const { x, y, width, height, text, citation } = outsideBounds(
+      viewport.width,
+      scale,
+      plan.outside,
+    );
+    const half = Math.round(height / 2);
+    const cy = y + half;
     const pad = sc(citation ? 40 : 22);
-    const w = Math.min(maxW, ctx.measureText(citation ?? message).width + pad);
+    const w = Math.min(width, ctx.measureText(text).width + pad);
     const maxTextW = Math.max(1, w - pad + sc(8));
     ctx.fillStyle = p.surface;
     ctx.strokeStyle = p.line;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(10, 10, w, h, Math.round(h / 2));
+    ctx.roundRect(x, y, w, height, half);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = p.fg;
     if (citation) {
-      ctx.fillText('↗', 10 + sc(14), cy);
-      ctx.fillText(citation, 10 + sc(9) + w / 2, cy, maxTextW);
-    } else ctx.fillText(message, 10 + w / 2, cy, maxTextW);
+      ctx.fillText('↗', x + sc(14), cy);
+      ctx.fillText(text, x + sc(9) + w / 2, cy, maxTextW);
+    } else ctx.fillText(text, x + w / 2, cy, maxTextW);
   }
 }

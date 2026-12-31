@@ -239,11 +239,12 @@ test('an incomplete copy shows recovery instructions', async t => {
   assert.deepEqual(errors, []);
 });
 
-test('text grows with the browser default font size setting (issue 1552)', { timeout: 30_000 }, async t => {
+test('text grows with the browser default font size setting (issue 1552)', { timeout: 45_000 }, async t => {
   const viewports = [
-    { width: 1280, height: 800 },
-    { width: 1000, height: 800 },
-    { width: 390, height: 844 },
+    { width: 1280, height: 800, expectedH1: 60 },
+    { width: 860, height: 800, expectedH1: 52 },
+    { width: 600, height: 800, expectedH1: 44 },
+    { width: 390, height: 844, expectedH1: 34 },
   ];
   const measure = async (defaultFontSize) => {
     const browser = await chromium.launch({
@@ -280,6 +281,9 @@ test('text grows with the browser default font size setting (issue 1552)', { tim
     }
   };
   const base = await measure(0);
+  for (const { viewport, metrics } of base) {
+    assert.equal(metrics.heading, viewport.expectedH1, `16px h1 at ${viewport.width}px`);
+  }
   for (const [fontSize, minFactor] of [[20, 1.2], [24, 1.45]]) {
     const scaled = await measure(fontSize);
     for (const [index, { viewport, metrics, violations }] of scaled.entries()) {

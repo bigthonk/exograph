@@ -19,7 +19,7 @@ import { subscribeLiveDiscard, subscribeLiveEvents } from '../live/bus';
 import { additions, drawGrowth, type Additions, type Growth } from './growth';
 import { subscribeAtlas, type AtlasPulse, type FiringPlace } from './firing';
 import { noteKey, type VaultKind, type ShelfCell } from './layout';
-import { lodFor, outsideBounds, planFrame, type Lod } from './lod';
+import { growthTop, lodFor, planFrame, type Lod } from './lod';
 import {
   boundsOf,
   hitGroup,
@@ -605,6 +605,7 @@ export class AtlasEngine {
         extraEdges: p.extraEdges,
         openGroup: p.openGroup ?? null,
         counts: p.counts,
+        hasGrowth: Boolean(this.growth),
         textScale: pal.textScale ?? 1,
       });
       this.drawn = p.scene.world.groups ? new Set(plan.discs.map((n) => n.key)) : null;
@@ -634,10 +635,6 @@ export class AtlasEngine {
         kinds,
       });
       if (this.growth) {
-        const outBox =
-          plan.outside && (this.hovered ?? p.selected)
-            ? outsideBounds(this.viewport.width, pal.textScale ?? 1)
-            : null;
         drawGrowth(
           ctx,
           this.growth,
@@ -647,7 +644,7 @@ export class AtlasEngine {
           pal,
           now,
           document.documentElement.dataset['motion'] === 'reduce',
-          outBox ? outBox.y + outBox.height + 8 : 14,
+          growthTop(pal.textScale ?? 1, Boolean(plan.outside && (this.hovered ?? p.selected))),
         );
         again = true;
       }
