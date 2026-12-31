@@ -63,6 +63,7 @@ test('quick capture on an empty root keeps the draft across a local restart', as
       await page.getByRole('button', { name: 'Sign in' }).click();
       await expect(words).toHaveValue('The launch is\non Friday');
       await expect(words).toBeFocused();
+      await expect(add.getByText(/Draft restored/)).toBeVisible();
       await expect(topic).toHaveValue('Launch date');
       await expect(where).toHaveValue('planning call');
       await expect(save).toBeEnabled();
@@ -72,6 +73,10 @@ test('quick capture on an empty root keeps the draft across a local restart', as
       await save.click();
       await expect(page.getByRole('dialog', { name: 'Memory saved' })).toBeVisible();
       expect(observations(root)).toEqual([expect.stringContaining('The launch is on Friday')]);
+      // Another sign-in in this document must not resurrect the saved draft.
+      await page.goto(next.link('/status'));
+      await page.getByRole('banner').getByRole('button', { name: 'Add a memory' }).click();
+      await expect(words).toHaveValue('');
     } finally {
       await next.stop();
     }

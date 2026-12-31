@@ -321,6 +321,73 @@ describe('quick capture', () => {
     });
   }
 
+  it('recovers after a topic lookup rejects the token, asking for the source again', async () => {
+    const user = userEvent.setup();
+    const session = { ...SESSION, vaults: { read: ['eng', 'shared'], write: ['eng', 'shared'] } };
+    const source = { title: 'Minutes', path: 'sources/minutes.md' };
+    const graph = { vaults: [{ id: 'shared', sources: [source] }] };
+    let rejected = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof globalThis.fetch>((url) => {
+        const path = typeof url === 'string' ? url.split('?')[0] : undefined;
+        if (path === '/api/session') return Promise.resolve(Response.json(session));
+        if (path === '/api/session/new')
+          return Promise.resolve(Response.json({ session: 'write' }));
+        if (path === '/api/graph') return Promise.resolve(Response.json(graph));
+        if (path === '/api/read' && !rejected) {
+          rejected = true;
+          return Promise.resolve(new Response(null, { status: 401 }));
+        }
+        return new Promise(() => undefined);
+      }),
+    );
+    try {
+      window.sessionStorage.setItem('exograph.token', 'original');
+      const router = createMemoryRouter(ROUTES, { initialEntries: ['/status'] });
+      render(
+        <ThemeProvider>
+          <SessionProvider>
+            <RouterProvider router={router} />
+          </SessionProvider>
+        </ThemeProvider>,
+      );
+      await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+      const label = 'What should be remembered?';
+      await user.type(await screen.findByLabelText(label), 'Friday');
+      await user.selectOptions(screen.getByLabelText('Who can see it'), 'shared');
+      await user.click(screen.getByRole('radio', { name: 'It is written in a source' }));
+      await user.selectOptions(await screen.findByLabelText('Source'), 'Minutes');
+      await user.type(screen.getByLabelText('Topic'), 'Launch');
+      expect(await screen.findByText(/To recover your draft/)).toBeVisible();
+      expect(window.sessionStorage.getItem('exograph.token')).toBeNull();
+      openLink('fresh');
+      expect(await screen.findByLabelText(label)).toHaveValue('Friday');
+      expect(screen.getByLabelText('Who can see it')).toHaveValue('shared');
+      expect(await screen.findByLabelText('Source')).toHaveValue('');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('forgets an open draft on explicit sign-out', async () => {
+    const user = userEvent.setup();
+    renderApp(fakeClient({ status: STATUS }, { ...SESSION, mode: 'hosted' }), '/status');
+    const signOut = await screen.findByRole('button', { name: 'Sign out' });
+    await user.click(screen.getByRole('button', { name: 'Add a memory' }));
+    const label = 'What should be remembered?';
+    await user.type(await screen.findByLabelText(label), 'Private draft');
+    // Invoke the explicit action even though the dialog makes the frame inert.
+    act(() => {
+      signOut.click();
+    });
+    await screen.findByLabelText('Token');
+    expect(screen.queryByText(/To recover your draft/)).toBeNull();
+    openLink('fresh');
+    await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+    expect(await screen.findByLabelText(label)).toHaveValue('');
+  });
+
   it('keeps typing through a rejected link and reopens only the interrupted draft', async () => {
     const user = userEvent.setup();
     const client = fakeClient({ status: STATUS });
@@ -348,6 +415,7 @@ describe('quick capture', () => {
   it.each([
     ['another caller', { ...SESSION, caller: { ...SESSION.caller, actor: 'person:bob' } }],
     ['lost access', { ...SESSION, vaults: { read: ['shared'], write: ['shared'] } }],
+    ['read-only access', { ...SESSION, vaults: { read: ['eng', 'shared'], write: ['shared'] } }],
   ])('discards the draft on sign-in with %s', async (_, next) => {
     const user = userEvent.setup();
     const client = fakeClient({ status: STATUS });
