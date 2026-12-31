@@ -13,12 +13,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from threading import Barrier, Timer
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(REPO / "eval"), str(REPO / "packaging")]
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(REPO / "eval"), str(REPO / "packaging")]
 import mcp  # noqa: E402
 from session import author_id  # noqa: E402
 import test_install as install  # noqa: E402
@@ -539,6 +540,11 @@ def handoff(args):
     # The producing job supplies its release name. Check the installed
     # executable against that version, independent of the workspace layout.
     version = version_of(args.name)
+    companion_sha = (
+        hashlib.sha256(args.companion.read_bytes()).hexdigest()
+        if args.companion is not None
+        else None
+    )
     with tempfile.TemporaryDirectory(prefix="release-handoff-") as tmp:
         base = Path(tmp).resolve()
         old = install.original_release(base / "old", args.original)
@@ -555,15 +561,79 @@ def handoff(args):
         demo(fresh, story)
         result = dict(result="PASS", target=args.target, release=args.name, binary_sha256=fresh.digest(),
                       original=install.ORIGINAL, replay=story["version"])
-        if args.check_action:
+        verdicts = [result["result"]]
+        if args.check_action or args.companion is not None:
             digest = new.binary()
+            archive_sha256 = hashlib.sha256((new.files / new.archive).read_bytes()).hexdigest()
+        if args.check_action:
             require(result["binary_sha256"] == digest, "installed executable changed before observation")
             actions = {}
             for case in ("changed", "revoked"):
                 actions[case] = observe(fresh, case)
-                require(fresh.digest() == digest, "installed executable changed during observation")
-            verdict = next(status for status in ("FAIL", "INCONCLUSIVE", "PASS") if status in actions.values())
-            result.update(result=verdict, actions=actions)
+                if args.companion is None:
+                    # As before --companion existed: an executable that is gone is missing input
+                    # for main(), and one that changed is refused.
+                    require(fresh.digest() == digest, "installed executable changed during observation")
+                    continue
+                try:
+                    still_same = fresh.digest() == digest
+                except OSError:
+                    still_same = False
+                if not still_same:
+                    verdicts.append("FAIL")
+                    result["reason"] = "artifact_modified_during_check"
+                    break
+            verdicts.extend(actions.values())
+            result["actions"] = actions
+        if args.companion is not None:
+            import companion
+            if result.get("reason") == "artifact_modified_during_check":
+                comp = dict(
+                    result="FAIL",
+                    reason="artifact_modified_during_check",
+                    provenance=dict(
+                        target=args.target,
+                        release=args.name,
+                        skipped_platforms=companion.skipped_platforms(args.target),
+                    ),
+                )
+            else:
+                try:
+                    pre_ok = (
+                        result["binary_sha256"] == digest
+                        and fresh.digest() == digest
+                        and new.binary() == digest
+                        and companion.sha256_file(new.files / new.archive) == archive_sha256
+                    )
+                except (OSError, KeyError, tarfile.TarError):
+                    pre_ok = False
+                comp = companion.verify(
+                    fresh.bin,
+                    args.companion,
+                    target=args.target,
+                    release_name=args.name,
+                    expected_version=version,
+                    expected_binary_sha256=digest,
+                    expected_companion_sha256=companion_sha,
+                    archive_name=new.archive,
+                    archive_sha256=archive_sha256,
+                    cli_version=version,
+                )
+                try:
+                    post_ok = (
+                        fresh.digest() == digest
+                        and companion.sha256_file(new.files / new.archive) == archive_sha256
+                    )
+                except OSError:
+                    post_ok = False
+                if not pre_ok or not post_ok:
+                    verdicts.append("FAIL")
+                    if comp["result"] != "FAIL":
+                        comp = dict(comp, result="FAIL", reason="artifact_modified_during_check")
+            verdicts.append(comp["result"])
+            result["companion"] = comp
+        if args.check_action or args.companion is not None:
+            result["result"] = next(status for status in ("FAIL", "INCONCLUSIVE", "PASS") if status in verdicts)
     return result
 
 
@@ -574,21 +644,31 @@ def main():
     ap.add_argument("--name", required=True, help="archive release name, e.g. v0.1.0")
     ap.add_argument("--target", required=True, choices=sorted(install.ORIGINAL_SUMS))
     ap.add_argument("--check-action", action="store_true", help="also observe first dispatch and revocation on loopback")
+    ap.add_argument("--companion", type=Path, help="also verify compatibility with the supplied action-check companion")
     args = ap.parse_args()
     try:
         native = install.this_target()
     except (AttributeError, KeyError, OSError):
         native = None
-    if args.check_action and args.target != native:
-        print(json.dumps(dict(result="INCONCLUSIVE", target=args.target, reason="unavailable_target")))
+    if (args.check_action or args.companion is not None) and args.target != native:
+        out = dict(result="INCONCLUSIVE", target=args.target, reason="unavailable_target")
+        if args.companion is not None:
+            out["skipped_platforms"] = [item for item in sorted(install.ORIGINAL_SUMS) if item != args.target]
+        print(json.dumps(out))
         return EXIT["INCONCLUSIVE"]
     require(args.target == native, "release target does not match this machine")
+    if args.companion is not None and not args.companion.is_file():
+        print(json.dumps(dict(result="INCONCLUSIVE", target=args.target, reason="missing_companion",
+                              skipped_platforms=[item for item in sorted(install.ORIGINAL_SUMS) if item != args.target])))
+        return EXIT["INCONCLUSIVE"]
     try:
         result = handoff(args)
     except FileNotFoundError:
-        if not args.check_action:
+        if not (args.check_action or args.companion is not None):
             raise
         result = dict(result="INCONCLUSIVE", target=args.target, reason="missing_input")
+        if args.companion is not None:
+            result["skipped_platforms"] = [item for item in sorted(install.ORIGINAL_SUMS) if item != args.target]
     print(json.dumps(result))
     return EXIT[result["result"]]
 

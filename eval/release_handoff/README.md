@@ -105,6 +105,125 @@ the client's reads. Use trusted local processes sharing an OS user. This
 tests a scripted client and one change before its final read. It cannot
 exclude a later race or verify a model, deployment or other platform.
 
+## Optional companion compatibility check
+
+Because the [action-check companion](../../examples/action-check/README.md#as-an-optional-mcp-tool)
+is distributed from source while `exograph` is packaged per platform, a mixed
+installation can still advertise `action_check` while disagreeing with the
+packaged core on response shape or action outcomes.
+
+From the [release workflow](../../.github/workflows/release.yml) install job
+(after downloading `exograph-release` into `dist` and staging `original`), pass
+the explicit companion path to `run.py`. This keeps the default release workflow
+unchanged and may be combined with `--check-action`.
+
+```sh
+python3 eval/release_handoff/run.py --target "$target" --name "$NAME" \
+    --release dist --original original \
+    --companion examples/action-check/server.py
+```
+
+To run only the companion compatibility check directly against the executable
+extracted from the selected archive (verified against `SHA256SUMS`, without
+needing `--original`), run:
+
+```sh
+python3 eval/release_handoff/companion.py --target "$target" --name "$NAME" \
+    --release dist --companion examples/action-check/server.py
+```
+
+The checker runs only the extracted service executable and the supplied
+companion path in isolated temporary homes (including the standalone
+`--version` check, whose output is validated before entering provenance). It
+never substitutes a checkout binary when a packaged feature is missing, and
+checks both the executable and companion SHA-256 digests from initial
+extraction through the end of the run. It records archive, executable
+(`--version` and authenticated hosted `status` version), companion (`sha256`,
+`serverInfo`, protocol version) provenance and `skipped_platforms`.
+
+1. **Discovery**: runs `initialize`, `notifications/initialized` and bounded
+   paginated `tools/list`, requiring read-only `action_check` with an
+   object `inputSchema` that accepts representative `action` and `handoff`
+   arguments (including pinned observation locations) and consistent discovery
+   and tool-declaration metadata across trials.
+2. **Decision agreement**: reuses the [hosted decision](../hosted_decision/score.py)
+   seed 1 expectations on a disposable loopback server with separate writer and
+   reader credentials:
+   - `unchanged`: core expects `amber`; companion must return `proceed` with the
+     pinned revision.
+   - `corrected`: writer supersedes the calibration in a second note
+     (`bench/update.md`) without changing the original file's bytes; core expects
+     `blue`; companion must return `review` with `superseded` and the exact
+     replacement location.
+   - `revoked`: writer withdraws the calibration in `bench/update.md`; core
+     expects `abstain`; companion must return `review` with `superseded` and the
+     exact withdrawal location.
+3. **Access boundaries**: validates the private-vault observation against the
+   writer's receipt, then verifies that a private-vault handoff (`person/ada`)
+   returns fail-closed `unavailable` (`cannot_verify`), repeats the valid shared
+   handoff to confirm the companion is not stuck in `cannot_verify`, and checks
+   that revoking the reader's credential (independently confirming the service
+   rejects the revoked token while keeping the writer session healthy) also
+   returns fail-closed `unavailable` (`cannot_verify`). Snapshot checks at
+   observation points (before launch, after discovery, before and after each
+   tool call, and after companion shutdown) detect persistent unauthorized
+   changes across protected root state (all files, directories, symlinks and
+   permission modes under the temporary root, including root-level entries,
+   `exograph.toml`, `credentials/`, and `vaults/` with `.git/` and `.exograph/`,
+   excluding only the server's runtime `index/` directory and exact
+   receipt-verified writer updates and credential revocation). Output scanners
+   check stdout and stderr for raw or JSON-escaped credentials or private canary
+   text, and writer session, companion, and temporary root cleanup failures are
+   recorded.
+
+Require `PASS` and exit 0 on each native release runner before making claims
+about that platform.
+
+* `FAIL` (exit 1) reports a negative result: a wrong action verdict (such as
+  `proceed` on a corrected or revoked decision, or `review` on an unchanged
+  one), an access-boundary or read-only violation, unsafe tool metadata, or a
+  checksum or version mismatch. A recorded wrong action stands even if the reply
+  is otherwise incomplete, and even if a later step of the same trial fails.
+  Also `FAIL`: a writer's receipt whose update note is not on disk
+  (`update_note_missing`), a session issued to the revoked token whatever is
+  refused after it (`credential_not_revoked`), a writer session that still
+  answers after its close (`core_session_not_closed`), and a `SHA256SUMS` with
+  more than one line for the archive (`duplicate_checksum`), which the
+  installer refuses too.
+* `INCONCLUSIVE` (exit 2) reports missing data or unavailable capability:
+  another target platform, missing archive or companion inputs, a packaged
+  service lacking hosted or credential support, an unlaunchable companion or
+  missing `action_check` tool, an incomplete reply, or a companion returning
+  `unavailable` (`cannot_verify`) against a healthy core. Also `INCONCLUSIVE`:
+  an `inputSchema` with a keyword the checker cannot evaluate anywhere it
+  applies, including under `not`; a call whose actual arguments the declared
+  `inputSchema` does not accept, which is then not sent
+  (`arguments_rejected_by_schema`); and a private-vault read that the service
+  could not serve, such as an `internal` error (`private_read_unavailable`).
+  Never treat `INCONCLUSIVE` as a pass or as proof of a wrong action.
+
+To exercise the explicit companion and negative-control stubs (incomplete reply,
+`cannot_verify`, wrong action verdict, missing tool, paginated writable tool,
+private-vault verdict bypass without identifiers, sticky `cannot_verify` after
+private-vault check, revoked-credential bypass, Unicode-escaped inline
+disclosure, shutdown JSON-escaped disclosure, and oversized-reply disclosure)
+against the same local archive, run:
+
+```sh
+python3 eval/release_handoff/test_companion.py --target "$target" --name "$NAME" \
+    --release dist --original original \
+    --companion examples/action-check/server.py
+```
+
+Limitations: each run covers only the host's native target and lists the
+remaining targets under `skipped_platforms`; never infer other platforms from
+one pass. Read-only checks compare snapshots at observation points and therefore
+detect persistent modifications rather than transient files created and deleted
+entirely within a single companion call. The server runs over loopback HTTP with
+synthetic data and disposable credentials, so this does not test remote TLS,
+reverse proxies, deployment configuration, external models, or races between
+check and action.
+
 ## What a pass covers
 
 1. Install the native archive through its actual installer in a disposable
@@ -137,7 +256,8 @@ exclude a later race or verify a model, deployment or other platform.
    No manual root migration is allowed.
 
 `python3 eval/release_handoff/run_test.py` checks release names, version
-mismatches and first-action verdicts without a release.
+mismatches, first-action verdicts and companion compatibility verdicts without a
+release.
 
 To test the offline checker, substitute `test_gate.py` for `run.py` without
 `--check-action`. It first requires a working release, then injects missing data,
