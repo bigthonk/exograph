@@ -254,13 +254,17 @@ fn this_repository_at_head() {
         .iter()
         .map(|(p, t)| (p.as_str(), t.as_str()))
         .collect();
+    // Language belongs to the blob. The smallest path decides it, even for
+    // identical copies such as contract.rs and the native contract.rt.
+    let mut first_path = std::collections::BTreeMap::new();
+    for (&path, &text) in &by_path {
+        first_path.entry(text).or_insert(path);
+    }
     for hit in &served {
-        assert!(hit.path.ends_with(".rs"), "{}", hit.path);
+        let text = by_path[hit.path.as_str()];
+        assert!(first_path[text].ends_with(".rs"), "{}", hit.path);
         assert_eq!(hit.commit, opened.index.commit);
-        let line = by_path[hit.path.as_str()]
-            .lines()
-            .nth(hit.line as usize - 1)
-            .unwrap();
+        let line = text.lines().nth(hit.line as usize - 1).unwrap();
         assert_eq!(hit.text.as_deref(), Some(line), "{}:{}", hit.path, hit.line);
         let lower = line.to_lowercase();
         assert!(
