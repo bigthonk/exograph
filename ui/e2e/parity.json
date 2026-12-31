@@ -782,7 +782,27 @@
     },
     {
       "file": "review-compose.e2e.ts",
+      "title": "human writes from the browser › Review reports the lost Supersede draft when root identity is missing before editing",
+      "areas": ["review", "editing", "sign-in"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
+      "title": "human writes from the browser › Review reports the lost Supersede draft when root identity is missing on restart",
+      "areas": ["review", "editing", "sign-in"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
       "title": "human writes from the browser › Review keeps the Supersede draft through a server restart",
+      "areas": ["review", "editing", "sign-in"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
+      "title": "human writes from the browser › Review reports the lost Correct draft when root identity is missing before editing",
+      "areas": ["review", "editing", "sign-in"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
+      "title": "human writes from the browser › Review reports the lost Correct draft when root identity is missing on restart",
       "areas": ["review", "editing", "sign-in"]
     },
     {
@@ -792,7 +812,27 @@
     },
     {
       "file": "review-compose.e2e.ts",
+      "title": "human writes from the browser › Review reports the lost Endorse draft when root identity is missing before editing",
+      "areas": ["review", "editing", "sign-in"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
+      "title": "human writes from the browser › Review reports the lost Endorse draft when root identity is missing on restart",
+      "areas": ["review", "editing", "sign-in"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
       "title": "human writes from the browser › Review keeps the Endorse draft through a server restart",
+      "areas": ["review", "editing", "sign-in"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
+      "title": "human writes from the browser › Review reports the lost Dismiss draft when root identity is missing before editing",
+      "areas": ["review", "editing", "sign-in"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
+      "title": "human writes from the browser › Review reports the lost Dismiss draft when root identity is missing on restart",
       "areas": ["review", "editing", "sign-in"]
     },
     {

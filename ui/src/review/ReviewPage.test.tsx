@@ -274,6 +274,23 @@ describe('an interrupted Review draft', () => {
     },
   );
 
+  it('reports a discarded draft if the root marker disappears during a recovered session', async () => {
+    const { user, api } = await start('Correct');
+    const bind = vi.spyOn(api, 'bindSession');
+    signIn('fresh');
+    await screen.findByText(/Draft restored/);
+    const binding = bind.mock.calls[0]?.[0];
+    act(() => {
+      expect(binding?.accept({ ...WRITER, rootId: null })).toBe(false);
+    });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText(/Your draft was discarded/)).toBeVisible();
+    expect(screen.queryByText(/team meeting/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Dismiss notice' }));
+    expect(screen.queryByText(/Your draft was discarded/)).toBeNull();
+  });
+
   it('marks a recovered correction as pending and opens its correction check', async () => {
     const { user, router } = await start('Correct');
     await user.type(screen.getByRole('textbox', { name: /^Text/ }), ' on Friday');

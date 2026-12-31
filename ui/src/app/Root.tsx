@@ -53,7 +53,7 @@ export function Root() {
       return (
         <SignIn
           review={state.review}
-          hasDraft={state.hasDraft}
+          draft={state.draft}
           rejected={state.reason === 'rejected'}
           onSignIn={signIn}
         />

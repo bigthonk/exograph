@@ -6,6 +6,8 @@
 // provenance (`kind: human`, `#stated`)."
 
 import { createHash } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import type { Locator, Page } from '@playwright/test';
 
@@ -605,6 +607,65 @@ test.describe('human writes from the browser', () => {
     ['Endorse', AI_LINES.train, 'org', 'handbook/release-train.md', 'accept'],
     ['Dismiss', AI_LINES.rollbacks, 'org', 'handbook/release-train.md', 'dismiss'],
   ] as const) {
+    for (const when of ['before editing', 'on restart'] as const) {
+      writes(
+        `Review reports the lost ${action} draft when root identity is missing ${when}`,
+        async ({ page, desk }) => {
+          const marker = join(desk.root, '.exograph-root-id');
+          if (when === 'before editing') writeFileSync(marker, '');
+          await open(page, desk.alice, '/review');
+          await card(page, line).getByRole('button', { name: action }).click();
+          const dialog = page.getByRole('dialog');
+          const text = dialog.getByRole('textbox', { name: /^Text/ });
+          const words = `${await text.inputValue()} Private edit.`;
+          await text.fill(words);
+          await dialog.getByLabel('Where the owner stated it').fill('Private evidence');
+          await desk.alice.stop();
+          await dialog.getByRole('button', { name: 'Append' }).click();
+          const alert = dialog.getByRole('alert');
+          await expect(alert).toBeVisible();
+          if (when === 'before editing') {
+            await expect(alert).not.toContainText('Your draft is kept');
+            await expect(alert).toContainText('Copy your text');
+          } else {
+            await expect(alert).toContainText('Your draft is kept');
+            writeFileSync(marker, '');
+          }
+          await expect(text).toHaveValue(words);
+          const sessions = watchSessions(page);
+          const next = await startUi(desk.root, 'person:alice', new URL(desk.alice.origin).port);
+          try {
+            if (identityTrust() === 'local') {
+              await expect(page.getByLabel('Token')).toBeVisible();
+              await expect(page.getByText(/Private edit|Private evidence/)).toHaveCount(0);
+              if (when === 'before editing') {
+                await expect(page.getByText(/To recover your draft/)).toHaveCount(0);
+                await expect(page.getByText(/Your draft was discarded/)).toBeVisible();
+              } else {
+                await expect(page.getByText(/To recover your draft/)).toContainText(
+                  'cannot verify the memory root',
+                );
+              }
+              await page.getByLabel('Token').fill(next.link());
+              await page.getByRole('button', { name: 'Sign in' }).click();
+            } else {
+              await page.evaluate((hash) => {
+                window.location.replace(hash);
+              }, new URL(next.link()).hash);
+            }
+            await expect(page.getByRole('list', { name: 'Review inbox' })).toBeVisible();
+            await expect(page.getByText(/Your draft was discarded/)).toBeVisible();
+            await expect(page.getByText(/Private edit|Private evidence/)).toHaveCount(0);
+            await expect(dialog).toHaveCount(0);
+            expect(sessions.opened).toHaveLength(0);
+            expect(sessions.writes).toHaveLength(0);
+          } finally {
+            await next.stop();
+          }
+        },
+      );
+    }
+
     writes(`Review keeps the ${action} draft through a server restart`, async ({ page, desk }) => {
       const before = noteLines(desk.root, vault, path);
       await open(page, desk.alice, '/status');

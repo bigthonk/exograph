@@ -98,6 +98,7 @@ function TriageForm({
   const api = useApi();
   const signed = useReadySession();
   const { activeCaptureRef } = useSession();
+  const recoveryRoot = destinationVisible(signed, item.vault) && signed.rootId;
   const transport = useWriteTransport();
   const id = useId();
   const [draft, setDraft] = useState<CorrectionDraft | null>(null);
@@ -124,8 +125,8 @@ function TriageForm({
 
   // Keep the previous inputs even during a second interruption while redrafting.
   useLayoutEffect(() => {
-    if (!activeCaptureRef || !signed.rootId || !destinationVisible(signed, item.vault)) return;
-    let kept = restored;
+    if (!activeCaptureRef) return;
+    let kept: TriageDraft | 'unavailable' | undefined = restored;
     if (draft) {
       const initialMode = item.kind === 'drift' || draft.anchors.length ? 'anchor' : 'unsourced';
       if (
@@ -140,20 +141,22 @@ function TriageForm({
       )
         return;
       const { vault, note, line_id, provenance } = item;
-      kept = {
-        kind: 'triage',
-        action: kind,
-        owner: draftOwner(signed),
-        rootId: signed.rootId,
-        vault,
-        item: { kind: item.kind, vault, note, line_id, provenance },
-        noteTitle: draft.title,
-        text,
-        mode,
-        source,
-        unsourced,
-        picked: [...new Set([...(restored?.picked ?? []), ...picked])],
-      };
+      kept = recoveryRoot
+        ? {
+            kind: 'triage',
+            action: kind,
+            owner: draftOwner(signed),
+            rootId: recoveryRoot,
+            vault,
+            item: { kind: item.kind, vault, note, line_id, provenance },
+            noteTitle: draft.title,
+            text,
+            mode,
+            source,
+            unsourced,
+            picked: [...new Set([...(restored?.picked ?? []), ...picked])],
+          }
+        : 'unavailable';
     }
     if (!kept) return;
     activeCaptureRef.current = kept;
@@ -162,6 +165,7 @@ function TriageForm({
     };
   }, [
     activeCaptureRef,
+    recoveryRoot,
     signed,
     item,
     kind,
@@ -179,7 +183,13 @@ function TriageForm({
   const showSaveError = (error: ApiError) => {
     setSaveError(
       error.code === 'network'
-        ? new ApiError(0, 'network', 'Your draft is kept. Check the note before appending again.')
+        ? new ApiError(
+            0,
+            'network',
+            activeCaptureRef && recoveryRoot
+              ? 'Your draft is kept in this tab. Check the note before appending again.'
+              : 'Copy your text now. Signing in again will discard this draft. Check the note before appending again.',
+          )
         : error,
     );
     setFocusSaveError((n) => n + 1);
