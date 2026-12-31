@@ -22,6 +22,16 @@ concurrency:
 permissions:
   contents: read
 
+# Where jobs run. The heavy jobs (the Cargo suites and Web) can move to the self-hosted
+# runners labelled rattle-builder. The placement job chooses which ones by the queue it sees
+# (scripts/ci-scope/placement.py), and chooses none unless the repository variable
+# SELF_HOSTED_CI_RUNNERS is a number from 1 to 99, the runners in use. Each runs-on
+# also requires that variable to be on and the run to be a push to main or a pull
+# request from a branch of this same user's repository, started by its owner.
+# Pull requests from forks and manual runs keep their usual hosted runners. Because a
+# pull request can edit this file, the runners themselves enforce the same limits with
+# scripts/ci-scope/runner-gate.sh. See scripts/ci-scope/README.md.
+
 jobs:
   # No workflow path filter. Compare the PR merge to its base. A push to main
   # runs everything. See scripts/ci-scope/README.md.
@@ -65,16 +75,50 @@ jobs:
             echo "route=full" >> "$GITHUB_OUTPUT"
           fi
 
-  web:
+  place:
+    # Chooses which heavy jobs share the self-hosted runners. Separate from CI scope,
+    # whose job definition is pinned to the trusted base. The job itself always runs
+    # and its steps continue on error, so a placement failure leaves self_hosted empty
+    # and the jobs stay on GitHub-hosted runners.
+    name: CI placement
     needs: scope
+    # Always hosted: this job reads the queue to decide where the others run.
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # To read the unfinished jobs of other CI runs, which anyone can read for a
+      # public repository. It grants no write.
+      actions: read
+    outputs:
+      self_hosted: ${{ steps.place.outputs.self_hosted }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: vars.SELF_HOSTED_CI_RUNNERS != '' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner))
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - id: place
+        if: vars.SELF_HOSTED_CI_RUNNERS != '' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner))
+        continue-on-error: true
+        env:
+          ROUTE: ${{ needs.scope.outputs.route }}
+          SLOTS: ${{ vars.SELF_HOSTED_CI_RUNNERS }}
+          TRUSTED: "true"
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci-scope/placement.py
+
+  web:
+    needs: [scope, place]
     if: needs.scope.outputs.route != 'editorial'
     uses: ./.github/workflows/web.yml
+    with:
+      self_hosted: ${{ needs.place.outputs.self_hosted }}
 
   checks:
     name: web (editorial checks)
-    needs: scope
+    needs: [scope, place]
     if: needs.scope.outputs.route == 'editorial'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.place.outputs.self_hosted, ',checks,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-24.04"') }}
     timeout-minutes: 30
     env:
       CARGO_INCREMENTAL: "0"
@@ -94,7 +138,8 @@ jobs:
       - working-directory: ui
         run: |
           npm ci
-          npx playwright install --with-deps chromium-headless-shell
+          # The self-hosted runners come with Chromium's system libraries.
+          npx playwright install ${{ runner.environment == 'github-hosted' && '--with-deps ' || '' }}chromium-headless-shell
       # The guide compares answers with the portable binary. The quickstart
       # journey runs commands and checks prompts from site/start/index.html.
       - run: ui/scripts/check-web.sh checks
@@ -102,9 +147,11 @@ jobs:
 
   content:
     name: site and README contracts
-    needs: scope
+    needs: [scope, place]
     if: needs.scope.outputs.route != 'full'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.place.outputs.self_hosted, ',content,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-24.04"') }}
+    # Only self-hosted jobs get the shorter limit; 360 is GitHub's default.
+    timeout-minutes: ${{ contains(needs.place.outputs.self_hosted, ',content,') && 30 || 360 }}
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -118,9 +165,11 @@ jobs:
 
   rust:
     name: fmt, clippy, build, test
-    needs: scope
+    needs: [scope, place]
     if: needs.scope.outputs.route == 'full'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.place.outputs.self_hosted, ',rust,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-latest"') }}
+    # Only self-hosted jobs get the shorter limit; 360 is GitHub's default.
+    timeout-minutes: ${{ contains(needs.place.outputs.self_hosted, ',rust,') && 90 || 360 }}
     # With the audit's test files there are about 55 test binaries. Built with full debug
     # info and incremental data, they filled the runner's disk ("No space left on
     # device") during Build. Line tables keep file and line numbers in backtraces;
@@ -163,9 +212,11 @@ jobs:
 
   rewrite:
     name: Rattle rewrite (fmt, clippy, build, test)
-    needs: scope
+    needs: [scope, place]
     if: needs.scope.outputs.route == 'full'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.place.outputs.self_hosted, ',rewrite,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-24.04"') }}
+    # Only self-hosted jobs get the shorter limit; 360 is GitHub's default.
+    timeout-minutes: ${{ contains(needs.place.outputs.self_hosted, ',rewrite,') && 90 || 360 }}
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -178,7 +229,9 @@ jobs:
 
       # The HTTPS fixtures check how the rewrite classifies Git's diagnostics.
       # Use Ubuntu's maintained Git 2.43 packages, including security updates.
+      # The self-hosted runners already have it and give jobs no sudo.
       - name: Install Ubuntu's Git for the transport tests
+        if: runner.environment == 'github-hosted'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --allow-downgrades git/noble-updates git-man/noble-updates
@@ -216,9 +269,11 @@ jobs:
   # it checks. 64 cases take about 90 seconds in a release build, after the build.
   props:
     name: property tests (audit P1 harness, 64 cases)
-    needs: scope
+    needs: [scope, place]
     if: needs.scope.outputs.route == 'full'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(needs.place.outputs.self_hosted, ',props,') && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-latest"') }}
+    # Only self-hosted jobs get the shorter limit; 360 is GitHub's default.
+    timeout-minutes: ${{ contains(needs.place.outputs.self_hosted, ',props,') && 90 || 360 }}
     # The same lean build settings as the Rust job, for the same reason.
     env:
       CARGO_INCREMENTAL: "0"
@@ -286,6 +341,7 @@ jobs:
         run: |
           shellcheck --version | head -n 2
           shellcheck -s sh install.sh packaging/homebrew/formula.sh
+          shellcheck scripts/ci-scope/runner-gate.sh
 
   # The published comparison, recomputed from the committed result files of the full set-2
   # runs (eval/compare/results/2026-12-06/ and 2026-12-18/, each with a README). No
@@ -399,7 +455,7 @@ jobs:
   required:
     name: Required checks
     if: always()
-    needs: [scope, rust, rewrite, props, deny, scripts, comparison, demo, content, checks, web, examples]
+    needs: [scope, place, rust, rewrite, props, deny, scripts, comparison, demo, content, checks, web, examples]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

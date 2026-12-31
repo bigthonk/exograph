@@ -4,12 +4,15 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
+import placement
 import scope
 
 
@@ -158,7 +161,12 @@ class Required(unittest.TestCase):
             "props": "== 'full'",
             "examples": "== 'full'",
         }.items():
-            self.assertTrue("    needs: scope\n" in self.jobs[name] or "    needs: [scope, place]\n" in self.jobs[name], name)
+            if name == "examples":
+                # The examples job stays on GitHub-hosted runners and is pinned to
+                # "needs: scope" by scripts/example-tests/test_run.py.
+                self.assertIn("    needs: scope\n", self.jobs[name])
+            else:
+                self.assertIn("    needs: [scope, place]\n", self.jobs[name])
             self.assertIn(f"    if: needs.scope.outputs.route {selector}\n", self.jobs[name])
 
     def test_workflow_cancels_superseded_pull_request_and_main_runs(self):
@@ -212,6 +220,225 @@ class Required(unittest.TestCase):
                 self.assertFalse(scope.passed({k: v for k, v in needs.items() if k != job}))
             needs["scope"]["outputs"] = {}
             self.assertFalse(scope.passed(needs))
+
+
+class Placement(unittest.TestCase):
+    root = Path(__file__).resolve().parents[2]
+
+    @staticmethod
+    def job(name, status, local=False):
+        return {"name": name, "status": status, "started_at": None,
+                "labels": ["self-hosted", "linux", "x64", "rattle-builder"] if local else ["ubuntu-latest"]}
+
+    def choose(self, runs, **env):
+        env = {"SLOTS": "6", "TRUSTED": "true", "ROUTE": "full", "GH_TOKEN": "x",
+               "GITHUB_RUN_ID": "1", **env}
+        return placement.choose(env, read=lambda token, run: runs)
+
+    def test_knows_the_jobs_of_the_workflows(self):
+        ci = (self.root / ".github/workflows/ci.yml").read_text()
+        web = (self.root / ".github/workflows/web.yml").read_text()
+        matrix = web.split("        part:\n", 1)[1].split("\n    env:", 1)[0]
+        self.assertEqual([l.strip()[2:] for l in matrix.splitlines() if l.strip()], placement.WEB_PARTS)
+        for name, key in placement.NAMES.items():
+            if not key.startswith("web"):
+                self.assertIn(f"  {key}:\n    name: {name}\n", ci)
+                self.assertIn(f"contains(needs.place.outputs.self_hosted, ',{key},')", ci)
+        # GitHub names a called job "<caller job id> / <called job name>" when the
+        # caller has no name of its own. strategy.job-index counts the parts from 0.
+        ci_scope = f"  scope:\n    name: {placement.SCOPE}\n"
+        self.assertIn(ci_scope, ci)
+        self.assertIn("shellcheck scripts/ci-scope/runner-gate.sh\n", ci)
+        self.assertIn("  web:\n    needs: [scope, place]\n    if: needs.scope.outputs.route != 'editorial'\n"
+                      "    uses: ./.github/workflows/web.yml\n"
+                      "    with:\n      self_hosted: ${{ needs.place.outputs.self_hosted }}\n", ci)
+        self.assertIn("  place:\n", ci)
+        self.assertIn(f"    name: {placement.PLACE}\n", ci)
+        self.assertIn("    name: web (${{ matrix.part }})\n", web)
+        self.assertIn("contains(inputs.self_hosted, format(',web{0},', strategy.job-index))", web)
+        self.assertEqual(web.split("      matrix:\n", 1)[1].split("\n    env:", 1)[0].count(":\n"), 1)
+
+    def test_every_self_hosted_runner_choice_requires_a_trusted_run(self):
+        trusted = ("github.actor == github.repository_owner && "
+                   "github.triggering_actor == github.repository_owner && "
+                   "((github.event_name == 'push' && github.ref == 'refs/heads/main') || "
+                   "(github.event_name == 'pull_request' && "
+                   "github.event.pull_request.head.repo.full_name == github.repository && "
+                   "github.event.pull_request.user.login == github.repository_owner))")
+        found = 0
+        for path in (self.root / ".github/workflows").glob("*.yml"):
+            text = path.read_text()
+            lines = [l for l in text.splitlines()
+                     if "runs-on:" in l and ("'self-hosted'" in l or '"self-hosted"' in l
+                                             or "self-hosted," in l or ": self-hosted" in l
+                                             or "rattle-builder" in l)]
+            if lines:
+                self.assertIn(path.name, ("ci.yml", "web.yml"))
+            for line in lines:
+                found += 1
+                self.assertIn(f" && {trusted} && '[", line)
+                self.assertRegex(line, r""" \|\| '"(ubuntu-latest|ubuntu-24\.04)"'\) \}\}$""")
+        self.assertEqual(found, 6)
+
+        for path in ("ci.yml", "web.yml"):
+            text = (self.root / ".github/workflows" / path).read_text()
+            for job in re.split(r"^  [\w-]+:\n", text.split("\njobs:\n", 1)[1], flags=re.M):
+                if '"rattle-builder"' in job:
+                    self.assertRegex(job, r"\n    timeout-minutes: (30\n|\$\{\{ contains\(needs\.place"
+                                          r"\.outputs\.self_hosted, ',\w+,'\) && \d+ \|\| 360 \}\}\n)")
+
+    def test_output_marks_each_job_once(self):
+        self.assertEqual(placement.encode([]), "")
+        self.assertEqual(placement.encode(["rust", "web0"]), ",rust,web0,")
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "out"
+            subprocess.run([sys.executable, placement.__file__], check=True, capture_output=True,
+                           env={**os.environ, "SLOTS": "", "GITHUB_OUTPUT": str(out)})
+            self.assertEqual(out.read_text(), "self_hosted=\n")
+
+    def test_reading_the_queue_is_bounded(self):
+        calls, ends = [], set()
+
+        def fetch(path, token, end):
+            calls.append(path)
+            ends.add(end)
+            if path.startswith("workflows/ci.yml/runs?status=queued"):
+                return {"workflow_runs": [{"id": i} for i in range(100)]}
+            return {"workflow_runs": [], "jobs": [{"name": path}]}
+
+        with patch.object(placement, "fetch", fetch):
+            runs = placement.observe_queue("x", "0")
+        self.assertEqual(placement.MAX_RUNS, 16)
+        self.assertEqual(placement.DEADLINE, 20)
+        self.assertEqual(len(calls), 18)
+        self.assertEqual(len(runs), 99)
+        # One deadline covers every request, and passing it abandons placement.
+        self.assertEqual(len(ends), 1)
+        self.assertLessEqual(ends.pop(), time.monotonic() + 20)
+        with patch.object(placement, "DEADLINE", -1):
+            env = {"SLOTS": "6", "TRUSTED": "true", "ROUTE": "full", "GH_TOKEN": "x", "GITHUB_RUN_ID": "1"}
+            with patch("sys.stderr") as errors:
+                self.assertEqual(placement.choose(env), [])
+        self.assertIn("TimeoutError", "".join(str(c.args[0]) for c in errors.write.call_args_list))
+
+    def test_off_untrusted_or_failing_means_hosted(self):
+        self.assertTrue(self.choose([]))
+        for env in ({"SLOTS": ""}, {"SLOTS": "0"}, {"SLOTS": "yes"}, {"TRUSTED": "false"},
+                    {"ROUTE": "other"}):
+            self.assertEqual(self.choose([], **env), [])
+
+        def broken(token, run):
+            raise OSError("down")
+        env = {"SLOTS": "6", "TRUSTED": "true", "ROUTE": "full", "GH_TOKEN": "x", "GITHUB_RUN_ID": "1"}
+        with patch("sys.stderr"):
+            self.assertEqual(placement.choose(env, read=broken), [])
+
+    def test_follows_the_queue(self):
+        name = "Rattle rewrite (fmt, clippy, build, test)"
+        busy = [self.job("other", "queued")] * 400
+        self.assertEqual(set(self.choose([busy])), set(placement.ROUTES["full"]))
+        self.assertEqual(self.choose([[self.job(name, "in_progress", True)] * 12]), [])
+        self.assertLessEqual(set(self.choose([busy], ROUTE="ui")), set(placement.ROUTES["ui"]))
+        together = self.choose([busy + [self.job("CI scope", "in_progress")] * 3])
+        self.assertLess(len(together), len(placement.ROUTES["full"]))
+        # After CI scope finishes, a run that is choosing is in CI placement.
+        placing = self.choose([busy + [self.job("CI scope", "completed"),
+                                      self.job("CI placement", "in_progress")]] * 3)
+        self.assertLess(len(placing), len(placement.ROUTES["full"]))
+        waiting = self.choose([busy + [self.job("CI scope", "completed"),
+                                      self.job("CI placement", "queued")]] * 3)
+        self.assertLess(len(waiting), len(placement.ROUTES["full"]))
+        decided = self.choose([busy + [self.job("CI scope", "completed"),
+                                      self.job("CI placement", "completed")]] * 3)
+        self.assertEqual(set(decided), set(placement.ROUTES["full"]))
+        # Untrusted runs (forks, workflow_dispatch, other actors) still run CI scope
+        # and CI placement on hosted runners, but never claim self-hosted slots.
+        idle_untrusted = [{"trusted": False,
+                           "jobs": [self.job("CI placement", "in_progress")]}] * 3
+        self.assertEqual(set(self.choose(idle_untrusted)), set(self.choose([])))
+        idle_trusted = [{"trusted": True,
+                         "jobs": [self.job("CI placement", "in_progress")]}] * 3
+        self.assertLess(len(self.choose(idle_trusted)), len(self.choose([])))
+        self.assertTrue(placement.trusted_run({
+            "event": "push", "head_branch": "main",
+            "actor": {"login": "bigthonk"}, "triggering_actor": {"login": "bigthonk"},
+        }))
+        self.assertTrue(placement.trusted_run({
+            "event": "pull_request", "head_repository": {"full_name": "bigthonk/exograph"},
+            "actor": {"login": "bigthonk"}, "triggering_actor": {"login": "bigthonk"},
+        }))
+        for run in (
+            {"event": "workflow_dispatch", "head_branch": "main", "actor": {"login": "bigthonk"}},
+            {"event": "pull_request", "head_repository": {"full_name": "other/exograph"},
+             "actor": {"login": "bigthonk"}},
+            {"event": "pull_request", "head_repository": {"full_name": "bigthonk/exograph"},
+             "actor": {"login": "other"}},
+            {"event": "push", "head_branch": "other", "actor": {"login": "bigthonk"}},
+        ):
+            self.assertFalse(placement.trusted_run(run), run)
+
+class RunnerGate(unittest.TestCase):
+    gate = Path(__file__).resolve().parent / "runner-gate.sh"
+    repo = "bigthonk/exograph"
+
+    def pull(self, head=repo, fork=False, author="bigthonk"):
+        return {"repository": {"full_name": self.repo}, "sender": {"login": "bigthonk"},
+                "pull_request": {"user": {"login": author},
+                                 "head": {"repo": {"full_name": head, "fork": fork}},
+                                 "base": {"repo": {"full_name": self.repo}}}}
+
+    def push(self, ref="refs/heads/main"):
+        return {"repository": {"full_name": self.repo}, "sender": {"login": "bigthonk"}, "ref": ref}
+
+    def admits(self, event, name="pull_request", ref="refs/pull/7/merge", **env):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "event.json"
+            path.write_text(event if isinstance(event, str) else json.dumps(event))
+            result = subprocess.run(["bash", str(self.gate), "--check"], capture_output=True, text=True, env={
+                "PATH": os.environ["PATH"], "GITHUB_REPOSITORY": self.repo,
+                "GITHUB_EVENT_PATH": str(path), "GITHUB_EVENT_NAME": name, "GITHUB_REF": ref,
+                "GITHUB_WORKFLOW_REF": f"{self.repo}/.github/workflows/ci.yml@{ref}",
+                "GITHUB_ACTOR": "bigthonk", "GITHUB_TRIGGERING_ACTOR": "bigthonk", **env})
+        self.assertIn(result.returncode, (0, 1), result.stderr)
+        return result.returncode == 0
+
+    def test_admits_the_owners_runs(self):
+        self.assertTrue(self.admits(self.pull()))
+        self.assertTrue(self.admits(self.push(), "push", "refs/heads/main"))
+
+    def test_refuses_everything_else(self):
+        gone = self.pull()
+        gone["pull_request"]["head"]["repo"] = None
+        for event in (self.pull("someone/exograph", True), self.pull(fork=True),
+                      self.pull(author="someone"), gone, "not json", {}):
+            self.assertFalse(self.admits(event), event)
+        for name in ("pull_request_target", "workflow_dispatch", "workflow_run", "issue_comment"):
+            self.assertFalse(self.admits(self.pull(), name), name)
+        self.assertFalse(self.admits(self.push("refs/heads/x"), "push", "refs/heads/x"))
+        self.assertFalse(self.admits(self.push("refs/tags/v1"), "push", "refs/tags/v1"))
+        for env in ({"GITHUB_ACTOR": "someone"}, {"GITHUB_TRIGGERING_ACTOR": "someone"},
+                    {"GITHUB_REPOSITORY": "someone/exograph"}, {"GITHUB_EVENT_PATH": ""},
+                    {"GITHUB_WORKFLOW_REF": f"{self.repo}/.github/workflows/release.yml@refs/heads/main"}):
+            self.assertFalse(self.admits(self.pull(), **env), env)
+        self.assertEqual(subprocess.run(["bash", str(self.gate)], capture_output=True).returncode, 2)
+        with tempfile.TemporaryDirectory() as empty:
+            result = subprocess.run(["/bin/bash", str(self.gate), "--check"], capture_output=True,
+                                    text=True, env={"PATH": empty})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("jq is not installed", result.stdout)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "the runners are Linux")
+    def test_enforcing_a_refusal_ends_the_worker(self):
+        with tempfile.TemporaryDirectory() as folder:
+            # A stand-in whose process name is the one of the Actions worker. The real
+            # worker above this test is never reached: the stand-in is nearer.
+            worker = Path(folder) / "Runner.Worker"
+            shutil.copy(shutil.which("bash"), worker)
+            result = subprocess.run([str(worker), "-c", '/bin/bash "$0" --enforce; echo survived',
+                                     str(self.gate)], capture_output=True, text=True,
+                                    env={"PATH": os.environ["PATH"]}, timeout=30)
+        self.assertEqual(result.returncode, -9, result.stdout + result.stderr)
+        self.assertNotIn("survived", result.stdout)
 
 
 if __name__ == "__main__":

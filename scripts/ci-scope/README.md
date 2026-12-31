@@ -172,6 +172,59 @@ and assumes no savings from replacing the two workspace jobs with targeted
 Cargo tests. There is no estimate for the UI route, which keeps all the
 journeys. Actual savings need comparable post-change runs.
 
+## Self-hosted runners
+
+When the repository owner has self-hosted runners available, the repository
+variable `SELF_HOSTED_CI_RUNNERS` holds how many there are, from 1 to 99. Any
+other value, or none, keeps every job on GitHub's hosted runners. The placement job
+then reads the unfinished jobs of up to 16 other CI runs with
+[placement.py](placement.py) and sends each Cargo and Web job to whichever pool
+should finish it sooner. If reading the queue fails, that run stays on hosted
+runners. Which checks run does not change. Pull request runs use the workflow
+of their merge commit, so once this change is on `main` it also covers new runs
+of older pull requests.
+
+The placement job has read access to Actions for this. In a public repository those
+runs, jobs and logs are public anyway, and the access allows no writes.
+
+### Who can use them
+
+Only pushes to `main` and pull requests from branches of this repository,
+authored and started by its owner, a user account. All other runs, including
+pull requests from forks and manual runs, and the scope, cargo-deny, ShellCheck,
+comparison, demo and **Required checks** jobs keep their hosted runners.
+
+A pull request brings its own copy of the workflow, so `runs-on` alone cannot
+keep it off these runners. The limits are enforced outside the pull request:
+
+- GitHub requires approval before any outside collaborator's workflow runs.
+- Before each job, every runner calls an installed copy of
+  [runner-gate.sh](runner-gate.sh) with `--enforce` from its
+  `ACTIONS_RUNNER_HOOK_JOB_STARTED` hook. The copy lives outside the checkout
+  and jobs cannot change it. A refused job ends before any of its steps.
+- After changing `runner-gate.sh`, install the merged copy on the runners.
+  A pull request's edit to it has no effect there.
+
+### The machines
+
+Each runner is Ubuntu 24.04 on x86-64 with Ubuntu's Git 2.43, `jq` (for the
+gate), Python 3, rustup, Node.js, ShellCheck and the system libraries and fonts Chromium needs. Jobs run as an
+unprivileged user with no `sudo` and no Docker. Each runner has its own home
+and temporary directories and its own loopback network, cannot reach private
+networks, and its workspace is emptied after every job. These requirements hold
+for any machine given the `rattle-builder` label.
+
+The hosted fallback for `rust` and `props` stays `ubuntu-latest`, as before,
+and the other eligible jobs fall back to `ubuntu-24.04`. Hosted images carry
+more preinstalled tools, so a test that relies on one not listed above can pass
+there and fail on a self-hosted runner. Release builds and their checks always
+use hosted runners. A placed Cargo job is stopped after 90 minutes (30 for the
+content tests) so that a hung one frees its runner; unplaced ones keep
+GitHub's default limit.
+
+Turn the variable off before stopping the runners. Jobs already queued for them
+keep waiting. If a run is left waiting, cancel it and push again.
+
 ## Verify
 
 From the repository root, run `python3 scripts/ci-scope/test_scope.py`,

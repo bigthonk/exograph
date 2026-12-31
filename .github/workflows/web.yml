@@ -4,6 +4,11 @@ name: Web
 # so no condition can drop an individual shard. The caller owns concurrency too.
 on:
   workflow_call:
+    inputs:
+      self_hosted:
+        description: Parts CI placed on the self-hosted runners, such as ",web0,web3,"
+        type: string
+        default: ""
   # Run by hand from the Actions tab, on any branch.
   workflow_dispatch:
 
@@ -13,7 +18,9 @@ permissions:
 jobs:
   web:
     name: web (${{ matrix.part }})
-    runs-on: ubuntu-24.04
+    # GitHub's hosted runners, unless CI placed this part on the self-hosted ones and
+    # the run is trusted (the conditions are explained in ci.yml). web0 is the first part.
+    runs-on: ${{ fromJSON(vars.SELF_HOSTED_CI_RUNNERS != '' && vars.SELF_HOSTED_CI_RUNNERS != '0' && contains(inputs.self_hosted, format(',web{0},', strategy.job-index)) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner)) && '["self-hosted","linux","x64","rattle-builder"]' || '"ubuntu-24.04"') }}
     # Each part takes about 10 minutes at most. When one comes near the limit, give its
     # journeys more shards: a run that is stopped here says nothing about the commit.
     timeout-minutes: 30
@@ -62,7 +69,8 @@ jobs:
         working-directory: ui
         run: |
           npm ci
-          npx playwright install --with-deps chromium-headless-shell
+          # The self-hosted runners come with Chromium's system libraries.
+          npx playwright install ${{ runner.environment == 'github-hosted' && '--with-deps ' || '' }}chromium-headless-shell
 
       # `checks`: lint, types, unit tests and build of ui/, and the tests of site/. The other
       # parts: the browser journeys on the portable build. On a failed journey the log names
