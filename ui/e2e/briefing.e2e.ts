@@ -136,6 +136,34 @@ const button = (page: Page, name: string) => recap(page).getByRole('button', { n
 /** The four counts, in the order shown. */
 const counts = (page: Page) => recap(page).locator('dl').first().locator('dt + dd').allInnerTexts();
 
+/** A label can wrap between words, but each word must fit on one line inside its tile. */
+async function expectWholeWords(page: Page) {
+  const tiles = recap(page).locator('dl').first();
+  const viewport = page.viewportSize();
+  for (const width of [320, 360, 390, 683, 767, 768, 800, 820, 834, 844, 900, 932, 1000, 1440]) {
+    await page.setViewportSize({ width, height: 1180 });
+    const broken = await tiles.locator('dt, dd').evaluateAll((fields) =>
+      fields.flatMap((field) => {
+        const text = field.firstChild;
+        if (!(text instanceof Text)) return ['missing tile text'];
+        const box = field.getBoundingClientRect();
+        const range = document.createRange();
+        return [...text.data.matchAll(/\S+/g)].flatMap(({ 0: word, index }) => {
+          range.setStart(text, index);
+          range.setEnd(text, index + word.length);
+          const rects = range.getClientRects();
+          const rect = rects[0];
+          return rects.length === 1 && rect && rect.left >= box.left && rect.right <= box.right
+            ? []
+            : [word];
+        });
+      }),
+    );
+    expect.soft(broken, `split or overflowing words at ${String(width)}px`).toEqual([]);
+  }
+  if (viewport) await page.setViewportSize(viewport);
+}
+
 /** Alice marks the evening's recap as seen; the agents work; ten hours pass. */
 async function sleep(page: Page, night: Night) {
   await open(page, night.alice, '/briefing');
@@ -293,6 +321,7 @@ test.describe('the briefing after a night of agent work', () => {
       // A first visit: a day of writes, and nothing old passed off as new.
       await expect(recap(page)).toContainText('The 24 hours up to');
       expect(await counts(page)).toEqual(['Unknown', '3', 'Unknown', '1']);
+      await expectWholeWords(page);
 
       await sleep(page, night);
       await page.reload();
@@ -302,6 +331,7 @@ test.describe('the briefing after a night of agent work', () => {
         await expect(recap(page).getByRole('article')).toHaveCount(3);
       };
       await whole();
+      await expectWholeWords(page);
       for (const [who, words] of [
         [SCOUT, LINES.scout],
         [LEDGER, LINES.ledger],
