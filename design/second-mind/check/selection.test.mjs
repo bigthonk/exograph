@@ -29,6 +29,7 @@ import { lineId, Memory } from '../lib/memory.mjs';
 const story = JSON.parse(readFileSync(new URL('../fixture/story.json', import.meta.url), 'utf8'));
 const VAULT = 'person/alice';
 const NOTE = 'projects/launch.md';
+const launchNotes = [{ path: NOTE, title: 'Launch' }];
 /** The day the story was captured: the "now" of these tests. */
 const NOW = '2026-12-23';
 
@@ -346,7 +347,7 @@ test('two lines that both replace one are both current', () => {
 });
 
 test('the inferred reason is unconfirmed, and is not a decision or part of this one', () => {
-  assert.equal(supportOf(reason, NOW, lines, 'Launch', () => ''), 'unconfirmed');
+  assert.equal(supportOf(reason, NOW, lines, launchNotes, () => ''), 'unconfirmed');
   assert.ok(!data.decisions.some((d) => d.lines.includes(reason)));
 });
 
@@ -378,10 +379,18 @@ test('only a person’s endorsement of that line in that note confirms an infere
     );
   /** @param {ObsLine} extra @param {string} [day] @param {string} [raw] */
   const support = (extra, day = NOW, raw = `- [endorsed] Accepted [[${extra.pointers[0]?.target}#^${idOf(reason)}]]`) =>
-    supportOf(reason, day, [...lines, extra], 'Launch', () => raw);
+    supportOf(reason, day, [...lines, extra], launchNotes, () => raw);
+  const copy = { ...reason, loc: { ...reason.loc, note: 'Launch.md' } };
+  const reviews = [...lines, copy, endorsement(friday, 'Launch')];
+  const notes = [...launchNotes, { path: copy.loc.note, title: 'Launch' }];
+  const raw = () => `- [endorsed] Accepted [[Launch#^${idOf(reason)}]]`;
+  assert.equal(supportOf(reason, NOW, reviews, notes, raw), 'unconfirmed');
+  assert.equal(supportOf(copy, NOW, reviews, notes, raw), 'confirmed');
   for (const raw of [
     '', '- [endorsed] Dismissed [[Launch#^abc]]', '- [endorsed] Dismissed earlier',
     '- [endorsed] Dis',
+    `- [endorsed] @effective:2026-10-01(unsourced - owner fiat, review) Dismissed [[Launch#^${idOf(reason)}]]`,
+    `- [endorsed] Dis(by:alice 2026-10-02)missed [[Launch#^${idOf(reason)}]]`,
     `- [endorsed] Accepted [[Other#^${idOf(reason)}]]`,
     `- [endorsed] (unsourced - owner fiat, see code://demo/src/foo(old).rs@0123456789abcdef) Dismissed [[Launch#^${idOf(reason)}]]`,
     `- [endorsed] src:[[Minutes]] @effective[2026-10-01, 2027-01-01) Dismissed [[Launch#^${idOf(reason)}]] #stated`,

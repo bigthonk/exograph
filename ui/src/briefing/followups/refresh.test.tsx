@@ -189,6 +189,14 @@ it('takes no proposal for an answer, whoever stated it', async () => {
   expect(now([{ ...KEPT, answer: ref('dddddddddddd'), approvals: [] }])).toBe('answered/stated');
 });
 
+it('verifies an approval against its recorded id when loading the project', async () => {
+  const { now } = await reading(BEFORE, (read) => {
+    const line = read.lines?.find((l) => l.loc.line_id === lines.approval);
+    if (line) read.text = read.text.replace('- [endorsed] ', '- [endorsed] Accepted ');
+  });
+  expect(now()).toBe('inaccessible/approval');
+});
+
 it('unreadable approval text leaves confirmation open', async () => {
   const { entrance, at, now } = await reading(BEFORE);
   const number = at(lines.approval).loc.lines?.[0] ?? 0;

@@ -140,14 +140,22 @@ export function standingOf(line, day, lines) {
  * @param {ObsLine} line
  * @param {string} day
  * @param {readonly ObsLine[]} lines
- * @param {string} title The title of the line's note: a pointer names a note by its title
- *   or its path, and a line id is only unique within a note.
+ * @param {readonly {path: string, title: string}[]} notes The vault's notes, for resolving names.
  * @param {(review: ObsLine) => string | undefined} raw The review as written in the note.
  * @returns {Support}
  */
-export function supportOf(line, day, lines, title, raw) {
+export function supportOf(line, day, lines, notes, raw) {
   if (line.provenance === null) return 'untagged';
   if (line.provenance === 'stated') return 'stated';
+  // A path takes precedence over a title, even when both notes contain the same line.
+  /** @param {string} target */
+  function pointsHere(target) {
+    const name = target.trim().replace(/^\.\//, '').replace(/^\//, '');
+    const path = notes.find((n) => n.path === name) ?? notes.find((n) => n.path === name + '.md');
+    if (path) return path.path === line.loc.note;
+    const titled = notes.filter((n) => n.title === name);
+    return titled.length === 1 && titled[0]?.path === line.loc.note;
+  }
   const endorsed = lines.some(
     (other) =>
       other.category === 'endorsed' &&
@@ -165,7 +173,7 @@ export function supportOf(line, day, lines, title, raw) {
           p.resolved &&
           !p.cut &&
           p.line_id === idOf(line) &&
-          (p.target === title || p.target === line.loc.note) &&
+          pointsHere(p.target) &&
           isEndorsement(raw(other), p.target, idOf(line)),
       ),
   );
@@ -176,13 +184,22 @@ export function supportOf(line, day, lines, title, raw) {
  * @param {string | undefined} raw @param {string} title @param {string} line */
 function isEndorsement(raw, title, line) {
   if (!raw || raw.includes('\uFFFD') || !/^\s*- \[endorsed\] /.test(raw)) return false;
-  // Keep pointers separate from metadata, including parentheses in wiki titles.
+  // As in parseLine, protect code paths and wiki titles while removing metadata.
+  // Keep the target only if it survives as an ordinary link rather than a citation.
   const words = raw
     .replace(/^\s*- \[endorsed\] /, '')
     .replace(/(?<![\p{L}\p{N}])code:\/\/\S+@[0-9a-f]{7,64}(?![0-9a-f])/gu, 'anchor')
-    .replace(/\[\[[^[\]]+\]\]/g, (link) =>
-      link.slice(2, -2).split('|')[0]?.trim() === title + '#^' + line ? '[[target]]' : '[[link]]')
-    .replace(/@effective(?::\S+|\[[^)]*\))|#(?:stated|inferred|hunch)\b|\((?:by:|unsourced - )[^)]*\)|src:\[\[(?:target|link)\]\](?: (?:@m\d+|@\d{4}(?:-\d{2}){0,2}|p\.\d+)\b)?/g, '')
+    .replace(/\[\[[^[\]]+\]\]/g, (link) => {
+      const target = link.slice(2, -2).split('|')[0]?.trim() ?? '';
+      const hash = target.lastIndexOf('#^');
+      return hash >= 0 && target.slice(0, hash).trim() === title && target.slice(hash + 2) === line
+        ? '[[target]]' : '[[link]]';
+    })
+    .replace(/(?<![\p{L}\p{N}_])src:\[\[(?:target|link)\]\](?: (?:@m\d+|@\d{4}(?:-\d{2}){0,2}|p\.\d+)\b)?/gu, '')
+    .replace(/@effective(?::\d{4}(?:-\d{2}){0,2}\b|\[\d{4}(?:-\d{2}){0,2},[ \t]*(?:\d{4}(?:-\d{2}){0,2})?\))/g, '')
+    .replace(/(?<!\S)#(?:stated|inferred|hunch)(?![\p{L}\p{N}_-])/gu, '')
+    .replace(/\(by:[a-z0-9][A-Za-z0-9-]*(?:@[0-9a-f]{8})? \d{4}(?:-\d{2}){0,2}\)/g, '')
+    .replace(/\(unsourced - owner fiat, [^)]*\)/g, '')
     .trim();
   return words.includes('[[target]]') && !words.startsWith('Dismissed');
 }
