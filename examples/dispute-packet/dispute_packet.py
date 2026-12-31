@@ -1381,6 +1381,9 @@ def build_packet_data(
     if line_id is not None:
         adj = {}
         for fk, rel, tk in edge_set:
+            # Keep the edge in the record without joining claims through a dismissal.
+            if rel == "endorses" and not is_endorsement(all_records[fk].raw_line, all_records[fk].line_id):
+                continue
             adj.setdefault(fk, set()).add(tk)
             adj.setdefault(tk, set()).add(fk)
 

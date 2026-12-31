@@ -1,20 +1,57 @@
 """The text check shared by readers of Review's [endorsed] lines."""
 
+import calendar
 from collections import defaultdict
 import hashlib
 import re
 
 
-# Like lineBody in ui/src/provenance, skip metadata before the first words.
-# Keep ordinary wiki pointers: Endorse can consist of the pointer alone.
-DATE = r"\d{4}(?:-\d{2}(?:-\d{2})?)?"
-METADATA = re.compile(
-    rf"@effective(?::{DATE}\b|\[{DATE},[ \t]*(?:{DATE})?\))"
-    rf"|\(by:[\w-]+(?:@[0-9a-f]{{8}})? {DATE}\)"
-    r"|\(unsourced - owner fiat, [^)]*\)"
-    r"|#(?:stated|inferred|hunch)(?![\w-])"
-    rf"|src:\[\[[^\[\]]+\]\](?: (?:@m\d+|@{DATE}|p\.\d+)\b)?"
+# As in ui/src/provenance/model.ts, a token can occur in the middle of a word.
+# Mask anchors and links first, then remove all metadata in the original coordinates.
+DATE = r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?"
+ANCHOR = re.compile(r"(?<![^\W_])code://(\S+)@[0-9a-f]{7,64}(?![0-9a-f])")
+LINK = re.compile(r"\[\[([^\[\]]+)\]\]")
+LOCATOR = re.compile(rf" (?:@m[0-9]+\b|@({DATE})\b|p\.[0-9]+\b)")
+TOKENS = (
+    re.compile(rf"@effective(?::({DATE})\b|\[({DATE}),[ \t]*({DATE})?\))"),
+    re.compile(rf"\(by:[a-z0-9][a-zA-Z0-9-]*(?:@[0-9a-f]{{8}})? ({DATE})\)"),
+    re.compile(r"(?<!\S)#(?:stated|inferred|hunch)(?![\w-])"),
+    re.compile(r"\(unsourced - owner fiat, (?=[^)]*[^\s)])[^)]*\)"),
 )
+
+
+def real_dates(match):
+    for date in filter(None, match.groups()):
+        year, month, day = (list(map(int, date.split("-"))) + [1, 1])[:3]
+        if not 1 <= month <= 12 or not 1 <= day <= calendar.monthrange(year, month)[1]:
+            return False
+    return True
+
+
+def review_body(text):
+    masked = list(text)
+    remove = []
+    for anchor in ANCHOR.finditer(text):
+        if all(anchor[1].split("#")[0].split("/")):
+            masked[anchor.start():anchor.end()] = " " * len(anchor[0])
+    for link in LINK.finditer(text):
+        start, end = link.span()
+        if masked[start:end] != list(link[0]) or not link[1].split("|")[0].strip():
+            continue
+        masked[start:end] = " " * len(link[0])
+        if text[:start].endswith("src:") and (start == 4 or not re.match(r"\w", text[start - 5])):
+            locator = LOCATOR.match(text, end)
+            remove.append((start - 4, locator.end() if locator and real_dates(locator) else end))
+    masked = "".join(masked)
+    for token in TOKENS:
+        remove.extend(m.span() for m in token.finditer(masked) if real_dates(m))
+    date = re.search(rf"\(({DATE})\)$", masked.rstrip())
+    if date and real_dates(date):
+        remove.append(date.span())
+    words = list(text)
+    for start, end in remove:
+        words[start:end] = [""] * (end - start)
+    return " ".join("".join(words).split())
 
 
 def is_endorsement(raw, line_id):
@@ -29,19 +66,8 @@ def is_endorsement(raw, line_id):
     text = raw.strip().removeprefix("- ")
     if not text.startswith("[endorsed] ") or hashlib.sha256(text.encode()).hexdigest()[:12] != line_id:
         return False
-    # Neither a code path nor a wiki title can close the surrounding unsourced marker.
-    text = re.sub(r"(?<![^\W_])code://\S+@[0-9a-f]{7,64}(?![0-9a-f])", "anchor", text)
-    text = re.sub(rf"\({DATE}\)$", "", text)
-    text = re.sub(r"\[\[[^\[\]]+\]\]", "[[link]]", text)
-    start = len("[endorsed] ")
-    while start < len(text):
-        if text[start].isspace():
-            start += 1
-        elif token := METADATA.match(text, start):
-            start = token.end()
-        else:
-            return not text.startswith("Dismissed", start)
-    return False
+    body = review_body(text[len("[endorsed] "):])
+    return bool(body) and not body.startswith("Dismissed")
 
 
 def review_history(reviews, replacements):

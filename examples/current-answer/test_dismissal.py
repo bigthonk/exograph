@@ -68,6 +68,13 @@ class Dismissal(unittest.TestCase):
         anchor = raw.replace("[[Notes (old)]]", "code://demo/src/foo(old).rs@0123456789abcdef")
         self.assertFalse(is_endorsement(anchor, id_of(anchor)))
 
+    def test_metadata_inside_the_first_word(self):
+        for prefix in ("Dis(by:alice 2026-10-02)missed", "Dis(unsourced - owner fiat, review)missed",
+                       "@effective:2026-10-01(unsourced - owner fiat, review) Dismissed"):
+            with self.subTest(prefix=prefix):
+                raw = f"- [endorsed] {prefix} [[Launch#^abcdefabcdef]] #stated (2026-10-02)"
+                self.assertFalse(is_endorsement(raw, id_of(raw)))
+
     def test_a_date_is_not_a_review(self):
         raw = "- [endorsed] #stated (by:alice 2026-10-02) (unsourced - owner fiat, review) (2026-10-02)"
         self.assertFalse(is_endorsement(raw, id_of(raw)))
@@ -110,9 +117,27 @@ class Dismissal(unittest.TestCase):
                     with self.subTest(query="Falcon"), resolve.Session(BINARY, root, WHO) as client:
                         self.assertEqual(resolve.current_answer(client, "Falcon", last, settle=0)["state"],
                                          "current")
+                    with self.subTest(query="Withdrawn"), resolve.Session(BINARY, root, WHO) as client:
+                        found = resolve.current_answer(client, "Withdrawn", last, settle=0)
+                        self.assertEqual(found["reason"], "leads_only")
                     with self.subTest(reader="brief"), brief.Session(BINARY, root, WHO) as client:
                         result = brief.project_brief(client, NOTE["vault"], last, last)
                         self.assertNotIn("lead", result)
+                        hits = brief.Record(client, NOTE["vault"], last, last).pages()
+                        for hit in hits:
+                            if hit["line"]["loc"]["line_id"] == id_of(dismissal):
+                                hit["cut"] = True
+                        with patch.object(brief.Record, "pages", return_value=hits):
+                            partial = brief.project_brief(client, NOTE["vault"], last, last)
+                        self.assertNotIn("lead", partial)
+                    with self.subTest(reader="brief mixed targets"):
+                        fact = "- [fact] Limit 50 #stated (by:alice 2026-10-01) (2026-10-01)"
+                        changed = withdrawn.replace("Withdrawn", f"Limit 35 [[Falcon#^{id_of(fact)}]]")
+                        file = vault / NOTE["note"]
+                        file.write_text(file.read_text().replace(withdrawn, fact + "\n" + changed))
+                        with brief.Session(BINARY, root, WHO) as client:
+                            result = brief.project_brief(client, NOTE["vault"], last, last)
+                        self.assertEqual(result["lead"]["id"], "falcon.md#^" + id_of(changed))
                 if expected and dismissal in reviews and withdrawn not in reviews:
                     with self.subTest(query="Dismissed"), resolve.Session(BINARY, root, WHO) as client:
                         # No word of the decision or of the independent approval matched.

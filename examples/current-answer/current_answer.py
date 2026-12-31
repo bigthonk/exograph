@@ -1112,8 +1112,9 @@ class Answer:
                 | {x.key for x in self.seeds if x.obs["category"] in kinds})
 
     def _sort(self):
-        self.leads += [{"loc": x.obs["loc"]} for x in self.seeds if x.obs["category"] == "endorsed"]
         related = self.related(self.seeds)
+        self.leads += [{"loc": x.obs["loc"]} for x in self.seeds
+                       if x.obs["category"] == "endorsed" or x.key not in related]
         if any(map(self.never_held, related.values())):
             self.reader.full = True   # it is no history either
         lines = {k: x for k, x in related.items()

@@ -216,6 +216,11 @@ class Record:
             self.lines[line.key] = line
         for line in self.lines.values():
             self.tie(line)
+        # Facts fall outside the scan, and a review may have been shortened.
+        # Resolve missing targets before judging what the correction replaces.
+        for line in list(self.lines.values()):
+            if line.category == "supersedes":
+                self.previous_of(line)
         for key in review_history(
                 (x.key for x in self.lines.values() if x.review_only),
                 {x.key: [y.key for y in x.replaces] for x in self.lines.values() if x.replaces}):
@@ -525,9 +530,7 @@ class Brief:
     def __init__(self, record, folder=None):
         self.record, self.known, self.older, self.lines_of, self.reach = record, {}, {}, {}, {}
         r, inside = record, []
-        if folder:                             # finds the facts of the folder that others replaced
-            for line in [x for x in r.lines.values() if x.category == "supersedes"]:
-                r.previous_of(line)
+
         def within(line):
             return folder is None or line.note.startswith(folder + "/")
         inside += [x for x in sorted(r.lines.values(), key=lambda x: (x.note, x.at)) if within(x)]

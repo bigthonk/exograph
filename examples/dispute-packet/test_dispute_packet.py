@@ -1877,6 +1877,20 @@ class LiveExographTests(unittest.TestCase):
         focus = dp.build_bounded_packet(client, sc["note"], vault=sc["vault"], line_id=inf_id, day="2026-12-03")
         self.assertEqual(focus["json_obj"]["dispute_status"], "resolved_by_supersession")
 
+        other = self.append({
+            "vault": sc["vault"], "note": "reviews/other.md", "title": "Other",
+            "observations": [dict(category="fact", text="Gate 3", provenance="stated",
+                                  unsourced="review", date="2026-12-03")],
+        })["written"][0]["line_id"]
+        self.append({
+            "vault": sc["vault"], "note": "reviews/edited.md", "title": "Edited",
+            "observations": [dict(category="endorsed", provenance="stated", unsourced="review",
+                                  text=f"Dismissed [[Cooling Limit#^{inf_id}]] [[Other#^{other}]]",
+                                  date="2026-12-03")],
+        })
+        focus = dp.build_bounded_packet(client, sc["note"], vault=sc["vault"], line_id=inf_id, day="2026-12-03")
+        self.assertEqual(focus["json_obj"]["dispute_status"], "resolved_by_supersession")
+
         # 3. Later stated line withdraws that human endorsement (Finding #7):
         #    original claims MUST become active/unresolved again (withdrawn endorsement never confirms)!
         self.append({
