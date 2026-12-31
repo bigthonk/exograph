@@ -16,6 +16,7 @@ import { Page } from '../components/Page';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { useKeptRow } from '../components/useKeptRow';
 import { usePagedList } from '../components/usePagedList';
+import type { TriageSaved } from '../compose/capture-request';
 import { canWriteTo } from '../compose/access';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import { useMemoryRefresh } from '../live/useMemoryRefresh';
@@ -230,21 +231,7 @@ export default function ReviewPage() {
   const kind = isReviewKind(raw) ? raw : undefined;
   const fetchPage = useMemo(() => reviewPages(api), [api]);
   const query = useMemo(() => (kind ? { kind } : {}), [kind]);
-  const [selection, setTriage] = useState<{
-    key: string;
-    item: ReviewItem;
-    kind: TriageKind;
-  } | null>(null);
-  const { state } = useSession();
-  const recovery = state.status === 'ready' ? state.triage : undefined;
-  useLayoutEffect(() => recovery?.close, [recovery]);
-  const triage = recovery
-    ? { item: recovery.draft.item, key: itemKey(recovery.draft.item), kind: recovery.draft.action }
-    : selection;
-  const closeTriage = () => {
-    recovery?.close();
-    setTriage(null);
-  };
+  const [triage, setTriage] = useState<{ item: ReviewItem; kind: TriageKind } | null>(null);
   const [hasDecisionCases, setHasDecisionCases] = useState(false);
   const queue = usePagedList(query, fetchPage, { keyOf: itemKey, pageSize: PAGE });
   const {
@@ -348,6 +335,70 @@ export default function ReviewPage() {
         },
   );
 
+  // The shell keeps a recovered dialog open across navigation. While this inbox is
+  // mounted, handle its success exactly like a write from a card on the page.
+  const { triageSavedRef } = useSession();
+  const saved: TriageSaved = (item, kind, result, title) => {
+    const key = itemKey(item);
+    const label = kind === 'replace' ? 'Superseded' : kind === 'dismiss' ? 'Dismissed' : 'Endorsed';
+    setPending((prev) => ({
+      ...prev,
+      [key]: {
+        label,
+        at: Date.now(),
+        stalled: false,
+        check: {
+          written: result,
+          replacesRequired: kind === 'replace',
+        },
+      },
+    }));
+    if (kind === 'replace') {
+      const next = new URLSearchParams(params);
+      next.delete('event');
+      next.set('vault', item.vault);
+      next.set('note', item.note);
+      next.set('line', item.line_id);
+      next.set('correction', result.written[0]?.line_id ?? '');
+      setParams(next);
+      void api
+        .call('read', {
+          vault: item.vault,
+          note: item.note,
+          verbosity: 'detailed',
+          max_lines: 2000,
+        })
+        .then(
+          (read) => read.lines?.find((line) => line.loc.line_id === item.line_id),
+          () => undefined,
+        )
+        .then((replaces) => {
+          // The read is done: check the original line when it was found, and
+          // otherwise only the written lines, so the item cannot wait forever.
+          setPending((prev) => {
+            const current = prev[key];
+            if (!current) return prev;
+            return {
+              ...prev,
+              [key]: {
+                ...current,
+                check: { ...current.check, replaces, replacesRequired: false },
+              },
+            };
+          });
+        });
+    }
+    const n = result.written.length || 1;
+    setAnnouncement(`Appended ${String(n)} ${n === 1 ? 'line' : 'lines'} to ${title}.`);
+  };
+  useLayoutEffect(() => {
+    if (!triageSavedRef) return;
+    triageSavedRef.current = saved;
+    return () => {
+      triageSavedRef.current = null;
+    };
+  });
+
   const retry = (key: string) => {
     setPending((prev) => {
       const p = prev[key];
@@ -420,7 +471,7 @@ export default function ReviewPage() {
                     setActive(i);
                   }}
                   onTriage={(kind) => {
-                    setTriage({ key, item, kind });
+                    setTriage({ item, kind });
                   }}
                   onRetry={() => {
                     retry(key);
@@ -447,65 +498,15 @@ export default function ReviewPage() {
 
       {triage ? (
         <TriageDialog
-          recovery={recovery}
           item={triage.item}
           kind={triage.kind}
           label={replacementAction(triage.item.provenance)}
-          onCancel={closeTriage}
+          onCancel={() => {
+            setTriage(null);
+          }}
           onDone={(result, title) => {
-            const { key, item, kind } = triage;
-            closeTriage();
-            const label =
-              kind === 'replace' ? 'Superseded' : kind === 'dismiss' ? 'Dismissed' : 'Endorsed';
-            setPending((prev) => ({
-              ...prev,
-              [key]: {
-                label,
-                at: Date.now(),
-                stalled: false,
-                check: {
-                  written: result,
-                  replacesRequired: kind === 'replace',
-                },
-              },
-            }));
-            if (kind === 'replace') {
-              const next = new URLSearchParams(params);
-              next.delete('event');
-              next.set('vault', item.vault);
-              next.set('note', item.note);
-              next.set('line', item.line_id);
-              next.set('correction', result.written[0]?.line_id ?? '');
-              setParams(next);
-              void api
-                .call('read', {
-                  vault: item.vault,
-                  note: item.note,
-                  verbosity: 'detailed',
-                  max_lines: 2000,
-                })
-                .then(
-                  (read) => read.lines?.find((line) => line.loc.line_id === item.line_id),
-                  () => undefined,
-                )
-                .then((replaces) => {
-                  // The read is done: check the original line when it was found, and
-                  // otherwise only the written lines, so the item cannot wait forever.
-                  setPending((prev) => {
-                    const current = prev[key];
-                    if (!current) return prev;
-                    return {
-                      ...prev,
-                      [key]: {
-                        ...current,
-                        check: { ...current.check, replaces, replacesRequired: false },
-                      },
-                    };
-                  });
-                });
-            }
-            const n = result.written.length || 1;
-            setAnnouncement(`Appended ${String(n)} ${n === 1 ? 'line' : 'lines'} to ${title}.`);
+            setTriage(null);
+            saved(triage.item, triage.kind, result, title);
           }}
         />
       ) : null}

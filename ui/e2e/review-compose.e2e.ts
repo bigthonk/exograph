@@ -599,42 +599,69 @@ const writes = test.extend<{ desk: { root: string; alice: UiServer } }>({
 });
 
 test.describe('human writes from the browser', () => {
-  writes('Review keeps a Supersede draft through a server restart', async ({ page, desk }) => {
-    await open(page, desk.alice, '/review?kind=inference');
-    await card(page, AI_LINES.vendor).getByRole('button', { name: 'Supersede' }).click();
-    const dialog = page.getByRole('dialog', { name: /Supersede line/ });
-    const text = dialog.getByRole('textbox', { name: /^Text/ });
-    const where = dialog.getByLabel('Where the owner stated it');
-    const append = dialog.getByRole('button', { name: 'Append' });
-    const correction = `Second choice. ${await text.inputValue()}`;
-    await text.fill(correction);
-    await where.fill('planning call');
-    await desk.alice.stop();
-    await append.click();
-    await expect(dialog.getByRole('alert')).toContainText('Your draft is kept');
-    const sessions = watchSessions(page);
-    const next = await startUi(desk.root, 'person:alice', new URL(desk.alice.origin).port);
-    try {
-      if (identityTrust() === 'local') {
-        await expect(page.getByText(/To recover your draft/)).toBeVisible();
-        await page.getByLabel('Token').fill(next.link());
-        await page.getByRole('button', { name: 'Sign in' }).click();
-      } else {
-        // The old hosted credential still works. Open the new link in the same tab.
-        await page.goto(next.link('/review?kind=inference'));
-      }
-      await expect(dialog.getByText(/Draft restored/)).toBeVisible();
-      await expect(text).toHaveValue(correction);
-      await expect(where).toHaveValue('planning call');
-      expect(sessions.writes).toHaveLength(0);
+  for (const [action, line, vault, path, route] of [
+    ['Supersede', AI_LINES.vendor, 'person/alice', 'vendor-shortlist.md', 'correct'],
+    ['Correct', DEFECT.line, DEFECT.vault, DEFECT.path, 'correct'],
+    ['Endorse', AI_LINES.train, 'org', 'handbook/release-train.md', 'accept'],
+    ['Dismiss', AI_LINES.rollbacks, 'org', 'handbook/release-train.md', 'dismiss'],
+  ] as const) {
+    writes(`Review keeps the ${action} draft through a server restart`, async ({ page, desk }) => {
+      const before = noteLines(desk.root, vault, path);
+      await open(page, desk.alice, '/status');
+      await page
+        .getByRole('link', { name: /^Review/ })
+        .first()
+        .click();
+      await card(page, line).getByRole('button', { name: action }).click();
+      const dialog = page.getByRole('dialog', { name: new RegExp(`^${action} line`) });
+      const text = dialog.getByRole('textbox', { name: /^Text/ });
+      const where = dialog.getByLabel('Where the owner stated it');
+      const append = dialog.getByRole('button', { name: 'Append' });
+      const correction = `${await text.inputValue()} Discussed on Friday.`;
+      await text.fill(correction);
+      await where.fill('planning call');
+      await desk.alice.stop();
       await append.click();
-      await expect(page.getByText('Appended 1 line to Vendor shortlist.')).toBeAttached();
-      await expectWriteSession(next, sessions, '/api/review/correct');
-      await expect(card(page, AI_LINES.vendor)).toHaveCount(0, { timeout: 20_000 });
-    } finally {
-      await next.stop();
-    }
-  });
+      await expect(dialog.getByRole('alert')).toContainText('Your draft is kept');
+      const sessions = watchSessions(page);
+      const next = await startUi(desk.root, 'person:alice', new URL(desk.alice.origin).port);
+      try {
+        if (identityTrust() === 'local') {
+          await expect(page.getByText(/To recover your draft/)).toBeVisible();
+          await page.getByLabel('Token').fill(next.link());
+          await page.getByRole('button', { name: 'Sign in' }).click();
+        } else {
+          // The old hosted credential still works. Change only the sign-in fragment.
+          await page.evaluate((hash) => {
+            window.location.hash = hash;
+          }, new URL(next.link()).hash);
+        }
+        await expect(dialog.getByText(/Draft restored/)).toBeVisible();
+        await expect(text).toHaveValue(correction);
+        await expect(where).toHaveValue('planning call');
+        if (action === 'Supersede' && identityTrust() === 'local') {
+          await page.goBack();
+          await expect(page).toHaveURL(/\/status$/);
+          await expect(text).toHaveValue(correction);
+          await page.goForward();
+          await expect(page).toHaveURL(/\/review$/);
+          await expect(where).toHaveValue('planning call');
+        }
+        expect(sessions.writes).toHaveLength(0);
+        await append.click();
+        await expect(page.getByText(/^Appended 1 line to /)).toBeAttached();
+        await expectWriteSession(next, sessions, `/api/review/${route}`);
+        expectHumanLine(desk.root, vault, path, before, {
+          category: route === 'correct' ? 'supersedes' : 'endorsed',
+          text: correction,
+          evidence: unsourced('planning call'),
+        });
+        await expect(card(page, line)).toHaveCount(0, { timeout: 20_000 });
+      } finally {
+        await next.stop();
+      }
+    });
+  }
 
   writes(
     'Supersede on an AI #inferred line appends one #stated [supersedes] line under alice',

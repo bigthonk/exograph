@@ -3,7 +3,7 @@ import { createRef, useCallback, useEffect, useMemo, useState, type ReactNode } 
 import { ApiError, createClient, type ApiClient } from '../api/client';
 import { captureTokenFromLocation, clearToken, readToken, storeToken } from '../api/token';
 import { canRestore, draftOwner } from '../compose/access';
-import { requestCapture, type CaptureDraft } from '../compose/capture-request';
+import { requestCapture, type CaptureDraft, type TriageSaved } from '../compose/capture-request';
 import {
   SessionContext,
   type ActiveReview,
@@ -14,6 +14,7 @@ import {
 function createTabClient(setState: (state: SessionState) => void, onDropCompose: () => void) {
   const activeReviewRef = createRef<ActiveReview>();
   const activeCaptureRef = createRef<CaptureDraft>();
+  const triageSavedRef = createRef<TriageSaved>();
   const activeUrlComposerRef = createRef<boolean>();
   // End the previous sign-in synchronously, even when the next link reuses
   // its token. React may not have unmounted the old shell yet.
@@ -53,6 +54,7 @@ function createTabClient(setState: (state: SessionState) => void, onDropCompose:
   return {
     activeReviewRef,
     activeCaptureRef,
+    triageSavedRef,
     activeUrlComposerRef,
     interruptedRef,
     signInRef,
@@ -85,6 +87,7 @@ export function SessionProvider({
     {
       activeReviewRef,
       activeCaptureRef,
+      triageSavedRef,
       activeUrlComposerRef,
       interruptedRef,
       signInRef,
@@ -204,19 +207,6 @@ export function SessionProvider({
           ...(draft.line ? { line: draft.line } : {}),
           recovery: { draft, api: bound, close },
         });
-      } else if (draft.kind === 'triage') {
-        // Review owns the inbox's pending marks and the correction check after a write.
-        const triage = {
-          draft,
-          api: bound,
-          close() {
-            close();
-            setState((current) =>
-              current.status === 'ready' && current.triage === triage ? state : current,
-            );
-          },
-        };
-        setState((current) => (current === state ? { ...state, triage } : current));
       } else {
         requestCapture({ mode: 'composer', recovery: { draft, api: bound, close } });
       }
@@ -279,12 +269,14 @@ export function SessionProvider({
       retry,
       activeReviewRef,
       activeCaptureRef,
+      triageSavedRef,
       activeUrlComposerRef,
       dropCompose,
     }),
     [
       activeReviewRef,
       activeCaptureRef,
+      triageSavedRef,
       activeUrlComposerRef,
       dropCompose,
       state,

@@ -10,12 +10,12 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import { ApiError } from '../api/client';
 import type { AppendResult, CorrectionDraft } from '../api/generated';
-import { SessionContext, useApi, useReadySession, useSession } from '../app/session-context';
+import { useApi, useReadySession, useSession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { ErrorState, LoadingState } from '../components/states';
 import { destinationVisible, draftOwner } from '../compose/access';
-import type { CaptureRecovery, TriageDraft } from '../compose/capture-request';
+import type { TriageDraft } from '../compose/capture-request';
 import { useWriteTransport } from '../compose/transport';
 import { SESSION_REFRESH_MS } from '../compose/useComposer';
 import { useOverlay } from '../keyboard/useOverlay';
@@ -67,7 +67,7 @@ function hasEvidence(
 }
 
 interface TriageProps {
-  recovery?: CaptureRecovery<TriageDraft> | undefined;
+  restored?: TriageDraft;
   item: ReviewItem;
   kind: TriageKind;
   label: string;
@@ -76,14 +76,8 @@ interface TriageProps {
 }
 
 export function TriageDialog(props: TriageProps) {
-  const context = useSession();
   const [attempt, setAttempt] = useState(0);
-  const { recovery } = props;
-  return (
-    <SessionContext.Provider value={recovery ? { ...context, api: recovery.api } : context}>
-      <TriageForm key={attempt} {...props} retry={() => setAttempt((n) => n + 1)} />
-    </SessionContext.Provider>
-  );
+  return <TriageForm key={attempt} {...props} retry={() => setAttempt((n) => n + 1)} />;
 }
 
 function TriageForm({
@@ -92,13 +86,12 @@ function TriageForm({
   label,
   onCancel,
   onDone,
-  recovery,
+  restored,
   retry,
 }: TriageProps & { retry: () => void }) {
   const api = useApi();
   const signed = useReadySession();
   const { activeCaptureRef } = useSession();
-  const restored = recovery?.draft;
   const transport = useWriteTransport();
   const id = useId();
   const [draft, setDraft] = useState<CorrectionDraft | null>(null);
@@ -597,6 +590,9 @@ function TriageForm({
                 <section aria-label="Recovered draft" className="break-words whitespace-pre-wrap">
                   <p>Your unsaved draft</p>
                   <p>{restored.text}</p>
+                  <p>
+                    Evidence: {restored.mode === 'anchor' ? 'Anchor in the text' : restored.mode}
+                  </p>
                   {restored.unsourced ? <p>Where stated: {restored.unsourced}</p> : null}
                   {restored.source ? <p>Source title: {restored.source}</p> : null}
                   {restored.picked.length ? (

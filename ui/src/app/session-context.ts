@@ -1,7 +1,7 @@
 import { createContext, useContext, type RefObject } from 'react';
 
 import type { ApiClient, SessionInfo } from '../api/client';
-import type { CaptureDraft, CaptureRecovery, TriageDraft } from '../compose/capture-request';
+import type { CaptureDraft, TriageSaved } from '../compose/capture-request';
 
 // Only a non-sensitive outcome may follow the reviewer to the sign-in screen.
 export type ReviewOutcome = 'saved' | 'refused' | 'unknown';
@@ -21,7 +21,7 @@ export type SessionState =
     }
   /** No session: no answer came, or the server answered with an error. */
   | { status: 'unreachable'; error: Error }
-  | { status: 'ready'; session: SessionInfo; triage?: CaptureRecovery<TriageDraft> };
+  | { status: 'ready'; session: SessionInfo };
 
 export interface SessionValue {
   state: SessionState;
@@ -32,6 +32,8 @@ export interface SessionValue {
   activeReviewRef?: RefObject<ActiveReview | null>;
   /** Inputs from an open capture or composer form, only while it is mounted. */
   activeCaptureRef?: RefObject<CaptureDraft | null>;
+  /** A recovered dialog can finish over the inbox or after the person navigated away. */
+  triageSavedRef?: RefObject<TriageSaved | null>;
   /** True while an Inspector composer opened from the URL `compose` param is mounted. */
   activeUrlComposerRef?: RefObject<boolean | null>;
   /** Incremented when a sign-out, sign-in, retry, or recovery must drop `?compose=`. */

@@ -1,5 +1,5 @@
-// Restores an interrupted Inspector composer (Correct/Supersede, Endorse, or New
-// observation) after sign-in, bound to the authenticated session that reopened it.
+// Restores an interrupted Inspector or Review composer after sign-in, bound to
+// the authenticated session that reopened it.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
@@ -12,9 +12,11 @@ import { Dialog } from '../components/Dialog';
 import { ServerError } from '../components/RetryLater';
 import { LoadingState } from '../components/states';
 import { useAsOf } from '../inspector/useAsOf';
-import { inspectHref, type ComposeRequest } from '../provenance';
+import { inspectHref, replacementAction, type ComposeRequest } from '../provenance';
+import { TriageDialog } from '../review/TriageDialog';
+import { REVIEW_CHANGED } from '../review/data';
 import { destinationVisible } from './access';
-import type { CaptureRecovery, ComposerDraft } from './capture-request';
+import type { CaptureRecovery, ComposerDraft, TriageDraft } from './capture-request';
 import { formatSavedSources } from './saved-sources';
 import { Composer } from './Composer';
 import { loadComposeRequest, type LinePlace } from './request';
@@ -24,12 +26,35 @@ export default function RecoveredComposer({
   recovery,
   onClose,
 }: {
-  recovery: CaptureRecovery<ComposerDraft>;
+  recovery: CaptureRecovery<ComposerDraft | TriageDraft>;
   onClose: () => void;
 }) {
   const { draft } = recovery;
   const context = useSession();
   const guarded = useMemo(() => ({ ...context, api: recovery.api }), [context, recovery.api]);
+  return (
+    <SessionContext.Provider value={guarded}>
+      {draft.kind === 'triage' ? (
+        <TriageDialog
+          restored={draft}
+          item={draft.item}
+          kind={draft.action}
+          label={replacementAction(draft.item.provenance)}
+          onCancel={onClose}
+          onDone={(result, title) => {
+            onClose();
+            context.triageSavedRef?.current?.(draft.item, draft.action, result, title);
+            window.dispatchEvent(new Event(REVIEW_CHANGED));
+          }}
+        />
+      ) : (
+        <RecoveredInspector draft={draft} onClose={onClose} />
+      )}
+    </SessionContext.Provider>
+  );
+}
+
+function RecoveredInspector({ draft, onClose }: { draft: ComposerDraft; onClose: () => void }) {
   const [loaded, setLoaded] = useState<ComposeRequest | null>(() =>
     draft.compose === 'new'
       ? { kind: 'new', vault: draft.vault, note: draft.note, title: '', checksum: '' }
@@ -77,21 +102,17 @@ export default function RecoveredComposer({
     }, 0);
   };
 
-  return (
-    <SessionContext.Provider value={guarded}>
-      {loaded ? (
-        <Composer
-          request={loaded}
-          initialDraft={loaded.vault === draft.vault ? draft : { ...draft, sources: undefined }}
-          asOf={asOf}
-          onDone={done}
-          onCancel={cancel}
-        />
-      ) : draft.line ? (
-        <LoadComposerLine draft={draft} line={draft.line} onLoaded={setLoaded} onCancel={cancel} />
-      ) : null}
-    </SessionContext.Provider>
-  );
+  return loaded ? (
+    <Composer
+      request={loaded}
+      initialDraft={loaded.vault === draft.vault ? draft : { ...draft, sources: undefined }}
+      asOf={asOf}
+      onDone={done}
+      onCancel={cancel}
+    />
+  ) : draft.line ? (
+    <LoadComposerLine draft={draft} line={draft.line} onLoaded={setLoaded} onCancel={cancel} />
+  ) : null;
 }
 
 function LoadComposerLine({

@@ -3,9 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiError } from '../api/client';
-import { SessionProvider } from '../app/session';
-import { useSession } from '../app/session-context';
+import { ApiError, type SessionInfo } from '../api/client';
 import type {
   CorrectionDraft,
   Lines,
@@ -14,6 +12,9 @@ import type {
   ReviewItem,
   Session,
 } from '../api/generated';
+import { SessionProvider } from '../app/session';
+import { useSession } from '../app/session-context';
+import { CaptureHost } from '../compose/CaptureHost';
 import { appendResult, fakeApi, signedIn, WRITER } from '../compose/testing';
 import { forgetVaultSources } from '../compose/useVaultSources';
 import {
@@ -193,7 +194,12 @@ function delayedReply() {
 describe('an interrupted Review draft', () => {
   function Inbox() {
     const { state } = useSession();
-    return state.status === 'ready' ? <ReviewPage /> : null;
+    return state.status === 'ready' ? (
+      <>
+        <ReviewPage />
+        <CaptureHost />
+      </>
+    ) : null;
   }
 
   function signIn(token: string) {
@@ -261,11 +267,12 @@ describe('an interrupted Review draft', () => {
       );
       await user.click(screen.getByRole('button', { name: 'Append' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-      expect(bound.calls[0]).toMatchObject({
-        tool: route,
-        session: 'w1',
-        args: { unsourced: 'team meeting', expected_checksum: checksum },
-      });
+      expect(calls).toHaveBeenCalledTimes(2);
+      expect(calls).toHaveBeenLastCalledWith(
+        route,
+        expect.objectContaining({ unsourced: 'team meeting', expected_checksum: checksum }),
+        { session: 'w1' },
+      );
       signIn('again');
       await screen.findByRole('button', { name: action });
       expect(screen.queryByRole('dialog')).toBeNull();
@@ -274,13 +281,18 @@ describe('an interrupted Review draft', () => {
 
   it('keeps text available after the draft read fails, through retry and another restart', async () => {
     const { user, bound } = await start('Correct');
+    await user.click(screen.getByLabelText('Anchor in the text'));
     vi.spyOn(bound, 'post').mockRejectedValueOnce(new ApiError(404, 'not_found', 'Missing line'));
     signIn('fresh');
     expect(await screen.findByRole('region', { name: 'Recovered draft' })).toHaveTextContent(
       'team meeting',
     );
+    expect(screen.getByRole('region', { name: 'Recovered draft' })).toHaveTextContent(
+      'Anchor in the text',
+    );
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await screen.findByText(/Draft restored/);
+    await user.click(screen.getByLabelText('Unsourced'));
     await user.type(screen.getByLabelText('Where the owner stated it'), ' edited');
     signIn('again');
     expect(await screen.findByLabelText('Where the owner stated it')).toHaveValue(
@@ -292,14 +304,29 @@ describe('an interrupted Review draft', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('discards a Review draft without redrafting on another root', async () => {
-    const { api, bound } = await start('Dismiss');
-    vi.spyOn(api, 'session').mockResolvedValueOnce({ ...WRITER, rootId: 'b'.repeat(32) });
-    signIn('different');
-    await screen.findByRole('button', { name: 'Dismiss' });
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(bound.opened).toEqual([]);
-  });
+  it.each([
+    ['another root', { rootId: 'b'.repeat(32) }],
+    [
+      'another caller',
+      { caller: { ...WRITER.caller, actor: 'person:bob', chain: ['person:bob'] } },
+    ],
+    ['lost write access', { vaults: { ...WRITER.vaults, write: [] } }],
+    ['lost read access', { vaults: { ...WRITER.vaults, read: [] } }],
+  ] satisfies Array<[string, Partial<SessionInfo>]>)(
+    'discards a Review draft without redrafting on %s',
+    async (_, changed) => {
+      const { api, bound } = await start('Dismiss');
+      vi.spyOn(api, 'session').mockResolvedValueOnce({
+        ...WRITER,
+        rootId: 'a'.repeat(32),
+        ...changed,
+      });
+      signIn('different');
+      await screen.findByRole('list', { name: 'Review inbox' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(bound.opened).toEqual([]);
+    },
+  );
 });
 
 describe('the review inbox', () => {

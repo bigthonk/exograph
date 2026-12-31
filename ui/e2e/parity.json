@@ -782,7 +782,22 @@
     },
     {
       "file": "review-compose.e2e.ts",
-      "title": "human writes from the browser › Review keeps a Supersede draft through a server restart",
+      "title": "human writes from the browser › Review keeps the Supersede draft through a server restart",
+      "areas": ["review", "editing", "sign-in"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
+      "title": "human writes from the browser › Review keeps the Correct draft through a server restart",
+      "areas": ["review", "editing", "sign-in"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
+      "title": "human writes from the browser › Review keeps the Endorse draft through a server restart",
+      "areas": ["review", "editing", "sign-in"]
+    },
+    {
+      "file": "review-compose.e2e.ts",
+      "title": "human writes from the browser › Review keeps the Dismiss draft through a server restart",
       "areas": ["review", "editing", "sign-in"]
     },
     {

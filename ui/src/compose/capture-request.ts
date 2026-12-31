@@ -2,7 +2,7 @@
 // that shows a wrong line. CaptureHost listens while it is mounted.
 
 import type { ApiClient } from '../api/client';
-import type { ReviewItem } from '../api/generated';
+import type { AppendResult, ReviewItem } from '../api/generated';
 import type { ComposeKind } from '../provenance';
 import type { Draft } from './draft';
 import type { LinePlace } from './request';
@@ -81,6 +81,13 @@ export interface TriageDraft extends DraftBase {
 
 export type CaptureDraft = AddCaptureDraft | CorrectCaptureDraft | ComposerDraft | TriageDraft;
 
+export type TriageSaved = (
+  item: TriageDraft['item'],
+  action: TriageDraft['action'],
+  result: AppendResult,
+  title: string,
+) => void;
+
 export interface CaptureRecovery<D extends CaptureDraft = CaptureDraft> {
   draft: D;
   api: ApiClient;
@@ -91,7 +98,7 @@ export type CaptureRequest =
   | { mode: 'add'; recovery?: CaptureRecovery<AddCaptureDraft> }
   /** `line`: the line to correct; without it, the person searches for one. */
   | { mode: 'correct'; line?: LinePlace; recovery?: CaptureRecovery<CorrectCaptureDraft> }
-  | { mode: 'composer'; recovery: CaptureRecovery<ComposerDraft> };
+  | { mode: 'composer'; recovery: CaptureRecovery<ComposerDraft | TriageDraft> };
 
 const listeners = new Set<(request: CaptureRequest) => void>();
 
