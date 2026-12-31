@@ -368,6 +368,13 @@ function dismissal(line: ObsLine, rewrite: (line: ObsLine, raw: string) => void)
   line.unsourced = 'review inbox';
 }
 
+it('cannot verify coverage from a review fragment missing its pointer', async () => {
+  const { approval, rewrite, open } = fixture();
+  rewrite(approval, '- [endorsed] Dis');
+  open();
+  expect(await preview()).toHaveTextContent('Approval coverage unknown');
+});
+
 it('takes no approval from a dismissal written by review/dismiss', async () => {
   const { approval, api, rewrite, open } = fixture();
   dismissal(approval, rewrite);

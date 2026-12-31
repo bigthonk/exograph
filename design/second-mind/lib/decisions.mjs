@@ -157,7 +157,7 @@ export function supportOf(line, day, lines, title, raw) {
       !other.loc.cut &&
       !other.valid?.cut &&
       !other.author.cut &&
-      isEndorsement(raw(other)) &&
+      isEndorsement(raw(other), idOf(line)) &&
       standingOf(other, day, lines) === 'current' &&
       other.loc.vault === line.loc.vault &&
       other.pointers.some(
@@ -172,14 +172,17 @@ export function supportOf(line, day, lines, title, raw) {
   return endorsed ? 'confirmed' : 'unconfirmed';
 }
 
-/** Review also writes a dismissal as [endorsed]. @param {string | undefined} raw */
-function isEndorsement(raw) {
-  if (!raw || raw.includes('\uFFFD') || !/^\s*- \[endorsed\]\s+/.test(raw)) return false;
+/** Review also writes a dismissal as [endorsed]. @param {string | undefined} raw @param {string} line */
+function isEndorsement(raw, line) {
+  if (!raw || raw.includes('\uFFFD') || !/^\s*- \[endorsed\] /.test(raw)) return false;
+  // Keep pointers separate from metadata, including parentheses in wiki titles.
   const words = raw
-    .replace(/^\s*- \[endorsed\]\s+/, '')
-    .replace(/@effective(?::\S+|\[[^)]*\))|#(?:stated|inferred|hunch)\b|\((?:by:|unsourced - )[^)]*\)|src:\[\[[^\]]+\]\](?: (?:@\S+|p\.\d+))?/g, '')
+    .replace(/^\s*- \[endorsed\] /, '')
+    .replace(/\[\[[^[\]]+\]\]/g, (link) =>
+      link.slice(2, -2).split('|')[0]?.trim().endsWith('#^' + line) ? '[[target]]' : '[[link]]')
+    .replace(/@effective(?::\S+|\[[^)]*\))|#(?:stated|inferred|hunch)\b|\((?:by:|unsourced - )[^)]*\)|src:\[\[(?:target|link)\]\](?: (?:@m\d+|@\d{4}(?:-\d{2}){0,2}|p\.\d+)\b)?/g, '')
     .trim();
-  return words !== '' && !words.startsWith('Dismissed');
+  return words.includes('[[target]]') && !words.startsWith('Dismissed');
 }
 
 /**

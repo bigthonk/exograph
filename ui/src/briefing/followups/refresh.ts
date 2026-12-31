@@ -278,7 +278,7 @@ function endorsements(reading: Reading, target: Entry, kept: readonly Reference[
     const entry = entries.get(key);
     if (
       !entry ||
-      !readableEndorsement(entry.raw) ||
+      !readableEndorsement(entry.raw, target.ref.line) ||
       !aimed.includes('yes') ||
       when !== 'visible' ||
       !whole

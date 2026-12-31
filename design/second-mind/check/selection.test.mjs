@@ -363,7 +363,12 @@ test('only a person’s endorsement of that line in that note confirms an infere
   /** @param {ObsLine} extra @param {string} [day] @param {string} [raw] */
   const support = (extra, day = NOW, raw = `- [endorsed] Accepted [[Launch#^${idOf(reason)}]]`) =>
     supportOf(reason, day, [...lines, extra], 'Launch', () => raw);
-  for (const raw of ['', '- [endorsed] Dismissed [[Launch#^abc]]', '- [endorsed] Dismissed earlier']) {
+  for (const raw of [
+    '', '- [endorsed] Dismissed [[Launch#^abc]]', '- [endorsed] Dismissed earlier',
+    '- [endorsed] Dis',
+    `- [endorsed] src:[[Minutes]] @effective[2026-10-01, 2027-01-01) Dismissed [[Launch#^${idOf(reason)}]] #stated`,
+    `- [endorsed] (unsourced - owner fiat, see [[Notes (old)]]) Dismissed [[Launch#^${idOf(reason)}]]`,
+  ]) {
     assert.equal(support(endorsement(friday, 'Launch'), NOW, raw), 'unconfirmed');
   }
   assert.equal(support(endorsement(friday, 'Launch')), 'confirmed');

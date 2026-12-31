@@ -222,10 +222,6 @@ export function approvalChecks(project: Loaded, changes: Change[], today: string
   // Pointer targets are vault-local. An id alone can also occur in a copy, and so can a
   // name: a pointer counts for a start only when the name is verified to mean its note.
   for (const approval of approvals) {
-    if (!readableEndorsement(approval.raw)) {
-      incomplete = true;
-      continue;
-    }
     const dismissed = startsDismissed(approval.raw);
     for (const p of approval.record.pointers) {
       if (p.type !== 'endorses') continue;
@@ -233,7 +229,12 @@ export function approvalChecks(project: Loaded, changes: Change[], today: string
       for (const path of names.paths) {
         const decision = index.get(key(path, p.line_id));
         const change = decision && starts.get(key(path, p.line_id));
-        if (!change || (dismissed && plainDismissal(approval.raw, decision))) continue;
+        if (!change) continue;
+        if (!readableEndorsement(approval.raw, p.line_id)) {
+          incomplete = true;
+          continue;
+        }
+        if (dismissed && plainDismissal(approval.raw, decision)) continue;
         // Whatever else starts with Dismissed may approve the start or set a finding
         // aside. Neither an approval nor a gap rests on it: a person has to say which.
         const result: Check =

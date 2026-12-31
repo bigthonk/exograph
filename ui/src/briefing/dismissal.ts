@@ -1,7 +1,17 @@
 import { lineBody, pointerText, textParts } from '../provenance';
 
-export const readableEndorsement = (raw: string) =>
-  !raw.includes('\uFFFD') && /^\s*- \[endorsed\]\s+\S/.test(raw) && lineBody(raw) !== '';
+/** The review text must itself contain the pointer at the line being judged. */
+export const readableEndorsement = (raw: string, line: string) =>
+  !raw.includes('\uFFFD') &&
+  /^\s*- \[endorsed\]\s/.test(raw) &&
+  textParts(lineBody(raw)).some(
+    (part) =>
+      part.kind === 'link' &&
+      part.target
+        .split('|')[0]
+        ?.trim()
+        .endsWith('#^' + line),
+  );
 
 // `review/dismiss` appends an `[endorsed]` line whose text starts with Dismissed: a
 // person set a review finding about the line aside. That settles the finding. It does

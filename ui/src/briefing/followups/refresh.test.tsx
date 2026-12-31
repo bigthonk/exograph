@@ -192,7 +192,7 @@ it('takes no proposal for an answer, whoever stated it', async () => {
 it('unreadable approval text leaves confirmation open', async () => {
   const { entrance, at, now } = await reading(BEFORE);
   const number = at(lines.approval).loc.lines?.[0] ?? 0;
-  for (const text of [' ', 'unreadable', '- [endorsed] \uFFFD']) {
+  for (const text of [' ', 'unreadable', '- [endorsed] \uFFFD', '- [endorsed] Dis']) {
     entrance.text.set(number, text);
     expect(now()).toBe('inaccessible/approval');
   }
@@ -1702,6 +1702,7 @@ it('reads a later record as the earlier one when asked what was written down by 
         const to = one.to ?? starts[0];
         const kind = one.n === 0 ? 'decision' : one.replaces ? 'supersedes' : 'endorsed';
         const span = one.to ? `[${one.from},${one.to})` : `:${one.from}`;
+        const pointer = one.target === undefined ? '' : ` [[Entrance#^${id(one.target)}]]`;
         const loc = (n: number) => ({ ...question.loc, line_id: id(n), lines: [20 + n, 20 + n] });
         return [
           one.n,
@@ -1731,8 +1732,8 @@ it('reads a later record as the earlier one when asked what was written down by 
               : {}),
           },
           one.dated
-            ? `- [${kind}] @effective${span} Line ${String(one.n)}`
-            : `- [${kind}] Line ${String(one.n)}`,
+            ? `- [${kind}] @effective${span} Line ${String(one.n)}${pointer}`
+            : `- [${kind}] Line ${String(one.n)}${pointer}`,
         ];
       });
       const ordered = order.flatMap((n) => made.filter(([m]) => m === n));
