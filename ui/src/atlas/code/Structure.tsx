@@ -480,7 +480,7 @@ export function Structure({
                       strokeWidth="1.1"
                     />
                     <text
-                      y={-1 * textScale}
+                      y={-textScale}
                       x="-12"
                       textAnchor="end"
                       fontSize={12 * textScale}

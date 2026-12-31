@@ -288,25 +288,84 @@ function medianVisibleFontSize(page: Page): Promise<number> {
 }
 
 test.describe('browser font size setting (issue 1552)', () => {
-  /** Neither the document nor the #main scroll container overflows horizontally. */
+  /** Document, #main, nested non-exempt scroll containers, and controls stay unclipped. */
   async function expectNoHorizontalOverflow(target: Page, label: string) {
     const sizes = await target.evaluate(() => {
       const main = document.getElementById('main');
+      const nestedSpill: string[] = [];
+      const clippedControls: string[] = [];
+      if (main) {
+        for (const el of main.querySelectorAll('*')) {
+          const s = getComputedStyle(el);
+          if (s.display === 'none' || s.visibility === 'hidden') continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.width <= 1 || rect.height <= 1) continue;
+          // Nested horizontal scrollers outside intentional code/table wrappers.
+          if (
+            (s.overflowX === 'auto' || s.overflowX === 'scroll') &&
+            !el.matches('pre, code, table, [role="table"]') &&
+            !el.querySelector('table, pre') &&
+            el.scrollWidth > el.clientWidth + 1
+          ) {
+            nestedSpill.push(
+              `${el.tagName.toLowerCase()}(${String(el.scrollWidth)}>${String(el.clientWidth)})`,
+            );
+          }
+          // Text-bearing controls should not clip vertically when text grows.
+          if (
+            el.matches('button, input, select') &&
+            !el.classList.contains('truncate') &&
+            s.textOverflow !== 'ellipsis' &&
+            el.scrollHeight > el.clientHeight + 2
+          ) {
+            clippedControls.push(
+              `${el.tagName.toLowerCase()}(${String(el.scrollHeight)}>${String(el.clientHeight)})`,
+            );
+          }
+        }
+      }
       return {
         hasMain: main !== null,
         docScroll: document.documentElement.scrollWidth,
         docClient: window.innerWidth,
         mainScroll: main?.scrollWidth ?? 0,
         mainClient: main?.clientWidth ?? 0,
+        nestedSpill,
+        clippedControls,
       };
     });
     expect(sizes.hasMain, `${label} has #main`).toBe(true);
     expect(sizes.docScroll, `${label} document scrollWidth`).toBeLessThanOrEqual(sizes.docClient);
     expect(sizes.mainScroll, `${label} #main scrollWidth`).toBeLessThanOrEqual(sizes.mainClient);
+    expect(sizes.nestedSpill, `${label} nested horizontal scrollers`).toEqual([]);
+    expect(sizes.clippedControls, `${label} clipped controls`).toEqual([]);
   }
 
-  /** Dialog fits inside the viewport, its text scales, and no internal scroller spills sideways. */
-  async function expectOverlayScalesAndFits(dialog: Locator, label: string, minPx: number) {
+  function medianOverlayFontSize(dialog: Locator): Promise<number> {
+    return dialog.evaluate((el) => {
+      const textSizes: number[] = [];
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent?.trim() || !node.parentElement) continue;
+        const rect = node.parentElement.getBoundingClientRect();
+        if (rect.width <= 1 || rect.height <= 1) continue;
+        textSizes.push(Number.parseFloat(getComputedStyle(node.parentElement).fontSize));
+      }
+      textSizes.sort((a, b) => a - b);
+      const mid = Math.floor(textSizes.length / 2);
+      return textSizes.length % 2 === 1
+        ? (textSizes[mid] ?? 0)
+        : ((textSizes[mid - 1] ?? 0) + (textSizes[mid] ?? 0)) / 2;
+    });
+  }
+
+  /** Dialog fits inside all four viewport edges, scales vs baseline, and has no sideways scrollers. */
+  async function expectOverlayScalesAndFits(
+    dialog: Locator,
+    label: string,
+    basePx: number,
+    minFactor: number,
+  ) {
     const check = await dialog.evaluate((el) => {
       const box = el.getBoundingClientRect();
       const scrollers = [el, ...el.querySelectorAll('*')].filter((node) => {
@@ -319,25 +378,21 @@ test.describe('browser font size setting (issue 1552)', () => {
           (node) =>
             `${node.tagName.toLowerCase()}(${String(node.scrollWidth)}>${String(node.clientWidth)})`,
         );
-      const textSizes: number[] = [];
-      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (!node.textContent?.trim() || !node.parentElement) continue;
-        const rect = node.parentElement.getBoundingClientRect();
-        if (rect.width <= 1 || rect.height <= 1) continue;
-        textSizes.push(Number.parseFloat(getComputedStyle(node.parentElement).fontSize));
-      }
-      textSizes.sort((a, b) => a - b);
-      const median = textSizes[Math.floor(textSizes.length / 2)] ?? 0;
       return {
-        fitsViewport: box.left >= -1 && box.right <= window.innerWidth + 1,
+        fitsViewport:
+          box.left >= -1 &&
+          box.right <= window.innerWidth + 1 &&
+          box.top >= -1 &&
+          box.bottom <= window.innerHeight + 1,
         spilling,
-        median,
       };
     });
+    const median = await medianOverlayFontSize(dialog);
     expect(check.fitsViewport, `${label} fits viewport`).toBe(true);
     expect(check.spilling, `${label} internal scrollers`).toEqual([]);
-    expect(check.median, `${label} median font size`).toBeGreaterThanOrEqual(minPx);
+    expect(median, `${label} median font size (base ${String(basePx)}px)`).toBeGreaterThanOrEqual(
+      basePx * minFactor,
+    );
   }
 
   test('text grows proportionally at defaultFontSize=24 without clipping or sideways scroll', async ({
@@ -371,14 +426,28 @@ test.describe('browser font size setting (issue 1552)', () => {
       { width: 390, height: 844 },
     ] as const;
 
-    // Baseline at the default 16px browser font size for every view at both widths.
+    // Baseline at the default 16px browser font size for every view and both overlays at both widths.
     const baseline = new Map<string, number>();
+    const overlayBaseline = new Map<string, number>();
     for (const vp of viewports) {
       await page.setViewportSize(vp);
       for (const [path, heading] of views) {
         await openReady(page, path, heading);
         baseline.set(`${String(vp.width)}:${path}`, await medianVisibleFontSize(page));
       }
+      await openReady(page, '/atlas', 'Atlas');
+      await page.keyboard.press('ControlOrMeta+k');
+      const palette = page.getByRole('dialog', { name: 'Command palette' });
+      await expect(palette).toBeVisible();
+      overlayBaseline.set(`${String(vp.width)}:palette`, await medianOverlayFontSize(palette));
+      await page.keyboard.press('Escape');
+
+      await page.getByRole('heading', { level: 1 }).focus();
+      await page.keyboard.press('?');
+      const map = page.getByRole('dialog', { name: 'Keyboard map' });
+      await expect(map).toBeVisible();
+      overlayBaseline.set(`${String(vp.width)}:map`, await medianOverlayFontSize(map));
+      await page.keyboard.press('Escape');
     }
 
     // Live stylesheet root font-size change updates a mounted Atlas canvas without touching html[style].
@@ -401,6 +470,7 @@ test.describe('browser font size setting (issue 1552)', () => {
         Reflect.apply(orig, this, args);
       };
     });
+    await page.goto('about:blank');
     await openReady(page, '/atlas', 'Atlas');
     await expect
       .poll(() =>
@@ -434,106 +504,149 @@ test.describe('browser font size setting (issue 1552)', () => {
       )
       .toBe(true);
 
-    // Real Chromium started with the browser's "Very large" (24px) default font size.
-    const largeBrowser = await chromium.launch({
-      args: ['--blink-settings=defaultFontSize=24'],
-    });
-    try {
-      const context = await newContext(largeBrowser, { viewport: { width: 1280, height: 800 } });
-      const largePage = await context.newPage();
+    // Real Chromium started with both "Large" (20px) and "Very large" (24px) browser defaults.
+    for (const [fontSize, minFactor] of [
+      [20, 1.15],
+      [24, 1.4],
+    ] as const) {
+      const scaledBrowser = await chromium.launch({
+        args: [`--blink-settings=defaultFontSize=${String(fontSize)}`],
+      });
+      try {
+        const context = await newContext(scaledBrowser, { viewport: { width: 1280, height: 800 } });
+        const scaledPage = await context.newPage();
 
-      for (const vp of viewports) {
-        await largePage.setViewportSize(vp);
-        for (const [path, heading] of views) {
-          await openReady(largePage, path, heading);
-          const rootPx = await largePage.evaluate(() =>
-            Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
-          );
-          expect(rootPx, `${path} at ${String(vp.width)}px root font size`).toBe(24);
-          const median = await medianVisibleFontSize(largePage);
-          const base = baseline.get(`${String(vp.width)}:${path}`) ?? 13;
-          expect(
-            median,
-            `${path} at ${String(vp.width)}px median font size at 24px (base ${String(base)}px)`,
-          ).toBeGreaterThanOrEqual(base * 1.4);
-          await expectNoHorizontalOverflow(
-            largePage,
-            `${path} at ${String(vp.width)}x${String(vp.height)}`,
-          );
-          // Header grows to fit its text instead of clipping at 56px.
-          const headerFits = await largePage.getByRole('banner').evaluate((el) => {
-            const box = el.getBoundingClientRect();
-            return (
-              el.scrollHeight <= el.clientHeight + 1 &&
-              el.scrollWidth <= el.clientWidth + 1 &&
-              [...el.querySelectorAll('p, button')].every((child) => {
-                const r = child.getBoundingClientRect();
-                return r.width === 0 || (r.top >= box.top - 1 && r.bottom <= box.bottom + 1);
-              })
+        for (const vp of viewports) {
+          await scaledPage.setViewportSize(vp);
+          for (const [path, heading] of views) {
+            await openReady(scaledPage, path, heading);
+            const rootPx = await scaledPage.evaluate(() =>
+              Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
             );
-          });
-          expect(headerFits, `${path} header fits its text at 24px (${String(vp.width)}px)`).toBe(
-            true,
+            expect(rootPx, `${path} at ${String(vp.width)}px root font size`).toBe(fontSize);
+            const median = await medianVisibleFontSize(scaledPage);
+            const base = baseline.get(`${String(vp.width)}:${path}`) ?? 13;
+            expect(
+              median,
+              `${path} at ${String(vp.width)}px median font size at ${String(fontSize)}px (base ${String(base)}px)`,
+            ).toBeGreaterThanOrEqual(base * minFactor);
+            await expectNoHorizontalOverflow(
+              scaledPage,
+              `${path} at ${String(vp.width)}x${String(vp.height)} (${String(fontSize)}px)`,
+            );
+            // Header grows to fit its text instead of clipping at 56px.
+            const headerFits = await scaledPage.getByRole('banner').evaluate((el) => {
+              const box = el.getBoundingClientRect();
+              return (
+                el.scrollHeight <= el.clientHeight + 1 &&
+                el.scrollWidth <= el.clientWidth + 1 &&
+                [...el.querySelectorAll('p, button')].every((child) => {
+                  const r = child.getBoundingClientRect();
+                  return r.width === 0 || (r.top >= box.top - 1 && r.bottom <= box.bottom + 1);
+                })
+              );
+            });
+            expect(
+              headerFits,
+              `${path} header fits its text at ${String(fontSize)}px (${String(vp.width)}px)`,
+            ).toBe(true);
+          }
+
+          // Overlays (command palette and keyboard map) scale vs baseline, fit all 4 edges, and pass axe.
+          await openReady(scaledPage, '/atlas', 'Atlas');
+          await scaledPage.keyboard.press('ControlOrMeta+k');
+          const palette = scaledPage.getByRole('dialog', { name: 'Command palette' });
+          await expect(palette).toBeVisible();
+          await expectOverlayScalesAndFits(
+            palette,
+            `command palette at ${String(vp.width)}px (${String(fontSize)}px)`,
+            overlayBaseline.get(`${String(vp.width)}:palette`) ?? 13,
+            minFactor,
           );
+          if (fontSize === 24) {
+            await expectAccessible(scaledPage, `command palette at 24px (${String(vp.width)}px)`);
+          }
+          await scaledPage.keyboard.press('Escape');
+
+          await scaledPage.getByRole('heading', { level: 1 }).focus();
+          await scaledPage.keyboard.press('?');
+          const map = scaledPage.getByRole('dialog', { name: 'Keyboard map' });
+          await expect(map).toBeVisible();
+          await expectOverlayScalesAndFits(
+            map,
+            `keyboard map at ${String(vp.width)}px (${String(fontSize)}px)`,
+            overlayBaseline.get(`${String(vp.width)}:map`) ?? 13,
+            minFactor,
+          );
+          if (fontSize === 24) {
+            await expectAccessible(scaledPage, `keyboard map at 24px (${String(vp.width)}px)`);
+          }
+          await scaledPage.keyboard.press('Escape');
         }
 
-        // Overlays (command palette and keyboard map) scale, fit, and pass axe at both widths.
-        await openReady(largePage, '/atlas', 'Atlas');
-        await largePage.keyboard.press('ControlOrMeta+k');
-        const palette = largePage.getByRole('dialog', { name: 'Command palette' });
-        await expect(palette).toBeVisible();
-        await expectOverlayScalesAndFits(palette, `command palette at ${String(vp.width)}px`, 18);
-        await expectAccessible(largePage, `command palette at 24px (${String(vp.width)}px)`);
-        await largePage.keyboard.press('Escape');
+        if (fontSize === 24) {
+          // A long actor name in the header stays contained and keeps every header button inside 390px.
+          await scaledPage.setViewportSize({ width: 390, height: 844 });
+          await openReady(scaledPage, '/status', 'Status');
+          const longActorCheck = await scaledPage.getByRole('banner').evaluate((el) => {
+            const name = el.querySelector('p[title]');
+            if (!name) return { found: false, fits: false };
+            name.textContent = 'w'.repeat(16);
+            const buttonsFit = [...el.querySelectorAll('button')].every((btn) => {
+              const r = btn.getBoundingClientRect();
+              return (
+                r.width === 0 ||
+                (r.left >= -1 &&
+                  r.right <= window.innerWidth + 1 &&
+                  r.top >= -1 &&
+                  r.bottom <= window.innerHeight + 1)
+              );
+            });
+            return {
+              found: true,
+              fits:
+                buttonsFit &&
+                el.scrollWidth <= window.innerWidth &&
+                document.documentElement.scrollWidth <= window.innerWidth,
+            };
+          });
+          expect(longActorCheck, 'long actor name fits in 390px header at 24px root').toEqual({
+            found: true,
+            fits: true,
+          });
 
-        await largePage.getByRole('heading', { level: 1 }).focus();
-        await largePage.keyboard.press('?');
-        const map = largePage.getByRole('dialog', { name: 'Keyboard map' });
-        await expect(map).toBeVisible();
-        await expectOverlayScalesAndFits(map, `keyboard map at ${String(vp.width)}px`, 18);
-        await expectAccessible(largePage, `keyboard map at 24px (${String(vp.width)}px)`);
-        await largePage.keyboard.press('Escape');
+          // Atlas subgraph CSS scales too (18px at 24px root instead of fixed 12px).
+          await scaledPage.setViewportSize({ width: 1280, height: 800 });
+          await open(
+            scaledPage,
+            world.alice,
+            `/atlas?vault=${HANDBOOK.vault}&note=${HANDBOOK.path}`,
+          );
+          await scaledPage.getByRole('button', { name: 'Subgraph', exact: true }).click();
+          const graph = scaledPage.getByRole('region', { name: 'Selected note connections' });
+          await expect(graph).toBeVisible();
+          const subgraphPx = await graph
+            .locator('header button')
+            .first()
+            .evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
+          expect(subgraphPx).toBeCloseTo(18, 1);
+
+          // Key views pass axe-core at 390x844 and 24px default font size.
+          await scaledPage.setViewportSize({ width: 390, height: 844 });
+          for (const [path, heading] of [
+            ['/briefing', 'Briefing'],
+            ['/search?q=kestrel', 'Search'],
+            [`/inspect?vault=${HANDBOOK.vault}&note=${HANDBOOK.path}`, 'Inspector'],
+            ['/setup', 'Setup'],
+          ] as const) {
+            await openReady(scaledPage, path, heading);
+            await expectAccessible(scaledPage, `${path} at 24px default font (390x844)`);
+          }
+        }
+        await context.close();
+      } finally {
+        await scaledBrowser.close();
       }
-
-      // A long actor name in the header stays contained within a 390px viewport at 24px root.
-      await largePage.setViewportSize({ width: 390, height: 844 });
-      await openReady(largePage, '/status', 'Status');
-      const longActorFits = await largePage.getByRole('banner').evaluate((el) => {
-        const name = el.querySelector('p');
-        if (name) name.textContent = 'w'.repeat(16);
-        return (
-          el.scrollWidth <= window.innerWidth &&
-          document.documentElement.scrollWidth <= window.innerWidth
-        );
-      });
-      expect(longActorFits, 'long actor name fits in 390px header at 24px root').toBe(true);
-
-      // Atlas subgraph CSS scales too (18px at 24px root instead of fixed 12px).
-      await largePage.setViewportSize({ width: 1280, height: 800 });
-      await open(largePage, world.alice, `/atlas?vault=${HANDBOOK.vault}&note=${HANDBOOK.path}`);
-      await largePage.getByRole('button', { name: 'Subgraph', exact: true }).click();
-      const graph = largePage.getByRole('region', { name: 'Selected note connections' });
-      await expect(graph).toBeVisible();
-      const subgraphPx = await graph
-        .locator('header button')
-        .first()
-        .evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
-      expect(subgraphPx).toBeCloseTo(18, 1);
-
-      // Key views pass axe-core at 390x844 and 24px default font size.
-      await largePage.setViewportSize({ width: 390, height: 844 });
-      for (const [path, heading] of [
-        ['/briefing', 'Briefing'],
-        ['/search?q=kestrel', 'Search'],
-        [`/inspect?vault=${HANDBOOK.vault}&note=${HANDBOOK.path}`, 'Inspector'],
-        ['/setup', 'Setup'],
-      ] as const) {
-        await openReady(largePage, path, heading);
-        await expectAccessible(largePage, `${path} at 24px default font (390x844)`);
-      }
-      await context.close();
-    } finally {
-      await largeBrowser.close();
     }
   });
 });

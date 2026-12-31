@@ -280,17 +280,19 @@ test('text grows with the browser default font size setting (issue 1552)', { tim
     }
   };
   const base = await measure(0);
-  const large = await measure(24);
-  for (const [index, { viewport, metrics, violations }] of large.entries()) {
-    const expectedBase = base[index].metrics;
-    assert.equal(metrics.root, 24);
-    assert.equal(metrics.overflows, false, `no overflow at ${viewport.width}x${viewport.height}`);
-    assert.deepEqual(violations, [], `axe clean at ${viewport.width}x${viewport.height}`);
-    for (const key of ['heading', 'switchButton', 'label', 'reason', 'memoryHeading', 'evidence', 'footer']) {
-      assert.ok(
-        metrics[key] >= expectedBase[key] * 1.45,
-        `${key} at ${viewport.width}px should scale with 24px root (got ${metrics[key]}, base ${expectedBase[key]})`,
-      );
+  for (const [fontSize, minFactor] of [[20, 1.2], [24, 1.45]]) {
+    const scaled = await measure(fontSize);
+    for (const [index, { viewport, metrics, violations }] of scaled.entries()) {
+      const expectedBase = base[index].metrics;
+      assert.equal(metrics.root, fontSize);
+      assert.equal(metrics.overflows, false, `no overflow at ${viewport.width}x${viewport.height} (${fontSize}px)`);
+      assert.deepEqual(violations, [], `axe clean at ${viewport.width}x${viewport.height} (${fontSize}px)`);
+      for (const key of ['heading', 'switchButton', 'label', 'reason', 'memoryHeading', 'evidence', 'footer']) {
+        assert.ok(
+          metrics[key] >= expectedBase[key] * minFactor,
+          `${key} at ${viewport.width}px should scale with ${fontSize}px root (got ${metrics[key]}, base ${expectedBase[key]})`,
+        );
+      }
     }
   }
 });

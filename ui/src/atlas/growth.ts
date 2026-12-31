@@ -88,6 +88,7 @@ export function drawGrowth(
   { fg: ink, sea: paper, textScale }: Pick<Palette, 'fg' | 'sea' | 'textScale'>,
   now: number,
   still: boolean,
+  topOffset = 14,
 ) {
   const elapsed = now - g.start;
   const screen = (p: Point) => worldToScreen(c, v, p.x, p.y);
@@ -169,7 +170,7 @@ export function drawGrowth(
   ctx.textBaseline = 'middle';
   const pillH = Math.round(31 * scale);
   const w = Math.min(v.width - 16, ctx.measureText(summary).width + Math.round(34 * scale));
-  const y = 14 + (still ? 0 : 9 * (1 - ease(clamp(elapsed / 300))));
+  const y = topOffset + (still ? 0 : 9 * (1 - ease(clamp(elapsed / 300))));
   ctx.fillStyle = ink;
   ctx.beginPath();
   ctx.roundRect(14, y, w, pillH, Math.round(pillH / 2));

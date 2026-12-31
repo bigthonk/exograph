@@ -103,8 +103,10 @@ summary:hover { text-decoration: underline; }
 #evidence p { margin: 4px 0 12px; }
 footer { font-size: 0.875rem; text-align: center; }
 
+/* Responsive rem steps (60 / 52 / 44 / 34px at 16px root) instead of vw-clamped px
+   so h1 scales proportionally with the browser's default font size at every width. */
 @media (max-width: 999px) {
-  h1 { font-size: 3rem; }
+  h1 { font-size: 3.25rem; }
 }
 
 @media (max-width: 740px) {
@@ -120,6 +122,6 @@ footer { font-size: 0.875rem; text-align: center; }
   li { padding-bottom: 16px; }
 }
 
-@media (max-width: 500px) {
+@media (max-width: 560px) {
   h1 { font-size: 2.125rem; }
 }

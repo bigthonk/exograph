@@ -6,8 +6,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import tokens from '../theme/tokens.css?raw';
 import { fitBounds, type Camera } from './camera';
 import { answerFromWorld, makeFixtureWorld, type FixtureWorld } from './fixture';
+import { drawGrowth } from './growth';
 import { layoutGroups, noteKey, type Island } from './layout';
-import { keptInside, lodFor, outsideBounds, planFrame, type FrameState, type Label } from './lod';
+import {
+  keptInside,
+  lodFor,
+  outsideBounds,
+  overlaps,
+  planFrame,
+  type FrameState,
+  type Label,
+} from './lod';
 import {
   NO_FILTERS,
   buildScene,
@@ -730,7 +739,7 @@ describe('a painted frame', () => {
     expect(Number(rectCall?.args[2])).toBeLessThanOrEqual(pill?.width ?? 0);
   });
 
-  it('bounds long scaled vault names inside a narrow canvas at 24px root', () => {
+  it('bounds long scaled vault names and LOD 0 pills inside a narrow canvas at 24px root', () => {
     const world = buildWorld([{ id: 'team/a-very-long-vault-name', notes: 10 }], []);
     const [island] = world.islands;
     if (!island) throw new Error('one island');
@@ -738,21 +747,41 @@ describe('a painted frame', () => {
     // Place island center 10px from the left edge at zoom 0.25.
     const scene = buildScene({ ...world, islands: [{ ...island, cx: 0, cy: 0, r: 40 }] }, []);
     const plan = planFrame(scene, { x: 600, y: 0, zoom: 0.25 }, narrow, state({ textScale: 1.5 }));
+    expect(plan.islands).toHaveLength(1);
     const label = plan.islands[0]?.label;
+    const pill = plan.islands[0]?.pill;
+    expect(label).toBeDefined();
     expect(label).not.toBeNull();
-    if (!label) return;
+    expect(pill).toBeDefined();
+    expect(pill).not.toBeNull();
+    if (!label || !pill) throw new Error('expected island label and pill');
     expect(label.width).toBeLessThanOrEqual(narrow.width - 8);
     expect(label.x - label.width / 2).toBeGreaterThanOrEqual(0);
     expect(label.x + label.width / 2).toBeLessThanOrEqual(narrow.width);
-    const pill = plan.islands[0]?.pill;
-    expect(pill).not.toBeNull();
-    if (pill) {
-      expect(pill.x - pill.width / 2).toBeGreaterThanOrEqual(0);
-      expect(pill.x + pill.width / 2).toBeLessThanOrEqual(narrow.width);
-    }
+    expect(pill.x - pill.width / 2).toBeGreaterThanOrEqual(0);
+    expect(pill.x + pill.width / 2).toBeLessThanOrEqual(narrow.width);
+
+    // Near bottom edge (island center at screen y=453 on 320x480 at zoom 0.25): name and pill stay inside vertically.
+    const bottomPlan = planFrame(
+      scene,
+      { x: 0, y: -(453 - narrow.height / 2) / 0.25, zoom: 0.25 },
+      narrow,
+      state({ textScale: 1.5 }),
+    );
+    expect(bottomPlan.islands).toHaveLength(1);
+    const bLabel = bottomPlan.islands[0]?.label;
+    const bPill = bottomPlan.islands[0]?.pill;
+    expect(bLabel).toBeDefined();
+    expect(bLabel).not.toBeNull();
+    expect(bPill).toBeDefined();
+    expect(bPill).not.toBeNull();
+    if (!bLabel || !bPill) throw new Error('expected bottom island label and pill');
+    expect(bLabel.y - bLabel.height / 2).toBeGreaterThanOrEqual(4);
+    expect(bPill.y + bPill.height / 2).toBeLessThanOrEqual(narrow.height - 4);
+    expect(overlaps(bLabel, bPill)).toBe(false);
   });
 
-  it('caps forced selected/hovered titles across narrow, Unicode, and all four edges at 24px root', () => {
+  it('caps forced selected/hovered titles across narrow, Unicode, numeric, simultaneous, and all four edges', () => {
     const [org] = loadedFrom(makeFixtureWorld(['org'], 40));
     if (!org) throw new Error('no vault');
     const folder = org.folders[0];
@@ -762,6 +791,7 @@ describe('a painted frame', () => {
       { title: 'W'.repeat(32), expectTruncated: true },
       { title: 'W'.repeat(20) + '🚀abc', expectTruncated: true },
       { title: 'i'.repeat(27) + '🚀abc', expectTruncated: false },
+      { title: '1'.repeat(20), expectTruncated: false },
     ] as const;
     const narrow = { width: 320, height: 480 };
     for (const { title, expectTruncated } of cases) {
@@ -794,21 +824,55 @@ describe('a painted frame', () => {
         // Never split a surrogate pair (encodeURIComponent throws URIError on lone surrogates).
         expect(() => encodeURIComponent(entry.label.text)).not.toThrow();
         expect(entry.label.text.endsWith('…')).toBe(expectTruncated);
+        if (title === '1'.repeat(20)) {
+          // Numeric titles keep full digit width and are not compressed as narrow glyphs.
+          expect(entry.label.width).toBeGreaterThanOrEqual(Math.ceil(20 * 6.9 * 1.5));
+        }
       }
     }
 
-    // Ungrouped multi-vault map: forced selected title stays inside all four viewport edges.
+    // Group name retry never discards truncation past the viewport width at 24px root.
+    const longGroupName = 'A'.repeat(30);
+    const baseGroupWorld = layoutGroups(
+      [{ id: 'org', notes: 40 }],
+      'org',
+      [{ path: longGroupName, notes: 40 }],
+      [],
+    );
+    const g0 = baseGroupWorld.groups?.[0];
+    if (!g0) throw new Error('expected group');
+    const customGroupScene = buildScene(
+      {
+        ...baseGroupWorld,
+        groups: [{ ...g0, name: longGroupName, cx: 0, cy: 0, r: 100 }],
+      },
+      [org],
+    );
+    const groupPlan = planFrame(
+      customGroupScene,
+      { x: 0, y: 0, zoom: 1 },
+      narrow,
+      state({ textScale: 1.5 }),
+    );
+    const gName = groupPlan.groups[0]?.name;
+    expect(gName).toBeDefined();
+    expect(gName).not.toBeNull();
+    if (!gName) throw new Error('expected group name');
+    expect(gName.width).toBeLessThanOrEqual(narrow.width - 8);
+    expect(gName.x - gName.width / 2).toBeGreaterThanOrEqual(4);
+    expect(gName.x + gName.width / 2).toBeLessThanOrEqual(narrow.width - 4);
+
+    // Ungrouped multi-vault map: forced selected title stays inside all four viewport edges,
+    // and simultaneous selection + hover near the bottom edge do not paint over each other.
     const { scene: multi } = sceneOf(200);
-    const sample = [...multi.notes.values()].find((n) => n.note.vault === 'org');
-    if (!sample) throw new Error('no org note');
+    const orgNotes = [...multi.notes.values()].filter((n) => n.note.vault === 'org');
+    const sample = orgNotes[0];
+    const second = orgNotes[1];
+    if (!sample || !second) throw new Error('no org notes');
     const edgeCameras = [
-      // Bottom edge (note near y=453 on 320x480 at zoom 1).
       { x: sample.x, y: sample.y - 213, zoom: 1 },
-      // Top edge.
       { x: sample.x, y: sample.y + 230, zoom: 1 },
-      // Left edge.
       { x: sample.x + 150, y: sample.y, zoom: 1 },
-      // Right edge.
       { x: sample.x - 150, y: sample.y, zoom: 1 },
     ];
     for (const camera of edgeCameras) {
@@ -826,15 +890,54 @@ describe('a painted frame', () => {
       expect(entry.label.y - entry.label.height / 2).toBeGreaterThanOrEqual(0);
       expect(entry.label.y + entry.label.height / 2).toBeLessThanOrEqual(narrow.height);
     }
+
+    // Simultaneous selected at screen (160, 445) and hovered at screen (160, 470).
+    const pairSample = { ...sample, r: 8 };
+    const pairSecond = { ...second, x: sample.x, y: sample.y + 25, r: 8 };
+    const pairVault = multi.vaults.get('org');
+    if (!pairVault) throw new Error('expected org vault');
+    const pairScene: Scene = {
+      ...multi,
+      notes: new Map([...multi.notes, [sample.key, pairSample], [second.key, pairSecond]]),
+      vaults: new Map([
+        ...multi.vaults,
+        [
+          'org',
+          {
+            ...pairVault,
+            folders: pairVault.folders.map((f) => ({
+              ...f,
+              notes: f.notes.map((n) =>
+                n.key === sample.key ? pairSample : n.key === second.key ? pairSecond : n,
+              ),
+            })),
+          },
+        ],
+      ]),
+    };
+    const pairPlan = planFrame(
+      pairScene,
+      { x: sample.x, y: sample.y - 205, zoom: 1 },
+      narrow,
+      state({ selected: sample.key, hovered: second.key, textScale: 1.5 }),
+    );
+    const selTitle = pairPlan.titles.find((t) => t.note.key === sample.key);
+    const hovTitle = pairPlan.titles.find((t) => t.note.key === second.key);
+    expect(selTitle).toBeDefined();
+    expect(hovTitle).toBeDefined();
+    if (!selTitle || !hovTitle) throw new Error('expected both forced titles');
+    expect(overlaps(selTitle.label, hovTitle.label)).toBe(false);
+    expect(selTitle.label.y + selTitle.label.height / 2).toBeLessThanOrEqual(narrow.height);
+    expect(hovTitle.label.y + hovTitle.label.height / 2).toBeLessThanOrEqual(narrow.height);
   });
 
-  it('keeps forced selected titles and painted outside-view pills clear of each other at 24px root', () => {
+  it('keeps outside-view pills clear of selected titles, group labels, and growth pills, and preserves wide-screen titles', () => {
     const [org] = loadedFrom(makeFixtureWorld(['org'], 40));
     if (!org) throw new Error('no vault');
     const folder = org.folders[0];
     const target = folder?.notes[0];
     if (!folder || !target) throw new Error('no note');
-    const sourceTitle = 'S'.repeat(60);
+    const sourceTitle = 'S'.repeat(40);
     const modified: LoadedVault = {
       ...org,
       folders: org.folders.map((f, fi) =>
@@ -873,23 +976,77 @@ describe('a painted frame', () => {
     );
     expect(plan.outside).toBeDefined();
     expect(plan.outside?.sources).toBeGreaterThanOrEqual(1);
-    const box = outsideBounds(narrow.width, 1.5);
+    const box = outsideBounds(narrow.width, 1.5, plan.outside);
     const entry = plan.titles.find((t) => t.note.key === key);
     expect(entry).toBeDefined();
-    if (entry) {
-      const overlapsOutside =
-        entry.label.y - entry.label.height / 2 < box.y + box.height &&
-        entry.label.x - entry.label.width / 2 < box.x + box.width;
-      expect(overlapsOutside).toBe(false);
+    if (!entry) throw new Error('expected selected title');
+    const hits = (l: Label) =>
+      l.x + l.width / 2 > box.x &&
+      l.x - l.width / 2 < box.x + box.width &&
+      l.y + l.height / 2 > box.y &&
+      l.y - l.height / 2 < box.y + box.height;
+    expect(hits(entry.label)).toBe(false);
+    // No surviving group label overlaps the outside-view notification either, including
+    // an open group whose header initially lands at (80, 30) inside y=10..51.
+    for (const g of plan.groups) {
+      if (g.name) expect(hits(g.name)).toBe(false);
+      if (g.count) expect(hits(g.count)).toBe(false);
     }
-    withPath2D();
-    const recorded = recordingContext();
-    drawFrame(recorded.ctx, {
-      plan,
+    const baseGroup = scene.world.groups?.[0];
+    if (!baseGroup) throw new Error('expected group');
+    const openGroupScene: Scene = {
+      ...scene,
+      world: {
+        ...scene.world,
+        groups: [{ ...baseGroup, cx: note.x, cy: note.y + 118 / 1.5, r: 100 / 1.5 }],
+      },
+    };
+    const openGroupPlan = planFrame(
+      openGroupScene,
       camera,
-      viewport: narrow,
+      narrow,
+      state({ selected: key, openGroup: baseGroup.path, repoName: (id) => id, textScale: 1.5 }),
+    );
+    expect(openGroupPlan.outside).toBeDefined();
+    for (const g of openGroupPlan.groups) {
+      if (g.name) expect(hits(g.name)).toBe(false);
+      if (g.count) expect(hits(g.count)).toBe(false);
+    }
+
+    // Live growth pill uses the shared offset below outsideBounds so the two pills never overlap.
+    withPath2D();
+    const growthRec = recordingContext();
+    drawGrowth(
+      growthRec.ctx,
+      { notes: [note], edges: [], start: 0, author: 'alice' },
+      camera,
+      narrow,
+      1,
+      { fg: PALETTE.fg, sea: PALETTE.sea, textScale: 1.5 },
+      100,
+      true,
+      box.y + box.height + 8,
+    );
+    const growthRect = growthRec.calls.find((c) => c.name === 'roundRect');
+    expect(growthRect).toBeDefined();
+    expect(Number(growthRect?.args[1])).toBeGreaterThanOrEqual(box.y + box.height + 8);
+
+    // On a wide 1280px screen at 16px default, a 300px single offscreen citation displays its title.
+    const wide = { width: 1280, height: 800 };
+    const widePlan = {
+      ...plan,
+      outside: { sources: 1, links: 0, title: 'A'.repeat(42) },
+    };
+    const wideRec = recordingContext();
+    wideRec.ctx.measureText = ((text: string) => ({
+      width: text === 'A'.repeat(42) ? 300 : text.length * 7,
+    })) as CanvasRenderingContext2D['measureText'];
+    drawFrame(wideRec.ctx, {
+      plan: widePlan,
+      camera,
+      viewport: wide,
       dpr: 1,
-      palette: { ...PALETTE, textScale: 1.5 },
+      palette: { ...PALETTE, textScale: 1 },
       selected: key,
       hovered: null,
       treeFocus: null,
@@ -900,12 +1057,53 @@ describe('a painted frame', () => {
       counts: new Map(scene.world.islands.map((i) => [i.id, i.count])),
       kinds: new Map(scene.world.islands.map((i) => [i.id, i.kind])),
     });
-    const rectCall = recorded.calls.find(
-      (c) => c.name === 'roundRect' && c.args[0] === box.x && c.args[1] === box.y,
-    );
-    expect(rectCall).toBeDefined();
-    expect(Number(rectCall?.args[2])).toBeLessThanOrEqual(box.width);
-    expect(Number(rectCall?.args[3])).toBe(box.height);
+    const drawnTexts = wideRec.calls
+      .filter((c) => c.name === 'fillText')
+      .map((c) => String(c.args[0]));
+    expect(drawnTexts).toContain('A'.repeat(42));
+    expect(drawnTexts).not.toContain('1 source outside view');
+  });
+
+  it('suppresses colliding repository preview directory labels at 24px root', () => {
+    const world = buildWorld([{ id: 'org', notes: 5 }], ['repo-a']);
+    const reef = world.reefs[0];
+    if (!reef) throw new Error('expected reef');
+    const scene = buildScene({ ...world, reefs: [{ ...reef, x: 0, y: 0, r: 110 }] }, []);
+    const plan = planFrame(scene, { x: 0, y: 0, zoom: 1 }, viewport, state({ textScale: 1.5 }));
+    const previewItems = Array.from({ length: 7 }, (_, i) => ({
+      node: `repo-a/${i === 3 ? 'directoryA' : i === 6 ? 'directoryB' : `f${i}`}`,
+      kind: i === 3 || i === 6 ? ('dir' as const) : ('file' as const),
+      files: 1,
+      bytes: 100,
+    }));
+    withPath2D();
+    const rec = recordingContext();
+    rec.ctx.measureText = ((text: string) => ({
+      width: text.length * 10,
+    })) as CanvasRenderingContext2D['measureText'];
+    drawFrame(rec.ctx, {
+      plan,
+      camera: { x: 0, y: 0, zoom: 1 },
+      viewport,
+      dpr: 1,
+      palette: { ...PALETTE, textScale: 1.5 },
+      selected: null,
+      hovered: null,
+      treeFocus: null,
+      neighbourhood: null,
+      asOf: null,
+      lineMarks: null,
+      pulses: [],
+      previewItems,
+      counts: new Map(scene.world.islands.map((i) => [i.id, i.count])),
+      kinds: new Map(scene.world.islands.map((i) => [i.id, i.kind])),
+    });
+    const dirDraws = rec.calls
+      .filter(
+        (c) => c.name === 'fillText' && (c.args[0] === 'directoryA' || c.args[0] === 'directoryB'),
+      )
+      .map((c) => String(c.args[0]));
+    expect(dirDraws).toEqual(['directoryA']);
   });
 });
 
