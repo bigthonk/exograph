@@ -1,18 +1,22 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
 import { Shell } from './Shell';
 import { SignIn, Starting, Unreachable } from './SignIn';
-import { useSession } from './session-context';
+import { SessionContext, useSession } from './session-context';
 
 /** The shell when the tab is signed in; otherwise what it needs to be. */
 export function Root() {
-  const { state, signIn, retry, dropCompose } = useSession();
+  const sessionCtx = useSession();
+  const { state, signIn, retry, dropCompose } = sessionCtx;
   const location = useLocation();
   const navigate = useNavigate();
+  const hasCompose = new URLSearchParams(location.search).has('compose');
+  const [handledDrop, setHandledDrop] = useState(dropCompose ?? 0);
   const lastDropped = useRef(dropCompose ?? 0);
-  // An interrupted Inspector composer must not silently reopen a reset dialog from its
-  // URL param after sign-out, reload, or signing into another root.
+  const droppingCompose = dropCompose !== undefined && hasCompose && dropCompose !== handledDrop;
+  // An interrupted Inspector composer or pending recovery must not open a competing
+  // URL-driven composer dialog from `?compose=`.
   useLayoutEffect(() => {
     if (dropCompose === undefined || dropCompose === lastDropped.current) return;
     lastDropped.current = dropCompose;
@@ -25,6 +29,13 @@ export function Root() {
       { replace: true, state: location.state as unknown },
     );
   }, [dropCompose, location, navigate]);
+  if (dropCompose !== undefined && !hasCompose && handledDrop !== dropCompose) {
+    setHandledDrop(dropCompose);
+  }
+  const value = useMemo(
+    () => (droppingCompose ? { ...sessionCtx, suppressUrlComposer: true } : sessionCtx),
+    [droppingCompose, sessionCtx],
+  );
   switch (state.status) {
     case 'loading':
       return <Starting />;
@@ -40,6 +51,10 @@ export function Root() {
     case 'unreachable':
       return <Unreachable error={state.error} onRetry={retry} />;
     case 'ready':
-      return <Shell />;
+      return (
+        <SessionContext.Provider value={value}>
+          <Shell />
+        </SessionContext.Provider>
+      );
   }
 }

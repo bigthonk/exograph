@@ -156,11 +156,13 @@ function startWithComposer(request: ComposeRequest, restored?: ComposerDraft) {
 
 export function Composer(props: ComposerProps & { initialDraft?: ComposerDraft | undefined }) {
   const owner = draftOwner(useReadySession());
+  const { suppressUrlComposer } = useSession();
   const [openedAs] = useState(owner);
   const { onCancel } = props;
   useEffect(() => {
     if (openedAs !== owner) onCancel();
   }, [openedAs, owner, onCancel]);
+  if (!props.initialDraft && suppressUrlComposer) return null;
   return openedAs === owner ? <DraftForm {...props} /> : null;
 }
 

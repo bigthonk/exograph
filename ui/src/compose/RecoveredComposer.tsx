@@ -61,12 +61,24 @@ export default function RecoveredComposer({
     }
   };
 
+  const cancel = () => {
+    onClose();
+    // Opened after sign-in with its original opener gone: return focus to the
+    // view's heading if nothing else took it, matching NewNoteComposer.
+    window.setTimeout(() => {
+      const focused = document.activeElement;
+      if (focused === null || focused === document.body || !focused.isConnected) {
+        document.querySelector<HTMLElement>('#main h1, h1[tabindex="-1"]')?.focus();
+      }
+    }, 0);
+  };
+
   return (
     <SessionContext.Provider value={guarded}>
       {loaded ? (
-        <Composer request={loaded} initialDraft={draft} onDone={done} onCancel={onClose} />
+        <Composer request={loaded} initialDraft={draft} onDone={done} onCancel={cancel} />
       ) : draft.line ? (
-        <LoadComposerLine draft={draft} line={draft.line} onLoaded={setLoaded} onCancel={onClose} />
+        <LoadComposerLine draft={draft} line={draft.line} onLoaded={setLoaded} onCancel={cancel} />
       ) : null}
     </SessionContext.Provider>
   );

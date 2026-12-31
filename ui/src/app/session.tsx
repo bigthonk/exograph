@@ -125,6 +125,8 @@ export function SessionProvider({
         if (interruptedRef.current && !canRestore(session, interruptedRef.current)) {
           interruptedRef.current = null;
         }
+        // Recovery takes precedence over any `?compose=` query parameter in history.
+        if (interruptedRef.current) setDropCompose((n) => n + 1);
         setState({ status: 'ready', session });
       },
       (error: unknown) => {
@@ -175,7 +177,8 @@ export function SessionProvider({
       token,
       signal: controller.signal,
       accept(fresh) {
-        if (canRestore(fresh, draft)) return true;
+        const currentVault = activeCaptureRef.current?.vault ?? draft.vault;
+        if (canRestore(fresh, { ...draft, vault: currentVault })) return true;
         const changedRoot = fresh.rootId && fresh.rootId !== draft.rootId;
         const changedCaller = !fresh.cut && !fresh.caller.cut && draftOwner(fresh) !== draft.owner;
         // A missing marker disables recovery without clearing a valid token.
@@ -200,7 +203,7 @@ export function SessionProvider({
         requestCapture({ mode: 'composer', recovery: { draft, api: bound, close } });
       }
     }
-  }, [state, interruptedRef, signInRef, api, signOut, retry]);
+  }, [state, interruptedRef, signInRef, activeCaptureRef, api, signOut, retry]);
 
   const signIn = useCallback(
     (token: string) => {

@@ -34,8 +34,10 @@ export interface SessionValue {
   activeCaptureRef?: RefObject<CaptureDraft | null>;
   /** True while an Inspector composer opened from the URL `compose` param is mounted. */
   activeUrlComposerRef?: RefObject<boolean | null>;
-  /** Incremented when a sign-out or sign-in interrupts an open URL composer. */
+  /** Incremented when a sign-out, sign-in, retry, or recovery must drop `?compose=`. */
   dropCompose?: number;
+  /** True while `?compose=` is being stripped so no URL composer mounts alongside recovery. */
+  suppressUrlComposer?: boolean;
   /** Only an involuntary sign-out can keep an open draft. */
   signOut: (reason?: 'rejected') => void;
   /** Asks the server again, after it could not be reached or answered with an error. */

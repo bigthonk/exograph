@@ -156,9 +156,9 @@ export function CaptureForm({
   asOf: string | undefined;
   onSaved: (result: AppendResult, from: ComposeRequest, title: string) => void;
   /** Corrects the line that holds now instead of this one, which was replaced. */
-  onCorrectCurrent?: (line: LinePlace) => void;
+  onCorrectCurrent?: (line: LinePlace, draft?: CorrectCaptureDraft) => void;
   /** Looks for the memory again: the line to correct is not in its note any more. */
-  onFind?: () => void;
+  onFind?: (draft?: CorrectCaptureDraft) => void;
   /** Closes the dialog, unless `handle` says it must stay. */
   onCancel: () => void;
 }) {
@@ -411,6 +411,20 @@ export function CaptureForm({
     return id('basis');
   };
 
+  const currentCorrectionDraft = (): CorrectCaptureDraft | undefined => {
+    if (isNew || !lineId || !session.rootId) return undefined;
+    return {
+      kind: 'correct',
+      rootId: session.rootId,
+      owner: draftOwner(session),
+      vault: draft.vault,
+      line: { vault: request.vault, note: request.note, line_id: lineId },
+      words,
+      evidence: draft.evidence,
+      unsourced: draft.unsourced,
+    };
+  };
+
   const type = (next: string) => {
     if (sending.current) return;
     setWords(next);
@@ -627,7 +641,7 @@ export function CaptureForm({
                 </p>
                 <Button
                   onClick={() => {
-                    if (composer.cancel()) onFind?.();
+                    if (composer.cancel()) onFind?.(currentCorrectionDraft());
                   }}
                 >
                   Find it again
@@ -640,11 +654,14 @@ export function CaptureForm({
                 <Button
                   onClick={() => {
                     if (!composer.cancel()) return;
-                    onCorrectCurrent({
-                      vault: request.vault,
-                      note: request.note,
-                      line_id: request.line?.loc.line_id ?? '',
-                    });
+                    onCorrectCurrent(
+                      {
+                        vault: request.vault,
+                        note: request.note,
+                        line_id: request.line?.loc.line_id ?? '',
+                      },
+                      currentCorrectionDraft(),
+                    );
                   }}
                 >
                   Correct the current version

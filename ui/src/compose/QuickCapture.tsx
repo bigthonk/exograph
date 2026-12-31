@@ -98,6 +98,9 @@ export default function QuickCapture({
   // The words typed so far go along when the person finds they meant to correct: into
   // the search, and into the correction. Search words alone are never a draft.
   const [words, setWords] = useState(restored?.words ?? '');
+  const [carriedCorrection, setCarriedCorrection] = useState<CorrectCaptureDraft | undefined>(() =>
+    restored?.kind === 'correct' ? restored : undefined,
+  );
   const [query, setQuery] = useState('');
   const addField = useRef<HTMLElement>(null);
   const findField = useRef<HTMLElement>(null);
@@ -123,13 +126,15 @@ export default function QuickCapture({
   const close = () => {
     if (form.current?.cancel() ?? true) finish();
   };
-  const choose = (line: LinePlace, kept = false) => {
-    setStep({ at: 'load', line, current: false, kept });
+  const choose = (line: LinePlace, kept = false, carried?: CorrectCaptureDraft) => {
+    const nextDraft = carried ? { ...carried, vault: line.vault, line } : undefined;
+    setStep({ at: 'load', line, current: false, kept, draft: nextDraft });
   };
   const saved = (result: AppendResult, from: ComposeRequest, title: string) => {
     if (reopen.shows(result)) wrote.current = result;
     // Add another starts a fresh form. Leave no carried search to run under it.
     if (restored) setQuery('');
+    setCarriedCorrection(undefined);
     setStep({ at: 'saved', result, from, title });
   };
 
@@ -199,7 +204,7 @@ export default function QuickCapture({
               onQuery={setQuery}
               first={findField}
               onChoose={(line) => {
-                choose(line, step.kept);
+                choose(line, step.kept, step.kept ? undefined : carriedCorrection);
               }}
               onCancel={close}
             />
@@ -210,9 +215,19 @@ export default function QuickCapture({
               current={step.current}
               draft={step.draft}
               onLoaded={(loaded) => {
-                setStep({ at: 'correct', request: loaded, draft: step.draft });
+                const resolvedId = loaded.line?.loc.line_id;
+                const resolvedDraft =
+                  step.draft && resolvedId
+                    ? {
+                        ...step.draft,
+                        vault: loaded.vault,
+                        line: { vault: loaded.vault, note: loaded.note, line_id: resolvedId },
+                      }
+                    : undefined;
+                setStep({ at: 'correct', request: loaded, draft: resolvedDraft });
               }}
               onFind={() => {
+                if (step.draft) setCarriedCorrection(step.draft);
                 setStep({ at: 'find', kept: step.kept });
               }}
               onCancel={close}
@@ -228,11 +243,19 @@ export default function QuickCapture({
               first={correctField}
               handle={form}
               asOf={asOf}
-              onFind={() => {
+              onFind={(draft) => {
+                setCarriedCorrection(draft);
                 setStep({ at: 'find', kept: false });
               }}
-              onCorrectCurrent={(line) => {
-                setStep({ at: 'load', line, current: true, kept: false });
+              onCorrectCurrent={(line, draft) => {
+                setCarriedCorrection(draft);
+                setStep({
+                  at: 'load',
+                  line,
+                  current: true,
+                  kept: false,
+                  draft: draft ? { ...draft, vault: line.vault, line } : undefined,
+                });
               }}
               onSaved={saved}
               onCancel={close}

@@ -331,6 +331,24 @@ describe('quick capture', () => {
         getToken: readToken,
         fetch: async (url, init) => {
           const path = typeof url === 'string' ? url.split('?')[0] : '';
+          const toResponse = async (run: () => Promise<unknown>) => {
+            try {
+              return Response.json(await run());
+            } catch (error) {
+              if (error instanceof ApiError && error.status > 0) {
+                return Response.json(
+                  {
+                    error: {
+                      code: error.code === 'network' ? 'internal' : error.code,
+                      message: error.message,
+                    },
+                  },
+                  { status: error.status },
+                );
+              }
+              throw error;
+            }
+          };
           if (path === '/api/session') {
             const session = await client.session();
             return Response.json(session, {
@@ -338,30 +356,31 @@ describe('quick capture', () => {
             });
           }
           if (path === '/api/session/new')
-            return Response.json({ session: await client.openSession() });
+            return toResponse(async () => ({ session: await client.openSession() }));
           if (path?.startsWith('/api/session/') && init?.method === 'DELETE') {
-            await client.closeSession(path.slice('/api/session/'.length));
-            return Response.json({ closed: true });
+            return toResponse(async () => {
+              await client.closeSession(path.slice('/api/session/'.length));
+              return { closed: true };
+            });
           }
           if (path === '/api/graph') {
             const vault =
               typeof url === 'string'
                 ? (new URLSearchParams(url.split('?')[1]).get('vault') ?? '')
                 : '';
-            return Response.json(await client.get('graph', vault ? { vault } : undefined));
+            return toResponse(() => client.get('graph', vault ? { vault } : undefined));
           }
           if (
             (path === '/api/read' || path === '/api/search' || path === '/api/note_append') &&
             typeof init?.body === 'string'
           ) {
+            const rawBody = init.body;
             if (path === '/api/read')
-              return Response.json(await client.call('read', JSON.parse(init.body) as ReadArgs));
+              return toResponse(() => client.call('read', JSON.parse(rawBody) as ReadArgs));
             if (path === '/api/search')
-              return Response.json(
-                await client.call('search', JSON.parse(init.body) as SearchArgs),
-              );
-            return Response.json(
-              await client.call('note_append', JSON.parse(init.body) as NoteAppendArgs),
+              return toResponse(() => client.call('search', JSON.parse(rawBody) as SearchArgs));
+            return toResponse(() =>
+              client.call('note_append', JSON.parse(rawBody) as NoteAppendArgs),
             );
           }
           throw new Error(`Unexpected recovery request: ${path ?? ''}`);
@@ -886,7 +905,7 @@ describe('quick capture', () => {
       }
     });
 
-    it('recovers an Inspector New observation draft with dates and note metadata', async () => {
+    it('recovers an Inspector New observation draft with type, dates, and note metadata and appends it', async () => {
       const user = userEvent.setup();
       const client = recoveryClient(original, {
         ...kestrelAnswers(),
@@ -895,7 +914,8 @@ describe('quick capture', () => {
       client.call = ((tool: Parameters<ApiClient['call']>[0], args: never) => {
         client.calls.push({ tool, args });
         if (tool === 'read') return Promise.reject(new ApiError(404, 'not_found', 'not found'));
-        if (tool === 'note_append') return Promise.resolve(KESTREL_APPEND);
+        if (tool === 'note_append')
+          return Promise.resolve({ ...KESTREL_APPEND, note: 'notes/brand-new.md' });
         return Promise.reject(new Error(`no answer for ${tool}`));
       }) as ApiClient['call'];
 
@@ -904,10 +924,15 @@ describe('quick capture', () => {
       await user.type(within(dialog).getByLabelText('Note'), 'notes/brand-new.md');
       await waitFor(() => expect(within(dialog).getByLabelText('Title')).toBeEnabled());
       await user.type(within(dialog).getByLabelText('Title'), 'Brand new');
+      await user.type(within(dialog).getByLabelText('Type'), 'plan');
       await user.type(within(dialog).getByLabelText('Category'), 'decision');
       await user.type(within(dialog).getByLabelText('Text'), 'Ship on Monday');
       await user.click(within(dialog).getByRole('radio', { name: 'Unsourced' }));
       await user.type(within(dialog).getByLabelText('Where the owner stated it'), 'kickoff');
+      await user.click(within(dialog).getByText(/Observed today/));
+      await user.type(within(dialog).getByLabelText('Observed'), '2026-12-30');
+      await user.type(within(dialog).getByLabelText('Effective from'), '2027-01-01');
+      await user.type(within(dialog).getByLabelText('Effective to'), '2027-06-01');
 
       vi.spyOn(client, 'session').mockRejectedValueOnce(
         new ApiError(401, 'refused', 'unauthorized'),
@@ -920,12 +945,36 @@ describe('quick capture', () => {
       expect(await screen.findByText(/Draft restored/)).toBeVisible();
       const restored = screen.getByRole('dialog', { name: 'New observation' });
       expect(within(restored).getByLabelText('Note')).toHaveValue('notes/brand-new.md');
-      await waitFor(() =>
-        expect(within(restored).getByLabelText('Title')).toHaveValue('Brand new'),
-      );
+      await waitFor(() => expect(within(restored).getByLabelText('Title')).toBeEnabled());
+      expect(within(restored).getByLabelText('Title')).toHaveValue('Brand new');
+      expect(within(restored).getByLabelText('Type')).toHaveValue('plan');
       expect(within(restored).getByLabelText('Category')).toHaveValue('decision');
       expect(within(restored).getByLabelText('Text')).toHaveValue('Ship on Monday');
       expect(within(restored).getByLabelText('Where the owner stated it')).toHaveValue('kickoff');
+      expect(within(restored).getByLabelText('Observed')).toHaveValue('2026-12-30');
+      expect(within(restored).getByLabelText('Effective from')).toHaveValue('2027-01-01');
+      expect(within(restored).getByLabelText('Effective to')).toHaveValue('2027-06-01');
+      const append = within(restored).getByRole('button', { name: 'Append' });
+      await waitFor(() => expect(append).not.toHaveAttribute('aria-disabled'));
+      await user.click(append);
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      const appended = client.calls.find((c) => c.tool === 'note_append');
+      expect(appended?.args).toMatchObject({
+        vault: 'eng',
+        note: 'notes/brand-new.md',
+        title: 'Brand new',
+        type: 'plan',
+        observations: [
+          expect.objectContaining({
+            category: 'decision',
+            text: 'Ship on Monday',
+            unsourced: 'kickoff',
+            date: '2026-12-30',
+            effective_from: '2027-01-01',
+            effective_to: '2027-06-01',
+          }),
+        ],
+      });
     });
 
     it('keeps a direct /inspect?compose=new bookmark when signing in with no interrupted composer', async () => {
@@ -1008,6 +1057,257 @@ describe('quick capture', () => {
       openLink('fresh');
       await screen.findByRole('heading', { name: 'Inspector', level: 1 });
       expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('recovers an Inspector Endorse draft and appends it', async () => {
+      const user = userEvent.setup();
+      const client = recoveryClient(original, kestrelAnswers());
+      renderApp(
+        client,
+        `/inspect?vault=eng&note=notes%2Fkestrel.md&line=${KESTREL_LINE_ID}&compose=endorse`,
+      );
+      const dialog = await screen.findByRole('dialog', { name: `Endorse line ${KESTREL_LINE_ID}` });
+      await user.click(within(dialog).getByRole('radio', { name: 'Unsourced' }));
+      await user.type(within(dialog).getByLabelText('Where the owner stated it'), 'board sync');
+
+      vi.spyOn(client, 'session').mockRejectedValueOnce(
+        new ApiError(401, 'refused', 'unauthorized'),
+      );
+      openLink('expired');
+      expect(await screen.findByText(/To recover your draft/)).toBeVisible();
+
+      openLink('fresh');
+      expect(await screen.findByText(/Draft restored/)).toBeVisible();
+      const restored = screen.getByRole('dialog', { name: `Endorse line ${KESTREL_LINE_ID}` });
+      expect(within(restored).getByLabelText('Where the owner stated it')).toHaveValue(
+        'board sync',
+      );
+      const append = within(restored).getByRole('button', { name: 'Append' });
+      await waitFor(() => expect(append).not.toHaveAttribute('aria-disabled'));
+      await user.click(append);
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(client.calls.find((c) => c.tool === 'note_append')?.args).toMatchObject({
+        observations: [expect.objectContaining({ category: 'endorsed', unsourced: 'board sync' })],
+      });
+    });
+
+    it('carries correction wording and unsourced text when following the current version and survives a restart while loading', async () => {
+      const user = userEvent.setup();
+      const currentId = 'b2c3d4e5f6a1';
+      const currentRaw = `- [supersedes] Kestrel launches on Saturday, replacing [[Kestrel#^${KESTREL_LINE_ID}]] #stated (by:alice@1a2b3c4d 2026-12-18) (unsourced - owner fiat, sync) (2026-12-18)`;
+      const oldObs = {
+        ...KESTREL_OBS,
+        superseded_by: [
+          {
+            vault: 'eng',
+            note: 'notes/kestrel.md',
+            checksum: KESTREL_CHECKSUM,
+            lines: [4, 4] as [number, number],
+            line_id: currentId,
+          },
+        ],
+      };
+      const currentObs = {
+        ...KESTREL_OBS,
+        loc: {
+          vault: 'eng',
+          note: 'notes/kestrel.md',
+          checksum: KESTREL_CHECKSUM,
+          lines: [4, 4] as [number, number],
+          line_id: currentId,
+        },
+        category: 'supersedes',
+      };
+      const replacedRead: ReadResult = {
+        loc: { vault: 'eng', note: 'notes/kestrel.md', checksum: KESTREL_CHECKSUM },
+        text: `# Kestrel\n\n${KESTREL_RAW}\n${currentRaw}\n`,
+        truncated: false,
+        lines: [oldObs, currentObs],
+      };
+      let holdCurrentRead = false;
+      const client = recoveryClient(original, {
+        ...kestrelAnswers(),
+        search: {
+          match: 'all',
+          more: false,
+          hits: [{ scope: 'notes', loc: KESTREL_OBS.loc, text: [KESTREL_RAW], line: KESTREL_OBS }],
+        },
+        read: replacedRead,
+      });
+      const baseCall = client.call.bind(client);
+      client.call = ((tool: Parameters<ApiClient['call']>[0], args: never, options?: never) => {
+        if (tool === 'read' && holdCurrentRead) {
+          return new Promise(() => undefined);
+        }
+        return baseCall(tool, args, options);
+      }) as ApiClient['call'];
+
+      renderApp(client, '/status');
+      await user.click(await screen.findByRole('button', { name: 'Add a memory' }));
+      await user.click(await screen.findByRole('radio', { name: 'Correct a memory' }));
+      await user.type(await screen.findByLabelText('Which memory is wrong?'), 'Kestrel');
+      await user.click(await screen.findByRole('button', { name: /Kestrel launches on Friday/ }));
+      const field = await screen.findByLabelText('What should it say instead?');
+      await user.clear(field);
+      await user.type(field, 'Kestrel launches on Monday');
+      await user.type(screen.getByLabelText('Where or when was this said?'), 'ops call');
+
+      // Follow "Correct the current version", then restart while that load is unresolved.
+      holdCurrentRead = true;
+      await user.click(await screen.findByRole('button', { name: 'Correct the current version' }));
+      vi.spyOn(client, 'session').mockRejectedValueOnce(
+        new ApiError(401, 'refused', 'unauthorized'),
+      );
+      openLink('expired');
+      expect(await screen.findByText(/To recover your draft/)).toBeVisible();
+
+      holdCurrentRead = false;
+      openLink('fresh');
+      expect(await screen.findByText(/Draft restored/)).toBeVisible();
+      expect(await screen.findByLabelText('What should it say instead?')).toHaveValue(
+        'Kestrel launches on Monday',
+      );
+      expect(screen.getByLabelText('Where or when was this said?')).toHaveValue('ops call');
+    });
+
+    it('keeps a recovered New observation alive when switching vaults and losing access to the original vault', async () => {
+      const user = userEvent.setup();
+      const twoVaults = {
+        ...original,
+        vaults: { read: ['eng', 'shared'], write: ['eng', 'shared'] },
+      };
+      const onlyShared = {
+        ...original,
+        vaults: { read: ['shared'], write: ['shared'] },
+      };
+      const client = recoveryClient(twoVaults, {
+        ...kestrelAnswers(),
+        graph: {
+          vaults: [
+            { id: 'eng', notes: 1, sources: [] },
+            { id: 'shared', notes: 1, sources: [] },
+          ],
+          reefs: [],
+          edges: [],
+          ticks: [],
+          more: false,
+        },
+      });
+      const baseCall = client.call.bind(client);
+      client.call = ((tool: Parameters<ApiClient['call']>[0], args: never, options?: never) => {
+        if (tool === 'read') return Promise.reject(new ApiError(404, 'not_found', 'not found'));
+        return baseCall(tool, args, options);
+      }) as ApiClient['call'];
+
+      renderApp(client, '/inspect?compose=new');
+      const dialog = await screen.findByRole('dialog', { name: 'New observation' });
+      await user.type(within(dialog).getByLabelText('Text'), 'Vault switch draft');
+      vi.spyOn(client, 'session').mockRejectedValueOnce(
+        new ApiError(401, 'refused', 'unauthorized'),
+      );
+      openLink('expired');
+      expect(await screen.findByText(/To recover your draft/)).toBeVisible();
+
+      openLink('fresh');
+      expect(await screen.findByText(/Draft restored/)).toBeVisible();
+      const restored = screen.getByRole('dialog', { name: 'New observation' });
+      await user.selectOptions(within(restored).getByLabelText('Vault'), 'shared');
+
+      // Access to the original vault ("eng") is revoked while "shared" remains writable.
+      vi.spyOn(client, 'session').mockResolvedValue(onlyShared);
+      await user.type(within(restored).getByLabelText('Note'), 'notes/shared-note.md');
+      await waitFor(() => expect(within(restored).getByLabelText('Title')).toBeEnabled());
+      expect(within(restored).getByLabelText('Text')).toHaveValue('Vault switch draft');
+    });
+
+    it('gives recovery precedence over a fresh ?compose=new route opened while signed out', async () => {
+      const user = userEvent.setup();
+      const client = recoveryClient(original, kestrelAnswers());
+      const router = renderApp(
+        client,
+        `/inspect?vault=eng&note=notes%2Fkestrel.md&line=${KESTREL_LINE_ID}&compose=replace`,
+      );
+      const dialog = await screen.findByRole('dialog', { name: `Correct line ${KESTREL_LINE_ID}` });
+      const text = within(dialog).getByLabelText('Text');
+      await user.clear(text);
+      await user.click(text);
+      await user.paste(`Recovered wins, replacing [[Kestrel#^${KESTREL_LINE_ID}]]`);
+
+      vi.spyOn(client, 'session').mockRejectedValueOnce(
+        new ApiError(401, 'refused', 'unauthorized'),
+      );
+      openLink('expired');
+      expect(await screen.findByText(/To recover your draft/)).toBeVisible();
+
+      // Navigate in same-document history to a fresh compose bookmark while signed out.
+      await act(() => router.navigate('/inspect?compose=new'));
+      openLink('fresh');
+      expect(await screen.findByText(/Draft restored/)).toBeVisible();
+      const dialogs = screen.getAllByRole('dialog');
+      expect(dialogs).toHaveLength(1);
+      expect(screen.getByRole('dialog', { name: `Correct line ${KESTREL_LINE_ID}` })).toBeVisible();
+      expect(new URLSearchParams(router.state.location.search).get('compose')).toBeNull();
+    });
+
+    it('returns focus to the Inspector heading when cancelling a recovered standalone New observation', async () => {
+      const user = userEvent.setup();
+      const client = recoveryClient(original, kestrelAnswers());
+      renderApp(client, '/inspect?compose=new');
+      const dialog = await screen.findByRole('dialog', { name: 'New observation' });
+      await user.type(within(dialog).getByLabelText('Text'), 'Cancel focus test');
+      vi.spyOn(client, 'session').mockRejectedValueOnce(
+        new ApiError(401, 'refused', 'unauthorized'),
+      );
+      openLink('expired');
+      expect(await screen.findByText(/To recover your draft/)).toBeVisible();
+
+      openLink('fresh');
+      expect(await screen.findByText(/Draft restored/)).toBeVisible();
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() =>
+        expect(screen.getByRole('heading', { name: 'Inspector', level: 1 })).toHaveFocus(),
+      );
+    });
+
+    it('blocks a recovered Inspector append when an outstanding session confirmation resolves to another root before next sign-in', async () => {
+      const user = userEvent.setup();
+      const client = recoveryClient(original, kestrelAnswers());
+      renderApp(
+        client,
+        `/inspect?vault=eng&note=notes%2Fkestrel.md&line=${KESTREL_LINE_ID}&compose=replace`,
+      );
+      const dialog = await screen.findByRole('dialog', { name: `Correct line ${KESTREL_LINE_ID}` });
+      const text = within(dialog).getByLabelText('Text');
+      await user.clear(text);
+      await user.click(text);
+      await user.paste(`Privatewords, replacing [[Kestrel#^${KESTREL_LINE_ID}]]`);
+      await user.click(within(dialog).getByRole('radio', { name: 'Unsourced' }));
+      await user.type(within(dialog).getByLabelText('Where the owner stated it'), 'Privatecall');
+
+      vi.spyOn(client, 'session').mockRejectedValueOnce(
+        new ApiError(401, 'refused', 'unauthorized'),
+      );
+      openLink('expired');
+      expect(await screen.findByText(/To recover your draft/)).toBeVisible();
+
+      openLink('fresh');
+      expect(await screen.findByText(/Draft restored/)).toBeVisible();
+      const append = screen.getByRole('button', { name: 'Append' });
+      await waitFor(() => expect(append).not.toHaveAttribute('aria-disabled'));
+
+      // Hold the pre-append session check and resolve it to another root before any new sign-in.
+      let resolveCheck!: (value: typeof other) => void;
+      const pendingCheck = new Promise<typeof other>((resolve) => {
+        resolveCheck = resolve;
+      });
+      client.calls.length = 0;
+      vi.spyOn(client, 'session').mockReturnValueOnce(pendingCheck);
+      await user.click(append);
+      resolveCheck(other);
+      await screen.findByLabelText('Token');
+      expect(screen.queryByText(/To recover your draft/)).toBeNull();
+      expect(JSON.stringify(client.calls)).not.toMatch(/private(words|call)/i);
     });
   });
 });
