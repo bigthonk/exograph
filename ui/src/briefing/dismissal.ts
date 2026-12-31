@@ -1,4 +1,31 @@
-import { lineBody, pointerText, textParts } from '../provenance';
+import type { ObsLine } from '../api/generated';
+import { lineBody, linkTarget, pointerText, textParts } from '../provenance';
+
+/** Bind the review's own words and pointers to the observation while loading the note. */
+export async function verifiedReview(line: ObsLine, raw: string | undefined) {
+  if (!raw || !line.loc.line_id || raw.includes('\uFFFD')) return false;
+  const links = textParts(lineBody(raw)).flatMap((part) =>
+    part.kind === 'link' ? [linkTarget(part.target)] : [],
+  );
+  if (
+    line.pointers.some(
+      (p) =>
+        p.type === 'endorses' &&
+        !links.some((link) => link.title === p.target && link.lineId === p.line_id),
+    )
+  )
+    return false;
+  try {
+    const bytes = new TextEncoder().encode(raw.trim().replace(/^- /, ''));
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    const id = [...new Uint8Array(digest, 0, 6)]
+      .map((n) => n.toString(16).padStart(2, '0'))
+      .join('');
+    return id === line.loc.line_id;
+  } catch {
+    return false;
+  }
+}
 
 /** The review text must itself contain the pointer at the line being judged. */
 export const readableEndorsement = (raw: string, line: string) =>

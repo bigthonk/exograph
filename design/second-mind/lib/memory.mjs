@@ -109,6 +109,21 @@ export class Memory {
     this.ticks = [...new Set([...answers.graph.ticks, ...corrections.map((c) => c.day)])].sort();
   }
 
+  /** Withhold a review when its words do not belong to the recorded observation. */
+  async verifyReviews() {
+    for (const line of this.lines) {
+      if (line.category !== 'endorsed') continue;
+      const key = this.key(line);
+      const raw = this.raw.get(key);
+      try {
+        if (raw && (await lineId(raw.trim().replace(/^- /, ''))) === idOf(line)) continue;
+      } catch {
+        // A browser without Web Crypto cannot verify this review.
+      }
+      this.raw.delete(key);
+    }
+  }
+
   /** @param {ObsLine} line */
   key(line) {
     return `${line.loc.note}#${idOf(line)}`;

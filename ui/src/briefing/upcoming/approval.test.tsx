@@ -25,6 +25,11 @@ import { approvalChecks } from './approval';
 const start = '2026-04-01';
 const preview = () => screen.findByRole('region', { name: 'Upcoming decisions' });
 
+const cryptoNode = await vi.importActual<{ hash(algorithm: string, text: string): string }>(
+  'node:crypto',
+);
+const hash = (raw: string) => cryptoNode.hash('sha256', raw.slice(2)).slice(0, 12);
+
 function fixture() {
   const reviews = structuredClone(harborRead(REFUNDS));
   const decision = harborRead(SHIPPING).lines?.find((l) => l.loc.line_id === LINE.scheduled);
@@ -46,7 +51,11 @@ function fixture() {
       ...structuredClone(original),
       category,
       valid,
-      loc: { ...loc, line_id: id, lines: [number, number] },
+      loc: {
+        ...loc,
+        line_id: withdraw ? id : hash(reviews.text.trimEnd().split('\n').at(-1) ?? ''),
+        lines: [number, number],
+      },
       pointers: [{ type: withdraw ? 'supersedes' : 'endorses', target, line_id, resolved: true }],
     };
     if (withdraw) withdraw.superseded_by = [line.loc];
@@ -59,11 +68,18 @@ function fixture() {
     const number = line.loc.lines?.[0];
     if (number === undefined) throw new Error('Missing line number');
     const text = reviews.text.split('\n');
+    line.loc.line_id = hash(raw);
     text[number - 1] = raw;
     reviews.text = text.join('\n');
   }
   /** Top folders of the vault outside the project, as the server's folder index counts them. */
   const elsewhere: Array<{ path: string; notes: number }> = [];
+  function retarget(line: ObsLine, target: string) {
+    const raw = reviews.text.split('\n')[(line.loc.lines?.[0] ?? 0) - 1];
+    if (!raw) throw new Error('Missing review');
+    rewrite(line, raw.replace('Harbor shipping#^', target + '#^'));
+    line.pointers = line.pointers.map((p) => ({ ...p, target }));
+  }
   const api = harborClient({
     override: ({ route, args }) => {
       if (route === 'graph' && (args as { folder?: string }).folder === PROJECT.folder) {
@@ -79,12 +95,14 @@ function fixture() {
     },
   });
   const open = () => renderApp(api, briefingHref(PROJECT, TODAY));
-  return { approval, append, api, elsewhere, open, reviews, rewrite };
+  return { approval, append, api, elsewhere, open, reviews, rewrite, retarget };
 }
 
-const byPath = (line: ObsLine) => {
-  line.pointers = line.pointers.map((p) => ({ ...p, target: 'decisions/harbor-shipping' }));
-};
+function idOf(line: ObsLine) {
+  if (!line.loc.line_id) throw new Error('Missing review id');
+  return line.loc.line_id;
+}
+const baseId = idOf(fixture().approval);
 
 beforeEach(() => {
   quietCanvas();
@@ -107,8 +125,8 @@ it('briefing-1 and endorsement-over: warns on the exclusive end and opens the ex
   expect(panel).toHaveTextContent('ends on 2026-04-01, the start day');
   expect(screen.getByRole('region', { name: 'Effective changes' })).not.toHaveTextContent('Quay');
   const before = localStorage.getItem(STORAGE_KEY);
-  await userEvent.click(within(panel).getByRole('link', { name: /aaaaaaaaaaaa/ }));
-  expect(router.state.location.search).toContain('line=aaaaaaaaaaaa');
+  await userEvent.click(within(panel).getByRole('link', { name: new RegExp(baseId) }));
+  expect(router.state.location.search).toContain('line=' + baseId);
   expect(await screen.findByRole('option', { selected: true })).toHaveTextContent('Quay review');
   expect(localStorage.getItem(STORAGE_KEY)).toBe(before);
   expect(readSeen(viewerOf(HARBOR.session))).toBeNull();
@@ -117,21 +135,21 @@ it('briefing-1 and endorsement-over: warns on the exclusive end and opens the ex
 
 it('uses an explicit renewal starting on the same day', async () => {
   const { append, open } = fixture();
-  append('bbbbbbbbbbbb', { from: start });
+  const renewal = append('bbbbbbbbbbbb', { from: start });
   open();
   const panel = await preview();
   expect(panel).not.toHaveTextContent(/Approval gap|Confirmation needed/);
   expect(panel).toHaveTextContent('Recorded approval on 2026-04-01');
-  expect(within(panel).getByRole('link', { name: /bbbbbbbbbbbb/ })).toHaveAttribute(
+  expect(within(panel).getByRole('link', { name: new RegExp(idOf(renewal)) })).toHaveAttribute(
     'href',
-    expect.stringContaining('line=bbbbbbbbbbbb'),
+    expect.stringContaining('line=' + idOf(renewal)),
   );
 });
 
 it('does not borrow a renewal for an identical line in another note', async () => {
-  const { append, api } = fixture();
+  const { retarget, append, api } = fixture();
   const other = append('bbbbbbbbbbbb', { from: start });
-  other.pointers = other.pointers.map((p) => ({ ...p, target: 'Harbor refunds' }));
+  retarget(other, 'Harbor refunds');
   const project = structuredClone(await loadProject(api, PROJECT));
   const shipping = project.notes.find((n) => n.path === SHIPPING);
   const refunds = project.notes.find((n) => n.path === REFUNDS);
@@ -177,15 +195,15 @@ it('keeps a visible approval despite an unread note and a later withdrawal', asy
 });
 
 it('matches the note before a heading if the full target is absent', async () => {
-  const { approval, open } = fixture();
-  approval.pointers = approval.pointers.map((p) => ({ ...p, target: 'Harbor shipping#Quay' }));
+  const { retarget, approval, open } = fixture();
+  retarget(approval, 'Harbor shipping#Quay');
   open();
   // The review is still found. Whether no note outside the folder has the whole name
   // for its title is not in the reading, so the name is not verified.
   const panel = await preview();
   expect(panel).toHaveTextContent('Approval coverage unknown');
   expect(panel).not.toHaveTextContent('Approval gap');
-  expect(within(panel).getByRole('link', { name: /aaaaaaaaaaaa/ })).toBeVisible();
+  expect(within(panel).getByRole('link', { name: new RegExp(idOf(approval)) })).toBeVisible();
 });
 
 it('withholds a gap when a shortened reading could hide a renewal', async () => {
@@ -195,7 +213,7 @@ it('withholds a gap when a shortened reading could hide a renewal', async () => 
   const panel = await preview();
   expect(panel).toHaveTextContent('Approval coverage unknown');
   expect(panel).not.toHaveTextContent('Approval gap');
-  expect(within(panel).getByRole('link', { name: /aaaaaaaaaaaa/ })).toBeVisible();
+  expect(within(panel).getByRole('link', { name: new RegExp(baseId) })).toBeVisible();
 });
 
 it.each(['unresolved pointer', 'cut pointer', 'empty period', 'reversed period'])(
@@ -211,15 +229,16 @@ it.each(['unresolved pointer', 'cut pointer', 'empty period', 'reversed period']
     open();
     const panel = await preview();
     expect(panel).toHaveTextContent('Approval coverage unknown');
-    expect(within(panel).getByRole('link', { name: /aaaaaaaaaaaa/ })).toBeVisible();
+    expect(within(panel).getByRole('link', { name: new RegExp(baseId) })).toBeVisible();
   },
 );
 
 it('never assigns a mistyped note to an unrelated start by id alone', async () => {
-  const { approval, open } = fixture();
-  approval.pointers = approval.pointers.map((p) => ({ ...p, resolved: false, target: 'Other' }));
+  const { retarget, approval, open } = fixture();
+  retarget(approval, 'Other');
+  approval.pointers = approval.pointers.map((p) => ({ ...p, resolved: false }));
   open();
-  expect(await preview()).not.toHaveTextContent(/approval|aaaaaaaaaaaa/i);
+  expect(await preview()).not.toHaveTextContent(new RegExp('approval|' + idOf(approval), 'i'));
 });
 
 it.each(['2026-03-10', start])(
@@ -305,7 +324,7 @@ it('links an earlier withdrawal and counts calendar days across the clock change
     'href',
     expect.stringContaining('line=bbbbbbbbbbbb'),
   );
-  expect(panel).toHaveTextContent('aaaaaaaaaaaa');
+  expect(panel).toHaveTextContent(baseId);
 });
 
 it('briefing-3: withholds the result and never fetches or names a hidden withdrawal', async () => {
@@ -368,6 +387,15 @@ function dismissal(line: ObsLine, rewrite: (line: ObsLine, raw: string) => void)
   line.unsourced = 'review inbox';
 }
 
+it.each(['words', 'note'])('does not approve with mismatched review %s', async (fault) => {
+  const { approval, rewrite, reviews, open } = fixture();
+  dismissal(approval, rewrite);
+  if (fault === 'words') reviews.text = reviews.text.replace('Dismissed', 'Accepted');
+  else rewrite(approval, reviewed('Accepted').replace('Harbor shipping', 'Harbor refunds'));
+  open();
+  expect(await preview()).toHaveTextContent('Approval coverage unknown');
+});
+
 it('cannot verify coverage from a review fragment missing its pointer', async () => {
   const { approval, rewrite, open } = fixture();
   rewrite(approval, '- [endorsed] Dis');
@@ -381,7 +409,7 @@ it('takes no approval from a dismissal written by review/dismiss', async () => {
   open();
   const panel = await preview();
   expect(panel).toHaveTextContent('Starts on 2026-04-01');
-  expect(panel).not.toHaveTextContent(/approval|aaaaaaaaaaaa/i);
+  expect(panel).not.toHaveTextContent(new RegExp('approval|' + idOf(approval), 'i'));
   // The same record as `review/accept` writes it does count.
   rewrite(approval, reviewed('Accepted'));
   const project = await loadProject(api, PROJECT);
@@ -393,11 +421,12 @@ it('takes no approval from a dismissal written by review/dismiss', async () => {
 
 it('keeps the gap of an expiring approval when the decision is also dismissed', async () => {
   const { append, rewrite, open } = fixture();
-  dismissal(append('bbbbbbbbbbbb', { from: TODAY }), rewrite);
+  const renewal = append('bbbbbbbbbbbb', { from: TODAY });
+  dismissal(renewal, rewrite);
   open();
   const panel = await preview();
   expect(panel).toHaveTextContent('ends on 2026-04-01, the start day');
-  expect(panel).not.toHaveTextContent(/Recorded approval|bbbbbbbbbbbb/);
+  expect(panel).not.toHaveTextContent(new RegExp('Recorded approval|' + idOf(renewal)));
 });
 
 // The service puts Dismissed in front of every text of `review/dismiss`, and `review/accept`
@@ -432,45 +461,47 @@ it.each(UNCLEAR)(
     expect(panel).toHaveTextContent('starts with “Dismissed”');
     // Open from today, it would cover the start if it counted, and say nothing if dropped.
     expect(panel).not.toHaveTextContent(/Approval gap|Recorded approval|coverage unknown/);
-    expect(within(panel).getByRole('link', { name: /aaaaaaaaaaaa/ })).toHaveAttribute(
+    expect(within(panel).getByRole('link', { name: new RegExp(idOf(approval)) })).toHaveAttribute(
       'href',
-      expect.stringContaining('line=aaaaaaaaaaaa'),
+      expect.stringContaining('line=' + idOf(approval)),
     );
   },
 );
 
 it.each(UNCLEAR)('reports no gap beside an approval that ends on the day: %s', async (_, text) => {
   const { append, rewrite, open } = fixture();
-  review(append('bbbbbbbbbbbb', { from: TODAY }), rewrite, text);
+  const renewal = append('bbbbbbbbbbbb', { from: TODAY });
+  review(renewal, rewrite, text);
   open();
   const panel = await preview();
   expect(panel).toHaveTextContent('Confirmation needed');
   expect(panel).not.toHaveTextContent(/Approval gap|Recorded approval|coverage unknown/);
-  expect(within(panel).getByRole('link', { name: /bbbbbbbbbbbb/ })).toHaveAttribute(
+  expect(within(panel).getByRole('link', { name: new RegExp(idOf(renewal)) })).toHaveAttribute(
     'href',
-    expect.stringContaining('line=bbbbbbbbbbbb'),
+    expect.stringContaining('line=' + idOf(renewal)),
   );
 });
 
 it('counts the line review/accept writes beside an approval that ends on the day', async () => {
   const { append, rewrite, open } = fixture();
-  review(append('bbbbbbbbbbbb', { from: TODAY }), rewrite, `Accepted ${POINTER}`);
+  const renewal = append('bbbbbbbbbbbb', { from: TODAY });
+  review(renewal, rewrite, `Accepted ${POINTER}`);
   open();
   const panel = await preview();
   expect(panel).toHaveTextContent('Recorded approval on 2026-04-01');
   expect(panel).not.toHaveTextContent(/Approval gap|Confirmation needed/);
-  expect(within(panel).getByRole('link', { name: /bbbbbbbbbbbb/ })).toBeVisible();
+  expect(within(panel).getByRole('link', { name: new RegExp(idOf(renewal)) })).toBeVisible();
 });
 
 it('rests a recorded approval on a renewal and never on a line that starts with Dismissed', async () => {
   const { approval, append, rewrite, api } = fixture();
   // Both are open on the start day, and of two that cover the first in order is shown.
   review(approval, rewrite, UNCLEAR[0][1]);
-  append('bbbbbbbbbbbb', { from: start });
+  const renewal = append('bbbbbbbbbbbb', { from: start });
   const project = await loadProject(api, PROJECT);
   const { upcoming } = compare(project, TODAY, TODAY);
   const checks = [...approvalChecks(project, upcoming, TODAY).values()];
-  expect(checks).toMatchObject([{ status: 'covered', approval: { line: 'bbbbbbbbbbbb' } }]);
+  expect(checks).toMatchObject([{ status: 'covered', approval: { line: idOf(renewal) } }]);
   expect(checks).toHaveLength(1);
 });
 
@@ -530,6 +561,12 @@ it.each([
 ] as const)('reads %s as the service would have written it', async (_, anchors, text, status) => {
   const { approval, rewrite, api } = fixture();
   review(approval, rewrite, text);
+  if (text.includes('[[decisions/harbor-shipping#^')) {
+    approval.pointers = approval.pointers.map((p) => ({
+      ...p,
+      target: 'decisions/harbor-shipping',
+    }));
+  }
   approval.valid = { from: '2026-03-10', to: start };
   const project = structuredClone(await loadProject(api, PROJECT));
   const shipping = project.notes.find((n) => n.path === SHIPPING);
@@ -544,7 +581,7 @@ it.each([
   );
   const { upcoming } = compare(project, TODAY, TODAY);
   const checks = [...approvalChecks(project, upcoming, TODAY).values()];
-  expect(checks).toMatchObject(status ? [{ status, approval: { line: 'aaaaaaaaaaaa' } }] : []);
+  expect(checks).toMatchObject(status ? [{ status, approval: { line: idOf(approval) } }] : []);
   expect(checks).toHaveLength(status ? 1 : 0);
 });
 
@@ -556,7 +593,7 @@ it('asks about the word after a tab too, where the line reader finds no category
   const project = await loadProject(api, PROJECT);
   const { upcoming } = compare(project, TODAY, TODAY);
   expect([...approvalChecks(project, upcoming, TODAY).values()]).toMatchObject([
-    { status: 'confirm', approval: { line: 'aaaaaaaaaaaa' } },
+    { status: 'confirm', approval: { line: idOf(approval) } },
   ]);
 });
 
@@ -569,7 +606,7 @@ it('keeps unknown coverage ahead of the question when the name is not verified',
     const { upcoming } = compare(project, TODAY, TODAY);
     return [...approvalChecks(project, upcoming, TODAY).values()];
   };
-  expect(await checks()).toMatchObject([{ status: 'unknown', approval: { line: 'aaaaaaaaaaaa' } }]);
+  expect(await checks()).toMatchObject([{ status: 'unknown', approval: { line: idOf(approval) } }]);
   // The default text is a dismissal whatever its name may mean, and stays out as before.
   dismissal(approval, rewrite);
   expect(await checks()).toEqual([]);
@@ -578,29 +615,29 @@ it('keeps unknown coverage ahead of the question when the name is not verified',
 it('withholds a renewal by title that a copy at the vault top would take', async () => {
   // The decision copied to `Harbor shipping.md` at the top of the vault: the server
   // resolves the title to that path first. The folder's reading has only its count.
-  const { approval, append, elsewhere, open } = fixture();
+  const { retarget, approval, append, elsewhere, open } = fixture();
   elsewhere.push({ path: '', notes: 1 });
-  byPath(approval);
-  append('bbbbbbbbbbbb', { from: start });
+  retarget(approval, 'decisions/harbor-shipping');
+  const renewal = append('bbbbbbbbbbbb', { from: start });
   open();
   const panel = await preview();
   expect(panel).toHaveTextContent('Approval coverage unknown');
   expect(panel).not.toHaveTextContent(/Recorded approval|Approval gap/);
-  expect(within(panel).getByRole('link', { name: /bbbbbbbbbbbb/ })).toBeVisible();
+  expect(within(panel).getByRole('link', { name: new RegExp(idOf(renewal)) })).toBeVisible();
 });
 
 it('keeps the gap of an approval by path beside that copy, and a renewal by path', async () => {
-  const { approval, append, elsewhere, api, open } = fixture();
+  const { retarget, approval, append, elsewhere, api, open } = fixture();
   elsewhere.push({ path: '', notes: 1 });
-  byPath(approval);
+  retarget(approval, 'decisions/harbor-shipping');
   open();
   expect(await preview()).toHaveTextContent('ends on 2026-04-01, the start day');
   const renewal = append('bbbbbbbbbbbb', { from: start });
-  renewal.pointers = renewal.pointers.map((p) => ({ ...p, target: SHIPPING }));
+  retarget(renewal, SHIPPING);
   const project = await loadProject(api, PROJECT);
   const { upcoming } = compare(project, TODAY, TODAY);
   expect([...approvalChecks(project, upcoming, TODAY).values()]).toMatchObject([
-    { status: 'covered', approval: { line: 'bbbbbbbbbbbb' } },
+    { status: 'covered', approval: { line: idOf(renewal) } },
   ]);
 });
 
@@ -626,8 +663,8 @@ it.each([
   // A title anywhere in the vault comes before a file name, and is not in the reading.
   ['its file name', 'harbor-shipping', 'unknown'],
 ] as const)('verifies a pointer that names the note by %s', async (_, target, status) => {
-  const { approval, api } = fixture();
-  approval.pointers = approval.pointers.map((p) => ({ ...p, target }));
+  const { approval, api, retarget } = fixture();
+  retarget(approval, target);
   const project = await loadProject(api, PROJECT);
   const { upcoming } = compare(project, TODAY, TODAY);
   expect([...approvalChecks(project, upcoming, TODAY).values()]).toMatchObject([{ status }]);
@@ -642,7 +679,7 @@ it('verifies a path, and no title, when the listing stopped early', async () => 
   expect(statuses()).toMatchObject([{ status: 'gap' }]);
   // A shortened listing can lack the note a name means, and counts of the folder index.
   // Every gap of the reading withholds a gap of approval, so look at an approval that covers.
-  const read = project.notes.flatMap((n) => n.lines).find((l) => l.loc.line_id === 'aaaaaaaaaaaa');
+  const read = project.notes.flatMap((n) => n.lines).find((l) => l.loc.line_id === baseId);
   if (!read) throw new Error('Missing approval');
   read.valid = { from: TODAY };
   project.gaps = [{ kind: 'cut', what: 'listing' }];
@@ -667,7 +704,7 @@ async function relocated(api: ApiClient, folder: string, moved: (path: string) =
     }
   }
   const { upcoming } = compare(project, TODAY, TODAY);
-  const read = project.notes.flatMap((n) => n.lines).find((l) => l.loc.line_id === 'aaaaaaaaaaaa');
+  const read = project.notes.flatMap((n) => n.lines).find((l) => l.loc.line_id === baseId);
   if (!read) throw new Error('Missing approval');
   const point = (target: string) => {
     read.pointers = read.pointers.map((p) => ({ ...p, target }));
@@ -683,7 +720,7 @@ it('does not verify a title in a folder that source notes sort before', async ()
     path.replace(/^decisions\//, 'work/'),
   );
   project.folders = [{ path: 'work', notes: 2 }];
-  expect(statuses()).toMatchObject([{ status: 'unknown', approval: { line: 'aaaaaaaaaaaa' } }]);
+  expect(statuses()).toMatchObject([{ status: 'unknown', approval: { line: baseId } }]);
   point('work/harbor-shipping');
   expect(statuses()).toMatchObject([
     { status: 'gap', approval: { note: 'work/harbor-refunds.md' } },
@@ -736,7 +773,7 @@ it('verifies a path without .md that itself ends in .md only when the listing is
   project.notes
     .flatMap((n) => n.lines)
     .forEach((l) => {
-      if (l.loc.line_id === 'aaaaaaaaaaaa') l.valid = { from: TODAY };
+      if (l.loc.line_id === baseId) l.valid = { from: TODAY };
     });
   expect(statuses()).toMatchObject([{ status: 'covered' }]);
   point(SHIPPING);
@@ -752,7 +789,7 @@ it('does not verify a name that two notes of the project share', async () => {
   refunds.title = 'Harbor shipping';
   const { upcoming } = compare(project, TODAY, TODAY);
   expect([...approvalChecks(project, upcoming, TODAY).values()]).toMatchObject([
-    { status: 'unknown', approval: { line: 'aaaaaaaaaaaa' } },
+    { status: 'unknown', approval: { line: baseId } },
   ]);
 });
 
@@ -771,7 +808,7 @@ it.each(['approval', 'withdrawal'] as const)(
     const panel = await preview();
     expect(panel).toHaveTextContent('Approval coverage unknown');
     expect(panel).not.toHaveTextContent(/Approval gap|Recorded approval|Confirmation needed/);
-    expect(within(panel).getByRole('link', { name: /aaaaaaaaaaaa/ })).toBeVisible();
+    expect(within(panel).getByRole('link', { name: new RegExp(baseId) })).toBeVisible();
     if (which === 'withdrawal')
       expect(within(panel).getByRole('link', { name: /bbbbbbbbbbbb/ })).toBeVisible();
     // The person said there is no source: that is evidence of its own kind.
