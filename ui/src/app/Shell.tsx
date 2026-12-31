@@ -45,7 +45,7 @@ import { useTheme } from '../theme/theme-context';
 import type { ThemePreference } from '../theme/theme-context';
 import { FEATURES } from './features';
 import { offerLocalToken } from './local-tab';
-import { useReadySession, useSession } from './session-context';
+import { SessionContext, useReadySession, useSession } from './session-context';
 import { useViewHref } from './useViewHref';
 
 const SHORTCUTS_KEY = 'exograph.shortcuts';
@@ -344,6 +344,7 @@ function useStoredSwitch(key: string): [boolean, (on: boolean) => void] {
 }
 
 export function Shell() {
+  const sessionCtx = useSession();
   const { mode } = useReadySession();
   useEffect(() => {
     if (mode !== 'local') return;
@@ -497,6 +498,12 @@ export function Shell() {
     () => ({ ...keyboard, registerOverlay: registerCapture }),
     [keyboard, registerCapture],
   );
+  // While quick capture or a recovered composer is open, suppress URL-driven composers
+  // inside views so browser history cannot open a competing composer alongside it.
+  const outletSession = useMemo(
+    () => (captureOpen ? { ...sessionCtx, suppressUrlComposer: true } : sessionCtx),
+    [captureOpen, sessionCtx],
+  );
 
   return (
     <KeyboardContext.Provider value={keyboard}>
@@ -563,7 +570,9 @@ export function Shell() {
                 </div>
               }
             >
-              <Outlet />
+              <SessionContext.Provider value={outletSession}>
+                <Outlet />
+              </SessionContext.Provider>
             </Suspense>
           </main>
         </div>

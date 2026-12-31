@@ -132,6 +132,7 @@ function startWith(
 export function CaptureForm({
   request,
   initialDraft: restored,
+  recovered: wasRecovered,
   words: carried,
   onWords,
   active = true,
@@ -145,6 +146,8 @@ export function CaptureForm({
 }: {
   request: ComposeRequest;
   initialDraft?: AddCaptureDraft | CorrectCaptureDraft | undefined;
+  /** True only when reopened from an interrupted sign-out (not an in-session handoff). */
+  recovered?: boolean | undefined;
   /** Words typed in an earlier step; else a correction starts from the line's own. */
   words: string;
   onWords: (words: string) => void;
@@ -182,7 +185,7 @@ export function CaptureForm({
   const { draft, setDraft, phase, note, openProblem, writeProblem, change, sent, checkNote } =
     composer;
   const [topic, setTopic] = useState(restored?.kind === 'add' ? restored.topic : '');
-  const [recovered] = useState(!!restored);
+  const [recovered] = useState(() => wasRecovered ?? !!restored);
   const found = useTopic(draft.vault, topic, isNew);
   const [picked, setPicked] = useState<{ topic: string; vault: string; note: string } | null>(null);
   const listing = useVaultListing(draft.vault);
@@ -197,6 +200,12 @@ export function CaptureForm({
         ? 'anchors'
         : 'unsourced';
   const lineId = request.line?.loc.line_id;
+  const correctionChanged =
+    recovered ||
+    attempted ||
+    words !== defaultWords ||
+    draft.unsourced !== '' ||
+    draft.evidence !== defaultEvidence;
   useLayoutEffect(() => {
     if (
       !activeCaptureRef ||
@@ -220,15 +229,8 @@ export function CaptureForm({
         unsourced,
       };
     } else {
-      if (!lineId) return;
+      if (!lineId || !correctionChanged) return;
       const { vault, evidence, unsourced } = draft;
-      const changed =
-        recovered ||
-        attempted ||
-        words !== defaultWords ||
-        unsourced !== '' ||
-        evidence !== defaultEvidence;
-      if (!changed) return;
       activeCaptureRef.current = {
         kind: 'correct',
         rootId: session.rootId,
@@ -252,10 +254,7 @@ export function CaptureForm({
     words,
     topic,
     lineId,
-    recovered,
-    attempted,
-    defaultWords,
-    defaultEvidence,
+    correctionChanged,
     request.vault,
     request.note,
   ]);
@@ -412,7 +411,7 @@ export function CaptureForm({
   };
 
   const currentCorrectionDraft = (): CorrectCaptureDraft | undefined => {
-    if (isNew || !lineId || !session.rootId) return undefined;
+    if (isNew || !lineId || !session.rootId || !correctionChanged) return undefined;
     return {
       kind: 'correct',
       rootId: session.rootId,

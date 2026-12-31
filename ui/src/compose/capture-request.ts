@@ -20,10 +20,13 @@ export interface AddCaptureDraft
   topic: string;
 }
 
-/** A quick-capture correction names its line and keeps only the person's inputs. */
+/** A quick-capture correction names its line (if chosen) and keeps only the person's inputs. */
 export interface CorrectCaptureDraft extends DraftBase, Pick<Draft, 'evidence' | 'unsourced'> {
   kind: 'correct';
-  line: LinePlace;
+  /** Omitted while choosing a replacement line again in FindMemory. */
+  line?: LinePlace | undefined;
+  /** True while following "Correct the current version" to the latest replacement. */
+  current?: boolean | undefined;
   words: string;
 }
 

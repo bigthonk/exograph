@@ -2,7 +2,7 @@
 // observation) after sign-in, bound to the authenticated session that reopened it.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 
 import { ApiError } from '../api/client';
 import type { AppendResult } from '../api/generated';
@@ -11,6 +11,7 @@ import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { ServerError } from '../components/RetryLater';
 import { LoadingState } from '../components/states';
+import { useAsOf } from '../inspector/useAsOf';
 import { inspectHref, type ComposeRequest } from '../provenance';
 import { destinationVisible } from './access';
 import type { CaptureRecovery, ComposerDraft } from './capture-request';
@@ -34,6 +35,8 @@ export default function RecoveredComposer({
       : null,
   );
   const reopen = useReopen(onClose);
+  const [params] = useSearchParams();
+  const { asOf } = useAsOf(params.get('as_of') ?? undefined);
   const { pathname } = useLocation();
   const navigate = useNavigate();
 
@@ -76,7 +79,13 @@ export default function RecoveredComposer({
   return (
     <SessionContext.Provider value={guarded}>
       {loaded ? (
-        <Composer request={loaded} initialDraft={draft} onDone={done} onCancel={cancel} />
+        <Composer
+          request={loaded}
+          initialDraft={draft}
+          asOf={asOf}
+          onDone={done}
+          onCancel={cancel}
+        />
       ) : draft.line ? (
         <LoadComposerLine draft={draft} line={draft.line} onLoaded={setLoaded} onCancel={cancel} />
       ) : null}

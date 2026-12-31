@@ -196,7 +196,7 @@ export function SessionProvider({
       } else if (draft.kind === 'correct') {
         requestCapture({
           mode: 'correct',
-          line: draft.line,
+          ...(draft.line ? { line: draft.line } : {}),
           recovery: { draft, api: bound, close },
         });
       } else {

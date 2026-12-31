@@ -39,8 +39,14 @@ type Step =
       current: boolean;
       kept: boolean;
       draft?: CorrectCaptureDraft | undefined;
+      recovered?: boolean | undefined;
     }
-  | { at: 'correct'; request: ComposeRequest; draft?: CorrectCaptureDraft | undefined }
+  | {
+      at: 'correct';
+      request: ComposeRequest;
+      draft?: CorrectCaptureDraft | undefined;
+      recovered?: boolean | undefined;
+    }
   | { at: 'saved'; result: AppendResult; from: ComposeRequest; title: string };
 
 function firstStep(request: QuickCaptureRequest): Step {
@@ -49,9 +55,10 @@ function firstStep(request: QuickCaptureRequest): Step {
     ? {
         at: 'load',
         line: request.line,
-        current: false,
+        current: Boolean(request.recovery?.draft.current),
         kept: false,
         draft: request.recovery?.draft,
+        recovered: Boolean(request.recovery),
       }
     : { at: 'find', kept: false };
 }
@@ -102,6 +109,29 @@ export default function QuickCapture({
     restored?.kind === 'correct' ? restored : undefined,
   );
   const [query, setQuery] = useState('');
+  const { activeCaptureRef } = context;
+  // Keep a carried correction draft registered while searching for another line.
+  useLayoutEffect(() => {
+    if (
+      !activeCaptureRef ||
+      step.at !== 'find' ||
+      step.kept ||
+      !carriedCorrection ||
+      !session.rootId ||
+      !destinationVisible(session, carriedCorrection.vault)
+    )
+      return;
+    const keptDraft: CorrectCaptureDraft = {
+      ...carriedCorrection,
+      rootId: session.rootId,
+      line: undefined,
+      current: undefined,
+    };
+    activeCaptureRef.current = keptDraft;
+    return () => {
+      if (activeCaptureRef.current === keptDraft) activeCaptureRef.current = null;
+    };
+  }, [activeCaptureRef, step, carriedCorrection, session]);
   const addField = useRef<HTMLElement>(null);
   const findField = useRef<HTMLElement>(null);
   const correctField = useRef<HTMLElement>(null);
@@ -126,9 +156,16 @@ export default function QuickCapture({
   const close = () => {
     if (form.current?.cancel() ?? true) finish();
   };
-  const choose = (line: LinePlace, kept = false, carried?: CorrectCaptureDraft) => {
-    const nextDraft = carried ? { ...carried, vault: line.vault, line } : undefined;
-    setStep({ at: 'load', line, current: false, kept, draft: nextDraft });
+  const choose = (
+    line: LinePlace,
+    kept = false,
+    carried?: CorrectCaptureDraft,
+    recovered = false,
+  ) => {
+    const nextDraft = carried
+      ? { ...carried, vault: line.vault, line, current: undefined }
+      : undefined;
+    setStep({ at: 'load', line, current: false, kept, draft: nextDraft, recovered });
   };
   const saved = (result: AppendResult, from: ComposeRequest, title: string) => {
     if (reopen.shows(result)) wrote.current = result;
@@ -203,8 +240,15 @@ export default function QuickCapture({
               query={query}
               onQuery={setQuery}
               first={findField}
+              restored={Boolean(restored) && !step.kept && Boolean(carriedCorrection)}
               onChoose={(line) => {
-                choose(line, step.kept, step.kept ? undefined : carriedCorrection);
+                const carried = step.kept ? undefined : carriedCorrection;
+                choose(
+                  line,
+                  step.kept,
+                  carried,
+                  Boolean(restored) && !step.kept && Boolean(carried),
+                );
               }}
               onCancel={close}
             />
@@ -222,9 +266,15 @@ export default function QuickCapture({
                         ...step.draft,
                         vault: loaded.vault,
                         line: { vault: loaded.vault, note: loaded.note, line_id: resolvedId },
+                        current: undefined,
                       }
                     : undefined;
-                setStep({ at: 'correct', request: loaded, draft: resolvedDraft });
+                setStep({
+                  at: 'correct',
+                  request: loaded,
+                  draft: resolvedDraft,
+                  recovered: step.recovered,
+                });
               }}
               onFind={() => {
                 if (step.draft) setCarriedCorrection(step.draft);
@@ -237,6 +287,7 @@ export default function QuickCapture({
             <CaptureForm
               key={`${step.request.line?.loc.line_id ?? ''} ${step.request.note}`}
               initialDraft={step.draft}
+              recovered={Boolean(step.recovered)}
               request={step.request}
               words={words}
               onWords={setWords}
@@ -254,7 +305,8 @@ export default function QuickCapture({
                   line,
                   current: true,
                   kept: false,
-                  draft: draft ? { ...draft, vault: line.vault, line } : undefined,
+                  draft: draft ? { ...draft, vault: line.vault, line, current: true } : undefined,
+                  recovered: step.recovered,
                 });
               }}
               onSaved={saved}
@@ -315,11 +367,12 @@ function LoadLine({
   useLayoutEffect(() => {
     if (!activeCaptureRef || !draft || !session.rootId || !destinationVisible(session, draft.vault))
       return;
-    activeCaptureRef.current = draft;
+    const keptDraft: CorrectCaptureDraft = { ...draft, line, current: current || undefined };
+    activeCaptureRef.current = keptDraft;
     return () => {
-      activeCaptureRef.current = null;
+      if (activeCaptureRef.current === keptDraft) activeCaptureRef.current = null;
     };
-  }, [activeCaptureRef, draft, session]);
+  }, [activeCaptureRef, draft, session, line, current]);
   useEffect(() => {
     // The control that led here is gone: the keys stay in the dialog.
     box.current?.focus();

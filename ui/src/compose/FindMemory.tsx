@@ -39,12 +39,14 @@ export function FindMemory({
   query,
   onQuery,
   first,
+  restored,
   onChoose,
   onCancel,
 }: {
   query: string;
   onQuery: (query: string) => void;
   first: RefObject<HTMLElement | null>;
+  restored?: boolean | undefined;
   onChoose: (line: LinePlace) => void;
   onCancel: () => void;
 }) {
@@ -172,6 +174,11 @@ export function FindMemory({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 pt-4 pb-4">
+        {restored ? (
+          <p role="status" className="text-md text-fg">
+            Draft restored. Choose the memory to correct to continue.
+          </p>
+        ) : null}
         <div>
           <label htmlFor={`${id}-query`} className="text-sm font-medium text-fg-muted">
             Which memory is wrong?

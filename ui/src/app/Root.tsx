@@ -24,8 +24,18 @@ export function Root() {
     if (!next.has('compose')) return;
     next.delete('compose');
     const search = next.toString();
+    // Never write a scrubbed `#token=` fragment back if React Router still cached it.
+    let hash = location.hash;
+    if (hash) {
+      const fragment = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash);
+      if (fragment.has('token')) {
+        fragment.delete('token');
+        const rest = fragment.toString();
+        hash = rest ? `#${rest}` : '';
+      }
+    }
     void navigate(
-      { pathname: location.pathname, search: search ? `?${search}` : '', hash: location.hash },
+      { pathname: location.pathname, search: search ? `?${search}` : '', hash },
       { replace: true, state: location.state as unknown },
     );
   }, [dropCompose, location, navigate]);

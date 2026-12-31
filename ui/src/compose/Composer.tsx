@@ -22,6 +22,7 @@ import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Kbd } from '../components/Kbd';
 import { modKeyLabel } from '../components/keys';
+import { REASON_NOT_A_PERSON, writeGate } from '../inspector/gate';
 import { useOverlay } from '../keyboard/useOverlay';
 import type { ComposeRequest, ComposerProps } from '../provenance';
 import {
@@ -154,7 +155,12 @@ function startWithComposer(request: ComposeRequest, restored?: ComposerDraft) {
   };
 }
 
-export function Composer(props: ComposerProps & { initialDraft?: ComposerDraft | undefined }) {
+export function Composer(
+  props: ComposerProps & {
+    initialDraft?: ComposerDraft | undefined;
+    asOf?: string | undefined;
+  },
+) {
   const owner = draftOwner(useReadySession());
   const { suppressUrlComposer } = useSession();
   const [openedAs] = useState(owner);
@@ -169,9 +175,13 @@ export function Composer(props: ComposerProps & { initialDraft?: ComposerDraft |
 function DraftForm({
   request,
   initialDraft: restored,
+  asOf,
   onDone,
   onCancel,
-}: ComposerProps & { initialDraft?: ComposerDraft | undefined }) {
+}: ComposerProps & {
+  initialDraft?: ComposerDraft | undefined;
+  asOf?: string | undefined;
+}) {
   // The frame's keys stay quiet while the composer is open; a `g` chord would drop the draft.
   useOverlay(true);
   const session = useReadySession();
@@ -321,12 +331,23 @@ function DraftForm({
       <p className="mt-1 text-sm text-danger">{writeProblem.message}</p>
     ) : null;
 
-  // Nothing is appended to a note that was not read to its end: until then Append is off.
+  // Nothing is appended while the write gate is closed (e.g. a past as_of date), or
+  // before the target note was read to its end: until then Append is off.
+  const gate =
+    draft.kind === 'new' && draft.vault === '' && !asOf
+      ? ({ open: true } as const)
+      : writeGate(session, draft.vault, asOf);
+  const closed = gate.open ? undefined : gate.hidden ? REASON_NOT_A_PERSON : gate.reason;
+  const mayWrite = useRef(gate.open);
+  useEffect(() => {
+    mayWrite.current = gate.open;
+  });
   const reading = readingText(note);
   const gone = note.state === 'existing' && note.gone;
   const unread = 'Nothing can be appended until the whole note was read.';
   const blocked =
     composer.decision.blocked ??
+    closed ??
     reading ??
     (phase === 'opening'
       ? 'Opening a write session…'
@@ -347,6 +368,7 @@ function DraftForm({
   const submit = async () => {
     if (
       composer.decision.blocked ||
+      closed !== undefined ||
       phase !== 'ready' ||
       sending.current ||
       reading !== undefined ||
@@ -360,7 +382,7 @@ function DraftForm({
     }
     sending.current = true;
     try {
-      const result = await composer.submit();
+      const result = await composer.submit(() => mayWrite.current);
       if (result) onDone(result);
       else setFocusSummary((n) => n + 1);
     } finally {

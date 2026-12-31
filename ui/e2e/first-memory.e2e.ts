@@ -373,34 +373,29 @@ test('correction drafts on an empty root survive a local restart in quick captur
       await expect(page.locator('body')).not.toContainText('Kestrel launches on Sunday');
       await expect(page.locator('body')).not.toContainText('sunday standup');
 
-      // Hold the lazy RecoveredComposer chunk and restart again before it resolves.
-      let releaseChunk = () => {};
-      const chunkHeld = new Promise<void>((resolve) => {
-        releaseChunk = resolve;
+      // Abort the first lazy RecoveredComposer chunk fetch (server down mid-load), then
+      // retry once the server is up and confirm recovery works without a page reload.
+      let chunkFails = 0;
+      await page.route(/RecoveredComposer-.*\.js$/, async (route) => {
+        chunkFails += 1;
+        if (chunkFails === 1) {
+          await route.abort();
+          return;
+        }
+        await route.continue();
       });
-      const chunkRequested = page.waitForRequest(/RecoveredComposer-.*\.js$/);
-      await page.route(
-        /RecoveredComposer-.*\.js$/,
-        async (route) => {
-          await chunkHeld;
-          await route.continue();
-        },
-        { times: 1 },
-      );
       await page.getByLabel('Token').fill(current.link());
       await page.getByRole('button', { name: 'Sign in' }).click();
-      await chunkRequested;
-      current = await restart();
-      releaseChunk();
-      await expect(heading(page, 'Sign in to the inspector')).toBeVisible();
-      await expect(page.getByText(/To recover your draft/)).toBeVisible();
-
-      await page.getByLabel('Token').fill(current.link());
-      await page.getByRole('button', { name: 'Sign in' }).click();
+      const retryDialog = page.getByRole('dialog', { name: 'Could not open the form' });
+      await expect(retryDialog).toBeVisible();
+      await expect(retryDialog.getByRole('alert')).toContainText('Your draft is kept');
+      await retryDialog.getByRole('button', { name: 'Try again' }).click();
       await expect(inspectorDialog).toHaveCount(1);
       await expect(inspectorDialog.getByText(/Draft restored/)).toBeVisible();
       await expect(text).toHaveValue(updated);
       await expect(where).toHaveValue('sunday standup');
+      expect(new URL(page.url()).hash).toBe('');
+      expect(new URL(page.url()).searchParams.get('compose')).toBeNull();
 
       // 3. A second restart without clicking Append still recovers the draft.
       current = await restart();
