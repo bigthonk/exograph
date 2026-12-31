@@ -132,7 +132,7 @@ make the test take the build from `EXOGRAPH` and run without the missing part.
   `eval/launch_archive/test.mjs`.
 - The tests under `scripts/`. CI runs those of `ci-scope`, `discovery`,
   `pages` and this folder in other steps, and none of the others.
-- The three files with `"run": false`. Two need a staged release archive
+- The four files with `"run": false`. Three need a staged release archive
   and one needs the `claude` and `codex` programs. Nor the skipped tests
   the list names.
 - Runs that call a model or a hosted service
