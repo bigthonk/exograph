@@ -116,6 +116,7 @@ function scrollRowIntoView(number: number): boolean {
 // ---- the action bar ----
 
 function ActionButton({
+  ref,
   gate,
   label,
   shortcut,
@@ -123,6 +124,7 @@ function ActionButton({
   reasonId,
   variant = 'secondary',
 }: {
+  ref?: React.Ref<HTMLButtonElement>;
   gate: WriteGate;
   label: string;
   shortcut: string;
@@ -133,6 +135,7 @@ function ActionButton({
   const disabled = !gate.open;
   return (
     <Button
+      ref={ref}
       variant={variant}
       aria-disabled={disabled || undefined}
       aria-describedby={disabled ? reasonId : undefined}
@@ -512,7 +515,22 @@ function WatchedNote({
     }, true);
   }, [update]);
 
+  // A panel action can move between drawer and sidebar while the form is up.
+  // Keep the ref, not the old button. On cancellation the drawer takes focus
+  // first, then the action. If the sidebar went away, return to the list.
+  const replaceButton = useRef<HTMLButtonElement>(null);
+  const endorseButton = useRef<HTMLButtonElement>(null);
+  const panelAction = useRef<typeof replaceButton | null>(null);
+  useEffect(() => {
+    if (compose || !panelAction.current) return;
+    const button = panelAction.current.current;
+    panelAction.current = null;
+    if (button) button.focus();
+    else focusList();
+  }, [compose, focusList]);
+
   const appended = (result: AppendResult) => {
+    panelAction.current = null;
     const ids = result.written.map((w) => w.line_id);
     setPending({
       ids,
@@ -645,7 +663,9 @@ function WatchedNote({
   // Close the drawer state itself on access denial so global shortcuts (j/k/Escape) stay
   // enabled and navigating to another line does not unexpectedly reopen a stale drawer.
   if (drawer === 'open' && lineAccessDenied) setDrawer('closed');
-  const effectiveDrawerShown = drawerShown && !lineAccessDenied;
+  // The drawer makes the app (including the composer) inert. Yield the modal
+  // to the form, keeping the drawer's place for Cancel or Escape.
+  const effectiveDrawerShown = drawerShown && !lineAccessDenied && !request;
   // A sticky refusal must never cover rows with empty space from the previous warning.
   const stickyRefusal = lineAccessDenied || noteRefused;
   // With no bookmark, selecting a row never adds anything before the list. A refused
@@ -1125,21 +1145,25 @@ function WatchedNote({
                   <div className="flex flex-col gap-2">
                     <div className="flex flex-wrap gap-2">
                       <ActionButton
+                        ref={replaceButton}
                         gate={gate}
                         variant="primary"
                         label={replacementAction(current.line.provenance)}
                         shortcut="c"
                         reasonId={`${reasonId}-line`}
                         onClick={() => {
+                          panelAction.current = replaceButton;
                           openSafeComposer('replace');
                         }}
                       />
                       <ActionButton
+                        ref={endorseButton}
                         gate={gate}
                         label="Endorse"
                         shortcut="e"
                         reasonId={`${reasonId}-line`}
                         onClick={() => {
+                          panelAction.current = endorseButton;
                           openSafeComposer('endorse');
                         }}
                       />
