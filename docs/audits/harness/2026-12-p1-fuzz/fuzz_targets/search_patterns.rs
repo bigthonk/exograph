@@ -1,9 +1,9 @@
 //! Fuzz target `search_patterns` (audit P1, check 1.10 run B): what a `search` (and a
 //! `history` pickaxe) does with its `query`, and what every tool does with a `path` or
 //! `repo` glob, through the public functions the tools call:
-//! `exograph::text::Pattern::regexes`, `exograph::text::Matcher`,
-//! `exograph::text::plan::plan` (the trigram requirement the index narrows by),
-//! `exograph::util::path_glob_match`, `path_glob_prefix` and `repo_glob_match`.
+//! `exo_text::plan::Pattern`, `exo_search::Matcher`,
+//! `exo_text::plan::plan` (the trigram requirement the index narrows by),
+//! `exo_history::glob::path_glob_match`, `path_glob_prefix` and `repo_glob_match`.
 //!
 //! Input: byte 0 picks the mode (words, literal, regex) and case sensitivity; the rest
 //! is split at NUL bytes into the query, a text (a file's content), a glob and a path,
@@ -22,10 +22,12 @@
 //! - `repo_glob_match` agrees with a direct reading of `Repos`.
 #![no_main]
 
-use exograph::text::plan::plan;
-use exograph::text::trigram::MAX_TERMS;
-use exograph::text::{Matcher, Pattern, SearchMode};
-use exograph::util::{path_glob_match, path_glob_prefix, repo_glob_match};
+use exo_cli::status::repo_glob_match;
+use exo_history::glob::{path_glob_match, path_glob_prefix};
+use exo_search::Matcher;
+use exo_text::plan::plan;
+use exo_text::plan::{Pattern, SearchMode};
+use exo_text::trigram::MAX_TERMS;
 use libfuzzer_sys::fuzz_target;
 
 fn segments(s: &str) -> Vec<&str> {
@@ -99,7 +101,7 @@ fn check_pattern(pattern: &Pattern, text: &str) {
         return;
     };
     let fast = matcher.match_text(text);
-    let slow = matcher.match_by_line(text);
+    let slow = exo_text::verify::match_by_line(&matcher, text);
     assert_eq!(
         fast, slow,
         "match_text and match_by_line differ for {pattern:?} on {text:?}"

@@ -1,16 +1,11 @@
 //! Fuzz target `vault_path`: the check a `note_append` path passes before anything is
-//! written (`check_note_path` and `locate` in `vault/append.rs`, crate-private),
-//! through the nearest public entry, the tool call itself:
-//! `exograph::mcp::call_tool(ctx, "note_append", ...)`, as a client reaches it over
-//! stdio, HTTP or `exograph call`. Also `exograph::util::path_skeleton`, the public
-//! folding the check applies to each segment.
+//! written, through `exo_mcp::session::run_tool` and the portable path predicates.
 //!
 //! The input, as UTF-8, is the `note` argument (with `.md` added when missing, so that
 //! the schema's `\.md$` pattern lets it through to the check). The call carries one
 //! observation without evidence and no `title`, so every path the check accepts is then
 //! refused by a later rule and nothing is ever written. The oracle:
-//! - the call never succeeds and never panics (`call_tool` catches a panic and answers
-//!   `internal` with "panicked"; libFuzzer's own panic hook aborts first in any case);
+//! - the call never succeeds and never panics;
 //!   any other `internal` answer is printed once per kind, `NON-CONTRACT ANSWER`;
 //! - a path the check lets through (any answer but `refused`) is a clean relative path
 //!   inside the vault: not absolute, no empty, `.` or `..` segment, no backslash or
@@ -22,16 +17,16 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-use exograph::mcp::{Ctx, call_tool};
-use exograph::store::testkit::{self, TestRoot};
+mod session;
 use libfuzzer_sys::fuzz_target;
 use serde_json::json;
+use session::{Session, write};
 
 const CONFIG: &str = "schema = 2\norganisation = \"alex\"\n\n[people.alex]\n\n[agents.claude-code]\nowner = \"person:alex\"\n";
 
 struct World {
     _dir: tempfile::TempDir,
-    ctx: Ctx,
+    ctx: Session,
     vault_dir: PathBuf,
     before: Vec<std::ffi::OsString>,
     internal_seen: std::collections::BTreeSet<String>,
@@ -48,15 +43,16 @@ fn entries(dir: &std::path::Path) -> Vec<std::ffi::OsString> {
 
 fn world() -> World {
     let dir = tempfile::tempdir().expect("a temporary directory");
-    let t = TestRoot::with_config(dir.path().join("root"), CONFIG).in_vault("person/alex");
-    t.write_note(
+    let root = dir.path().join("root");
+    write(&root, "exograph.toml", CONFIG);
+    let vault_dir = root.join("vaults/person/alex");
+    write(
+        &vault_dir,
         "projects/p.md",
         "# P\n\n- [fact] Hello #stated (unsourced - owner fiat, chat)\n",
     );
-    t.write_note("sources/real.md", "# Real\n\nm1 Sam: hello.\n");
-    let vault_dir = t.vault().vault_dir();
-    let ctx = testkit::open(t.root.clone(), Some("claude-code".to_string()), false)
-        .expect("open a session");
+    write(&vault_dir, "sources/real.md", "# Real\n\nm1 Sam: hello.\n");
+    let ctx = Session::new(&root, Some("agent:claude-code"));
     let before = entries(&vault_dir);
     World {
         _dir: dir,
@@ -92,13 +88,12 @@ fn looks_clean(note: &str) -> Result<(), String> {
         return Err("not a .md file".into());
     }
     for d in dirs {
-        if d.starts_with('.') || exograph::util::path_skeleton(d).starts_with('.') {
+        if d.starts_with('.') || exo_write::skeleton::looks_hidden(d) {
             return Err(format!("hidden directory {d:?}"));
         }
     }
     if let Some(first) = dirs.first()
-        && (first.eq_ignore_ascii_case("sources")
-            || exograph::util::path_skeleton(first) == "sources")
+        && (first.eq_ignore_ascii_case("sources") || exo_write::skeleton::looks_like_sources(first))
     {
         return Err(format!("first directory {first:?} is sources"));
     }
@@ -110,7 +105,8 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     for segment in text.split('/') {
-        let _ = exograph::util::path_skeleton(segment);
+        let _ = exo_write::skeleton::looks_hidden(segment);
+        let _ = exo_write::skeleton::looks_like_sources(segment);
     }
     let note = if text.ends_with(".md") {
         text.to_string()
@@ -123,15 +119,14 @@ fuzz_target!(|data: &[u8]| {
             "note": note,
             "observations": [{"category": "fact", "text": "x", "provenance": "stated"}],
         });
-        let answer = call_tool(&mut w.ctx, "note_append", &args);
+        let answer = w.ctx.call("note_append", &args);
         let error = match answer {
             Ok(v) => panic!("note_append without evidence succeeded for {note:?}: {v}"),
             Err(e) => e,
         };
-        if let exograph::Error::Internal(message) = &error {
+        if error.code == "internal" {
+            let message = &error.message;
             assert!(!message.contains("panicked"), "note {note:?}: {message}");
-        }
-        if error.code() == "internal" {
             // An answer outside the contract's codes that is not a panic (an I/O error,
             // say): logged once per kind for the report, not a crash.
             let kind: String = format!("{error:?}").chars().take(48).collect();
@@ -139,10 +134,10 @@ fuzz_target!(|data: &[u8]| {
                 eprintln!("NON-CONTRACT ANSWER for note {note:?}: {error:?}");
             }
         }
-        if error.code() != "refused" {
+        if error.code != "refused" {
             // The schema may refuse the argument before the check (invalid_argument on
             // `note`); only an answer about a later rule says the check passed.
-            let about_note = format!("{error:?}").contains("field: \"note\"");
+            let about_note = error.extra.get("field").and_then(|v| v.as_str()) == Some("note");
             if !about_note && let Err(why) = looks_clean(&note) {
                 panic!("the path check let {note:?} through ({why}); answer {error:?}");
             }

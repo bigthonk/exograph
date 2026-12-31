@@ -1,7 +1,7 @@
 //! Fuzz target `note`: the note parser (`vault/parse.rs`: lines, fences, headings,
 //! observation tokens, relations, wiki links, `src:` citations, `code://` anchors)
-//! through `exograph::vault::parse_note`, and the anchor reader through
-//! `exograph::vault::parse_anchor`. Reachable in the product as a file in a vault (the
+//! through `exo_vault::parse_note`, and the anchor reader through
+//! `exo_vault::parse_anchor`. Reachable in the product as a file in a vault (the
 //! indexer and `read`) and, for anchors, as the `anchor` argument of the `read` tool.
 //!
 //! The first byte picks the note's path (a derived note, a source note, a note at the
@@ -10,8 +10,7 @@
 
 use libfuzzer_sys::fuzz_target;
 
-// The shared oracle, included as text: the repository allows no #[path] attribute
-// (tests/audit_p0_10.rs).
+// The shared note parser oracle.
 mod common {
     include!("common.rs");
 }
@@ -33,7 +32,7 @@ fuzz_target!(|data: &[u8]| {
     // Every `code://` in the text, read as an anchor from that point.
     let text = String::from_utf8_lossy(bytes);
     for (at, _) in text.match_indices("code://") {
-        if let Some(anchor) = exograph::vault::parse_anchor(&text[at..], common::REPO_IDS) {
+        if let Some(anchor) = exo_vault::parse_anchor(&text[at..], common::REPO_IDS) {
             assert!(
                 text[at..].starts_with(anchor.raw.as_str()),
                 "anchor raw is not a prefix of its input"

@@ -1,12 +1,11 @@
 //! Fuzz target `tool_args` (audit P1, check 1.10 run B): the arguments of every tool,
-//! through the public call path `exograph::mcp::call_tool`, which is what a client
+//! through the public call path `exo_mcp::session::run_tool`, which is what a client
 //! reaches over stdio, HTTP or `exograph call`. That path validates the arguments
-//! against the tool's schema, applies the cross-field rules, runs the tool under a
-//! panic guard and bounds the answer.
+//! against the tool's schema, applies the cross-field rules, runs the tool and bounds the answer.
 //!
 //! The world is built once per process, in a temporary directory: one repository of
 //! four commits (Rust, TypeScript, Python, Markdown; a branch, a tag, a git note),
-//! mirrored and indexed by `sync_all`; the vault `person/alex` with notes, a source and
+//! mirrored and indexed by `sync`; the vault `person/alex` with notes, a source and
 //! an anchor; `org` with one note; and the vault `person/sam`, which no session here
 //! may read, holding the marker `zqxsamsecret`.
 //!
@@ -14,8 +13,7 @@
 //! for alex, alex, or no caller); the rest, parsed as JSON, is the arguments. Input that
 //! is not JSON is skipped.
 //!
-//! The oracle, beyond "no panic" (libFuzzer's panic hook aborts even inside the tool's
-//! own `catch_unwind`, so a caught panic is still a crash here):
+//! The oracle also checks the returned object and files on disk.
 //! - an error carries a contract code; an `internal` answer is printed once per kind,
 //!   `NON-CONTRACT ANSWER`, for the report;
 //! - no answer, success or error, holds the marker of `person/sam`;
@@ -30,10 +28,11 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use exograph::git::testkit::TestRepo;
-use exograph::mcp::{Ctx, call_tool};
-use exograph::store::testkit::{self, CONFIG_HEAD, TestRoot, wait_for_lease};
-use exograph::store::{SyncOptions, sync_all};
+mod fixture;
+mod session;
+use exo_tools::sync::{SyncOptions, sync};
+use session::{Session, write};
+const CONFIG_HEAD: &str = "schema = 2\norganisation = \"alex\"\n\n[people.alex]\n\n[agents.test-agent]\nowner = \"person:alex\"\n";
 use libfuzzer_sys::fuzz_target;
 use serde_json::Value;
 
@@ -96,7 +95,7 @@ class Ledger:
 
 struct World {
     _dir: tempfile::TempDir,
-    sessions: Vec<Ctx>,
+    sessions: Vec<Session>,
     root_dir: PathBuf,
     sam_dir: PathBuf,
     root_before: Vec<std::ffi::OsString>,
@@ -117,39 +116,22 @@ fn entries(dir: &Path) -> Vec<std::ffi::OsString> {
 
 fn world() -> World {
     let dir = tempfile::tempdir().expect("a temporary directory");
-    let mut repo = TestRepo::init(dir.path().join("upstream"));
-    repo.set_time(1_780_000_000);
-    repo.write("src/price.rs", PRICE_RS);
-    repo.write("README.md", "# Payments\n\nThe price service.\n");
-    let first = repo.commit("Add the price function\n\nThe pricing client returns the base price.");
-    repo.branch("release");
-    repo.write("web/quote.ts", QUOTE_TS);
-    repo.commit_as("Show the quote", "Grace Fixture", "grace@example.test");
-    repo.write("py/tax.py", TAX_PY);
-    repo.write(
-        "docs/rounding.md",
-        "# Rounding\n\nAmounts are rounded down.\n",
-    );
-    let third = repo.commit("Add tax\n\nCo-authored-by: Claude <noreply@example.test>");
-    repo.tag("v1.0", Some("first release"));
-    repo.add_note(
-        "refs/notes/ai",
-        &third,
-        "agent: claude-code\nmodel: anthropic/claude\n",
-    );
-    repo.write("src/price.rs", &PRICE_RS.replace("* 2", "* 3"));
-    repo.commit("Triple the quote");
-
+    let root_dir = dir.path().join("root");
+    let upstream = dir.path().join("upstream");
+    let first = fixture::history(&root_dir, &upstream);
     let config = format!(
         "{CONFIG_HEAD}\n[people.sam]\n\n[[repo]]\nurl = {:?}\nid = {REPO:?}\nrefs = [\"HEAD\", \"release\"]\n",
-        repo.url()
+        upstream
     );
-    let t = TestRoot::with_config(dir.path().join("root"), &config).in_vault("person/alex");
-    t.write_note(
+    write(&root_dir, "exograph.toml", &config);
+    let vault = root_dir.join("vaults/person/alex");
+    write(
+        &vault,
         "sources/reviews/pricing-review.md",
         "---\ntitle: Pricing review\ntype: meeting\n---\n# Pricing review\n\nm1 Alex: every price lookup goes through the pricing client.\n",
     );
-    t.write_note(
+    write(
+        &vault,
         "projects/pricing.md",
         &format!(
             "---\ntitle: Pricing\ntype: project\n---\n# Pricing\n\n## Observations\n\n\
@@ -158,11 +140,11 @@ fn world() -> World {
              ## Relations\n\n- depends_on [[Claims]]\n"
         ),
     );
-    t.write_note(
+    write(
+        &vault,
         "projects/claims.md",
         "# Claims\n\n## Observations\n\n- [fact] Claims are priced with the pricing client #stated (by:alex 2026-09-12) (unsourced - owner fiat, planning 2026-09-12) (2026-09-12)\n",
     );
-    let root_dir = t.root.dir().to_path_buf();
     std::fs::create_dir_all(root_dir.join("vaults/org/teams")).expect("org dir");
     std::fs::write(
         root_dir.join("vaults/org/teams/payments.md"),
@@ -180,16 +162,14 @@ fn world() -> World {
     .expect("sam note");
 
     {
-        let lease = wait_for_lease(&t.root);
-        let report = sync_all(&t.root, &lease, &SyncOptions::default()).expect("sync");
+        let config = exo_config::Config::load(&root_dir).unwrap();
+        let report = sync(&root_dir, &config, &SyncOptions::default()).expect("sync");
         assert!(report.ok(), "{report:#?}");
     }
     let sessions = vec![
-        testkit::open(t.root.clone(), Some(testkit::AGENT.to_string()), false)
-            .expect("agent session"),
-        testkit::open(t.root.clone(), Some(testkit::PRINCIPAL.to_string()), false)
-            .expect("person session"),
-        testkit::open(t.root.clone(), None, false).expect("code session"),
+        Session::new(&root_dir, Some("agent:test-agent")),
+        Session::new(&root_dir, Some("person:alex")),
+        Session::new(&root_dir, None),
     ];
     let root_before = entries(&root_dir);
     let sam_before = entries(&sam_dir);
@@ -219,7 +199,7 @@ fuzz_target!(|data: &[u8]| {
     WORLD.with(|w| {
         let mut w = w.borrow_mut();
         let pick = usize::from(*session) % w.sessions.len();
-        let answer = call_tool(&mut w.sessions[pick], tool, &args);
+        let answer = w.sessions[pick].call(tool, &args);
         match &answer {
             Ok(value) => {
                 assert!(value.is_object(), "{tool} answered a non-object: {value}");
@@ -230,21 +210,20 @@ fuzz_target!(|data: &[u8]| {
                 );
                 // fit_answer bounds the answer; allow slack for the parts it keeps.
                 assert!(
-                    text.len() <= exograph::mcp::support::ANSWER_MAX_BYTES + 16 * 1024,
+                    text.len() <= exo_cli::ANSWER_MAX_BYTES + 16 * 1024,
                     "{tool} answer of {} bytes",
                     text.len()
                 );
             }
             Err(error) => {
-                let shown = format!("{error} {error:?} {}", error.to_json());
+                let shown = exo_json::to_string(&error.to_json());
                 assert!(
                     !shown.contains(MARKER),
                     "{tool} {args} error names person/sam: {shown}"
                 );
-                if let exograph::Error::Internal(message) = error {
+                if error.code == "internal" {
+                    let message = &error.message;
                     assert!(!message.contains("panicked"), "{tool} {args}: {message}");
-                }
-                if error.code() == "internal" {
                     let kind: String = format!("{tool} {error:?}").chars().take(64).collect();
                     if w.internal_seen.insert(kind) {
                         eprintln!("NON-CONTRACT ANSWER {tool} {args}: {error:?}");

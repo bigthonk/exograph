@@ -2,7 +2,7 @@
 // parse, beyond "it returns". A broken assertion aborts the run like a panic, and
 // libFuzzer keeps the input under artifacts/.
 
-use exograph::vault::{ParsedNote, parse_anchor, parse_note};
+use exo_vault::{ParsedNote, parse_anchor, parse_note};
 
 /// The repository ids the targets configure, so that anchors split by a known id too.
 pub const REPO_IDS: &[&str] = &["example.test/acme/payments", "example.test/acme"];
@@ -17,7 +17,7 @@ pub fn check_note(path: &str, bytes: &[u8]) -> ParsedNote {
         "parse_note is not deterministic"
     );
 
-    let lines = u32::try_from(exograph::text::count_lines(bytes)).unwrap_or(u32::MAX);
+    let lines = u32::try_from(exo_text::verify::count_lines(bytes)).unwrap_or(u32::MAX);
     assert_eq!(
         note.lines, lines,
         "ParsedNote.lines differs from count_lines"
