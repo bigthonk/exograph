@@ -447,6 +447,8 @@ fn every_link_leads_somewhere() {
                             "",
                             "/issues",
                             "/releases/latest",
+                            // The migration and backup instructions for 0.1.0 users.
+                            "/releases/tag/v0.2.0",
                             "/releases/latest/download/install.sh",
                             "/releases/latest/download/SHA256SUMS",
                         ]
