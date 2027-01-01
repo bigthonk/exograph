@@ -48,36 +48,36 @@ This is why I started with memory. What I want to remember is the relationship b
 
 ## Why I’m building Exograph
 
-The labs already ship memory. I like being able to pick up a conversation without explaining myself all over again. Where that memory falls short for me is precisely where the work gets interesting.
+I’m building Exograph with a crew of frontier models. Sometimes I wonder how much of the agreement I see between them I’ve arranged myself.
 
-Suppose I ask Claude to investigate a problem, Codex to implement a fix and a test runner to check it. Six months later I want to know why we chose that fix. Which part was my decision? Which part was Claude’s best guess? What did the test actually establish? I need the next tool I use to be able to follow that history, even if it comes from a lab I’ve never used before.
+Suppose Claude finds a bug and suggests a cause. I ask Codex to take a look. It agrees. How much that agreement means depends in part on what I put in the message. Did I send Codex the failing test alone, or did I include Claude’s explanation?
 
-I don’t get that kind of provenance across tools from the built-in memories I’ve tried. And I’m already using several of these systems at once. I run into the boundaries between them every day, long before I consider switching providers.
+Six months from now, I want whoever is working on that code to have both. I want them to be able to run the test against the version that failed, read the argument we had about the cause and see what finally changed our minds.
 
-That strikes me as a particularly powerful form of vendor lock-in. Every time I teach an assistant something useful, I make it a little more expensive to leave. Given enough time, I might find myself choosing a model because of what it remembers about my work, even when I’d prefer a different model for the job.
+That’s the memory I’m building. Exograph is open source. It lets people and agents record observations, distinguish a guess from a decision and follow a correction back to the evidence. A claim about code can point to a particular function at a particular commit. You decide which parts of that history to share and with whom.
 
-I want that investment to compound in the organization that did the work. I think every organization will need a memory it can bring to whichever tools it chooses. I still expect the labs to offer something like this soon. I’m building Exograph in the open because I want to use it now and learn from other people trying to solve the same problem.
+I’m quite sure I want to save Claude’s explanation. I’m much less sure when I want Codex to read it.
 
-Today, Exograph lets people and agents record what they know, distinguish an inference from a decision, cite sources and follow corrections. A claim about code can point to a particular function at a particular commit. I can change the model I’m using and keep that history.
+## Can intelligence learn how to organize itself?
 
-Eventually I want independently run Exograph nodes to connect. A research group could publish a result and an engineering team could link a design decision to it without giving the researchers access to its internal discussions. If the result changed, the engineering team would have a way to find the work it needed to reconsider.
+Suppose I ask you for a second opinion. Do I tell you mine first?
 
-At enough scale, I think that starts to look like a distributed knowledge graph of the world. People could disagree about what an observation means and still share the observation. In fact, that’s one of the things I’d most like to preserve.
+There are days when a sentence from you would save me six months. There are other days when I’d be grateful if you’d let me spend ten minutes with a problem before telling me what everybody else thinks.
 
-## The question nobody asked
+I’d like to know how to tell those days apart.
 
-Disagreements are also where I’d look for the next experiment.
+We’ve spent an extraordinary amount of effort learning how to make individual models more intelligent. I’m interested in how much intelligence we might gain by learning how to connect them.
 
-Go back to the lab one more time. Two teams get the same surprising result. They used different models, so it looks like one team has confirmed the other. But both relied on the same test. What happens if they change the test?
+Imagine keeping the same people, the same models and the same budget for a year. How much better could we become at solving unfamiliar problems simply by changing what we share, when we share it and who we share it with?
 
-If both teams cite that test in the memory they share, Exograph can already show you both results. You still have to think to look. What I want next is for Exograph to spot the connection, ask for the experiment and bring the result back to the people whose decisions depend on it.
+And suppose we could learn how to make those arrangements better.
 
-I’m starting with the decisions. If two agents disagree about something a team is about to act on, I want Exograph to propose the test that would tell them apart. A third agent repeating the first one’s source shouldn’t break the tie. The team should set the rule for who does. Sometimes that’s an independent reviewer. Sometimes it has to be a person, and no agent should be able to stand in for them. Whatever they choose, the observations stay as they were recorded and so does the argument that lost.
+A team might discover that its members make better decisions when they investigate a problem independently before exchanging explanations. It might subsequently discover the circumstances under which that practice wastes everyone’s time.
 
-Some of the best questions don’t belong to a decision yet. A lab with machines sitting idle overnight could use them to explore, or set aside a budget for it. I want that to be off until somebody turns it on. It should stay off when there’s nothing to spare and no budget, or when Exograph can’t tell. It should make way as soon as the lab needs its machines back. Most nights the right answer may be that there’s nothing worth asking.
+Now the team has two histories worth preserving. One concerns what it learned about the world. The other concerns what it learned about finding things out.
 
-The lab would decide which notes Exograph can read, whether any of them go to a model and which experiments it may ask for. Asking wouldn’t give it permission to run one, and a finished experiment wouldn’t change anybody’s decision by itself.
+I want Exograph to be capable of representing both.
 
-Exograph doesn’t ask questions or settle disagreements yet. What I have today is the record both depend on, where an observation, a guess and a disagreement can each keep their own source.
+Because if we can preserve, examine and improve the relationships through which intelligence operates, we might be able to give future generations of people and machines something considerably more valuable than a record of our discoveries.
 
-I said the lab learned something when its behavior changed. I think it learns the most when someone finds a better question to ask. I’d love for the memory to be the one that finds it.
+We might give them a better way to discover things for themselves.

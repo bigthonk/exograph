@@ -68,7 +68,7 @@ for (const width of [390, 1280]) {
 
 test('going back to #markdown shows it again', async t => {
   const page = await visit(t, home + '#markdown');
-  await page.getByRole('link', { name: 'Install Exograph' }).click();
+  await page.getByRole('contentinfo').getByRole('link', { name: 'Install', exact: true }).click();
   await heading(page).evaluate(summary => { summary.parentElement.open = false; });
   await page.goBack();
   await expect(lines(page)).toBeVisible();
@@ -83,7 +83,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       try {
         await page.getByRole('link', { name: 'Benchmarks' }).click();
         await expect(caption).toBeInViewport({ ratio: 1 });
-        await page.getByRole('link', { name: 'Install Exograph' }).click();
+        await page.getByRole('contentinfo').getByRole('link', { name: 'Install', exact: true }).click();
         await details.evaluate(el => { el.open = false; });
         await expect(caption).toBeHidden();
         // Listen before Back to catch instant scrolling too. Only an unchanged

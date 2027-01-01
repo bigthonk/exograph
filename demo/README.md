@@ -5,7 +5,7 @@
 Try the [simulated replay](https://exograph.ai/demo/) or explore the
 [decision stories](https://exograph.ai/scenarios/). The replay uses the
 [versioned sample](memory/replay-v1.json) below and calls no model. You can also
-[open it offline](../README.md#try-a-handoff-without-installing).
+open `site/demo/index.html` offline from a checkout.
 [About the page](../site/demo/README.md).
 
 ## Try a handoff offline

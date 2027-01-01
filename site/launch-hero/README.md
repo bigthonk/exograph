@@ -1,6 +1,6 @@
 # Homepage
 
-The opening is text only. The interactive graph lives in Atlas.
+The homepage animates the same public history as Atlas. The silent film loads on request.
 
 Follow the [local checks](../README.md#check-the-launch-locally) or run
 `node --test site/launch-hero/hero.test.mjs` after installing the UI browser

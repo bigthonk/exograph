@@ -26,8 +26,8 @@ Local stand-ins capture Claude Code and Codex registration on the same root
 under a symlinked temporary directory. Separate `exograph call` processes
 save the two statements, search
 and read as both clients, then check again after sync. Chromium opens the real
-local Atlas and searches for Kestrel. Only invented data in a temporary root is
-used. The checks never run the public installer, connect an assistant account
+local Atlas and searches for `builds`. The temporary root contains only the sample
+build history. The checks never run the public installer, connect an assistant account
 or call a model. Keep the UI sign-in link private.
 
 ## Five-minute facilitator script
@@ -42,10 +42,10 @@ details or transcripts are needed.
 | Target | Say or check |
 | --- | --- |
 | 0:00–1:00 | “Connect the sample.” Start the clock. Check registration, root, restart and `/mcp`. |
-| 1:00–2:00 | “Give Claude the first message.” Look for an Exograph write and Thursday read back. |
-| 2:00–3:00 | “Move the launch.” Check Friday points back to Thursday in one note. |
-| 3:00–4:00 | “Start fresh. Ask only the question. What changed and who said so?” Check both tool calls and distinguish Alice from the writer. |
-| 4:00–5:00 | “Show me the note in Atlas.” Stop the clock on the single Kestrel result. |
+| 1:00–2:00 | “Give Claude the first message.” Look for a write and a read of the v0.2.0 build history. |
+| 2:00–3:00 | “Bring the note up to date.” Check that the PR #1555 entry links back to the original. |
+| 3:00–4:00 | “Start fresh. Ask only the question. What changed at the root?” Check both citations and confirm the download already used portable Rust. |
+| 4:00–5:00 | “Show me the note in Atlas.” Stop the clock on the single `builds` result. |
 
 Record elapsed seconds at each checkpoint, including retries. At five minutes
 mark any unfinished steps, continue and record the actual finish or where it
@@ -54,7 +54,7 @@ Leave switching clients outside the clock. Finish with the cleanup section.
 
 ## Measured locally
 
-One automated run on Linux on 2026-12-25 with the portable UI build at
+One automated run of the previous example on Linux on 2026-12-25 with the portable UI build at
 `c2983713e` (Cargo dev profile with `CARGO_PROFILE_DEV_OPT_LEVEL=1`)
 took **199 ms** from init through both fresh readers and **570 ms**
 from sync through the Atlas result, including browser launch. The test prints

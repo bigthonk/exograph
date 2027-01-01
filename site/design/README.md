@@ -131,7 +131,8 @@ The tests compare this list with the files.
 | File | Shared declarations |
 |---|---|
 | `agents/agents.css` | `--measure` `--radius` `--radius-large` `--rule` `--space-2` `--space-3` `--space-4` `--text-heading` `--text-title` `--width-page` |
-| `atlas/atlas.css` | `--mono` `--space-4` `--text-heading` `--text-title` |
+| `atlas/atlas.css` | Local properties only |
+| `motion.css` | `--mono` |
 | `engineering/engineering.css` | `--rule` `--space-2` `--space-3` `--space-5` |
 | `start/start.css` | `--mono` `--radius` `--rule` `--space-1` `--space-2` `--space-3` `--space-4` `--space-5` `--space-6` `--text-heading` `--text-lead` `--text-title` `--width-page` |
 

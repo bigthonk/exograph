@@ -1,95 +1,37 @@
 <!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
-  <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Explore a fictional launch in Exograph Atlas. Follow Alice’s correction from Thursday to Friday and see what a second assistant finds.">
-  <link rel="canonical" href="https://exograph.ai/atlas/">
-  <meta property="og:type" content="website">
-  <meta property="og:title" content="Kestrel launch · Exograph Atlas">
-  <meta property="og:description" content="Trace a corrected decision through a fictional graph with two simulated assistants.">
-  <meta property="og:url" content="https://exograph.ai/atlas/">
-  <meta property="og:image" content="https://exograph.ai/social/card.png">
-  <meta property="og:image:alt" content="The model is one node.">
-  <meta name="twitter:card" content="summary_large_image">
-  <title>Kestrel launch · Exograph Atlas</title>
-  <link rel="icon" href="../favicon.svg">
-  <link rel="stylesheet" href="../style.css">
-  <link rel="stylesheet" href="atlas.css">
-  <script defer src="kestrel.js"></script>
-  <script defer src="atlas.js"></script>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'">
+<meta name="referrer" content="no-referrer"><title>Atlas · Building Exograph</title>
+<link rel="icon" href="../favicon.svg"><link rel="stylesheet" href="atlas.css"><script defer src="../history.js"></script><script defer src="atlas.js"></script><link rel="canonical" href="https://exograph.ai/atlas/">
+<meta name="description" content="Explore Exograph’s public development history. Search 948 merged pull requests, follow changes to shared files and inspect the original code reviews.">
+<meta property="og:url" content="https://exograph.ai/atlas/">
+<meta property="og:title" content="Atlas · Building Exograph">
+<meta property="og:type" content="website">
+<meta property="og:description" content="Explore Exograph’s development through 948 merged pull requests and the files they changed.">
+<meta property="og:image" content="https://exograph.ai/social/card.png">
+<meta property="og:image:alt" content="The model is one node.">
+<meta name="twitter:card" content="summary_large_image">
 </head>
 <body>
-  <header>
-    <div class="band top">
-      <a class="name" href="../index.html"><img src="../favicon.svg" width="32" height="32" alt="">Exograph <span> / Atlas</span></a>
-      <span class="small">Fictional replay</span>
-    </div>
-  </header>
-  <main class="band">
-    <h1>Kestrel <em>launch</em></h1>
-    <p class="small">Scout and Relay are simulated assistants. No vault is connected.</p>
-    <div id="fallback">
-      <p>The interactive graph needs JavaScript and the Kestrel sample. Here’s the story.</p>
-      <p>Alice set the launch for Thursday 3 June 2027 at the planning meeting.
-        On the rollout call she moved it to Friday 4 June 2027, when both store listings are open.</p>
-      <p>In a new session Relay finds Alice’s Friday decision and sees Thursday as history.
-        Relay links launch week to the trail reports and the first screen. Its suggestion
-        about the store text is an inference.</p>
-    </div>
-    <div id="atlas" hidden>
-      <section class="map" aria-label="Launch graph">
-        <div class="tools">
-          <span id="counts"></span>
-          <button id="back" hidden>Back to atlas</button>
-          <div role="group" aria-label="Zoom">
-            <button id="out" aria-label="Zoom out">−</button>
-            <button id="fit" aria-label="Fit atlas" title="Fit atlas">100%</button>
-            <button id="in" aria-label="Zoom in">+</button>
-          </div>
-        </div>
-        <div id="viewport">
-          <div id="world">
-            <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none"></svg>
-          </div>
-        </div>
-        <p class="small" id="hint">Select a point to see its connections.</p>
-      </section>
-      <div class="timeline" role="group" aria-label="Replay controls">
-        <button id="play">Replay</button>
-        <div id="steps" role="group" aria-label="Jump to a moment">
-          <button>Plan</button>
-          <button>Maps</button>
-          <button>Access</button>
-          <button>Reports</button>
-          <button>Checklist</button>
-          <button>Screen</button>
-          <button>Correction</button>
-          <button>Handoff</button>
-          <button>Growth</button>
-        </div>
-        <button id="reset">Reset</button>
-      </div>
-      <section id="detail" role="status" aria-atomic="true">
-        <p id="kind"></p>
-        <h2 id="title"></h2>
-        <p id="story"></p>
-        <p id="summary"></p>
-        <blockquote>
-          <p id="excerpt"></p>
-          <footer id="source"></footer>
-        </blockquote>
-        <ul id="relations"></ul>
-      </section>
-    </div>
-    <p>Release 0.2.0 includes Atlas: run <code>exograph ui --open</code>. Release 0.1.0 doesn’t include Atlas.</p>
-    <nav aria-label="Next steps">
-      <a class="button" href="../index.html#install">Install Exograph</a>
-      <a href="../start/index.html">Quickstart</a>
-      <a href="../demo/index.html">Try the original demo</a>
-    </nav>
-  </main>
-</body>
-</html>
+<header><a href="../index.html"><img alt="" width="29" height="29" src="../favicon.svg">Exograph</a><span>Atlas</span><a class="source" href="https://github.com/bigthonk/exograph/commits/e4bbdf52/">bigthonk/exograph ↗</a></header>
+<section id="fallback"><h1>Building Exograph</h1><p>This graph needs JavaScript and the public history file. You can also trace the change directly on GitHub.</p><p><a href="https://github.com/bigthonk/exograph/pull/1555">#1555 · Retiring SQLite</a> and <a href="https://github.com/bigthonk/exograph/pull/5">#5 · The native rewrite</a> touched the same build file.</p></section>
+<main id="atlas" hidden>
+<aside><div id="searchbox"><input id="search" type="search" autocomplete="off" aria-label="Find a pull request" placeholder="Search changes or #PR"><div id="results" hidden></div></div>
+<section id="welcome"><h1>Building<br><em>Exograph.</em></h1>
+<p>Each point is a merged pull request. Lines connect changes that touched the same files. Pick a point to follow the work.</p>
+<h2>Start with a change</h2>
+<button data-id="1555">Retiring SQLite <span>#1555</span></button>
+<button data-id="524">A stronger proof <span>#524</span></button>
+<button data-id="837">Finding corrections in Atlas <span>#837</span></button>
+</section>
+<section id="detail" hidden><button id="clear">← All changes</button><h2 id="stamp"></h2><h3 id="title" tabindex="-1"></h3><a id="open" target="_blank" rel="noopener">Open pull request ↗</a><div id="links"></div></section>
+</aside>
+<div class="map"><canvas id="sky" aria-label="Development graph. Search by title or use the timeline to inspect a change."></canvas>
+<div id="tip" hidden></div>
+<div class="tools"><button id="minus" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="plus" aria-label="Zoom in">+</button></div>
+<div id="day"></div>
+</div>
+<div class="timeline"><button id="toggle">Ⅱ</button><button id="prev" aria-label="Previous merge">‹</button><input id="slider" type="range" aria-label="Merge history" min="1" max="948" value="460"><button id="next" aria-label="Next merge">›</button><span id="meter"></span><button id="latest" aria-label="Latest · show all 948 merges">Latest</button></div>
+</main>
+<footer>Public development history · Dec 17–31, 2026. Motion is illustrative. Some titles are shortened or paraphrased. <a href="../start/index.html">Explore your own notes →</a></footer>
+</body></html>

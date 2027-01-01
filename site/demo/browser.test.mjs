@@ -12,7 +12,7 @@ const home = new URL('../index.html', demo);
 const favicon = new URL('favicon.svg', home);
 const assets = new Set([
   'index.html', 'demo.css', 'demo.js', 'replay.js',
-  '../index.html', '../style.css', '../favicon.svg', '../copy.js', '../launch-hero/atlas.svg',
+  '../index.html', '../style.css', '../favicon.svg', '../copy.js', '../history.js', '../memory.js', '../motion.css', '../launch-hero/atlas.svg',
 ].map(file => new URL(file, demo).href));
 
 // Only print known site assets, never absolute file URLs or arbitrary sources.
@@ -45,8 +45,8 @@ async function identity(page) {
     header: getComputedStyle(document.querySelector('header')).backgroundColor,
     background: getComputedStyle(document.body).backgroundColor,
     action: getComputedStyle(document.querySelector('main .button')).backgroundColor,
-    font: getComputedStyle(document.querySelector('h1')).fontFamily,
-    weight: getComputedStyle(document.querySelector('h1')).fontWeight,
+    font: getComputedStyle(document.querySelector('header .name')).fontFamily,
+    weight: getComputedStyle(document.querySelector('header .name')).fontWeight,
   }));
 }
 
@@ -71,20 +71,21 @@ for (const [width, height, colorScheme] of [
     if (process.env.DEMO_DELAY_MARK === '1') await clickWithPendingMark(page, homeLink);
     else await homeLink.click();
     assert.equal(page.url(), home.href);
-    assert.deepEqual(brand, await identity(page));
-    await homeLink.click();
-    assert.equal(page.url(), home.href);
+    const landing = await identity(page);
+    for (const key of ['mark', 'background', 'font', 'weight']) assert.equal(brand[key], landing[key], key);
+    assert.equal(landing.header, 'rgb(8, 9, 10)');
+    assert.equal(landing.action, 'rgb(255, 255, 255)');
     const homeScan = await new AxeBuilder({ page }).analyze();
     assert.deepEqual(homeScan.violations.map(v => [v.id, v.nodes.map(n => n.target)]), []);
     const argument = page.locator('#mission');
-    await expect(argument.getByRole('heading')).toContainText('smartest member');
-    await expect(argument).toContainText('compounds');
+    await expect(argument.getByRole('heading')).toContainText('What can a team pass on?');
+    await expect(argument).toContainText('what changed our minds');
     await expect(page.locator('#file')).toBeHidden();
     await page.locator('a[href="#markdown"]').press('Enter');
     await expect(page.locator('#markdown pre')).toBeVisible();
     await expect(page.locator('#markdown pre')).toContainText('The launch is Friday');
     await expect(page.getByRole('link', { name: 'Try it in your browser' })).toHaveCount(0);
-    await page.getByRole('link', { name: 'Install Exograph', exact: true }).click();
+    await page.locator('.intro a[href="#install"]').click();
     assert.equal(page.url(), home.href + '#install');
     await page.goto(demo.href);
     assert.equal(page.url(), demo.href);

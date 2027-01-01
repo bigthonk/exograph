@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Your first memory handoff · Exograph</title>
-<meta name="description" content="Record a launch date with Claude Code, correct it and ask a fresh chat to find who changed it. Then inspect the note in Atlas.">
+<meta name="description" content="Trace the change from SQLite to portable Rust across two chats.">
 <link rel="canonical" href="https://exograph.ai/start/">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../style.css">
@@ -14,7 +14,7 @@
 <meta name="color-scheme" content="light dark">
 <meta property="og:type" content="article">
 <meta property="og:title" content="Your first memory handoff">
-<meta property="og:description" content="Give a fresh chat a corrected launch date and check the evidence in Exograph.">
+<meta property="og:description" content="Ask a fresh chat what changed in Exograph’s own build and check the evidence.">
 <meta property="og:url" content="https://exograph.ai/start/">
 <meta property="og:image" content="https://exograph.ai/social/card.png">
 <meta property="og:image:alt" content="The model is one node.">
@@ -35,19 +35,9 @@
 <main class="band" id="main" tabindex="-1">
   <p class="eyebrow">Quickstart · Claude Code</p>
   <h1>Your first memory <em>handoff</em></h1>
-  <p class="lead">Move the fictional Kestrel launch by one day. Can a fresh chat tell you
-    both dates and who changed the plan, without seeing this conversation?</p>
-
-  <div class="plan">
-    <p class="small">Aim for five minutes, including <a href="#atlas">Atlas</a> with release 0.2.0.
-      Allow extra time to download or build. No assistant handy?
-      Run <code>exograph demo</code> offline with release 0.2.0 or
-      <a href="../demo/index.html">try the simulated replay</a> without installing.</p>
-    <div class="dates" aria-label="Kestrel launch moved from Thursday 3 to Friday 4 June 2027" role="group">
-      <span>Thu 03</span><span aria-hidden="true">→</span><strong>Fri 04</strong>
-    </div>
-  </div>
-
+  <p class="lead">When did Exograph stop building SQLite by default? The answer depends on whether you downloaded the release or built it yourself.</p>
+  <p>Use Exograph’s public history to try a handoff between two chats. For a browser-only tour, <a href="../atlas/index.html#pr-1555">open the change in Atlas</a>.</p>
+  <p class="small">The web replay shows public code changes. Step 5 opens your local map of notes.</p>
   <section id="install">
     <h2><span>01</span> Choose one build</h2>
     <p>Start on a clean Mac or Linux machine with Git and curl. For steps 2–5 you’ll also need a working Claude Code CLI.
@@ -68,17 +58,17 @@
       <p>Keep the checkout in place. The source build can report the same version as the release.
         Use the path above for the binary you built.</p>
       <p>Before starting Claude, change to a separate empty folder in this shell.
-        The checkout’s README contains the answer.</p>
+        This keeps the exercise separate from the project.</p>
     </details>
     <p>Confirm the program runs. Stop on any error and see <a href="#help">Help</a>.</p>
     <pre><code>"$exo" --version</code></pre>
-    <p>For the offline demo alone, run <code>"$exo" demo</code> and stop here.
+    <p>To try <code>exograph demo</code> offline, run <code>"$exo" demo</code> and stop here.
       The simulated assistants use a temporary memory and need no account.</p>
   </section>
 
   <section id="connect">
     <h2><span>02</span> Connect Claude Code</h2>
-    <p>Use invented data only. Exograph keeps Markdown on this machine. Your assistant
+    <p>Use only the public sample below. Exograph keeps Markdown on this machine. Your assistant
       can read the vaults it has access to, and what it reads can go to its model provider.
       It may also keep its own history. This guide can’t see your memory.</p>
     <p>Check for an existing Model Context Protocol (MCP) connection first.
@@ -99,33 +89,18 @@
     <h2><span>03</span> Record, then correct</h2>
     <p>Say “Exograph” each time. Otherwise Claude may use its own memory.
       Review the tool requests and allow only the expected reads and writes.</p>
-    <blockquote>Remember in Exograph: Kestrel launches on Thursday 2027-06-03.
-      Use note_append to save my statement in person/alice, in kestrel.md titled Kestrel.
-      Read it back and cite the line.</blockquote>
-    <p><strong>Check</strong> that Exograph’s <code>note_append</code> succeeded and
-      <code>read</code> returned Thursday in <code>person/alice/kestrel.md</code>.
-      A promise to remember isn’t a receipt. Now send a second message.</p>
-    <blockquote>Update Exograph: Kestrel now launches on Friday 2027-06-04, not Thursday.
-      Append my correction to the same note as a supersedes line linked to the Thursday
-      line. Read back both lines.</blockquote>
-    <p><strong>Expect</strong> two entries in one Markdown file,
-      <code>$sample/vaults/person/alice/kestrel.md</code>. Friday replaces Thursday.
-      If both dates look current, ask Claude to check the replacement link before continuing.</p>
+    <p>First, look at the <a href="https://github.com/bigthonk/exograph/blob/v0.2.0/Cargo.toml">v0.2.0 manifest</a>. Then give Claude this prompt.</p>
+    <blockquote>Save my statement in Exograph under person/alice in builds.md, titled “Exograph builds”. At v0.2.0 the download used portable Rust, while the repository root still built the SQLite implementation. Read it back and cite the line.</blockquote>
+    <p>Check that <code>note_append</code> succeeded and <code>read</code> returned your statement. Now bring the note up to date using <a href="https://github.com/bigthonk/exograph/pull/1555">pull request #1555</a>.</p>
+    <blockquote>Update the same Exograph note. After PR #1555 the repository root builds portable Rust too. Record this as the current state, link it to the line it supersedes and keep the original as history.</blockquote>
+    <p>Check for two linked entries in <code>$sample/vaults/person/alice/builds.md</code>.</p>
   </section>
-
   <section id="recall">
     <h2><span>04</span> Ask a fresh chat</h2>
-    <p>Exit Claude Code and run <code>claude</code> again without resuming.
-      Give it only this question, with neither date.</p>
-    <blockquote>When does Kestrel launch, who said so, and did it change? Check Exograph.
-      Search the notes for Kestrel, read the note in detail and cite the lines you rely on.</blockquote>
-    <p class="answer"><strong>Friday, June 4, 2027.</strong> Alice moved the launch from
-      Thursday, June 3. Claude Code recorded both statements for Alice.
-      See <code>person/alice/kestrel.md</code>, lines 12–13 in a new two-entry note.</p>
-    <p>Check for Exograph’s <code>search</code> and <code>read</code> calls. Follow
-      <code>superseded_by</code> from the old line. The <code>stated</code> tag records
-      what you said. There’s no independent source here, and local identities aren’t verified.
-      The wording and line numbers can vary.</p>
+    <p>Exit Claude Code and run <code>claude</code> again without resuming.</p>
+    <blockquote>Check Exograph for the build history. What changed at the repository root? Did the download change at the same time? Cite both entries.</blockquote>
+    <p class="answer">The download already used portable Rust. PR #1555 brought the repository root into line with it.</p>
+    <p>Check for <code>search</code> and <code>read</code> calls. Follow <code>superseded_by</code> from the old line. These are your recorded statements. You can verify them against the public links above.</p>
     <details>
       <summary>Optional · try the same question in Codex</summary>
       <p>Exit Claude Code. Run <code>codex mcp get exograph</code> first.
@@ -139,7 +114,7 @@
   </section>
 
   <section id="atlas">
-    <h2><span>05</span> Find Kestrel in Atlas</h2>
+    <h2><span>05</span> Find your note in Atlas</h2>
     <p>Exit the assistant. If your program is 0.1.0, which has no Atlas, either
       <a href="#cleanup">finish here</a> or install 0.2.0 as in
       <a href="#install">step 1</a>, keeping the same <code>sample</code>.
@@ -148,7 +123,7 @@
     <pre><code>"$exo" ui --root "${sample:?}" --as person:alice</code></pre>
     <p>Open the full sign-in link printed in the terminal. Keep it private and leave the
       server running. Anyone looking at your screen can see note titles and contents.
-      In <strong>Atlas</strong>, type <strong>Kestrel</strong> into
+      In <strong>Atlas</strong>, type <strong>builds</strong> into
       “Search notes on this map” and press Enter. Expect one matching note in
       <code>person/alice</code>. The correction lives inside that note, so no connections
       between notes are needed.</p>
@@ -182,7 +157,7 @@
     <details>
       <summary>No answer or an empty graph</summary>
       <p>Check the root and person. In Atlas, clear search and filters and choose the current date.
-        Look in <code>$sample/vaults/person/alice/kestrel.md</code>.
+        Look in <code>$sample/vaults/person/alice/builds.md</code>.
         If the note is missing, check the original tool result before retrying the save.
         If it’s there, stop the UI with Ctrl+C if it’s running and refresh the index below.
         Ask again in a fresh chat or <a href="#atlas">open Atlas again</a> with the new link.</p>

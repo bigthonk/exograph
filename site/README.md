@@ -18,7 +18,7 @@ Then open <http://127.0.0.1:8000/>.
 | Route | What it is |
 |---|---|
 | `/` | The landing page: `#install`, `#benchmarks`, `#mission`, `#agents`, `#data` and `#limits` are its deep links |
-| [Atlas](https://exograph.ai/atlas/) | Explore the fictional Kestrel graph, or read the handoff without JavaScript. |
+| [Atlas](https://exograph.ai/atlas/) | Trace Exograph’s development through public merges and shared files. |
 | [Quickstart](https://exograph.ai/start/) | Record, correct and retrieve a note with one assistant. |
 | [Simulated replay](https://exograph.ai/demo/) | Switch assistants and check a correction in a public sample. |
 | [Decision stories](https://exograph.ai/scenarios/) | Trace three decisions and check their sources. |
@@ -36,7 +36,7 @@ row below the name at 860 px and stand three to a row at 640 px. Avoid seven, wh
 alone on a phone, and check how three or four wrap. A `nav` elsewhere on a page keeps its own
 layout.
 
-The opening buttons lead to Atlas and the essay. The homepage links to the
+The opening buttons lead to Atlas and the mission. The homepage links to the
 quickstart and install steps. The essay explains the motivation for keeping provenance.
 
 With Node and the [UI's browser test setup](../ui/e2e/README.md), run the layout tests from
@@ -74,10 +74,10 @@ node --test site/launch-hero/*.test.mjs site/atlas/*.test.mjs site/start/*.test.
 
 The design tests load public assets from the export and the unpublished specimen from source.
 For the portable binary check, follow the [quickstart test](start/README.md#reproduce-the-checks).
-A merge to main publishes the site. Before merging, [capture the Atlas assets](atlas/README.md#check-from-the-repository-root)
+A merge to main publishes the site. Before merging, [check the Atlas assets](atlas/README.md#check-from-the-repository-root)
 and complete the [privacy check](../scripts/launch-privacy/README.md) with a private word list
 and human review of the screenshots, icon and [homepage](launch-hero/README.md).
-Keep video out until approved.
+Review the film and the public history snapshot when either changes.
 
 ## Checks
 
@@ -94,7 +94,7 @@ the page without a network or a browser. The tests verify that
   the homepage links to `scenarios/index.html` and leaves the standalone demo unlisted;
 - its policy lets it load only its own files and connect to nothing, so it cannot reach an
   Exograph on the visitor's machine;
-- its text has WCAG 2.2 AA contrast in both themes, and the first visit is at most 40 KiB;
+- its text has WCAG 2.2 AA contrast in both themes, and the first visit is at most 280 KiB excluding the on-demand film;
 - the repository's README opens with links to the site, the stories, the simulated
   replay and the self-hosted quickstart, and keeps the offline paths available.
 - the guides link to the replay by name, and links to files and sections resolve.

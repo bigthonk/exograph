@@ -31,7 +31,7 @@ is about the note listing.
    about you, and only you can vouch for them:
    - you want to challenge agents’ work with more than another agent’s opinion,
      and want Exograph to run on an Apple silicon laptop with Cargo (both are
-     adapted from the [README](../../../README.md#why-rust-and-rattle));
+     adapted from the [README](../../../README.md#build-from-source));
    - the place you most want a proof is the code that decides who may see what (new
      here);
    - agents ran the experiment and prepared the first draft (true of this

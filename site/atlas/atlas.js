@@ -1,285 +1,482 @@
-'use strict';
-
-// Keep the static account and links if the sample script is missing or incompatible.
-const sample = typeof kestrel === 'undefined' ? null : kestrel;
-const { nodes, edges, events } = sample ?? {};
-const byId = id => document.getElementById(id);
-const world = byId('world');
-const viewport = byId('viewport');
-const steps = [...byId('steps').children];
-const play = byId('play');
-const hint = byId('hint');
-const instruction = hint.textContent;
-const motion = matchMedia('(prefers-reduced-motion: reduce)');
-// Stable positions keep earlier links in place as each cluster grows.
-const overview = {
-  'person-alice': [14, 8], 'line-launch-thursday': [46, 7],
-  'source-planning-meeting': [68, 9], 'agent-scout': [88, 16],
-  'agent-relay': [11, 24], 'line-launch-friday': [34, 24],
-  'note-launch-plan': [58, 23], 'line-pilot-packs': [79, 30],
-  'line-store-text': [10, 38], 'source-rollout-call': [28, 38],
-  'note-launch-week': [47, 39], 'note-release-checklist': [65, 41],
-  'code-build-pack': [88, 44], 'note-first-screen': [18, 52],
-  'note-trail-reports': [44, 54], 'note-offline-maps': [68, 54],
-  'line-pack-before-walk': [89, 58], 'line-one-question': [10, 66],
-  'note-path-list': [27, 67], 'line-newest-report': [47, 69],
-  'person-theo': [67, 69], 'line-pack-size': [87, 72],
-  'person-nadia': [10, 80], 'line-name-every-path': [26, 81],
-  'source-pilot-feedback': [44, 82], 'code-latest-report': [62, 82],
-  'source-field-test': [82, 87], 'source-screen-reader-test': [13, 93],
-  'code-path-list': [32, 93],
-};
-const landmarks = {
-  'person-alice': 'Alice', 'line-launch-thursday': 'Thursday',
-  'line-launch-friday': 'Friday', 'agent-scout': 'Scout', 'agent-relay': 'Relay',
-  'note-launch-week': 'Week', 'note-trail-reports': 'Reports',
-  'note-offline-maps': 'Maps', 'note-path-list': 'List',
-};
-const plan = {
-  ...overview, 'person-alice': [20, 68], 'source-planning-meeting': [23, 15],
-  'line-launch-thursday': [43, 42], 'note-launch-plan': [79, 53],
-};
-const points = {};
-const labels = {};
-const paths = [];
-let step;
-let selected = null;
-let origin;
-let timer;
-let frame;
-let positions = overview;
-let zoom = 1;
-
-function prepare({ id, label, kind, provenance }) {
-  const point = document.createElement('button');
-  point.className = 'node';
-  point.dataset.kind = provenance ?? kind;
-  point.title = label;
-  point.setAttribute('aria-label', label);
-  const text = document.createElement('span');
-  text.textContent = label;
-  point.append(text);
-  point.onclick = () => focusPoint(id);
-  point.onfocus = () => { hint.textContent = label; };
-  point.onblur = () => { hint.textContent = instruction; };
-  world.append(point);
-  labels[id] = label;
-  points[id] = point;
-}
-
-function connect(edge) {
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.dataset.kind = edge.kind;
-  world.querySelector('svg').append(path);
-  paths.push(path);
-}
-
-// Like the portable Atlas SelectionGraph, move from the current positions to a
-// central point with its direct neighbours around it. Keep the same DOM
-// buttons for touch, focus and keyboard access throughout the flight.
-function layout(neighbours) {
-  const stage = step === 0 ? plan : overview;
-  if (!selected) return stage;
-  const target = { ...stage, [selected]: [50, 45] };
-  const slots = [[24, 9], [76, 9], [18, 72], [82, 72], [50, 72]];
-  neighbours.forEach((id, i) => { target[id] = slots[i]; });
-  return target;
-}
-
-function draw(at) {
-  positions = at;
-  for (const { id } of nodes) {
-    points[id].style.left = at[id][0] + '%';
-    points[id].style.top = at[id][1] + '%';
-  }
-  edges.forEach(({ source, target }, i) => {
-    const [x, y] = at[source];
-    const [u, v] = at[target];
-    const cx = (x + u) / 2 + (v - y) * .14;
-    const cy = (y + v) / 2 - (u - x) * .14;
-    paths[i].setAttribute('d', `M${x} ${y} Q${cx} ${cy} ${u} ${v}`);
+(() => {
+  if (
+    typeof data === 'undefined' ||
+    typeof evidence === 'undefined' ||
+    !Array.isArray(data) ||
+    !Array.isArray(evidence) ||
+    data.length !== 948 ||
+    data.length !== evidence.length
+  )
+    return;
+  document.getElementById('atlas').hidden = false;
+  document.getElementById('fallback').hidden = true;
+  const $ = (id) => document.getElementById(id),
+    canvas = $('sky'),
+    c = canvas.getContext('2d'),
+    slider = $('slider'),
+    toggle = $('toggle');
+  let seed = 777,
+    rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296,
+    tau = Math.PI * 2;
+  let centers = [
+    [0.59, 0.24, 0.22, 0.18],
+    [0.39, 0.68, 0.28, 0.19],
+    [0.78, 0.66, 0.21, 0.14],
+    [0.65, 0.48, 0.21, 0.19],
+    [0.42, 0.42, 0.13, 0.11],
+    [0.27, 0.29, 0.13, 0.14],
+  ];
+  let nodes = data.map(([n, g, links], i) => {
+    let [x, y, w, h] = centers[g],
+      a = rand() * tau,
+      r = Math.sqrt(rand()),
+      z = rand() * 2 - 1;
+    let theta = a + 0.17 * Math.sin(5 * a) + r * 0.56;
+    return {
+      n,
+      links,
+      x: x + w * Math.cos(theta) * r,
+      y: y + h * Math.sin(theta) * r,
+      z,
+      r: 0.7 + rand() ** 4 * 2.5,
+      p: rand() * tau,
+      i,
+    };
   });
-}
-
-function travel(target) {
-  cancelAnimationFrame(frame);
-  if (motion.matches || target === positions) return draw(target);
-  const start = performance.now();
-  const from = positions;
-  function tick(now) {
-    const t = Math.max(0, (now - start) / 440);
-    if (t >= 1 || motion.matches) return draw(target);
-    const progress = t * t * (3 - 2 * t);
-    const at = {};
-    for (const { id } of nodes) {
-      at[id] = from[id].map((value, i) => value + progress * (target[id][i] - value));
+  let reduced = matchMedia('(prefers-reduced-motion: reduce)').matches,
+    stop = reduced,
+    count = reduced ? 948 : 370,
+    clock = 0,
+    position = 370,
+    last = 0,
+    px = 0,
+    py = 0,
+    focus = -1,
+    w,
+    h,
+    rat,
+    shown = true;
+  let zoom = 1,
+    dx = 0,
+    dy = 0,
+    hover = -1,
+    drag = null,
+    moved = false;
+  const total = nodes.length,
+    lookup = new Map(nodes.map((p) => [p.n, p.i])),
+    incoming = nodes.map(() => []);
+  nodes.forEach((p) => p.links.forEach((j, k) => incoming[j].push([p.i, evidence[p.i][3][k]])));
+  let link = (i) => 'https://github.com/bigthonk/exograph/pull/' + nodes[i].n;
+  function resize() {
+    w = canvas.clientWidth;
+    h = canvas.clientHeight;
+    rat = Math.min(2, devicePixelRatio);
+    canvas.width = w * rat;
+    canvas.height = h * rat;
+    c.setTransform(rat, 0, 0, rat, 0, 0);
+  }
+  new ResizeObserver(() => {
+    resize();
+    draw();
+  }).observe(canvas);
+  resize();
+  function dot(x, y, r) {
+    c.beginPath();
+    c.arc(x, y, r, 0, tau);
+    c.fill();
+  }
+  function draw() {
+    const t = clock,
+      N = Math.floor(count),
+      size = Math.min(w * 0.95, h * 1.17),
+      unit = Math.min(2.5, Math.max(0.76, size / 735) * Math.sqrt(zoom));
+    c.clearRect(0, 0, w, h);
+    c.lineWidth = 0.7 * unit;
+    for (let i = 0; i < N; i++) {
+      let p = nodes[i],
+        q = Math.sin(t * 0.15 + p.p),
+        f = stop ? 1 : Math.min(1, (position - i) / 18),
+        x = (p.x - 0.5) * size,
+        y = (p.y - 0.5) * size * 0.84,
+        a = 0.07 * Math.sin(t * 0.22) + 0.18 * p.z + 0.06 * px;
+      p.X =
+        w * 0.506 +
+        x * Math.cos(a) -
+        y * Math.sin(a) +
+        size * (p.z * (Math.sin(t * 0.25) * 0.047 + px * 0.04) + 0.015 * q);
+      p.Y =
+        h * 0.52 +
+        y * Math.cos(a) +
+        x * Math.sin(a) +
+        size * (p.z * (Math.cos(t * 0.26) * 0.055 + py * 0.04) + 0.016 * Math.cos(t * 0.46 + p.p));
+      p.X = (p.X - w / 2) * zoom + w / 2 + dx;
+      p.Y = (p.Y - h / 2) * zoom + h / 2 + dy;
+      if (f < 1 && p.links.length) {
+        let m = nodes[p.links[0]];
+        p.X += (m.X - p.X) * (1 - f) ** 3;
+        p.Y += (m.Y - p.Y) * (1 - f) ** 3;
+      }
     }
-    draw(at);
-    frame = requestAnimationFrame(tick);
+    let paths = [new Path2D(), new Path2D(), new Path2D()],
+      hot = [];
+    for (let i = 0; i < N; i++) {
+      let d = nodes[i];
+      for (let j of d.links) {
+        let b = nodes[j],
+          dist = Math.hypot(d.X - b.X, d.Y - b.Y),
+          path = paths[dist > size * 0.34 ? 0 : dist > size * 0.16 ? 1 : 2];
+        let X = (b.X + d.X) / 2 - (d.Y - b.Y) * 0.11,
+          Y = (b.Y + d.Y) / 2 + (d.X - b.X) * 0.11;
+        path.moveTo(b.X, b.Y);
+        path.quadraticCurveTo(X, Y, d.X, d.Y);
+        let f = (t * 0.62 + i * 13.79 + j * 7.67) % 21;
+        if (f < 1 || focus === j || focus === i || (!stop && position - i < 17))
+          hot.push([b, d, X, Y, f]);
+      }
+    }
+    c.globalAlpha = 1;
+    c.strokeStyle = '#e1e8ef';
+    for (let i = 0; i < 3; i++) {
+      c.globalAlpha = [0.135, 0.23, 0.34][i];
+      c.stroke(paths[i]);
+    }
+    c.fillStyle = '#f6faff';
+    for (let i = 0; i < N; i++) {
+      let d = nodes[i],
+        r = d.r * unit;
+      c.globalAlpha = 0.66 + 0.25 * d.z + 0.09 * Math.cos(t * 1.8 + d.p);
+      dot(d.X, d.Y, r);
+      if (r > 1.65) {
+        c.globalAlpha = 0.065;
+        dot(d.X, d.Y, r * 2.4);
+      }
+    }
+    c.strokeStyle = '#fff';
+    c.fillStyle = '#fff';
+    for (let [b, d, x, y, f] of hot) {
+      if (f >= 1 || focus === b.i || focus === d.i) {
+        c.globalAlpha = 0.76;
+        c.lineWidth = 1.2 * unit;
+        c.beginPath();
+        c.moveTo(b.X, b.Y);
+        c.quadraticCurveTo(x, y, d.X, d.Y);
+        c.stroke();
+        continue;
+      }
+      let at = (k) => [
+        (1 - k) ** 2 * b.X + 2 * (1 - k) * k * x + k * k * d.X,
+        (1 - k) ** 2 * b.Y + 2 * (1 - k) * k * y + k * k * d.Y,
+      ];
+      c.lineWidth = 1.65 * unit;
+      for (let k = 0; k < 9; k++) {
+        let r = f - k * 0.023;
+        if (r < 0) break;
+        c.globalAlpha = (1 - k / 9) * 0.98;
+        c.beginPath();
+        c.moveTo(...at(r));
+        c.lineTo(...at(Math.max(0, r - 0.025)));
+        c.stroke();
+      }
+      c.globalAlpha = 0.98;
+      dot(...at(f), 2.6 * unit);
+      c.globalAlpha = 0.1;
+      dot(...at(f), 7 * unit);
+    }
+    if (!stop)
+      for (let i = Math.max(0, N - 28); i < N; i++) {
+        let v = Math.min(1, (position - i) / 29),
+          d = nodes[i];
+        c.globalAlpha = 0.86 * (1 - v);
+        c.lineWidth = 1.25;
+        c.beginPath();
+        c.arc(d.X, d.Y, (3 + v * 18) * unit, 0, tau);
+        c.stroke();
+      }
+    c.globalAlpha = 1;
+    let active = hover >= 0 ? hover : focus;
+    if (active >= 0 && active < N) {
+      const p = nodes[active];
+      c.globalAlpha = focus >= 0 ? 0.66 : 0.3;
+      c.fillStyle = '#08090a';
+      c.fillRect(0, 0, w, h);
+      c.fillStyle = '#fff';
+      c.globalAlpha = 1;
+      if (focus >= 0 && hover < 0) {
+        let X = Math.max(6, Math.min(w - 80, p.X + 21)),
+          Y = p.Y > 64 ? p.Y - 44 : p.Y + 24;
+        c.fillRect(X, Y, 72, 27);
+        c.font = 'bold 13px Menlo, monospace';
+        c.fillStyle = '#08090a';
+        c.textAlign = 'center';
+        c.fillText('#' + p.n, X + 36, Y + 18);
+        c.fillStyle = '#fff';
+      }
+      for (let j of [...p.links, ...incoming[active].map((a) => a[0])]) {
+        if (j >= N) continue;
+        let v = nodes[j];
+        c.globalAlpha = 0.95;
+        c.lineWidth = 1.25;
+        c.beginPath();
+        c.moveTo(p.X, p.Y);
+        c.lineTo(v.X, v.Y);
+        c.stroke();
+        dot(v.X, v.Y, 3.6 * unit);
+      }
+      dot(p.X, p.Y, 4);
+      c.lineWidth = 2;
+      c.beginPath();
+      c.arc(p.X, p.Y, 10, 0, tau);
+      c.stroke();
+    }
+    c.globalAlpha = 1;
+    slider.value = N;
+    slider.setAttribute('aria-valuetext', 'Merge ' + N + ', pull request ' + nodes[N - 1].n);
+    $('meter').textContent = N + ' / ' + total;
+    $('day').textContent = evidence[N - 1][1];
+    $('prev').disabled = N === 1;
+    $('next').disabled = N === total;
   }
-  frame = requestAnimationFrame(tick);
-}
-
-function describe(relations) {
-  const event = events[step];
-  const node = nodes.find(n => n.id === selected);
-  const lead = nodes.find(n => n.id === event.nodeIds[0]);
-  const record = node ?? nodes.find(n => n.id === event.nodeIds[event.kind === 'corrected' ? 0 : 1]);
-  const writer = edges.find(e => e.target === record.id && e.kind === 'wrote');
-  const { ref, text, provenance, date } = record;
-  const cite = ref?.repo ? `${ref.repo} · ${ref.path} · ${ref.commit}`
-    : ref && `${ref.vault}/${ref.note}${ref.line ? '#' + ref.line : ''}`;
-  const credit = [writer && labels[writer.source], provenance, date, cite].filter(Boolean);
-  const cluster = (node ?? lead).cluster;
-  byId('kind').textContent = node ? `${sample.clusters.find(c => c.id === cluster).label} · ${node.kind}`
-    : `${step + 1} / ${events.length} · ${event.kind} · ${event.date}`;
-  byId('title').textContent = (node ?? lead).label;
-  byId('story').textContent = !node && step === events.length - 1 ? sample.summary : '';
-  byId('story').hidden = !byId('story').textContent;
-  // During replay use only events so far. Finished summaries can reveal later work.
-  const context = node && step < events.length - 1
-    ? events.slice(0, step + 1).findLast(e => e.nodeIds.includes(selected))
-    : node ?? event;
-  const replaced = relations.find(e => e.kind === 'replaces' && e.target === selected);
-  const summary = node?.kind === 'line'
-    ? (replaced ? `Replaced by “${labels[replaced.source]}”.` : '')
-    : context.summary;
-  byId('summary').textContent = summary;
-  byId('summary').hidden = !summary;
-  byId('excerpt').textContent = text ?? '';
-  byId('excerpt').classList.toggle('code', record.kind === 'code');
-  byId('excerpt').hidden = !text;
-  byId('source').textContent = credit.join(' · ');
-  byId('detail').querySelector('blockquote').hidden = !credit.length;
-  byId('relations').replaceChildren(...relations.map(({ source, target, kind, label }) => {
-    const li = document.createElement('li');
-    li.textContent = `${labels[source]} ${label ?? kind.replaceAll('_', ' ')} ${labels[target]}`;
-    return li;
-  }));
-}
-
-function render() {
-  const visible = new Set(events.slice(0, step + 1).flatMap(e => e.nodeIds));
-  const relations = [];
-  let count = 0;
-  edges.forEach((edge, i) => {
-    const { source, target } = edge;
-    const shown = visible.has(source) && visible.has(target);
-    const related = source === selected || target === selected;
-    paths[i].style.display = shown ? '' : 'none';
-    paths[i].classList.toggle('faint', !!selected && !related);
-    if (shown) count++;
-    if (shown && related) relations.push(edge);
+  const search = $('search'),
+    results = $('results'),
+    detail = $('detail'),
+    tip = $('tip');
+  function hideTip() {
+    hover = -1;
+    tip.hidden = true;
+  }
+  function state(paused) {
+    stop = paused;
+    toggle.textContent = stop ? '▶' : 'Ⅱ';
+    toggle.setAttribute('aria-label', stop ? 'Play replay' : 'Pause replay');
+    hideTip();
+    draw();
+  }
+  function fit() {
+    zoom = 1;
+    dx = dy = 0;
+    draw();
+  }
+  function clear() {
+    document.querySelector('.map').removeAttribute('id');
+    focus = -1;
+    detail.hidden = true;
+    $('welcome').hidden = false;
+    history.replaceState(null, '', location.href.split('#')[0]);
+    hideTip();
+    draw();
+  }
+  function button(i, file) {
+    let b = document.createElement('button'),
+      label = document.createElement('div'),
+      id = document.createElement('span');
+    label.textContent = evidence[i][2];
+    id.textContent = '#' + nodes[i].n;
+    if (file) {
+      let sub = document.createElement('small');
+      sub.textContent = file;
+      label.append(sub);
+    }
+    b.append(label, id);
+    b.onclick = () => select(i);
+    return b;
+  }
+  function select(i, at = count) {
+    if (!nodes[i]) return;
+    search.value = '';
+    results.hidden = true;
+    focus = i;
+    count = Math.max(i + 1, at);
+    state(true);
+    const p = nodes[i],
+      [sha, date, title, files] = evidence[i];
+    if (p.X < 22 || p.X > w - 22 || p.Y < 20 || p.Y > h - 50) {
+      dx += w / 2 - p.X;
+      dy += h / 2 - p.Y;
+      draw();
+    }
+    $('welcome').hidden = true;
+    detail.hidden = false;
+    $('stamp').textContent = '#' + p.n + '  ·  ' + date + '  ·  ' + sha;
+    $('title').textContent = title;
+    $('open').href = link(i);
+    let list = $('links');
+    list.replaceChildren();
+    for (let [label, items] of [
+      ['Earlier changes', p.links.map((j, k) => [j, files[k]])],
+      ['Later changes', incoming[i]],
+    ]) {
+      if (!items.length) continue;
+      let head = document.createElement('h2');
+      head.textContent = label + ' · same file';
+      list.append(head);
+      items.forEach(([j, file]) => list.append(button(j, file)));
+    }
+    if (!list.children.length) list.textContent = 'No shared file links in this replay.';
+    detail.scrollTop = 0;
+    document.querySelector('.map').id = 'pr-' + p.n;
+    history.replaceState(null, '', '#pr-' + p.n);
+    if (
+      matchMedia('(max-width:800px)').matches &&
+      $('title').getBoundingClientRect().bottom > innerHeight
+    )
+      $('searchbox').scrollIntoView({ block: 'center' });
+  }
+  function seek(n) {
+    select(n - 1, n);
+  }
+  function navigate() {
+    let m = location.hash.match(/^#pr-(\d+)$/);
+    if (m && lookup.has(+m[1])) select(lookup.get(+m[1]), total);
+  }
+  $('clear').onclick = () => {
+    clear();
+    fit();
+    search.focus({ preventScroll: true });
+  };
+  $('latest').onclick = () => {
+    clear();
+    count = total;
+    fit();
+    state(true);
+  };
+  $('prev').onclick = () => seek(Math.floor(count) - 1);
+  $('next').onclick = () => seek(Math.floor(count) + 1);
+  slider.oninput = () => seek(+slider.value);
+  toggle.onclick = () => {
+    if (stop) {
+      clear();
+      if (count >= total) count = 1;
+      position = count;
+      state(false);
+    } else state(true);
+  };
+  document
+    .querySelectorAll('[data-id]')
+    .forEach((b) => (b.onclick = () => select(lookup.get(+b.dataset.id), total)));
+  search.oninput = () => {
+    let q = search.value.trim().replace(/^#/, '').toLowerCase();
+    results.hidden = !q;
+    results.replaceChildren();
+    if (!q) return;
+    let matches = nodes.filter((p) =>
+      /^\d+$/.test(q) ? p.n === +q : evidence[p.i][2].toLowerCase().includes(q),
+    );
+    matches.reverse().forEach((p) => results.append(button(p.i)));
+    if (!matches.length) results.textContent = 'No matching change.';
+  };
+  search.onfocus = search.oninput;
+  search.onkeydown = (e) => {
+    if (e.key === 'Enter' && results.firstElementChild) {
+      e.preventDefault();
+      results.firstElementChild.click();
+      $('clear').focus({ preventScroll: true });
+    }
+  };
+  document.addEventListener('pointerdown', (e) => {
+    if (!$('searchbox').contains(e.target)) results.hidden = true;
   });
-  const neighbours = relations.map(e => e.source === selected ? e.target : e.source);
-  for (const { id } of nodes) {
-    const point = points[id];
-    point.classList.toggle('new', point.hidden && visible.has(id));
-    point.hidden = !visible.has(id);
-    point.inert = !!selected && id !== selected && !neighbours.includes(id);
-    point.setAttribute('aria-hidden', String(point.inert));
-    point.setAttribute('aria-pressed', String(id === selected));
-    const current = !selected && id === events[step].nodeIds[0];
-    point.classList.toggle('current', current);
-    const short = landmarks[id] ?? (current ? steps[step].textContent : '');
-    point.firstChild.textContent = selected || !step ? labels[id] : short;
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (!results.hidden) {
+        search.value = '';
+        results.hidden = true;
+      } else {
+        clear();
+        fit();
+      }
+    }
+  });
+  function magnify(f, x = w / 2, y = h / 2) {
+    let z = Math.max(0.65, Math.min(6, zoom * f)),
+      r = z / zoom;
+    dx = dx * r + (x - w / 2) * (1 - r);
+    dy = dy * r + (y - h / 2) * (1 - r);
+    zoom = z;
+    hideTip();
+    draw();
   }
-  points['line-launch-thursday'].classList.toggle('old', visible.has('line-launch-friday'));
-  world.classList.toggle('compact', !selected && step !== 0);
-  byId('counts').textContent = `${visible.size} nodes · ${count} links`;
-  byId('counts').hidden = !!selected;
-  byId('back').hidden = !selected;
-  steps.forEach((button, i) => button.setAttribute('aria-current', i === step ? 'step' : 'false'));
-  describe(relations);
-  travel(layout(neighbours));
-}
-
-// Same 1.25 zoom step as ui/src/atlas/camera.ts. Native scrolling pans the
-// enlarged map. Preserve the viewport centre on each step.
-function scale(value) {
-  if (value < 1 || value > 1.25 ** 4) return;
-  const ratio = value / zoom;
-  const left = (viewport.scrollLeft + viewport.clientWidth / 2) * ratio - viewport.clientWidth / 2;
-  const top = (viewport.scrollTop + viewport.clientHeight / 2) * ratio - viewport.clientHeight / 2;
-  zoom = value;
-  world.style.width = world.style.height = zoom * 100 + '%';
-  viewport.scrollTo(left, top);
-  byId('fit').textContent = Math.round(zoom * 100) + '%';
-  byId('fit').setAttribute('aria-label', byId('fit').textContent + ' · Fit atlas');
-  byId('out').setAttribute('aria-disabled', String(zoom === 1));
-  byId('in').setAttribute('aria-disabled', String(zoom === 1.25 ** 4));
-}
-
-function focusPoint(id) {
-  if (selected === id) return back();
-  pause();
-  if (!selected) origin = { id, zoom, left: viewport.scrollLeft, top: viewport.scrollTop };
-  selected = id;
-  scale(1);
-  render();
-  points[id].focus({ preventScroll: true });
-}
-
-function restoreView() {
-  selected = null;
-  render();
-  scale(origin.zoom);
-  viewport.scrollTo(origin.left, origin.top);
-}
-
-function back() {
-  restoreView();
-  points[origin.id].focus({ preventScroll: true });
-}
-
-function pause() {
-  clearTimeout(timer);
-  timer = null;
-  play.classList.remove('playing');
-  play.textContent = step === events.length - 1 ? 'Replay' : 'Resume';
-}
-
-function seek(index) {
-  step = index;
-  selected = null;
-  pause();
-  scale(1);
-  render();
-}
-
-function advance() {
-  if (step === events.length - 1) return pause();
-  play.textContent = 'Pause';
-  play.classList.add('playing');
-  timer = setTimeout(() => {
-    step++;
-    render();
-    advance();
-  }, 5000);
-}
-
-play.onclick = () => {
-  if (timer) return pause();
-  if (step === events.length - 1) seek(0);
-  else if (selected) restoreView();
-  advance();
-};
-steps.forEach((button, i) => { button.onclick = () => seek(i); });
-byId('back').onclick = back;
-byId('reset').onclick = () => seek(events.length - 1);
-byId('in').onclick = () => scale(zoom * 1.25);
-byId('out').onclick = () => scale(zoom / 1.25);
-byId('fit').onclick = () => scale(1);
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && selected) back();
-});
-
-if (sample?.version === 1 && sample.fictional === true &&
-    nodes?.length === Object.keys(overview).length && nodes.every(n => overview[n.id]) &&
-    events?.length === steps.length && edges?.length) {
-  nodes.forEach(prepare);
-  edges.forEach(connect);
-  seek(events.length - 1);
-  byId('fallback').hidden = true;
-  byId('atlas').hidden = false;
-}
+  $('minus').onclick = () => magnify(0.77);
+  $('plus').onclick = () => magnify(1.3);
+  $('fit').onclick = fit;
+  canvas.onwheel = (e) => {
+    if (e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    magnify(Math.exp(-e.deltaY * 0.0015), e.offsetX, e.offsetY);
+  };
+  function closest(x, y) {
+    let min = 18,
+      hit = -1;
+    for (let i = 0; i < Math.floor(count); i++) {
+      let d = nodes[i],
+        l = Math.hypot(x - d.X, y - d.Y);
+      if (l < min) {
+        min = l;
+        hit = i;
+      }
+    }
+    return hit;
+  }
+  canvas.onpointerdown = (e) => {
+    drag = [e.clientX, e.clientY, dx, dy];
+    moved = false;
+    canvas.setPointerCapture(e.pointerId);
+    hideTip();
+  };
+  canvas.onpointermove = (e) => {
+    if (drag) {
+      let x = e.clientX - drag[0],
+        y = e.clientY - drag[1];
+      if (Math.hypot(x, y) > 4) moved = true;
+      if (moved) {
+        dx = x + drag[2];
+        dy = y + drag[3];
+        canvas.style.cursor = 'grabbing';
+        draw();
+      }
+      return;
+    }
+    let x = e.offsetX,
+      y = e.offsetY;
+    hover = closest(x, y);
+    canvas.style.cursor = hover < 0 ? 'grab' : 'pointer';
+    if (hover < 0) hideTip();
+    else {
+      tip.hidden = false;
+      tip.textContent = '#' + nodes[hover].n + ' · ' + evidence[hover][2];
+      tip.style.left = Math.max(0, Math.min(w - tip.offsetWidth - 5, x + 14)) + 'px';
+      tip.style.top = Math.max(5, y - tip.offsetHeight - 14) + 'px';
+    }
+    if (stop) draw();
+  };
+  canvas.onpointerup = (e) => {
+    drag = null;
+    canvas.style.cursor = 'grab';
+    if (!moved) {
+      let i = closest(e.offsetX, e.offsetY);
+      if (i >= 0) select(i);
+      else clear();
+    }
+  };
+  canvas.onpointercancel = () => (drag = null);
+  canvas.onpointerleave = () => {
+    hideTip();
+    draw();
+  };
+  function tick(now) {
+    if (!stop && !document.hidden && now - last >= 32) {
+      let dt = Math.min(0.08, (now - last) / 1000);
+      last = now;
+      clock += dt;
+      if (hover < 0 && !drag) position += dt * 20;
+      else clock -= dt;
+      count = Math.min(total, position);
+      draw();
+      position = Math.min(position, total + 30);
+    }
+    requestAnimationFrame(tick);
+  }
+  window.onhashchange = navigate;
+  state(stop);
+  navigate();
+  requestAnimationFrame(tick);
+})();

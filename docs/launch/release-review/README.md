@@ -3,7 +3,7 @@
 **0.2.0 is public, and its files passed.** The owner published
 [v0.2.0](https://github.com/bigthonk/exograph/releases/tag/v0.2.0) on 26 December 2026 at 00:32 UTC. The nine checks below
 ran on the published files after that, on all four platforms. One of them, on Linux arm64, needed
-[a repair of the check](#the-two-checks-that-race) first. The holds that remain are on retirement, and they don't hold a release.
+[a repair of the check](#the-two-checks-that-race) first. The retirement questions below describe the situation at publication.
 
 The tag is at `8f98e09245db7552a2be5c3d8576f72434e62238` on `main`, the merge of
 [#855](https://github.com/bigthonk/exograph/pull/855), which raised the version to 0.2.0.
@@ -25,13 +25,20 @@ That candidate was never tagged.
 
 ## What holds it
 
+**Update, 31 December 2026.** [PR #1555](https://github.com/bigthonk/exograph/pull/1555)
+closed #350, #571 and #352. The root now builds portable Rust. The owner accepted
+[offline evidence](../../../eval/compare/retirement/apple-silicon/README.md) for retirement
+and deferred paid trials. The [Mac UI record](../../ui/parity/apple-silicon-v0.2.0-2026-12-31.md)
+keeps the original failures and the focused reruns separate. Native verification was
+waived for this move. The table below preserves the original review.
+
 | Hold | Why | Owner | Next step |
 | --- | --- | --- | --- |
 | [#571](https://github.com/bigthonk/exograph/issues/571), retirement | No matched agent trial of the rewrite and the original has been run. The [423 replayed tool calls](../../../eval/compare/retirement/README.md) gave equal answers, on an earlier build. | Benchmark maintainer | The owner decides on the paid trials. None was started here. |
 | [#350](https://github.com/bigthonk/exograph/issues/350), retirement | UI parity passed on the published program of both Linux platforms, not on the Macs. All five failures on macOS Intel and six of the nine on Apple silicon are time limits, and GitHub's virtual Macs are [too slow to judge them](../../ui/PARITY.md#the-failures-on-macos). | UI maintainer | `npm run parity` on a real Mac of each kind ([guide](../../ui/PARITY.md#do-it-again)), or the owner accepts this record. |
 | [#352](https://github.com/bigthonk/exograph/issues/352), retirement | Moving the source changes every build path, and its list of files tied to the original is open. | Release owner | The release is out, so this can start. Then build a new candidate and repeat every check. |
 
-Holds on **retirement** don't hold a release. They keep the original in the repository.
+These holds applied to retiring the original implementation after the release.
 
 ### Closed since
 

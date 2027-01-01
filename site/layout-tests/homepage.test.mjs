@@ -1,5 +1,5 @@
-// Can a visitor with a phone, a keyboard or a dark screen read the homepage, reach the
-// essay from the opening screen and find each section?
+// Can a visitor with a phone, a keyboard or a dark screen read the homepage, use the
+// replay from the opening screen and find each section?
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -20,8 +20,7 @@ const openingScreens = [
   { width: 1280, height: 720 },
   { width: 1366, height: 768 },
 ];
-// Where the opening screen sends a visitor for evidence, and the navigation for more.
-const evidence = 'experience/index.html';
+const evidence = 'atlas/index.html#pr-1555';
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
@@ -79,11 +78,11 @@ for (const colorScheme of ['light', 'dark']) {
     test(`the opening screen offers each next step, ${viewport.width}×${viewport.height} ${colorScheme}`, async t => {
       const page = await open(t, '', viewport, { colorScheme });
       assert.equal((await page.locator('h1').innerText()).replace(/\s+/g, ' '), 'The model is one node.');
-      assert.equal(await page.locator('#mission h2').innerText(), 'What if the smartest member of the team is a model?');
+      assert.equal(await page.locator('#mission h2').innerText(), 'What can a team pass on?');
       // Leave room for extra lines when the system fonts are wider than the runner's.
       const bounds = { ...viewport, height: viewport.height - 60 };
-      for (const target of ['atlas/index.html', 'mission/index.html', '#install', 'start/index.html']) {
-        const link = page.locator(`.pitch a[href="${target}"]`);
+      for (const target of ['a[href="atlas/index.html"]', '#watch', 'a[href="#install"]']) {
+        const link = page.locator(`.intro ${target}`);
         assert.equal(await link.count(), 1, target);
         assert.ok(inside(await link.boundingBox(), bounds), `${target} must fit with 60 px to spare`);
       }
@@ -107,7 +106,7 @@ test('the navigation keeps whole links in shared rows at every width', async t =
     '#mission', 'atlas/index.html', 'engineering/index.html', 'start/index.html', '#install', 'https://github.com/bigthonk/exograph',
   ]);
   // Every 20 px, and both sides of the style sheet's breakpoints.
-  const widths = [641, 861, ...Array.from({ length: 57 }, (_, i) => 320 + 20 * i)];
+  const widths = [599, 601, 641, 809, 811, 861, 901, ...Array.from({ length: 57 }, (_, i) => 320 + 20 * i)];
   for (const width of widths) {
     await page.setViewportSize({ width, height: 844 });
     const boxes = await links.evaluateAll(all => all.map(a => {
@@ -236,15 +235,15 @@ test('a keyboard reaches the navigation and the next steps, with the focus in si
         .reduce((sum, part, i) => sum + part * [0.2126, 0.7152, 0.0722][i], 0);
       const [low, high] = [light(outlineColor), light(getComputedStyle(around).backgroundColor)].sort((x, y) => x - y);
       return {
-        href: el.getAttribute('href'), box: { x, y, width, height },
+        href: el.getAttribute('href') ?? '#' + el.id, box: { x, y, width, height },
         ring: outlineStyle === 'solid' && parseFloat(outlineWidth) >= 3 && outlineColor !== clear &&
           (high + 0.05) / (low + 0.05) >= 3,
         main: el.closest('main') !== null,
       };
     });
     const order = ['#main', './', '#mission', 'atlas/index.html', 'engineering/index.html', 'start/index.html', '#install',
-      'https://github.com/bigthonk/exograph', 'atlas/index.html', 'mission/index.html',
-      '#install', 'start/index.html'];
+      'https://github.com/bigthonk/exograph', 'atlas/index.html', '#watch',
+      '#install', '#toggle', '#slider'];
     for (const href of order) {
       await page.keyboard.press('Tab');
       const now = await focused();
@@ -279,23 +278,23 @@ test('without JavaScript the page still fits and every step is there', async t =
 
 test('the homepage leads to each page beside it', async t => {
   for (const [folder, section] of [
-    ['mission', '.pitch'],
+    ['mission', '#mission'],
     ['agents', 'section[aria-labelledby="agent-title"]'],
     ['engineering', '.why'],
-    ['atlas', '.pitch'],
-    ['start', '.pitch'],
+    ['atlas', '.intro'],
+    ['start', '#install .lead'],
   ]) {
     for (const from of [section, 'footer']) {
       const page = await open(t, '', phone);
       await page.locator(`${from} a[href="${folder}/index.html"]`).click();
       await page.waitForURL(site + folder + '/index.html');
-      await page.locator('h1').waitFor();
+      await page.locator('h1:visible').waitFor();
     }
   }
 });
 
 test('Explore Atlas opens Atlas and the standalone replay stays unlisted', async t => {
   const page = await open(t, '', phone);
-  assert.equal(await page.getByRole('link', { name: 'Explore Atlas' }).getAttribute('href'), 'atlas/index.html');
-  assert.equal(await page.locator('a[href*="demo"]').count(), 0);
+  assert.equal(await page.getByRole('link', { name: 'Explore Atlas', exact: true }).getAttribute('href'), 'atlas/index.html');
+  assert.equal(await page.locator('a[href*="demo"], a[href*="experience/"]').count(), 0);
 });

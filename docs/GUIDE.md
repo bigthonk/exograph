@@ -74,8 +74,8 @@ It finds notes at once and repositories once the server indexes them or you run
 `exograph sync`. The old index stays, so 0.1.0 still works if you go back.
 
 Before installing, try the [simulated replay](https://exograph.ai/demo/) or
-[trace a decision](https://exograph.ai/scenarios/). Both also work
-[offline](../README.md#try-a-handoff-without-installing).
+[trace a decision](https://exograph.ai/scenarios/). To use either offline, open
+`site/demo/index.html` or `site/scenarios/index.html` in a checkout.
 
 ## Set up for one person
 
@@ -461,7 +461,7 @@ exograph sync --root myroot --no-fetch
 
 `search` then finds every line of every `.md` file there and `read` returns the files.
 The lines have no author, the server never writes under `sources/`, and a new line can
-cite a file by title as its source (`"sources": [{"title": "Kestrel plan"}]`). Other
+cite a file by title as its source (`"sources": [{"title": "Exograph builds"}]`). Other
 file types, and directories whose names start with a dot, are not indexed. A folder
 copied anywhere else in a vault falls under the hand-edit rules above.
 
