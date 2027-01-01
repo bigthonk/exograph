@@ -239,3 +239,30 @@ test('production views and engagement send only approved fields to the mock trac
   }
   assert.deepEqual(external, pages(out).map(() => 'https://cloud.umami.is/script.js'));
 });
+
+for (const [width, height] of [[320, 568], [360, 740], [390, 844], [430, 932]]) {
+  test(width + 'px phone · navigation, replay and touch controls', async t => {
+    const page = await open(t, { width, height }, { hasTouch: true, isMobile: true });
+    const menu = page.getByRole('button', { name: 'Menu', exact: true });
+    const nav = page.locator('header nav');
+    await expect(nav).toBeHidden();
+    await menu.tap();
+    await expect(nav).toBeVisible();
+    await nav.getByRole('link', { name: 'Atlas' }).press('Escape');
+    await expect(menu).toBeFocused();
+    await expect(nav).toBeHidden();
+    await checkLayout(page);
+    const actions = await page.locator('.intro .actions').boundingBox();
+    assert.ok(actions.height < 60);
+    assert.ok((await page.locator('#sky').boundingBox()).y < height * 0.7);
+    if (width >= 360) await expect(page.locator('#slider')).toBeInViewport({ ratio: 1 });
+    await page.getByRole('link', { name: 'Explore Atlas' }).tap();
+    const graph = page.locator('#sky');
+    await expect(graph).toHaveCSS('touch-action', /pan-y/);
+    await page.locator('#plus').tap();
+    await expect(graph).toHaveCSS('touch-action', 'none');
+    await page.locator('#fit').tap();
+    await expect(graph).toHaveCSS('touch-action', /pan-y/);
+    assert.ok((await page.locator('#slider').boundingBox()).width >= width * 0.9);
+  });
+}

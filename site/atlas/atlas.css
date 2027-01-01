@@ -397,3 +397,35 @@ aside button div {
     outline-color: currentColor;
   }
 }
+
+@media (max-width: 800px) {
+  #sky:not(.zoomed) {
+    touch-action: pan-y pinch-zoom;
+  }
+  .tools button, .timeline button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .timeline {
+    height: auto;
+    padding-block: 6px;
+    display: grid;
+    grid-template-columns: 44px 44px 1fr 44px auto;
+    gap: 0 6px;
+  }
+  #meter {
+    grid-column: 3;
+    grid-row: 1;
+    text-align: center;
+    font-size: 12px;
+  }
+  #slider {
+    grid-area: 2 / 1 / 3 / -1;
+    width: 100%;
+    height: 40px;
+    margin: 0;
+  }
+  .map {
+    height: clamp(260px, 43svh, 440px);
+  }
+}

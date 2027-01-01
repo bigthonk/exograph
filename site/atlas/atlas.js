@@ -253,6 +253,7 @@
   }
   function fit() {
     zoom = 1;
+    canvas.classList.remove("zoomed");
     dx = dy = 0;
     draw();
   }
@@ -392,6 +393,7 @@
     dx = dx * r + (x - w / 2) * (1 - r);
     dy = dy * r + (y - h / 2) * (1 - r);
     zoom = z;
+    canvas.classList.toggle("zoomed", zoom > 1);
     hideTip();
     draw();
   }
