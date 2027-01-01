@@ -59,6 +59,7 @@ for (const pre of document.querySelectorAll("#install pre")) {
 const mainNav = document.querySelector("header .top nav");
 if (mainNav) {
   const menu = document.createElement("button");
+  menu.id = "menu-toggle";
   menu.type = "button";
   menu.className = "menu";
   mainNav.id = "main-nav";
