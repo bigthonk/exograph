@@ -51,6 +51,14 @@ You need macOS or Linux on 64-bit Intel, AMD or Arm, plus Git and curl.
 
 ```sh
 curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh
+```
+
+To try a handoff offline before connecting an assistant, run
+`~/.local/bin/exograph demo`. It uses a temporary memory.
+
+To connect your assistants, run
+
+```sh
 ~/.local/bin/exograph init
 ```
 

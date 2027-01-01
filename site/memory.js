@@ -8,6 +8,12 @@
     pr = $('pr'),
     player = $('player'),
     video = player.querySelector('video');
+  // Tab can land on a partially visible button at the bottom of the screen.
+  // Reveal the whole transport, including the focus outline and the slider.
+  const transport = toggle.closest('.transport');
+  transport.addEventListener('focusin', () => {
+    transport.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  });
   let seed = 777,
     rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296,
     tau = Math.PI * 2;
