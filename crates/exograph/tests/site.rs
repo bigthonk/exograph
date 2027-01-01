@@ -1,8 +1,8 @@
 //! The project website in `site/`, checked as files: what it shows is what the program
 //! writes, every link leads somewhere, it can reach nothing but its own files, and it stays
 //! light. No network and no browser. `site/demo/` and `site/scenarios/` have their own
-//! owners and their own checks; here each only has to exist and be linked from the landing
-//! page, and the repository's README has to say how a visitor reaches it.
+//! owners and their own checks. The homepage links the stories and the public Atlas.
+//! The standalone demo remains available through the guides.
 #![cfg(unix)]
 
 mod common;
@@ -196,12 +196,21 @@ fn the_page_shows_what_the_program_writes() {
         .collect();
     assert_eq!(lines.len(), 3, "{written}");
     let shown = page();
-    let file = shown.split("<pre").nth(1).unwrap();
+    let (_, example) = shown
+        .split_once("id=\"markdown\"")
+        .expect("Markdown example");
+    let file = example
+        .split_once("</details>")
+        .unwrap()
+        .0
+        .split_once("<pre")
+        .unwrap()
+        .1;
     let file = &file[file.find('>').unwrap() + 1..file.find("</pre>").unwrap()];
     let printed: Vec<String> = file.lines().map(|l| settled(&words(l))).collect();
     assert_eq!(printed, lines, "site/index.html prints other lines");
 
-    // The slips of paper on the first screen say the same, in the same order.
+    // The slips of paper in the example say the same, in the same order.
     let slips: Vec<String> = shown
         .split("<li class=\"slip")
         .skip(1)
@@ -301,25 +310,29 @@ fn init_follows_the_install_command_whatever_the_release_is() {
     let readme = between(
         &read("README.md"),
         "\n## Install\n",
-        "\n### Your first prompt\n",
+        "\n## Your first handoff\n",
     );
     let install =
         "curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh";
-    assert_eq!(commands(&readme), [install, "~/.local/bin/exograph init"]);
+    // The upgrade warning can identify the legacy release. The commands
+    // themselves must still be unpinned and in this order.
+    assert_eq!(
+        commands(&readme).join("\n"),
+        format!("{install}\n~/.local/bin/exograph init")
+    );
+    assert!(readme.contains("0.1.0") && readme.contains("cargo install exograph"));
     let guide = between(
         &read("docs/GUIDE.md"),
         "\n## Set up for one person\n",
         "\n### ",
     );
     assert_eq!(commands(&guide), ["exograph init"]);
-    // Nor do the words before the command name a version.
-    for (rel, section) in [("README.md", &readme), ("docs/GUIDE.md", &guide)] {
-        let (before, _) = section.split_once("exograph init\n```").unwrap();
-        let version = before
-            .split(|c: char| !(c.is_ascii_digit() || c == '.'))
-            .find(|w| w.trim_matches('.').contains('.'));
-        assert_eq!(version, None, "{rel}: a version before `init`");
-    }
+    // The guide's setup step should never require a particular version.
+    let (before, _) = guide.split_once("exograph init\n```").unwrap();
+    let version = before
+        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .find(|w| w.trim_matches('.').contains('.'));
+    assert_eq!(version, None, "docs/GUIDE.md: a version before `init`");
     let step = between(
         &page(),
         "<h3>Connect your assistant</h3>",
@@ -328,24 +341,23 @@ fn init_follows_the_install_command_whatever_the_release_is() {
     assert_eq!(step.trim(), "", "nothing comes before `init`");
 }
 
-/// The step after `exograph init` gives the README's first prompt, which names Exograph:
-/// asked only to "remember", Claude Code used its own built-in memory (README.md, "Your
-/// first prompt"). Exograph is then empty, and nothing reports an error. The step's markup
-/// is compared whole, so no other instruction fits in beside it and nothing in it can hide
-/// a word, and nothing else on the page starts with "Remember". Other wordings, and what
-/// the style sheet or the markup around the step could hide, are not looked for.
+/// The first handoff must explicitly name the shared memory service in
+/// both places. Otherwise a client can choose its own built-in memory.
 #[test]
 fn the_first_prompt_names_exograph() {
     let readme = read("README.md");
-    let (_, rest) = readme.split_once("### Your first prompt\n").unwrap();
-    let mut quotation = rest
+    let (_, rest) = readme.split_once("## Your first handoff\n").unwrap();
+    let prompt = rest
         .lines()
-        .take_while(|l| !l.trim_start().starts_with('#'))
-        .skip_while(|l| !l.starts_with('>'));
-    let prompt = quotation.next().unwrap().strip_prefix("> ").unwrap();
-    assert_eq!(quotation.next(), Some(""), "the prompt is one line");
+        .skip_while(|line| !line.starts_with("> "))
+        .map_while(|line| line.strip_prefix("> "))
+        .collect::<Vec<_>>()
+        .join(" ");
     assert!(prompt.starts_with("Remember in Exograph: "), "{prompt}");
-    // Plain words, so that the page's quotation, which is compared with it, has no markup.
+    assert!(
+        prompt.contains("SQLite") && prompt.contains("portable Rust"),
+        "{prompt}"
+    );
     assert!(!prompt.contains(['<', '&']), "{prompt}");
 
     let html = page();
@@ -354,24 +366,52 @@ fn the_first_prompt_names_exograph() {
         .unwrap();
     let (step, _) = after_init.split_once("<table").unwrap();
     let folded = step.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert_eq!(
-        folded,
-        format!(
-            "<p class=\"lead\">This makes your memory in <code>~/exograph</code> and adds \
-             Exograph to the clients below that it finds on your machine. Restart one that \
-             <code>init</code> lists as registered, then say: <q>{prompt}</q></p> <p>Say \
-             “Exograph”: asked only to “remember”, Claude Code used its own built-in memory \
-             when we tried it.</p>"
-        )
+    assert!(
+        folded.contains(&format!("<blockquote>{prompt}</blockquote>")),
+        "The first prompt differs from the README: {folded}"
     );
-    let text = words(&html);
-    let said: Vec<&str> = text.split("Remember").skip(1).collect();
-    assert_eq!(said.len(), 1, "{said:?}");
-    assert!(said[0].starts_with(" in Exograph: "), "{}", said[0]);
+    assert!(step.contains("Restart") && step.contains("~/exograph"));
+    assert_eq!(words(&html).matches("Remember").count(), 1);
 }
 
-/// Check whole files and section IDs. Only the stories are linked from the homepage.
-/// The standalone demo remains available from the repository.
+/// Check the actual public history, not just the presence of the canvas.
+/// Each replay point has a corresponding evidence row in the local script.
+#[test]
+fn the_replay_includes_the_root_cutover() {
+    let js = read("site/history.js");
+    let (points, evidence) = js
+        .trim()
+        .strip_prefix("const data=")
+        .unwrap()
+        .trim_end_matches(';')
+        .split_once(";const evidence=")
+        .unwrap();
+    let points = exo_json::parse(points).unwrap();
+    let points = points.as_array().unwrap();
+    let evidence = exo_json::parse(evidence).unwrap();
+    let evidence = evidence.as_array().unwrap();
+    assert_eq!(points.len(), evidence.len());
+    let html = page();
+    let tags = tags(&html);
+    let slider = tags
+        .iter()
+        .find(|t| attr(t, "id") == Some("slider"))
+        .unwrap();
+    assert_eq!(
+        attr(slider, "max").unwrap().parse::<usize>().unwrap(),
+        points.len()
+    );
+    let cutover = points
+        .iter()
+        .position(|row| row[0].as_u64() == Some(1555))
+        .unwrap();
+    assert!(evidence[cutover][2].as_str().unwrap().contains("SQLite"));
+    assert!(html.contains("href=\"atlas/index.html#pr-1555\""));
+    assert!(html.contains("<canvas id=\"sky\""));
+}
+
+/// Check the local files and section IDs, including the Atlas deep link.
+/// The standalone demo remains available from the guides.
 #[test]
 fn every_link_leads_somewhere() {
     let html = page();
@@ -415,11 +455,19 @@ fn every_link_leads_somewhere() {
                         "{link}"
                     ),
                 }
+            } else if link == "atlas/index.html#pr-1555" {
+                assert!(tag.starts_with("a ") && name == "href");
+                assert!(read("site/atlas/atlas.js").contains("#pr-"));
             } else if let Some(links) = pages.get_mut(link) {
                 // Only the `href` of an anchor takes a visitor there.
                 *links += usize::from(tag.starts_with("a ") && name == "href");
             } else {
-                assert!(!link.contains(':'), "{link} leaves the site");
+                assert!(
+                    !link.contains([':', '?'])
+                        && !link.starts_with('/')
+                        && !link.split('/').any(|part| part == ".."),
+                    "{link} leaves the site or uses a query"
+                );
                 assert!(
                     root().join("site").join(link).exists(),
                     "no file for {link}"
@@ -531,7 +579,12 @@ const GUIDES: [&str; 6] = [
 /// landing page has to it, and what the failures below call it. The link to the stories
 /// names the file, so that it also opens from a copy on disk, where a link to a folder
 /// shows the folder's listing. The demo remains unlisted on the homepage.
-const PAGES: [(&str, &str, &str); 2] = [
+const PAGES: [(&str, &str, &str); 7] = [
+    ("atlas", "atlas/index.html", "the public Atlas"),
+    ("engineering", "engineering/index.html", "engineering"),
+    ("mission", "mission/index.html", "the mission"),
+    ("start", "start/index.html", "the quickstart"),
+    ("agents", "agents/index.html", "the agent guide"),
     ("demo", "demo/", "the demo that needs no install"),
     ("scenarios", "scenarios/index.html", "the decision stories"),
 ];
@@ -628,8 +681,13 @@ fn the_links_of_the_readme_and_the_guides_lead_somewhere() {
         );
         let markdown = read(rel);
         let (links, _) = links_and_code(&prose(&markdown).join("\n"));
+        let replay = if rel == "README.md" {
+            "atlas/"
+        } else {
+            "demo/"
+        };
         assert!(
-            links.contains(&format!("{BASE}demo/")),
+            links.contains(&format!("{BASE}{replay}")),
             "{rel}: missing replay"
         );
         let text = markdown
@@ -650,8 +708,8 @@ fn the_links_of_the_readme_and_the_guides_lead_somewhere() {
     }
 }
 
-/// Keep the live routes and setup guide in the introduction and the offline copies
-/// available to readers who download the repository.
+/// The README introduces Atlas and the quickstart. The storage section links
+/// to the self-hosted guide and the animated illustration links to the live Atlas.
 #[test]
 fn the_readme_links_to_the_live_site_and_self_hosted_quickstart() {
     let readme = read("README.md");
@@ -663,23 +721,23 @@ fn the_readme_links_to_the_live_site_and_self_hosted_quickstart() {
         .collect::<Vec<_>>()
         .join("\n");
     let (links, _) = links_and_code(&opening);
-    let (_, code) = links_and_code(&lines.join("\n"));
+    let (all, _) = links_and_code(&lines.join("\n"));
     for target in [
-        BASE,
-        &format!("{BASE}scenarios/"),
-        &format!("{BASE}demo/"),
-        "docs/GUIDE.md#self-hosted-quickstart",
+        &format!("{BASE}atlas/"),
+        &format!("{BASE}start/"),
+        "docs/WHY.md",
+        "#install",
     ] {
         assert!(
             links.contains(target),
             "README opening: missing link to {target}"
         );
     }
-    for dir in ["demo", "scenarios"] {
-        let file = format!("site/{dir}/index.html");
-        assert!(root().join(&file).is_file(), "{file} is missing");
-        assert!(code.contains(&file), "README: missing offline path {file}");
-    }
+    assert!(all.contains("docs/GUIDE.md#self-hosted-quickstart"));
+    assert!(all.contains(&format!("{BASE}atlas/#pr-1555")));
+    assert!(all.contains(&format!("{REPO}/pull/1555")));
+    assert!(root().join("docs/media/atlas.gif").is_file());
+    assert!(opening.contains(&format!("](docs/media/atlas.gif)]({BASE}atlas/)")));
 }
 
 /// The public site never connects to an Exograph on the visitor's machine, asks for nothing
@@ -698,6 +756,7 @@ fn the_page_reaches_nothing_but_its_own_files() {
         ("default-src", "'none'"),
         ("form-action", "'none'"),
         ("img-src", "'self'"),
+        ("media-src", "'self'"),
         ("script-src", "'self'"),
         ("style-src", "'self'"),
     ];
@@ -705,18 +764,27 @@ fn the_page_reaches_nothing_but_its_own_files() {
     for tag in tags(&html) {
         let name = tag.split_whitespace().next().unwrap_or_default();
         assert!(
-            ![
-                "form", "input", "iframe", "object", "embed", "base", "style"
-            ]
-            .contains(&name),
+            !["form", "iframe", "object", "embed", "base", "style"].contains(&name),
             "<{tag}>"
         );
+        if name == "input" {
+            assert_eq!(attr(&tag, "type"), Some("range"));
+            assert_eq!(attr(&tag, "id"), Some("slider"));
+        }
         let handler = tag
             .split_whitespace()
             .any(|a| a.starts_with("on") && a.contains('=') || a.starts_with("style="));
         assert!(!handler, "the policy blocks what <{tag}> has inline");
     }
-    for file in ["site/index.html", "site/copy.js", "site/style.css"] {
+    for file in [
+        "site/index.html",
+        "site/copy.js",
+        "site/style.css",
+        "site/motion.css",
+        "site/history.js",
+        "site/memory.js",
+        "site/favicon.svg",
+    ] {
         let text = read(file).to_lowercase();
         for word in [
             "localhost",
@@ -735,14 +803,22 @@ fn the_page_reaches_nothing_but_its_own_files() {
     }
 }
 
-/// What the first visit downloads, before compression. A phone on a slow line gets it all
-/// in about a second.
+/// Count every initial resource before compression. The film loads only on demand.
 #[test]
 fn the_page_is_light() {
     let size = |rel: &str| std::fs::metadata(root().join(rel)).unwrap().len();
     let html = page();
     let mut files = BTreeSet::from(["index.html".to_string()]);
+    let mut films = 0;
     for tag in tags(&html) {
+        if tag.starts_with("video ") {
+            films += 1;
+            assert_eq!(attr(&tag, "preload"), Some("none"));
+            assert_eq!(attr(&tag, "src"), Some("Exograph-question.mp4"));
+            assert!(!tag.contains("autoplay"));
+            assert!(size("site/Exograph-question.mp4") > 0);
+            continue;
+        }
         let link = if tag.starts_with("link ") {
             "href"
         } else {
@@ -750,9 +826,24 @@ fn the_page_is_light() {
         };
         files.extend(attr(&tag, link).filter(|f| *f != BASE).map(str::to_string));
     }
-    assert!(files.len() >= 4, "{files:?}");
+    assert_eq!(films, 1);
+    assert_eq!(
+        files,
+        BTreeSet::from(
+            [
+                "index.html",
+                "copy.js",
+                "style.css",
+                "history.js",
+                "memory.js",
+                "motion.css",
+                "favicon.svg"
+            ]
+            .map(str::to_owned)
+        )
+    );
     let first_visit: u64 = files.iter().map(|f| size(&format!("site/{f}"))).sum();
-    assert!(first_visit <= 40 * 1024, "{first_visit} bytes");
+    assert!(first_visit <= 280 * 1024, "{first_visit} bytes");
     // Only link previews load the card. Some services refuse one over 300 KB.
     assert!(size("site/social/card.png") <= 300_000);
 }

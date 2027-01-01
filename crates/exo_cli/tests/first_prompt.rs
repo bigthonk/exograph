@@ -1,13 +1,22 @@
-//! The first prompt `init` prints is the README's. Cargo only: it reads a file outside
-//! the crate.
-
+//! The short launch example printed by init belongs to the compatibility
+//! fixtures. The website and README check their own handoff in site.rs.
 use exo_cli::init::FIRST_PROMPT;
 
 #[test]
-fn the_readme_has_the_first_prompt_init_prints() {
-    let readme = concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md");
-    let readme = std::fs::read_to_string(readme).unwrap();
-    let (_, section) = readme.split_once("### Your first prompt\n").unwrap();
-    let quoted = section.lines().find(|line| line.starts_with("> ")).unwrap();
-    assert_eq!(quoted, format!("> {FIRST_PROMPT}"));
+fn init_uses_the_recorded_first_prompt() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/compat/init.json"
+    );
+    let fixture = std::fs::read_to_string(path).unwrap();
+    let prompts: Vec<_> = fixture
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.contains("Remember in Exograph: "))
+        .collect();
+    assert!(!prompts.is_empty());
+    let expected = format!("\"  {FIRST_PROMPT}\",");
+    for prompt in prompts {
+        assert_eq!(prompt, expected);
+    }
 }

@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; media-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Exograph · The model is one node</title>
-<meta name="description" content="Exograph is open-source memory for collective intelligence. Follow the connections between what people and AI agents believe and the evidence behind it.">
+<meta name="description" content="Open-source shared memory for people and AI agents. Trace decisions back to the evidence and explore how teams learn together.">
 <link rel="canonical" href="https://exograph.ai/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
@@ -16,7 +16,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Exograph">
 <meta property="og:title" content="The model is one node.">
-<meta property="og:description" content="Exograph is open-source memory for collective intelligence. Follow the connections between what people and AI agents believe and the evidence behind it.">
+<meta property="og:description" content="Open-source shared memory for people and AI agents. Trace decisions back to the evidence and explore how teams learn together.">
 <meta property="og:url" content="https://exograph.ai/">
 <meta property="og:image" content="https://exograph.ai/social/card.png">
 <meta property="og:image:width" content="1200">
@@ -38,6 +38,9 @@
 }
 </script>
 <script src="copy.js" defer></script>
+<link rel="stylesheet" href="motion.css">
+<script src="history.js" defer></script>
+<script src="memory.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -56,38 +59,57 @@
  </div>
 </header>
 <main id="main" tabindex="-1">
-<section class="band launch-hero" aria-labelledby="promise">
- <div class="pitch">
-  <h1 id="promise">The model is <em>one node.</em></h1>
-  <p class="lead">When I look at an AI lab, I see two kinds of intelligence. One is being trained. The other is doing the training.</p>
-  <div class="actions">
-    <a class="button" href="atlas/index.html">Explore Atlas</a>
-    <a class="button quiet" href="mission/index.html">Read the essay</a>
-  </div>
-  <p class="small">Open source · <a href="#install">Install Exograph</a> · <a href="start/index.html">Quickstart</a></p>
-  <p>A researcher spots a failure. A colleague explains it. An engineer turns that insight into a test. Years later the lab still catches the mistake, even if all three have left.</p>
-  <p>A good organization is smarter than its smartest member. That’s why we form teams. Together we can solve problems none of us could solve alone.</p>
-  <p>A model is one node in that network. <strong>Exograph</strong> is the shared memory I’m building for it.</p>
+<section class="opening" aria-labelledby="promise">
+ <div class="stage">
+ <div class="intro">
+ <h1 id="promise">The model is <br><em>one node.</em></h1>
+ <p>Exograph gives people and AI agents a shared memory. How much more could the same team discover by changing what it shares and when?</p>
+ <div class="actions">
+ <a class="button" href="atlas/index.html">Explore Atlas <span aria-hidden="true">→</span></a>
+ <button class="button quiet" type="button" id="watch"><svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path d="M1 1L13 8L1 15Z" fill="currentColor"/></svg>Watch 37s</button>
  </div>
+ <noscript><p class="fallback"><a href="mission/index.html">Read the mission</a> · <a href="start/index.html">Quickstart</a></p></noscript>
+ <p class="more"><a href="#install">Install locally</a> · Open source · macOS &amp; Linux</p>
+ </div>
+ <div class="stars">
+ <canvas id="sky" aria-label="Exograph development history. Select a dot to see its pull request."></canvas>
+ <a id="inspect" href="https://github.com/bigthonk/exograph" hidden></a>
+ </div>
+ </div>
+ <div class="transport">
+ <button id="toggle" aria-label="Pause replay">Ⅱ</button>
+ <div class="legend"><b>Building Exograph</b><span>Pull request replay</span></div>
+ <input id="slider" aria-label="Pull requests in replay" min="1" max="948" value="380" type="range">
+ <output id="meter">380 / 948</output>
+ <a id="pr" href="https://github.com/bigthonk/exograph">#855 ↗</a>
+ </div>
+ <p class="replay-key">You’re watching Exograph help build itself. Select a dot to inspect a merged pull request. Lines connect changes that touched the same files.</p>
+ <aside hidden id="record" aria-label="Selected change">
+ <button id="back" aria-label="Close pull request details">×</button>
+ <span id="stamp"></span>
+ <a id="headline"></a>
+ <div id="related"></div>
+ </aside>
+ <dialog id="player" aria-label="The model is one node">
+ <button id="closefilm" aria-label="Close film">×</button>
+ <video controls playsinline preload="none" src="Exograph-question.mp4" aria-label="What makes a team intelligent?"></video>
+ <div class="sources"><span>The model is one node</span><a id="evidence" href="https://github.com/bigthonk/exograph">Project on GitHub ↗</a></div>
+ </dialog>
 </section>
 
 <section class="band mission" id="mission" aria-labelledby="mission-title">
-  <h2 id="mission-title">What if the smartest member of the team is a model?</h2>
-  <p>I suspect we’ve already built models smarter than any one of us. I’d still rather have the whole lab.</p>
-  <p>Think about the test that engineer wrote. A model can now use it to check a thousand variations of an idea the researcher tried once. One of those variations might reveal something the researcher missed. That discovery changes the next experiment, and eventually the next model.</p>
-  <p>This is where I think a team can become smarter even than the sum of its members. Each discovery changes what everyone else can do. The better the network is at sharing what it learns, the faster that advantage compounds.</p>
-  <p>That’s the part of the singularity I think we’re already living through.</p>
-  <p>What I want next is for the lab to notice something nobody thought to ask. Suppose two teams get the same surprising result. They used different models, but both relied on the same test. What happens if they change the test?</p>
-  <p>If both teams cite that test in the memory they share, you can already trace their results back to it. But you have to think to look. I’m building Exograph so it can spot that connection, ask for the experiment and bring the result back to the people whose decisions depend on it.</p>
+  <h2 id="mission-title">What can a team pass on?</h2>
+  <p>I’m building Exograph with a crew of frontier models. We use it to remember what we tried, what worked and what changed our minds.</p>
+  <p>There’s a second history I’d like us to keep. When did sharing a hunch save us a week? When did it send everyone down the same blind alley?</p>
+  <p>If we can learn to tell those moments apart, could the next team inherit a better way to investigate a problem none of us has seen before?</p>
+  <p><a href="mission/index.html">Read the mission essay →</a></p>
 </section>
 
 <section class="band why" aria-labelledby="benchmarks-h">
-  <h2 id="benchmarks-h">Why I’m building Exograph</h2>
-  <p>The labs already ship memory. The trouble is that I work with several of them at once. When one model proposes a fix, another writes it and a test runner checks it, I want to be able to trace the reasoning across all three.</p>
-  <p>The built-in memories I’ve tried leave that history split across tools. That’s a powerful form of vendor lock-in. The more an assistant learns about my work, the more it costs me to choose a different one.</p>
-  <p>I’m building Exograph so that what I learn with one tool makes the next one more useful. It’s an open-source graph that connects a decision to who made it, the evidence behind it and what changed later.</p>
-  <p>It’s early. One of the biggest pieces of work ahead is connecting independently run graphs. Imagine being able to trace an engineering decision in one organization back to a finding in another, with each side choosing what to share.</p>
-  <p><a href="mission/index.html">Read the full essay</a> · <a href="engineering/index.html">Why Rust and Rattle</a></p>
+  <h2 id="benchmarks-h">Try it with your own tools</h2>
+  <p>Ask Claude to save a finding in Exograph and cite the code it came from. Ask Codex to check it. If the evidence changes, add a correction. The next person can follow the trail back to the original code and see why the answer changed.</p>
+  <p>Exograph connects notes, sources and corrections in a graph. Your notes live in Markdown on your computer. You choose what to share.</p>
+  <p><a href="#install">Install locally</a> · <a href="atlas/index.html#pr-1555">Trace the SQLite change</a> · <a href="engineering/index.html">Why Rust and Rattle</a></p>
   <details id="benchmarks">
   <summary>Compare 11 systems on retrieval</summary>
   <p>The December 2026 comparison used an early source build (<code>6bc1419</code>) on questions that informed development. The results include correct refusals. Tokens count the asking agent’s input per exact answer. <a href="https://github.com/bigthonk/exograph/blob/main/docs/BENCHMARKS.md">Method and raw answers</a></p>
@@ -201,19 +223,14 @@ curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/inst
     </details>
   </div>
 
-  <p>With release 0.2.0, try <code>exograph demo</code> before setup. Two simulated
-    assistants show how a launch moved from Thursday to Friday. The demo runs
-    offline in a temporary folder and registers no clients.</p>
-
   <div id="agents">
   <h3>Connect your assistant</h3>
   <pre class="big"><code>exograph init</code></pre>
   <p class="lead">This makes your memory in <code>~/exograph</code> and adds Exograph to the
     clients below that it finds on your machine. Restart one that <code>init</code> lists as
-    registered, then say: <q>Remember in Exograph: Kestrel launches on Thursday
-    2027-06-03.</q></p>
-  <p>Say “Exograph”: asked only to “remember”, Claude Code used its own built-in memory when
-    we tried it.</p>
+    registered and ask it to save this sample note in Exograph.</p>
+  <blockquote>Remember in Exograph: At v0.2.0 the download used portable Rust, but the repository root still built the SQLite version. Title the note Exograph builds.</blockquote>
+  <p>Then ask it to update the note with <a href="atlas/index.html#pr-1555">pull request #1555</a>. The root now builds portable Rust. Keep the old line as history.</p>
   <table role="table">
     <caption>To set up one client only</caption>
     <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Client</th><th scope="col" role="columnheader">Command</th></tr></thead>
@@ -224,14 +241,9 @@ curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/inst
       <tr role="row"><th scope="row" role="rowheader">Codex</th><td role="cell"><code>exograph init --client codex</code></td></tr>
     </tbody>
   </table>
-  <h3>Check that it remembers</h3>
-  <p>Once your assistant says the launch is saved, start a new session, in the same client or
-    another that <code>init</code> registered, and ask: <q>When does Kestrel launch? Check
-    Exograph.</q> Expect Thursday 2027-06-03 from your note. If it
-    finds nothing, ask the first session which Exograph note it wrote: it may have used a
-    memory of its own.</p>
-  <p>One assistant is enough: a new chat in the same client reads the same memory. For any other
-    MCP client, <code>exograph init --no-clients</code> prints the command it should run.</p>
+  <h3>Check the handoff</h3>
+  <p>In a fresh chat, ask <q>Check Exograph. What changed about building from the repository root? Did the download change at the same time? Cite the note.</q></p>
+  <p>Look for the distinction between the download and the source tree. <a href="start/index.html">Walk through the handoff</a> or <a href="atlas/index.html">explore the history in Atlas</a>.</p>
   </div>
  </div>
 </section>
@@ -257,15 +269,15 @@ curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/inst
 <footer class="field">
   <div class="band foot">
     <p><b>Exograph</b> is open source under Apache-2.0.</p>
-    <p><a href="atlas/index.html">Atlas demo</a>
+    <p><a href="atlas/index.html">Atlas</a>
       <a href="start/index.html">Quickstart</a>
       <a href="#benchmarks">Benchmarks</a>
       <a href="#data">Data</a>
+      <a href="atlas/index.html#pr-1555">Exograph build history</a>
       <a href="#markdown">Markdown example</a>
       <a href="#limits">Limits</a>
       <a href="#agents">Agent setup</a>
       <a href="scenarios/index.html">Decision stories</a>
-      <a href="experience/index.html">Building Exograph with Exograph</a>
       <a href="mission/index.html">Why Exograph</a>
       <a href="engineering/index.html">Engineering</a>
       <a href="agents/index.html">AI agents</a>

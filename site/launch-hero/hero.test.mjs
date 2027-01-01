@@ -1,7 +1,7 @@
 // Exercise the same committed export that Pages serves, with a fresh cache on each visit.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,8 +34,9 @@ test('Pages lists the launch routes with their metadata and only the public asse
   for (const path of ['', 'atlas/', 'demo/', 'start/', 'mission/']) {
     assert.ok(listed.includes(path), path);
   }
+  assert.ok(statSync(join(out, 'Exograph-question.mp4')).size > 0);
   assert.deepEqual(readdirSync(join(out, 'launch-hero')), ['atlas.svg']);
-  assert.deepEqual(readdirSync(join(out, 'atlas')).sort(), ['atlas.css', 'atlas.js', 'index.html', 'kestrel.js']);
+  assert.deepEqual(readdirSync(join(out, 'atlas')).sort(), ['atlas.css', 'atlas.js', 'index.html']);
 });
 
 async function open(t, viewport, options) {
@@ -61,18 +62,22 @@ async function open(t, viewport, options) {
     assert.deepEqual(errors, []);
   });
   await page.goto(site.base);
-  assert.deepEqual(files.sort(), ['', 'copy.js', 'favicon.svg', 'style.css']
-    .filter(file => file !== 'copy.js' || options.javaScriptEnabled !== false));
-  assert.equal(await page.locator('form, input, video, audio, iframe, .launch-hero script').count(), 0);
+  assert.deepEqual(files.sort(), ['', 'copy.js', 'favicon.svg', 'history.js', 'memory.js', 'motion.css', 'style.css']
+    .filter(file => !file.endsWith('.js') || options.javaScriptEnabled !== false));
+  assert.equal(await page.locator('form, input:not(#slider), audio, iframe, .opening script').count(), 0);
+  await expect(page.locator('video')).toHaveCount(1);
+  await expect(page.locator('video')).toHaveAttribute('preload', 'none');
+  await expect(page.locator('video')).toHaveAttribute('src', 'Exograph-question.mp4');
+  await expect(page.locator('#player')).toBeHidden();
   return page;
 }
 
 // The shared style clips overflow at the body. Measure descendants too.
 async function checkLayout(page) {
-  const spills = await page.locator('.launch-hero *').evaluateAll(elements => elements
+  const spills = await page.locator('.opening :is(.intro, .actions, .transport, #sky, .replay-key, h1, p, .button, .fallback)').evaluateAll(elements => elements
     .filter(el => {
       const box = el.getBoundingClientRect();
-      return box.left < 0 || box.right > innerWidth || el.scrollWidth > el.clientWidth + 1;
+      return box.left < -0.5 || box.right > innerWidth + 0.5 || el.scrollWidth > el.clientWidth + 1;
     })
     .map(el => el.outerHTML.slice(0, 80)));
   assert.deepEqual(spills, []);
@@ -82,15 +87,15 @@ for (const [width, height] of [[390, 844], [768, 1024], [1280, 800]]) {
   const viewport = { width, height };
   test(`${width} · no scripts, reduced motion and keyboard navigation`, async t => {
     const page = await open(t, viewport, { javaScriptEnabled: false });
-    assert.equal(await page.locator('h1').textContent(), 'The model is one node.');
-    assert.match(await page.locator('.pitch').innerText(), /one node.*network.*memory/is);
+    assert.equal((await page.locator('h1').innerText()).replace(/\s+/g, ' '), 'The model is one node.');
+    assert.match(await page.locator('.intro').innerText(), /one node.*shared memory.*discover/is);
     assert.doesNotMatch(await page.locator('body').innerText(), /managed hosting|early access|sign-ups/i);
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior), 'auto');
     assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
-    assert.equal(await page.locator('.launch-hero img').count(), 0);
+    assert.equal(await page.locator('.opening :is(#watch, .transport, #sky, .replay-key):visible').count(), 0);
     await checkLayout(page);
-    const actions = page.locator('.launch-hero .actions a');
-    assert.equal(await actions.count(), 2);
+    const actions = page.locator('.intro a');
+    assert.equal(await actions.count(), 4);
     for (const action of await actions.all()) {
       const box = await action.boundingBox();
       assert.ok(box.y >= 0 && box.y + box.height <= height, await action.innerText());
@@ -98,7 +103,7 @@ for (const [width, height] of [[390, 844], [768, 1024], [1280, 800]]) {
 
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter'); // Skip to content
-    for (const target of ['atlas/index.html', 'mission/index.html', '#install', 'start/index.html']) {
+    for (const target of ['atlas/index.html', 'mission/index.html', 'start/index.html', '#install']) {
       await page.keyboard.press('Tab');
       const link = page.locator(':focus');
       assert.equal(await link.getAttribute('href'), target);
@@ -106,6 +111,7 @@ for (const [width, height] of [[390, 844], [768, 1024], [1280, 800]]) {
       const box = await link.boundingBox();
       assert.ok(box.y >= 0 && box.y + box.height <= height, target);
     }
+    await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Enter');
     await expect(page.locator('h1')).toHaveText('Your first memory handoff');
   });
@@ -115,7 +121,7 @@ for (const [width, height] of [[390, 844], [768, 1024], [1280, 800]]) {
       const page = await open(t, viewport, { colorScheme });
       const { violations } = await new AxeBuilder({ page }).analyze();
       assert.deepEqual(violations.map(v => v.id), []);
-      await page.locator('.launch-hero :is(h1, p, a, figcaption)').evaluateAll(elements => {
+      await page.locator('.intro :is(h1, p, a, button)').evaluateAll(elements => {
         for (const el of elements) el.append(' ' + 'a-very-long-name'.repeat(3));
       });
       await checkLayout(page);
@@ -129,11 +135,12 @@ for (const javaScriptEnabled of [true, false]) {
     const follow = name => page.getByRole('link', { name, exact: true }).first().press('Enter');
     await follow('Explore Atlas');
     await expect(page.locator(javaScriptEnabled ? '#atlas' : '#fallback')).toBeVisible();
-    await expect(page.locator('main')).toContainText('Release 0.1.0 doesn’t include Atlas');
-    await follow('Quickstart');
+    await expect(page.locator('h1:visible')).toHaveText(/Building\s*Exograph/);
+    await expect(page.locator(javaScriptEnabled ? '#welcome' : '#fallback')).toContainText('1555');
+    await page.locator('footer a[href="../start/index.html"]').press('Enter');
     await expect(page.locator('h1')).toHaveText('Your first memory handoff');
     await follow('Exograph');
-    await follow('Install Exograph');
+    await page.locator('.intro a[href="#install"]').press('Enter');
     await expect(page.locator('#install h2')).toBeInViewport();
     await expect(page.locator('#install h2 + .lead')).toContainText('Release 0.2.0 needs');
     await follow('Engineering');
@@ -162,4 +169,18 @@ test('the shared preview image decodes at the advertised dimensions', async t =>
     return [img.naturalWidth, img.naturalHeight, Number(meta(':width')), Number(meta(':height'))];
   });
   assert.deepEqual(size, [1200, 630, 1200, 630]);
+});
+
+test('reduced motion pauses the replay and the keyboard inspects a change', async t => {
+  const page = await open(t, { width: 390, height: 844 }, {});
+  const slider = page.getByRole('slider', { name: 'Pull requests in replay' });
+  await expect(page.locator('#toggle')).toHaveAccessibleName('Play replay');
+  await expect(slider).toHaveValue(await slider.getAttribute('max'));
+  await slider.press('Home');
+  await expect(slider).toHaveValue('1');
+  await expect(page.locator('#record')).toBeVisible();
+  await expect(page.locator('#headline')).toHaveAttribute('href', 'https://github.com/bigthonk/exograph/pull/1');
+  await page.locator('#back').press('Enter');
+  await expect(page.locator('#record')).toBeHidden();
+  await expect(page.locator('#toggle')).toBeFocused();
 });

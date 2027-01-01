@@ -43,10 +43,10 @@ test('essay sources have not changed since ' + revision, () => {
     assert.ok(mission.includes('>' + section[1] + '</a>'), section[1]);
   }
   assert.match(read('README.md'), /^Pre-alpha · macOS and Linux · Apache-2\.0$/m);
-  source('README.md', 'f50c569445f91801af9af9a118163bcb37b795f9ed1230caeff7e67f8875d4e4',
+  source('README.md', 'c383f8d5bbc422ed2da32989d82c82644382624ef6cab73a501dd07b1ab625b3',
     '## Limits\n', '## Does it work?\n');
-  source('README.md', '3b9e84e84742a84ff354e5c7446b50cf09831ff44b688d64bba55d99c297ed9b',
-    '## The handoff\n', '## What is on your disk\n');
+  source('README.md', '077d264716f6317cbbf2e327f5c82e1400fe9284248235c03fe4fa332c36a681',
+    '## Explore the graph\n', '## Install\n');
   source('docs/RATTLE.md', 'cd8f248f4c729a9e57a63b7096394d1532d5b355f436e9e751d09972ab3f5ba4');
   source('rattle/TOOLCHAIN.md', '4126265cb5f148b8ac1e08a82888e7a53527ef0f874ff3e9c73dc2eecc7b8673',
     'Rattle runs only on', '\n**Where things are.');

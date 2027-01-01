@@ -27,10 +27,11 @@ import { PROMPTS, Profile, command } from './guide.ts';
 import { Splits } from './splits.ts';
 
 const VAULT = 'person/alice';
-const NOTE = 'kestrel.md';
+const NOTE = 'builds.md';
 const AT = { vault: VAULT, note: NOTE };
-const THURSDAY = 'Kestrel launches on Thursday 2027-06-03.';
-const FRIDAY = 'Kestrel now launches on Friday 2027-06-04, not Thursday.';
+const ORIGINAL =
+  'At v0.2.0 the download used portable Rust, while the repository root still built the SQLite implementation.';
+const CURRENT = 'After PR #1555 the repository root builds portable Rust too.';
 /** The index looks at the files every few seconds, and the page reads for 15 after a write. */
 const SHOWN = { timeout: 30_000 };
 const EMPTY = 'No notes on the map yet';
@@ -107,12 +108,12 @@ const STATED = { provenance: 'stated', unsourced: 'Alice said so' };
 async function record(client: StdioAgent): Promise<Read> {
   await calls(client, 'note_append', {
     ...AT,
-    title: 'Kestrel',
-    observations: [{ ...STATED, category: 'decision', text: THURSDAY }],
+    title: 'Exograph builds',
+    observations: [{ ...STATED, category: 'fact', text: ORIGINAL }],
   });
   const note = await readBack(client, 1);
   expect(note.lines[0]?.loc).toMatchObject({ ...AT, lines: [12, 12] });
-  expect(note.text.split('\n')[11]).toContain(THURSDAY);
+  expect(note.text.split('\n')[11]).toContain(ORIGINAL);
   return note;
 }
 
@@ -131,9 +132,9 @@ async function readBack(client: StdioAgent, lines: number, at: Place = AT): Prom
   return note;
 }
 
-/** The guide's second message: Friday replaces Thursday in the same note. Both are read back. */
+/** The guide's second message: the new build replaces the original in the same note. Both are read back. */
 async function correct(client: StdioAgent, { loc, lines }: Read) {
-  const [thursday] = lines;
+  const [original] = lines;
   await calls(client, 'note_append', {
     ...AT,
     expected_checksum: loc.checksum,
@@ -141,25 +142,25 @@ async function correct(client: StdioAgent, { loc, lines }: Read) {
       {
         ...STATED,
         category: 'supersedes',
-        text: `${FRIDAY} Replaces [[Kestrel#^${thursday?.loc.line_id ?? ''}]]`,
+        text: `${CURRENT} Replaces [[Exograph builds#^${original?.loc.line_id ?? ''}]]`,
       },
     ],
   });
   const { text } = await readBack(client, 2);
-  expect(text).toContain(THURSDAY);
-  expect(text).toContain(FRIDAY);
+  expect(text).toContain(ORIGINAL);
+  expect(text).toContain(CURRENT);
 }
 
 /**
- * The guide's question, by the two calls it names. It is told a word to search for and no
- * place: the note, the lines and what they say all come from the answers.
+ * Search with a phrase from the fresh chat question. The note, the lines and what they
+ * say all come from the answers.
  */
 async function recall(client: StdioAgent) {
   let old: Hit | undefined;
   await expect(async () => {
     const { hits } = await calls<{ hits: Hit[] }>(client, 'search', {
       scope: ['notes'],
-      query: 'Kestrel',
+      query: 'repository root',
     });
     old = hits.find((hit) => hit.superseded_by?.length);
     expect(old).toBeDefined();
@@ -171,15 +172,17 @@ async function recall(client: StdioAgent) {
   const file = text.split('\n');
   return lines.map(({ loc, provenance, author }) => ({
     cites: `${loc.vault}/${loc.note}:${String(loc.lines[0])}`,
-    says: /(Thursday|Friday) \d{4}-\d\d-\d\d/.exec(file[loc.lines[0] - 1] ?? '')?.[0],
+    says: /^- \[(?:fact|supersedes)\] (.*?)(?: Replaces | #stated )/.exec(
+      file[loc.lines[0] - 1] ?? '',
+    )?.[1],
     provenance,
     chain: author.chain,
   }));
 }
 
 const RECALLED = [
-  { cites: 'person/alice/kestrel.md:12', says: 'Thursday 2027-06-03' },
-  { cites: 'person/alice/kestrel.md:13', says: 'Friday 2027-06-04' },
+  { cites: 'person/alice/builds.md:12', says: ORIGINAL },
+  { cites: 'person/alice/builds.md:13', says: CURRENT },
 ].map((line) => ({
   ...line,
   provenance: 'stated',
@@ -326,10 +329,9 @@ test.describe('the published quickstart, from an empty root', () => {
     try {
       // Word for word: the calls below do what these ask, and no more is known of them.
       expect(PROMPTS).toEqual([
-        `Remember in Exograph: ${THURSDAY} Use note_append to save my statement in ${VAULT}, in ${AT.note} titled Kestrel. Read it back and cite the line.`,
-        `Update Exograph: ${FRIDAY} Append my correction to the same note as a supersedes line linked to the Thursday line. Read back both lines.`,
-        // Cold: neither date, nor the day it moved to.
-        'When does Kestrel launch, who said so, and did it change? Check Exograph. Search the notes for Kestrel, read the note in detail and cite the lines you rely on.',
+        `Save my statement in Exograph under ${VAULT} in ${AT.note}, titled “Exograph builds”. ${ORIGINAL} Read it back and cite the line.`,
+        `Update the same Exograph note. ${CURRENT} Record this as the current state, link it to the line it supersedes and keep the original as history.`,
+        'Check Exograph for the build history. What changed at the repository root? Did the download change at the same time? Cite both entries.',
       ]);
 
       await splits.time('connect', 'guide command', () => {
@@ -344,14 +346,14 @@ test.describe('the published quickstart, from an empty root', () => {
         expect(() => profile.type('claude mcp get user')).toThrow();
       });
 
-      let thursday: Read | undefined;
+      let original: Read | undefined;
       client = await splits.time('record', 'simulated client', async () => {
         const chat = await profile.startClient();
-        thursday = await record(chat);
+        original = await record(chat);
         return chat;
       });
       await splits.time('correct', 'simulated client', async () => {
-        if (client && thursday) await correct(client, thursday);
+        if (client && original) await correct(client, original);
       });
       const written = noteLines(profile.sample, VAULT, NOTE).filter((line) => /^- \[/.test(line));
       expect(written).toHaveLength(2);
@@ -373,10 +375,10 @@ test.describe('the published quickstart, from an empty root', () => {
         // As printed, but on a port of its own: other journeys run beside this one.
         ui = await startLocal(profile.sample, 'person:alice', '0', profile.place());
         await open(page, ui, '/');
-        await page.getByRole('textbox', { name: 'Search notes on this map' }).fill('Kestrel');
+        await page.getByRole('textbox', { name: 'Search notes on this map' }).fill('builds');
         await page.keyboard.press('Enter');
         await expect(
-          page.getByText(`1 matching note for “Kestrel” in ${VAULT}`, { exact: true }),
+          page.getByText(`1 matching note for “builds” in ${VAULT}`, { exact: true }),
         ).toBeVisible();
       });
       // A memory with a note in it: no welcome, no first steps, and nothing written.
@@ -542,15 +544,15 @@ test.describe('a first note that is on the map before its live event', () => {
       await expect(panel(page)).toHaveCount(0, SHOWN);
       const said = (words: string) => page.getByRole('status').filter({ hasText: words });
       await expect(said(`The first note is on the map, in ${VAULT}.`)).toHaveCount(1);
-      await expect.poll(() => drawnTitles(page), SHOWN).toContain('Kestrel');
+      await expect.poll(() => drawnTitles(page), SHOWN).toContain('Exograph builds');
       // That it is the note just written, only the event says. Nothing is waited for.
       await expect(page).not.toHaveURL(/[?&]note=/);
       expect(await seen()).toEqual(['none', 'empty', 'none']);
 
       await release();
       await expect(said(`The first note is on the map: ${NOTE}, in ${VAULT}.`)).toHaveCount(1);
-      await expect(page).toHaveURL(/[?&]note=kestrel\.md/);
-      await expect(page.getByRole('complementary', { name: 'Kestrel' })).toContainText(THURSDAY);
+      await expect(page).toHaveURL(/[?&]note=builds\.md/);
+      await expect(page.getByRole('complementary', { name: 'Exograph builds' })).toContainText(ORIGINAL);
       expect(await seen()).toEqual(['none', 'empty', 'none']);
     } finally {
       await client?.stop();
@@ -603,7 +605,7 @@ test('a look at the map while “Check again” lists the vaults leaves the firs
     client = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
     await record(client);
     await expect(panel(page)).toHaveCount(0, SHOWN);
-    await expect.poll(() => drawnTitles(page), SHOWN).toContain('Kestrel');
+    await expect.poll(() => drawnTitles(page), SHOWN).toContain('Exograph builds');
     expect(await seen()).toEqual(['none', 'empty', 'first-write', 'none']);
   } finally {
     await client?.stop();
@@ -685,14 +687,14 @@ for (const [device, viewport] of [
 
         client = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
         const agent = client;
-        const thursday = await splits.time(
+        const original = await splits.time(
           'record, until it is on the map',
           'simulated client',
           async () => {
             const saved = await record(agent);
             await expect(panel(page)).toHaveCount(0, SHOWN);
             // Drawn, and not only counted: its title is on the canvas.
-            await expect.poll(() => drawnTitles(page), SHOWN).toContain('Kestrel');
+            await expect.poll(() => drawnTitles(page), SHOWN).toContain('Exograph builds');
             return saved;
           },
         );
@@ -700,14 +702,14 @@ for (const [device, viewport] of [
         // The note is on the map, and the focus went on.
         await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeFocused();
         expect((await seen()).slice(1)).toEqual(['empty', 'first-write', 'none']);
-        const beside = page.getByRole('complementary', { name: 'Kestrel' });
+        const beside = page.getByRole('complementary', { name: 'Exograph builds' });
         if (viewport.width < 768) {
           // Nothing covers the map until the person chooses the note, here in the tree.
           await expect(beside).toHaveCount(0);
           await page.screenshot({ path: info.outputPath('first-note.png') });
           await tabTo(page, page.getByRole('button', { name: 'Vaults' }));
           await page.keyboard.press('Enter');
-          const row = page.getByRole('treeitem', { name: /^Kestrel, / });
+          const row = page.getByRole('treeitem', { name: /^Exograph builds, / });
           await tabTo(page, page.getByRole('tree').first().locator('[tabindex="0"]'));
           await expect(async () => {
             await page.keyboard.press('ArrowDown');
@@ -715,8 +717,8 @@ for (const [device, viewport] of [
           }).toPass({ timeout: 10_000 });
         }
         // Selected, with its line beside the map.
-        await expect(page).toHaveURL(/[?&]note=kestrel\.md/, SHOWN);
-        await expect(beside).toContainText(THURSDAY, SHOWN);
+        await expect(page).toHaveURL(/[?&]note=builds\.md/, SHOWN);
+        await expect(beside).toContainText(ORIGINAL, SHOWN);
         await expectAccessible(page, `the first note on ${device}`);
         if (viewport.width < 768) {
           // The panel is short here. It scrolls as one, with no second scroller inside it.
@@ -739,8 +741,8 @@ for (const [device, viewport] of [
         }
 
         await splits.time('correct, until it is beside the map', 'simulated client', async () => {
-          await correct(agent, thursday);
-          await expect(beside).toContainText(FRIDAY, SHOWN);
+          await correct(agent, original);
+          await expect(beside).toContainText(CURRENT, SHOWN);
         });
         const recalled = await splits.time('restart and recall', 'simulated client', async () => {
           await client?.stop();
@@ -752,7 +754,7 @@ for (const [device, viewport] of [
 
         // Opened again, it is a memory like any other.
         await open(page, ui, '/');
-        await expect.poll(() => drawnTitles(page), SHOWN).toContain('Kestrel');
+        await expect.poll(() => drawnTitles(page), SHOWN).toContain('Exograph builds');
         expect(await seen()).toEqual(['none']);
       } finally {
         await client?.stop();
@@ -841,11 +843,11 @@ for (const [device, viewport] of [
         await record(client);
         await expect(panel(page)).toHaveCount(0, SHOWN);
         // With the repository in it, a phone's map is too far out for the titles of notes.
-        await expect.poll(() => drawnTitles(page), SHOWN).toContain(phone ? '1 note' : 'Kestrel');
+        await expect.poll(() => drawnTitles(page), SHOWN).toContain(phone ? '1 note' : 'Exograph builds');
         expect((await seen()).slice(1)).toEqual(['empty', 'first-write', 'none']);
-        const beside = page.getByRole('complementary', { name: 'Kestrel' });
+        const beside = page.getByRole('complementary', { name: 'Exograph builds' });
         if (phone) await expect(beside).toHaveCount(0);
-        else await expect(beside).toContainText(THURSDAY, SHOWN);
+        else await expect(beside).toContainText(ORIGINAL, SHOWN);
         await page.screenshot({ path: info.outputPath('first-note-with-code.png') });
         stayed();
       } finally {
