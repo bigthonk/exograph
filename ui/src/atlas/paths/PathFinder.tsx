@@ -65,7 +65,7 @@ const Connections = memo(function Connections({
       <label className="flex flex-col gap-1 text-fg">
         Destination
         <select
-          className="h-9 min-w-0 rounded-md border border-line-control bg-surface-2 px-2"
+          className="min-h-9 min-w-0 rounded-md border border-line-control bg-surface-2 px-2 py-1"
           value={chosen}
           onChange={(event) => setDestination(event.target.value)}
         >

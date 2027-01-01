@@ -133,7 +133,7 @@ export function FindCode({
             setText(event.target.value);
             if (event.target.value === '') setAsk(null);
           }}
-          className="h-9 min-w-0 flex-1 rounded-md border border-line-control bg-surface px-2 text-md text-fg placeholder:text-fg-subtle"
+          className="min-h-9 min-w-0 flex-1 rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg placeholder:text-fg-subtle"
         />
         <Button type="submit">Find</Button>
       </div>

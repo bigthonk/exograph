@@ -34,7 +34,7 @@ function Groups({
             <p className="min-w-0 text-md text-fg">
               <PlaceLink place={group.place} wordsOf={wordsOf} replaced={group.replaced} />
               {showCategory && group.category ? (
-                <span className="ml-2 inline-flex h-6 items-center rounded-sm border border-line bg-surface-2 px-2 font-mono text-xs text-fg-muted">
+                <span className="ml-2 inline-flex min-h-6 items-center rounded-sm border border-line bg-surface-2 px-2 font-mono text-xs text-fg-muted">
                   [{group.category}]
                 </span>
               ) : null}

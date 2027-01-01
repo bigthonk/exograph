@@ -155,7 +155,7 @@ export function AtlasToolbar(props: AtlasToolbarProps) {
         {props.filterCount > 0 ? (
           <span
             aria-hidden="true"
-            className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-xs text-accent-fg tabular-nums"
+            className="absolute -top-1 -right-1 grid min-h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-xs text-accent-fg tabular-nums"
           >
             {props.filterCount}
           </span>

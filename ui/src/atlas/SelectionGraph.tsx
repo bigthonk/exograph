@@ -4,6 +4,7 @@ import { inspectHref } from '../provenance';
 import type { EngineInputs } from './engine';
 import { edgeValidOn, passes } from './model';
 import type { PlacedNote } from './layout';
+import { useTextScale } from './textScale';
 import './selection.css';
 
 type Point = { x: number; y: number };
@@ -75,6 +76,7 @@ export function SelectionGraph({
 }) {
   const { scene, asOf, filters, focusedVault } = input;
   const { progress, closing } = useTravel(dismissRef);
+  const textScale = useTextScale();
   const navigate = useNavigate();
   const [focus, setFocus] = useState<string | null>(null);
   const [section, setSection] = useState<'links' | 'sources' | null>(null);
@@ -161,7 +163,7 @@ export function SelectionGraph({
   const showSources = section === 'sources' || (section === null && !links.length);
   const nodes = showSources ? sources : links;
   const { width: w, height: h } = size;
-  const rows = Math.max(2, Math.min(8, Math.floor((h - 16) / 54)));
+  const rows = Math.max(2, Math.min(8, Math.floor((h - 16) / Math.round(54 * textScale))));
   const per = rows * 2;
   const start = page * per >= nodes.length ? 0 : page * per;
   const slice = nodes.slice(start, start + per);

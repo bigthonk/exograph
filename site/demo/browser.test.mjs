@@ -238,3 +238,65 @@ test('an incomplete copy shows recovery instructions', async t => {
   assert.ok(await page.locator('#reset').isHidden());
   assert.deepEqual(errors, []);
 });
+
+test('text grows with the browser default font size setting (issue 1552)', { timeout: 45_000 }, async t => {
+  const viewports = [
+    { width: 1280, height: 800, expectedH1: 60 },
+    { width: 860, height: 800, expectedH1: 52 },
+    { width: 600, height: 800, expectedH1: 44 },
+    { width: 390, height: 844, expectedH1: 34 },
+  ];
+  const measure = async (defaultFontSize) => {
+    const browser = await chromium.launch({
+      args: defaultFontSize ? [`--blink-settings=defaultFontSize=${defaultFontSize}`] : [],
+    });
+    try {
+      const results = [];
+      for (const viewport of viewports) {
+        const context = await browser.newContext({ offline: true, viewport });
+        const page = await context.newPage();
+        await page.goto(demo.href);
+        await page.getByText('Inspect evidence').click();
+        const metrics = await page.evaluate(() => {
+          const px = (sel) => Number.parseFloat(getComputedStyle(document.querySelector(sel)).fontSize);
+          return {
+            root: px('html'),
+            heading: px('h1'),
+            switchButton: px('.switch button'),
+            label: px('.label'),
+            reason: px('.reason'),
+            memoryHeading: px('.memory h2'),
+            evidence: px('#evidence'),
+            footer: px('footer'),
+            overflows: document.documentElement.scrollWidth > innerWidth,
+          };
+        });
+        const { violations } = await new AxeBuilder({ page }).analyze();
+        results.push({ viewport, metrics, violations: violations.map(v => v.id) });
+        await context.close();
+      }
+      return results;
+    } finally {
+      await browser.close();
+    }
+  };
+  const base = await measure(0);
+  for (const { viewport, metrics } of base) {
+    assert.equal(metrics.heading, viewport.expectedH1, `16px h1 at ${viewport.width}px`);
+  }
+  for (const [fontSize, minFactor] of [[20, 1.2], [24, 1.45]]) {
+    const scaled = await measure(fontSize);
+    for (const [index, { viewport, metrics, violations }] of scaled.entries()) {
+      const expectedBase = base[index].metrics;
+      assert.equal(metrics.root, fontSize);
+      assert.equal(metrics.overflows, false, `no overflow at ${viewport.width}x${viewport.height} (${fontSize}px)`);
+      assert.deepEqual(violations, [], `axe clean at ${viewport.width}x${viewport.height} (${fontSize}px)`);
+      for (const key of ['heading', 'switchButton', 'label', 'reason', 'memoryHeading', 'evidence', 'footer']) {
+        assert.ok(
+          metrics[key] >= expectedBase[key] * minFactor,
+          `${key} at ${viewport.width}px should scale with ${fontSize}px root (got ${metrics[key]}, base ${expectedBase[key]})`,
+        );
+      }
+    }
+  }
+});

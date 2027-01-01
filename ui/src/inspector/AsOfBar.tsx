@@ -37,9 +37,9 @@ export function AsOfBar({
     <div
       role="group"
       aria-label="Time travel"
-      className="sticky bottom-2 z-10 mt-6 flex h-12 items-center gap-4 rounded-lg border border-line bg-surface px-4 shadow-md"
+      className="sticky bottom-2 z-10 mt-6 flex min-h-12 flex-wrap items-center gap-4 rounded-lg border border-line bg-surface px-4 py-1 shadow-md"
     >
-      <span className="hidden w-24 shrink-0 text-md font-medium text-fg tabular-nums sm:inline">
+      <span className="hidden min-w-24 shrink-0 text-md font-medium text-fg tabular-nums sm:inline">
         {asOf ?? 'Now'}
       </span>
       <input
@@ -62,11 +62,11 @@ export function AsOfBar({
         type="date"
         value={asOf ? asOf.slice(0, 10) : ''}
         onChange={typed}
-        className="h-8 shrink-0 rounded-md border border-line-control bg-surface-2 px-2 text-md text-fg tabular-nums"
+        className="min-h-8 shrink-0 rounded-md border border-line-control bg-surface-2 px-2 py-1 text-md text-fg tabular-nums"
       />
       <Button
         variant={asOf ? 'primary' : 'secondary'}
-        className="h-8 shrink-0"
+        className="min-h-8 shrink-0"
         aria-pressed={!asOf}
         onClick={() => {
           onChange(undefined);
@@ -91,7 +91,7 @@ export function BadAsOf({ value, onNow }: { value: string; onNow: () => void }) 
           invalid_argument
         </code>
       </span>
-      <Button variant="secondary" className="h-8" onClick={onNow}>
+      <Button variant="secondary" className="min-h-8" onClick={onNow}>
         Return to Now
       </Button>
     </div>

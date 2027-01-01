@@ -5,8 +5,9 @@
 import { edgeValidOn, passes, type Scene } from './model';
 import type { Camera, Viewport } from './camera';
 import type { Group, Island, PlacedNote, VaultKind } from './layout';
-import { edgeEnd, REEF_MIN, type FramePlan, type Label } from './lod';
+import { edgeEnd, outsideBounds, overlaps, REEF_MIN, type FramePlan, type Label } from './lod';
 import type { SceneEdgeKind } from './model';
+import { readTextScale } from './textScale';
 
 export interface Palette {
   sea: string;
@@ -34,6 +35,8 @@ export interface Palette {
   driftChanged: string;
   danger: string;
   font: string;
+  /** Root font size relative to 16px, so canvas labels scale with browser font settings. */
+  textScale?: number;
 }
 
 /** Reads the token sheet as the page has resolved it for the current theme. */
@@ -69,6 +72,7 @@ export function readPalette(element: Element = document.documentElement): Palett
     driftChanged: get('--drift-changed'),
     danger: get('--danger'),
     font: getComputedStyle(document.body).fontFamily || 'system-ui, sans-serif',
+    textScale: readTextScale(element),
   };
 }
 
@@ -198,21 +202,6 @@ function arrowAtStart(
   path.closePath();
 }
 
-function drawLabel(
-  ctx: CanvasRenderingContext2D,
-  label: Label,
-  font: string,
-  color: string,
-  halo: string,
-) {
-  ctx.font = font;
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = halo;
-  ctx.fillStyle = color;
-  ctx.strokeText(label.text, label.x, label.y, label.width);
-  ctx.fillText(label.text, label.x, label.y, label.width);
-}
-
 function polygon(path: Path2D, x: number, y: number, r: number, sides: number, rotation: number) {
   for (let i = 0; i < sides; i++) {
     const a = rotation + (i / sides) * Math.PI * 2;
@@ -298,6 +287,9 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
   const { plan, camera, viewport, dpr, palette: p } = input;
   const zoom = camera.zoom;
   const sans = p.font;
+  const scale = p.textScale ?? 1;
+  const px = (n: number) => `${+(n * scale).toFixed(2)}px`;
+  const sc = (n: number) => Math.round(n * scale);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = p.sea;
   ctx.fillRect(0, 0, viewport.width, viewport.height);
@@ -463,6 +455,16 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
       .slice(0, 75);
     const dots = new Path2D(),
       lines = new Path2D();
+    const dirBoxes: Label[] = [];
+    const dirH = sc(14);
+    const maxDirW = Math.max(40, viewport.width - 16);
+    if (r > 105) {
+      ctx.textAlign = 'center';
+      ctx.font = `${px(11)} monospace`;
+      ctx.strokeStyle = p.sea;
+      ctx.lineWidth = 3;
+      ctx.fillStyle = p.fg;
+    }
     for (const [i, item] of items.entries()) {
       const angle = i * 2.39996,
         dist = r * (0.48 + (0.48 * ((i * 13) % 23)) / 22);
@@ -474,14 +476,19 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
       dots.moveTo(x + size, y);
       dots.arc(x, y, size, 0, 2 * Math.PI);
       if (r > 105 && i < 16 && item.kind === 'dir') {
-        ctx.textAlign = 'center';
-        ctx.font = '11px monospace';
-        ctx.strokeStyle = p.sea;
-        ctx.lineWidth = 3;
         const label = item.node.slice(reef.repo.length + 1);
-        ctx.strokeText(label, x, y - 7);
-        ctx.fillStyle = p.fg;
-        ctx.fillText(label, x, y - 7);
+        const box: Label = {
+          text: label,
+          x,
+          y: y - sc(7),
+          width: Math.min(maxDirW, ctx.measureText(label).width + 6),
+          height: dirH,
+        };
+        if (!dirBoxes.some((b) => overlaps(box, b))) {
+          dirBoxes.push(box);
+          ctx.strokeText(label, x, box.y, maxDirW);
+          ctx.fillText(label, x, box.y, maxDirW);
+        }
       }
     }
     ctx.strokeStyle = p.fg;
@@ -671,7 +678,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `700 12px ${sans}`;
+    ctx.font = `700 ${px(12)} ${sans}`;
     for (const note of plan.glyphs) {
       const sx = (note.x - camera.x) * zoom + viewport.width / 2;
       const sy = (note.y - camera.y) * zoom + viewport.height / 2;
@@ -781,42 +788,50 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  for (const { island, label, muted } of plan.islands) {
+  const haloW = Math.max(5, sc(5));
+  const f12 = `500 ${px(12)} ${sans}`;
+  const paintLabel = (label: Label, f: string, color: string, halo: string) => {
+    ctx.font = f;
+    ctx.lineWidth = haloW;
+    ctx.strokeStyle = halo;
+    ctx.fillStyle = color;
+    ctx.strokeText(label.text, label.x, label.y, label.width);
+    ctx.fillText(label.text, label.x, label.y, label.width);
+  };
+  for (const { island, label, pill, muted } of plan.islands) {
     if (!label) continue;
     // A vault the filter hides keeps a name that can be read, without its colour.
     const ink = muted ? p.fgMuted : p.vault[island.kind];
-    drawLabel(ctx, label, `600 ${plan.lod === 0 ? 15 : 14}px ${sans}`, ink, p.land);
-    if (plan.lod === 0) {
-      const count = input.counts.get(island.id) ?? island.count;
-      const text = `${count.toLocaleString()} ${count === 1 ? 'note' : 'notes'}`;
-      ctx.font = `500 12px ${sans}`;
-      const width = ctx.measureText(text).width + 16;
-      const x = label.x - width / 2;
-      const y = label.y + 16;
+    paintLabel(label, `600 ${px(plan.lod === 0 ? 15 : 14)} ${sans}`, ink, p.land);
+    if (pill) {
+      const { x, y, height, text } = pill;
+      ctx.font = f12;
+      const padX = sc(16);
+      const width = Math.min(pill.width, ctx.measureText(text).width + padX);
       ctx.fillStyle = p.surface;
       ctx.strokeStyle = p.line;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.roundRect(x, y, width, 20, 10);
+      ctx.roundRect(x - width / 2, y - height / 2, width, height, height / 2);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = p.fgMuted;
-      ctx.fillText(text, label.x, y + 10.5);
+      ctx.fillText(text, x, y + 0.5, Math.max(1, width - padX + sc(4)));
     }
   }
   for (const { name, count, muted } of plan.groups) {
-    if (name) drawLabel(ctx, name, `italic 18px Georgia, serif`, muted ? p.fgMuted : p.fg, p.land);
-    if (count) drawLabel(ctx, count, `500 12px ${sans}`, p.fgMuted, p.land);
+    if (name) paintLabel(name, `italic ${px(18)} Georgia, serif`, muted ? p.fgMuted : p.fg, p.land);
+    if (count) paintLabel(count, f12, p.fgMuted, p.land);
   }
   ctx.globalAlpha = 1;
   for (const { label } of plan.sources) {
-    if (label) drawLabel(ctx, label, `500 12px ${sans}`, p.edge.citation, p.land);
+    if (label) paintLabel(label, f12, p.edge.citation, p.land);
   }
   for (const { label } of plan.folders) {
-    if (label) drawLabel(ctx, label, `600 11px ${sans}`, p.fgMuted, p.land);
+    if (label) paintLabel(label, `600 ${px(11)} ${sans}`, p.fgMuted, p.land);
   }
   for (const { label } of plan.reefs) {
-    if (label) drawLabel(ctx, label, `500 12px ${sans}`, p.coast, p.sea);
+    if (label) paintLabel(label, f12, p.coast, p.sea);
   }
   const dim = input.neighbourhood;
   for (const { note, label } of plan.titles) {
@@ -825,15 +840,16 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     const strong = note.key === input.selected || note.key === input.hovered;
     if (plan.groups.length && !strong) {
       const mx = label.width / 2 + 3;
+      const my = sc(10);
       if (
         label.x < mx ||
         label.x > viewport.width - mx ||
-        label.y < 10 ||
-        label.y > viewport.height - 10
+        label.y < my ||
+        label.y > viewport.height - my
       )
         continue;
     }
-    drawLabel(ctx, label, `${strong ? 600 : 500} 12px ${sans}`, strong ? p.fg : p.fgMuted, p.land);
+    paintLabel(label, strong ? `600 ${px(12)} ${sans}` : f12, strong ? p.fg : p.fgMuted, p.land);
   }
   ctx.globalAlpha = 1;
   for (const label of plan.edgeLabels) {
@@ -845,33 +861,30 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     ctx.strokeStyle = p.fg;
     ctx.stroke();
   }
-  for (const label of plan.edgeLabels) drawLabel(ctx, label, `500 12px ${sans}`, p.fg, p.land);
+  for (const label of plan.edgeLabels) paintLabel(label, f12, p.fg, p.land);
   if (plan.outside && pivot) {
-    const { sources, links, title } = plan.outside;
-    const message =
-      [
-        sources ? String(sources) + ' source' + (sources === 1 ? '' : 's') : '',
-        links ? String(links) + ' connection' + (links === 1 ? '' : 's') : '',
-      ]
-        .filter(Boolean)
-        .join(' · ') + ' outside view';
-    ctx.font = '12px ' + sans;
-    const citation =
-      sources === 1 && !links && title && ctx.measureText(title).width < viewport.width - 65
-        ? title
-        : null;
-    const w = ctx.measureText(citation ?? message).width + (citation ? 40 : 22);
+    ctx.font = `${px(12)} ${sans}`;
+    const { x, y, width, height, text, citation } = outsideBounds(
+      viewport.width,
+      scale,
+      plan.outside,
+    );
+    const half = Math.round(height / 2);
+    const cy = y + half;
+    const pad = sc(citation ? 40 : 22);
+    const w = Math.min(width, ctx.measureText(text).width + pad);
+    const maxTextW = Math.max(1, w - pad + sc(8));
     ctx.fillStyle = p.surface;
     ctx.strokeStyle = p.line;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(10, 10, w, 27, 13);
+    ctx.roundRect(x, y, w, height, half);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = p.fg;
     if (citation) {
-      ctx.fillText('↗', 24, 24);
-      ctx.fillText(citation, 19 + w / 2, 24);
-    } else ctx.fillText(message, 10 + w / 2, 24);
+      ctx.fillText('↗', x + sc(14), cy);
+      ctx.fillText(text, x + sc(9) + w / 2, cy, maxTextW);
+    } else ctx.fillText(text, x + w / 2, cy, maxTextW);
   }
 }

@@ -227,7 +227,7 @@ function NoNotes({
         {sources ? (
           <Link
             to="/search"
-            className="inline-flex h-9 items-center rounded-md border border-line-control bg-surface px-3 text-md font-medium text-fg hover:bg-surface-2"
+            className="inline-flex min-h-9 items-center rounded-md border border-line-control bg-surface px-3 py-1 text-md font-medium text-fg hover:bg-surface-2"
           >
             Open Search
           </Link>
@@ -1717,7 +1717,7 @@ function LiveAtlas({
             onClick={() => {
               setPanelOpen((o) => !o);
             }}
-            className="h-8 rounded-md border border-line-control px-3 text-sm text-fg hover:bg-surface-2 md:hidden"
+            className="min-h-8 rounded-md border border-line-control px-3 py-1 text-sm text-fg hover:bg-surface-2 md:hidden"
           >
             Vaults
           </button>
@@ -1733,7 +1733,7 @@ function LiveAtlas({
               });
               document.getElementById(REPOSITORIES_ID)?.focus();
             }}
-            className="h-8 rounded-md border border-line-control px-3 text-sm text-fg hover:bg-surface-2 md:hidden"
+            className="min-h-8 rounded-md border border-line-control px-3 py-1 text-sm text-fg hover:bg-surface-2 md:hidden"
           >
             Repositories
           </button>

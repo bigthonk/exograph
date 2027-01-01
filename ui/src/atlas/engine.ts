@@ -19,7 +19,7 @@ import { subscribeLiveDiscard, subscribeLiveEvents } from '../live/bus';
 import { additions, drawGrowth, type Additions, type Growth } from './growth';
 import { subscribeAtlas, type AtlasPulse, type FiringPlace } from './firing';
 import { noteKey, type VaultKind, type ShelfCell } from './layout';
-import { lodFor, planFrame, type Lod } from './lod';
+import { growthTop, lodFor, planFrame, type Lod } from './lod';
 import {
   boundsOf,
   hitGroup,
@@ -39,6 +39,7 @@ import {
   type MapFocus,
   type Palette,
 } from './render';
+import { subscribeTextScale } from './textScale';
 
 export interface ViewInfo {
   zoom: number;
@@ -188,6 +189,13 @@ export class AtlasEngine {
     if (new URLSearchParams(window.location.search).has('perf')) {
       window.__exographAtlasPerf = { frames: [], crisp: [], ends: [], updates: [], drawn: [] };
     }
+    this.cleanups.push(
+      subscribeTextScale(() => {
+        this.palette = null;
+        this.snapshot = null;
+        this.schedule();
+      }),
+    );
     this.resize();
     if (typeof ResizeObserver !== 'undefined') {
       const observer = new ResizeObserver(() => {
@@ -596,6 +604,9 @@ export class AtlasEngine {
         asOf: p.asOf,
         extraEdges: p.extraEdges,
         openGroup: p.openGroup ?? null,
+        counts: p.counts,
+        hasGrowth: Boolean(this.growth),
+        textScale: pal.textScale ?? 1,
       });
       this.drawn = p.scene.world.groups ? new Set(plan.discs.map((n) => n.key)) : null;
       const kinds = new Map<string, VaultKind>(p.scene.world.islands.map((i) => [i.id, i.kind]));
@@ -633,6 +644,7 @@ export class AtlasEngine {
           pal,
           now,
           document.documentElement.dataset['motion'] === 'reduce',
+          growthTop(pal.textScale ?? 1, Boolean(plan.outside && (this.hovered ?? p.selected))),
         );
         again = true;
       }

@@ -132,7 +132,7 @@ function Memory({
           A memory for today
         </h2>
         {lead ? (
-          <span className="inline-flex h-6 items-center rounded-sm border border-line bg-surface-2 px-2 text-xs text-fg">
+          <span className="inline-flex min-h-6 items-center rounded-sm border border-line bg-surface-2 px-2 text-xs text-fg">
             {reasonTitle(lead)}
           </span>
         ) : null}
@@ -183,7 +183,7 @@ function Memory({
       <div className="flex flex-wrap items-center gap-2">
         <Link
           to={evidenceHref(pick)}
-          className="inline-flex h-9 items-center rounded-md border border-line-control bg-surface px-3 text-md font-medium text-fg hover:bg-surface-2"
+          className="inline-flex min-h-9 items-center rounded-md border border-line-control bg-surface px-3 py-1 text-md font-medium text-fg hover:bg-surface-2"
           onClick={() => {
             onOpen('line');
           }}

@@ -149,7 +149,7 @@ function AvailabilityGroup({
       {rest > 0 ? (
         <p className="flex flex-wrap items-center gap-2">
           <Button
-            className="h-8 scroll-mt-16 text-sm"
+            className="min-h-8 scroll-mt-16 text-sm"
             onClick={() => {
               next.current = shown;
               setShown(shown + Math.min(rest, MORE_STEP));
@@ -223,7 +223,7 @@ function AvailabilitySection({
           Evidence availability for {day}
         </h3>
         {onJumpToCards ? (
-          <Button className="ml-auto h-8 scroll-mt-16 text-sm" onClick={onJumpToCards}>
+          <Button className="ml-auto min-h-8 scroll-mt-16 text-sm" onClick={onJumpToCards}>
             Jump to reflection cards
           </Button>
         ) : null}
@@ -321,7 +321,7 @@ export function EvidenceView({
         >
           Selected day: {day}
         </p>
-        <Button className="ml-auto h-8 text-sm" onClick={onBack}>
+        <Button className="ml-auto min-h-8 text-sm" onClick={onBack}>
           Back to the timelapse
         </Button>
       </div>

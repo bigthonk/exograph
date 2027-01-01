@@ -308,7 +308,7 @@ export function TraceDrawer({
             }
           }}
         >
-          <div className="flex h-10 shrink-0 items-center gap-2 overflow-x-auto border-b border-line px-3 whitespace-nowrap">
+          <div className="flex min-h-10 shrink-0 items-center gap-2 overflow-x-auto border-b border-line px-3 py-1 whitespace-nowrap">
             <h2 id={titleId} className="text-xs font-medium tracking-wide text-fg-muted uppercase">
               Trace
             </h2>
@@ -330,7 +330,7 @@ export function TraceDrawer({
                 Session
                 <select
                   ref={chooser}
-                  className="h-8 max-w-[60vw] min-w-0 rounded-md border border-line-control bg-surface-2 px-2 text-sm text-fg sm:max-w-80"
+                  className="min-h-8 max-w-[60vw] min-w-0 rounded-md border border-line-control bg-surface-2 px-2 py-1 text-sm text-fg sm:max-w-80"
                   onFocus={({ currentTarget }) => {
                     // Focus alone can leave the chooser clipped in the scrolling toolbar.
                     if (typeof currentTarget.scrollIntoView === 'function') {
@@ -369,7 +369,7 @@ export function TraceDrawer({
               </label>
               <Button
                 variant="ghost"
-                className="h-8"
+                className="min-h-8"
                 aria-pressed={trace.paused}
                 aria-label={trace.paused ? 'Resume the live trace' : 'Pause the live trace'}
                 onClick={() => {
@@ -380,7 +380,7 @@ export function TraceDrawer({
               </Button>
               <Button
                 variant="ghost"
-                className="h-8"
+                className="min-h-8"
                 disabled={verifying}
                 aria-label={trace.replaying ? 'Stop replay' : 'Replay this session'}
                 onClick={() => {
@@ -392,7 +392,7 @@ export function TraceDrawer({
               </Button>
               <Button
                 variant="ghost"
-                className="h-8"
+                className="min-h-8"
                 onClick={() => {
                   onOpenChange(false);
                 }}
@@ -505,7 +505,7 @@ export function TraceDrawer({
         <button
           ref={handleRef}
           type="button"
-          className="flex h-10 w-full items-center gap-3 px-4 text-left text-md text-fg hover:bg-surface-2"
+          className="flex min-h-10 w-full items-center gap-3 px-4 py-1 text-left text-md text-fg hover:bg-surface-2"
           aria-expanded={false}
           aria-controls={panelId}
           onClick={() => {

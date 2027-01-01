@@ -261,7 +261,7 @@ function Days({
                 className="h-6 w-full cursor-pointer accent-fg"
               />
               <Button
-                className="h-8 w-20"
+                className="min-h-8 min-w-20"
                 onClick={() => {
                   if (playing) go(index);
                   else clock.play();
@@ -270,7 +270,7 @@ function Days({
                 {playing ? 'Pause' : 'Play'}
               </Button>
               <Button
-                className="h-8"
+                className="min-h-8"
                 onClick={() => {
                   go(index - 1);
                 }}
@@ -278,7 +278,7 @@ function Days({
                 Previous day
               </Button>
               <Button
-                className="h-8"
+                className="min-h-8"
                 onClick={() => {
                   go(index + 1);
                 }}
@@ -292,7 +292,7 @@ function Days({
                   onChange={(event) => {
                     clock.setSpeed(Number(event.target.value) as Speed);
                   }}
-                  className="h-8 rounded-md border border-line-control bg-surface-2 px-2 text-md text-fg"
+                  className="min-h-8 rounded-md border border-line-control bg-surface-2 px-2 py-1 text-md text-fg"
                 >
                   {SPEEDS.map((choice) => (
                     <option key={choice} value={choice}>
@@ -402,7 +402,7 @@ function Changed({
             onChange={(event) => {
               onSince(event.target.value as Since);
             }}
-            className="h-8 rounded-md border border-line-control bg-surface-2 px-2 text-md text-fg"
+            className="min-h-8 rounded-md border border-line-control bg-surface-2 px-2 py-1 text-md text-fg"
           >
             <option value="before">the day before it here, {steps[index - 1]?.frame.day}</option>
             <option value="first">the first day, {first?.frame.day}</option>
@@ -447,7 +447,7 @@ function Changed({
               <p className="text-fg-muted">{says}.</p>
             </div>
             <Button
-              className="h-7 shrink-0 text-sm"
+              className="min-h-7 shrink-0 text-sm"
               aria-label={`Evidence: ${names.get(node.id) ?? ''}`}
               onClick={(event) => {
                 const { vault, path, id } = node;
@@ -484,7 +484,7 @@ function Changed({
       {onDay && frame.state !== 'missing' ? (
         <p>
           <Button
-            className="h-8 text-sm"
+            className="min-h-8 text-sm"
             onClick={() => {
               onDay(frame.day);
             }}
@@ -535,7 +535,7 @@ function Some<T>({
       {rest > 0 ? (
         <p>
           <Button
-            className="h-7 text-sm"
+            className="min-h-7 text-sm"
             onClick={() => {
               next.current = shown;
               setShown(shown + Math.min(rest, FEW * 4));
@@ -580,7 +580,7 @@ const EveryDay = memo(function EveryDay({
           return (
             <li key={frame.day} className="flex items-start gap-3">
               <Button
-                className="h-7 shrink-0 text-sm tabular-nums"
+                className="min-h-7 shrink-0 text-sm tabular-nums"
                 aria-label={`Show ${frame.day}`}
                 onClick={() => {
                   onGo(i);

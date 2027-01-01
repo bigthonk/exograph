@@ -131,7 +131,7 @@ export function MapBar({
   return (
     <div className="flex min-h-11 flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-1">
       {onAll ? (
-        <Button className="h-8" onClick={onAll}>
+        <Button className="min-h-8" onClick={onAll}>
           <span aria-hidden="true">←</span> All groups
         </Button>
       ) : null}
@@ -140,7 +140,7 @@ export function MapBar({
       </p>
       <Button
         ref={toggle}
-        className="h-8"
+        className="min-h-8"
         aria-expanded={open}
         aria-controls={controls}
         disabled={sources === null}

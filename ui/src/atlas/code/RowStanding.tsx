@@ -19,7 +19,7 @@ import { useRowReading } from './useRowReading';
 /** A small button inside a line's row. */
 function RowButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
-    <Button className="h-7 self-start px-2 text-sm" onClick={onClick}>
+    <Button className="min-h-7 self-start px-2 text-sm" onClick={onClick}>
       {children}
     </Button>
   );
@@ -69,7 +69,7 @@ function HeldBack({ until, onAgain }: { until: number; onAgain: () => void }) {
       </span>
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Button
-          className={`h-7 px-2 text-sm ${
+          className={`min-h-7 px-2 text-sm ${
             waiting
               ? 'cursor-not-allowed border-line-control bg-surface-2 text-fg-subtle hover:bg-surface-2'
               : ''

@@ -131,7 +131,7 @@ export function LineageDrawer({
         className="absolute inset-y-0 right-0 flex w-[400px] max-w-full flex-col overflow-y-auto border-l border-line bg-surface p-4 shadow-lg"
       >
         <div className="mb-2 flex justify-end">
-          <Button variant="ghost" className="h-8" onClick={onClose}>
+          <Button variant="ghost" className="min-h-8" onClick={onClose}>
             Close
           </Button>
         </div>

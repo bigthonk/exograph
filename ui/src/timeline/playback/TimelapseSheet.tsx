@@ -31,7 +31,7 @@ export function TimelapseToggle({ timelapse: { open, start } }: { timelapse: Tim
     was.current = open;
   }, [open]);
   return (
-    <Button ref={button} className="h-8" aria-expanded={open} onClick={start}>
+    <Button ref={button} className="min-h-8" aria-expanded={open} onClick={start}>
       Timelapse
     </Button>
   );
@@ -130,7 +130,11 @@ export function TimelapseSheet({ ticks, onDay, onClose }: TimelapseSheetProps) {
         <h2 id={heading} ref={top} tabIndex={-1} className="text-lg font-semibold text-fg">
           Timelapse
         </h2>
-        <Button className="ml-auto h-8 text-sm" aria-label="Close the timelapse" onClick={onClose}>
+        <Button
+          className="ml-auto min-h-8 text-sm"
+          aria-label="Close the timelapse"
+          onClick={onClose}
+        >
           Close
         </Button>
       </div>

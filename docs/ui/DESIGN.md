@@ -146,22 +146,28 @@ served from the same origin.
 | `--font-sans` | `ui-sans-serif, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif` |
 | `--font-mono` | `ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace` |
 
-| Token | Size | Line height | Weight | Use |
+| Token | Size (at 16px root) | Line height | Weight | Use |
 |---|---|---|---|---|
-| `--text-xs` | 12px | 16px | 500 | badges, table headers, keyboard hints |
-| `--text-sm` | 13px | 18px | 400 | secondary copy, facet chips |
-| `--text-md` | 14px | 20px | 400 | body, list rows, inputs |
-| `--text-lg` | 16px | 24px | 500 | note titles, dialog titles |
-| `--text-xl` | 20px | 28px | 600 | view titles |
-| `--text-2xl` | 24px | 32px | 600 | empty-state titles, status figures |
-| `--text-mono` | 12.5px | 18px | 400 | line text, anchors, checksums, ids |
+| `--text-xs` | `0.75rem` (12px) | `1rem` (16px) | 500 | badges, table headers, keyboard hints |
+| `--text-sm` | `0.8125rem` (13px) | `1.125rem` (18px) | 400 | secondary copy, facet chips |
+| `--text-md` | `0.875rem` (14px) | `1.25rem` (20px) | 400 | body, list rows, inputs |
+| `--text-lg` | `1rem` (16px) | `1.5rem` (24px) | 500 | note titles, dialog titles |
+| `--text-xl` | `1.25rem` (20px) | `1.75rem` (28px) | 600 | view titles |
+| `--text-2xl` | `1.5rem` (24px) | `2rem` (32px) | 600 | empty-state titles, status figures |
+| `--text-mono` | `0.78125rem` (12.5px) | `1.125rem` (18px) | 400 | line text, anchors, checksums, ids |
+
+The type scale is in `rem`, relative to the browser's default font size, so the
+UI grows when the person sets a larger font size in their browser (while keeping
+the pixel sizes above at the 16px default). Canvas and SVG labels in the Atlas
+scale with the same root font size.
 
 Observation lines are set in `--font-mono` at `--text-mono`. Everything else
 is `--font-sans`. Tabular figures (`font-variant-numeric: tabular-nums`) are
 on for counts, dates and the scrubber.
 
-Do not set body text below 13px. `--text-xs` is for labels that sit next to
-a larger name, never for the only copy of a fact.
+Do not set body text below `--text-sm` (13px at the default root size).
+`--text-xs` is for labels that sit next to a larger name, never for the only
+copy of a fact.
 
 ### 3.2 Space, radius, elevation
 

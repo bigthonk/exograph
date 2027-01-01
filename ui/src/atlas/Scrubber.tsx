@@ -100,19 +100,19 @@ export function Scrubber(props: ScrubberProps) {
               The map stays at {asOf === null ? 'Now' : (resolved ?? asOf)}.
             </span>
           </p>
-          <Button variant="ghost" className="h-7 shrink-0" onClick={props.onDismissError}>
+          <Button variant="ghost" className="min-h-7 shrink-0" onClick={props.onDismissError}>
             Dismiss
           </Button>
         </div>
       ) : null}
       {/* The before and after of one change, on the day shown: a sheet above this bar. */}
       <ComparisonPanel asOf={asOf} resolved={resolved} onChange={jump} resting={timelapse.open} />
-      {/* 48px tall; below 1024px the controls take a second row, so none is cut off. */}
+      {/* At least 48px tall; wraps cleanly when narrow or when text grows. */}
       <div
         inert={timelapse.open}
-        className="flex min-h-12 items-center gap-x-4 gap-y-2 px-4 max-lg:flex-wrap max-lg:py-2 lg:h-12"
+        className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-1"
       >
-        <p className="flex w-44 shrink-0 items-baseline gap-2 whitespace-nowrap">
+        <p className="flex min-w-44 shrink-0 items-baseline gap-2 whitespace-nowrap">
           <span className="text-xs text-fg-subtle uppercase">As of</span>
           <span
             className={`text-md font-semibold tabular-nums ${asOf === null && preview === null ? 'text-fg' : 'text-accent'}`}
@@ -173,7 +173,7 @@ export function Scrubber(props: ScrubberProps) {
           <DateField key={asOf ?? 'now'} asOf={asOf} onChange={props.onChange} />
           <Button
             variant={asOf === null ? 'secondary' : 'primary'}
-            className="h-8"
+            className="min-h-8"
             aria-pressed={asOf === null}
             onClick={() => {
               setPreview(null);
@@ -232,7 +232,7 @@ function DateField({ asOf, onChange }: { asOf: string | null; onChange: (asOf: s
           setDraft(event.target.value);
         }}
         onBlur={go}
-        className="h-8 rounded-md border border-line-control bg-surface-2 px-2 text-sm text-fg tabular-nums"
+        className="min-h-8 rounded-md border border-line-control bg-surface-2 px-2 py-1 text-sm text-fg tabular-nums"
       />
     </form>
   );

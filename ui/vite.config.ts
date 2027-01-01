@@ -36,8 +36,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
-    // CSS is not processed in tests, except the token sheet, which tokens.test.ts reads.
-    css: { include: [/tokens\.css/] },
+    // CSS is not processed in tests, except the token sheet and raw text reads in tokens.test.ts.
+    css: { include: [/tokens\.css/, /\?raw$/] },
     restoreMocks: true,
   },
 });
