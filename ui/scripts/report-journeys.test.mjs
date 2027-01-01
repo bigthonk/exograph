@@ -37,7 +37,7 @@ it('reports only named Atlas assertions and their numbers, even among private di
     const test = {
       status: 'unexpected',
       annotations,
-      results: [{ error: { message: 'private' } }],
+      results: [{ error: { message: 'private', location: { line: 147, file: 'private' } } }],
     };
     const spec = { file: 'atlas.e2e.ts', line: 118, ok: false, tests: [test] };
     const report = { stats, suites: [{ specs: [spec] }], errors: [] };
@@ -47,6 +47,7 @@ it('reports only named Atlas assertions and their numbers, even among private di
     expect(result.stdout + result.stderr).not.toContain('private');
     expect(result.stderr.split('\n').slice(0, -1)).toEqual([
       'Failed atlas.e2e.ts:118',
+      'Assertion line 147',
       'drawP95Ms drawP95Ms=16.700000000000003 drawMaxMs=17 scriptPerEventMs=2.5 longMs=[]',
       'longMs drawP95Ms=1.7 drawMaxMs=4 scriptPerEventMs=2.5 longMs=[51,63.2]',
       'Playwright did not pass every journey. Reproduce with ui/scripts/check-web.sh.',

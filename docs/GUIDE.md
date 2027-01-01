@@ -517,6 +517,12 @@ shows what you may read and nothing more, through the same checks as every MCP c
 shared server adds the same UI, where each person signs in with their own credential:
 `target/release/exograph serve --root <folder> --http <addr> --ui`.
 
+In 0.3.0, Atlas opens in **Constellation** when you have notes. Search for a
+title or path, choose a point and follow its connections. **Replay** shows how
+those points connect. Use **As of** to see what held on a particular date.
+Select **Classic** for the folder tree, filters, code explorer and Live firing.
+The browser remembers your choice on this site.
+
 To compare notes in the local inspector, Ctrl-click (Command-click on a Mac) or
 middle-click a note result or sidebar link. The new tab opens signed in.
 If a tab asks you to sign in, paste the whole link from the current run of

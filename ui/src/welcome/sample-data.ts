@@ -75,7 +75,7 @@ export const SAMPLE_PROJECT: SampleProject = {
   },
   missingRecordNote: {
     heading: 'What remains unknown',
-    summary: 'The release notes give no speed comparison.',
+    summary: 'This excerpt gives no speed comparison.',
     detail: 'To know which build is faster, run both on the same workload.',
   },
 };

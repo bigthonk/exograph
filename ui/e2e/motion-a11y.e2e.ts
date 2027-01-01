@@ -335,6 +335,9 @@ test.describe('browser font size setting (issue 1552)', () => {
         clippedControls,
       };
     });
+    for (const dimension of [...sizes.nestedSpill, ...sizes.clippedControls]) {
+      test.info().annotations.push({ type: 'font-overflow', description: dimension });
+    }
     expect(sizes.hasMain, `${label} has #main`).toBe(true);
     expect(sizes.docScroll, `${label} document scrollWidth`).toBeLessThanOrEqual(sizes.docClient);
     expect(sizes.mainScroll, `${label} #main scrollWidth`).toBeLessThanOrEqual(sizes.mainClient);
@@ -416,6 +419,12 @@ test.describe('browser font size setting (issue 1552)', () => {
 
     const openReady = async (target: Page, path: string, heading: string) => {
       await open(target, world.alice, path);
+      const width = target.viewportSize()?.width;
+      const size = await target.evaluate(() => getComputedStyle(document.documentElement).fontSize);
+      test.info().annotations.push({
+        type: 'font-check',
+        description: `${size} ${String(width)}px ${heading}`,
+      });
       await expect(target.getByRole('heading', { level: 1, name: heading })).toBeVisible();
       if (path.startsWith('/inspect?')) {
         await expect(target.getByText('Deploy policy')).toBeVisible();

@@ -59,7 +59,33 @@ function summarize(suite) {
     if (!spec.ok) {
       console.error('Failed', location(spec));
       for (const test of spec.tests) {
-        if (spec.file !== 'atlas.e2e.ts' || test.status !== 'unexpected') continue;
+        if (test.status !== 'unexpected') continue;
+        for (const result of test.results) {
+          const line = result.error?.location?.line;
+          if (Number.isSafeInteger(line)) console.error('Assertion line', line);
+        }
+        if (spec.file === 'motion-a11y.e2e.ts') {
+          for (const { type, description } of test.annotations) {
+            if (
+              type === 'font-overflow' &&
+              description &&
+              /^(div|main|aside|button|input|select|section|nav|ul|ol|form)\(\d{1,5}(x\d{1,5})?>\d{1,5}(x\d{1,5})?\)$/.test(
+                description,
+              )
+            )
+              console.error('Overflow', description);
+          }
+          const state = test.annotations.findLast((note) => note.type === 'font-check');
+          const details = state?.description;
+          if (
+            details &&
+            /^(16|20|24)px (390|1280)px (Briefing|Search|Inspector|Setup|Atlas|Status|Review|Activity|Palette|Map)$/.test(
+              details,
+            )
+          )
+            console.error('Font check', details);
+        }
+        if (spec.file !== 'atlas.e2e.ts') continue;
         for (const note of test.annotations) {
           if (note.type === 'atlas-budget' && note.description) atlasBudget(note.description);
         }

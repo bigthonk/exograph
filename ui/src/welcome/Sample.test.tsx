@@ -180,7 +180,7 @@ describe('Sample correction walkthrough', () => {
     });
     expect(evidence).toBeVisible();
     expect(within(dialog).getByText('What remains unknown')).toBeVisible();
-    expect(within(dialog).getByText(/The release notes give no speed comparison/)).toBeVisible();
+    expect(within(dialog).getByText(/This excerpt gives no speed comparison/)).toBeVisible();
     // Both source excerpts are rendered and genuinely omit any speed comparison.
     expect(SAMPLE_PROJECT.correctionLine.sourceExcerpt).not.toMatch(/speed/i);
     const comparison = evidence.querySelector('dl');
