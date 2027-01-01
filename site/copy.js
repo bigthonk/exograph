@@ -42,6 +42,7 @@ for (const pre of document.querySelectorAll("#install pre")) {
     try {
       await navigator.clipboard.writeText(command);
       said.textContent = "Copied";
+      if (pre.hasAttribute("data-install")) document.dispatchEvent(new Event("install-copied"));
     } catch {
       said.textContent = "Select the text to copy it";
     }
