@@ -59,7 +59,7 @@ function Check({
 
 function Group({ legend, children }: { legend: string; children: ReactNode }) {
   return (
-    <fieldset className="flex flex-col gap-1">
+    <fieldset className="flex min-w-0 flex-col gap-1 wrap-anywhere">
       <legend className="mb-1 px-2 text-xs text-fg-subtle uppercase">{legend}</legend>
       {children}
     </fieldset>
@@ -86,7 +86,7 @@ export function AtlasFilters(props: AtlasFiltersProps) {
                 set({ hiddenVaults: toggled(filters.hiddenVaults, id) });
               }}
             >
-              <span className="truncate">{id}</span>
+              <span className="min-w-0">{id}</span>
             </Check>
           ))}
         </Group>
