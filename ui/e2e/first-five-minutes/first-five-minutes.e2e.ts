@@ -552,7 +552,9 @@ test.describe('a first note that is on the map before its live event', () => {
       await release();
       await expect(said(`The first note is on the map: ${NOTE}, in ${VAULT}.`)).toHaveCount(1);
       await expect(page).toHaveURL(/[?&]note=builds\.md/);
-      await expect(page.getByRole('complementary', { name: 'Exograph builds' })).toContainText(ORIGINAL);
+      await expect(page.getByRole('complementary', { name: 'Exograph builds' })).toContainText(
+        ORIGINAL,
+      );
       expect(await seen()).toEqual(['none', 'empty', 'none']);
     } finally {
       await client?.stop();
@@ -843,7 +845,9 @@ for (const [device, viewport] of [
         await record(client);
         await expect(panel(page)).toHaveCount(0, SHOWN);
         // With the repository in it, a phone's map is too far out for the titles of notes.
-        await expect.poll(() => drawnTitles(page), SHOWN).toContain(phone ? '1 note' : 'Exograph builds');
+        await expect
+          .poll(() => drawnTitles(page), SHOWN)
+          .toContain(phone ? '1 note' : 'Exograph builds');
         expect((await seen()).slice(1)).toEqual(['empty', 'first-write', 'none']);
         const beside = page.getByRole('complementary', { name: 'Exograph builds' });
         if (phone) await expect(beside).toHaveCount(0);

@@ -13,8 +13,8 @@ body {
     BlinkMacSystemFont,
     'Helvetica Neue',
     sans-serif;
-  --rule: 1px solid #303236;
-  --mono: ui-monospace, Menlo, monospace;
+  --atlas-rule: 1px solid #303236;
+  --atlas-mono: ui-monospace, Menlo, monospace;
 }
 header,
 header a,
@@ -27,7 +27,7 @@ header {
   height: 78px;
   gap: 21px;
   font-size: 21px;
-  border-bottom: var(--rule);
+  border-bottom: var(--atlas-rule);
 }
 a {
   color: inherit;
@@ -49,7 +49,7 @@ header span {
 }
 .source {
   margin-left: auto;
-  font: 13px var(--mono);
+  font: 13px var(--atlas-mono);
   letter-spacing: 0;
 }
 button,
@@ -110,7 +110,7 @@ aside {
   max-height: min(48vh, 400px);
   overflow: auto;
   z-index: 4;
-  border: var(--rule);
+  border: var(--atlas-rule);
   padding: 10px;
   box-shadow: 0 12px 40px #000a;
 }
@@ -138,7 +138,7 @@ footer,
 #clear,
 #latest,
 .tools {
-  font: 12px/1.6 var(--mono);
+  font: 12px/1.6 var(--atlas-mono);
   color: #adb5bf;
 }
 h2 {
@@ -175,7 +175,7 @@ aside button:not(#clear) {
   width: 100%;
   gap: 10px;
   justify-content: space-between;
-  border-top: var(--rule);
+  border-top: var(--atlas-rule);
   padding: 12px 2px;
   font-size: 15px;
   line-height: 1.32;
@@ -183,12 +183,12 @@ aside button:not(#clear) {
 }
 aside button span {
   color: #b2b8c0;
-  font: 12px var(--mono);
+  font: 12px var(--atlas-mono);
 }
 small {
   display: block;
   color: #b6bdc6;
-  font: 11px/1.5 var(--mono);
+  font: 11px/1.5 var(--atlas-mono);
   margin-top: 4px;
 }
 .map {
@@ -210,7 +210,7 @@ canvas {
   right: 0;
 }
 .tools {
-  border: var(--rule);
+  border: var(--atlas-rule);
   border-radius: 8px;
   background: #090b0de8;
 }
@@ -242,7 +242,7 @@ canvas {
 .timeline {
   grid-column: 1/-1;
   gap: 14px;
-  border-top: var(--rule);
+  border-top: var(--atlas-rule);
   height: 78px;
 }
 .timeline button:not(#latest) {
@@ -263,7 +263,7 @@ canvas {
   height: 32px;
 }
 #latest {
-  border: var(--rule);
+  border: var(--atlas-rule);
   border-radius: 6px;
   color: #fff;
 }
@@ -297,7 +297,7 @@ footer a {
     order: -1;
     gap: 3px;
     height: 60px;
-    border-bottom: var(--rule);
+    border-bottom: var(--atlas-rule);
   }
   aside {
     padding: 18px 0;
