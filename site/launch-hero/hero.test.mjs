@@ -1,7 +1,8 @@
 // Exercise the same committed export that Pages serves, with a fresh cache on each visit.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -157,6 +158,19 @@ test('essay links back to the homepage from disk', async t => {
   await page.goto(pathToFileURL(join(out, 'mission/index.html')).href);
   await page.getByRole('link', { name: 'Install Exograph' }).press('Enter');
   await expect(page.locator('#install h2')).toBeInViewport();
+});
+
+test('every page shares the same versioned card, including when scripts are disabled', () => {
+  const png = readFileSync(join(out, 'social/card.png'));
+  const id = createHash('sha256').update(png).digest('hex').slice(0, 10);
+  const path = `social/card-${id}.png`;
+  assert.ok(png.length <= 300000 && png.equals(readFileSync(join(out, path))));
+  for (const route of pages(out)) {
+    const html = readFileSync(join(out, route, 'index.html'), 'utf8');
+    for (const tag of ['property="og:image"', 'name="twitter:image"']) {
+      assert.ok(html.includes(`<meta ${tag} content="https://exograph.ai/${path}">`), route);
+    }
+  }
 });
 
 test('the shared preview image decodes at the advertised dimensions', async t => {
