@@ -106,8 +106,10 @@ the page without a network or a browser. The tests verify that
   and `tests/site.rs`. If the site moves, update the links in the guides too.
 - **How it looks.** [`design/README.md`](design/README.md) has the sizes, spaces, colours and
   patterns that the pages share, and how to use one in a page's own CSS.
-- **The social card.** `social/card.svg` is the source. After an edit, render it with
-  Chrome (its text uses Inter when installed, else the system's font):
-  `chrome --headless --hide-scrollbars --window-size=1200,630 --screenshot=site/social/card.png "file://$PWD/site/social/card.svg"`
+- **The social card.** With the UI browser dependencies installed, run
+  `node site/social/tests/render.mjs` from the repository root. It renders the
+  homepage graph at 1200 × 630, updates the original `social/card.png` for old
+  links and writes a new filename based on the image contents. Review the PNG
+  and commit it with the updated Open Graph and Twitter tags.
 - **The headline** has not been tested with readers. Keep the example fictional and distinguish
   it from the recorded launch demo. Never imply automatic access to private conversations.
