@@ -54,3 +54,28 @@ for (const pre of document.querySelectorAll("#install pre")) {
   row.append(button, said);
   pre.after(row);
 }
+
+// Leave all links visible when scripting is off.
+const mainNav = document.querySelector("header .top nav");
+if (mainNav) {
+  const menu = document.createElement("button");
+  menu.id = "menu-toggle";
+  menu.type = "button";
+  menu.className = "menu";
+  mainNav.id = "main-nav";
+  menu.setAttribute("aria-controls", mainNav.id);
+  function expand(open) {
+    menu.setAttribute("aria-expanded", String(open));
+    menu.textContent = open ? "Close" : "Menu";
+  }
+  expand(false);
+  mainNav.before(menu);
+  menu.addEventListener("click", () => expand(menu.getAttribute("aria-expanded") !== "true"));
+  mainNav.addEventListener("click", () => expand(false));
+  mainNav.parentElement.addEventListener("keydown", event => {
+    if (event.key === "Escape" && menu.getAttribute("aria-expanded") === "true") {
+      expand(false);
+      menu.focus();
+    }
+  });
+}

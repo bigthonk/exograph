@@ -448,3 +448,111 @@ header nav {
     width: auto;
   }
 }
+
+header .menu {
+  display: none;
+}
+@media (max-width: 640px) {
+  header .top:has(.menu) {
+    padding-block: 7px;
+  }
+  header .menu {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 0 2px 0 12px;
+    background: transparent;
+    border: 0;
+    color: inherit;
+    font: 500 15px system-ui;
+  }
+  header .menu::after {
+    content: '';
+    width: 18px;
+    height: 7px;
+    border-block: 1.5px solid;
+  }
+  header .menu[aria-expanded='false'] + nav:has(:nth-child(5)) {
+    display: none;
+  }
+  header .top nav:has(:nth-child(5)) {
+    font-size: 14px;
+    gap: 0 6px;
+  }
+  .opening .intro {
+    text-align: left;
+    padding-top: clamp(18px, 3.2svh, 30px);
+  }
+  .opening .intro h1 {
+    font-size: min(14.4vw, 70px);
+  }
+  .opening .intro p {
+    margin: 14px 0 0;
+    font-size: 16px;
+    line-height: 1.42;
+  }
+  .opening .intro .more {
+    font-size: 13px;
+    margin-top: 12px;
+  }
+  .opening .intro .actions {
+    margin-top: 18px;
+    gap: 10px;
+    justify-content: flex-start;
+  }
+  .opening .intro .button {
+    padding-inline: clamp(10px, 4vw, 21px);
+    font-size: clamp(14px, 3.9vw, 16px);
+    justify-content: center;
+    gap: 8px;
+    flex: 1 1 auto;
+  }
+  .stars {
+    height: clamp(220px, min(82vw, 38svh), 380px);
+    margin-block: 8px;
+  }
+  .transport {
+    grid-template-columns: 44px 1fr auto auto;
+    gap: 0 10px;
+    padding-block: 10px 0;
+  }
+  #toggle {
+    width: 44px;
+    height: 44px;
+  }
+  #slider {
+    height: 44px;
+  }
+  #slider::-webkit-slider-thumb {
+    width: 17px;
+    height: 17px;
+  }
+  #pr {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+  }
+}
+@media (max-width: 640px) and (max-height: 780px) {
+  .opening .intro {
+    padding-top: 17px;
+  }
+  .opening .intro .actions {
+    margin-top: 14px;
+  }
+  .stars {
+    height: clamp(210px, 33svh, 255px);
+  }
+}
+@media (max-width: 350px) {
+  .transport {
+    column-gap: 6px;
+  }
+  .legend b {
+    font-size: 12px;
+  }
+  #meter {
+    min-width: 0;
+  }
+}

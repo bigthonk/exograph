@@ -105,6 +105,7 @@ test('the navigation keeps whole links in shared rows at every width', async t =
   assert.deepEqual(await links.evaluateAll(all => all.map(a => a.getAttribute('href'))), [
     '#mission', 'atlas/index.html', 'engineering/index.html', 'start/index.html', '#install', 'https://github.com/bigthonk/exograph',
   ]);
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   // Every 20 px, and both sides of the style sheet's breakpoints.
   const widths = [599, 601, 641, 809, 811, 861, 901, ...Array.from({ length: 57 }, (_, i) => 320 + 20 * i)];
   for (const width of widths) {
@@ -178,7 +179,9 @@ test('each section opens at its heading, from its address and from its link', as
     for (const id of ['install', 'mission', 'limits']) {
       await shown(await open(t, '#' + id, viewport), id);
       const page = await open(t, '', viewport);
-      await page.locator(`a[href="#${id}"]`).first().click();
+      const link = page.locator(`a[href="#${id}"]`).first();
+      if (viewport === phone && await link.isHidden()) await page.locator('#menu-toggle').click();
+      await link.click();
       assert.equal(new URL(page.url()).hash, '#' + id);
       await shown(page, id);
     }
@@ -244,10 +247,12 @@ test('a keyboard reaches the navigation and the next steps, with the focus in si
     const order = ['#main', './', '#mission', 'atlas/index.html', 'engineering/index.html', 'start/index.html', '#install',
       'https://github.com/bigthonk/exograph', 'atlas/index.html', '#watch',
       '#install', '#toggle', '#slider'];
+    if (viewport === phone) order.splice(2, 0, '#menu-toggle');
     for (const href of order) {
       await page.keyboard.press('Tab');
       const now = await focused();
       assert.equal(now.href, href);
+      if (href === '#menu-toggle') await page.keyboard.press('Enter');
       assert.ok(now.ring, `${href} has no visible focus ring, ${colorScheme}`);
       assert.ok(inside(now.box, viewport), `${href} has the focus out of sight`);
     }
