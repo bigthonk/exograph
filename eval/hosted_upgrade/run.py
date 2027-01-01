@@ -34,7 +34,7 @@ TOPIC, PROBE, SECRET = "quartzqueue", "locker", "jadeplover"
 FIRST = "Give quartzqueue five retries"
 CURRENT = "Limit quartzqueue to two retries to prevent duplicate charges"
 REVIEW = "# Retry review\n\nm1 Keep the initial policy.\nm2 Limit retries to two to prevent duplicate charges.\n"
-VERSIONS = ("0.1.0", "0.2.0")
+VERSIONS = ("0.1.0", "0.2.0", "0.3.0")
 MATCH = "matches receipt"
 HISTORICAL = "PAUSE historical decision, acknowledged correction missing"
 

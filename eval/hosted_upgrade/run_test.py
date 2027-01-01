@@ -58,13 +58,13 @@ class Inputs(unittest.TestCase):
     def test_unsupported(self):
         with tempfile.TemporaryDirectory() as folder:
             paths = []
-            for version in ("0.2.0", "0.1.0", "99.0.0"):
+            for version in ("0.3.0", "0.2.0", "0.1.0", "99.0.0"):
                 path = Path(folder) / version
                 path.write_text(f"#!/bin/sh\necho exograph {version}\n")
                 path.chmod(0o700)
                 paths.append(path)
-            for new in paths[1:]:
-                code, report = invoke(paths[0], new)
+            for old, new in ((0, 1), (0, 2), (0, 3), (1, 2)):
+                code, report = invoke(paths[old], paths[new])
                 self.assertEqual(code, 3)
                 self.assertIn("UNSUPPORTED", report)
 
