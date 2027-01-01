@@ -116,7 +116,7 @@ export function Presentation(props: Props) {
           setMessage('');
           setSettings(true);
         }}
-        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-line-control px-2 text-sm text-fg hover:bg-surface-2"
+        className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-line-control px-2 py-1 text-sm text-fg hover:bg-surface-2"
       >
         <svg
           aria-hidden="true"

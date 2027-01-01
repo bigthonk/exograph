@@ -20,7 +20,7 @@ export const CITED = 6;
 
 export function ReplacedBadge() {
   return (
-    <span className="ml-2 inline-flex h-6 items-center rounded-sm border border-warning bg-warning-soft px-2 text-xs text-fg">
+    <span className="ml-2 inline-flex min-h-6 items-center rounded-sm border border-warning bg-warning-soft px-2 text-xs text-fg">
       Replaced line
     </span>
   );

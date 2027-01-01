@@ -177,7 +177,7 @@ function ValueCard({
           {words.title}
         </h3>
         <span
-          className={`inline-flex h-6 items-center rounded-sm border px-2 text-xs ${
+          className={`inline-flex min-h-6 items-center rounded-sm border px-2 text-xs ${
             value.state === 'partial'
               ? 'border-warning bg-warning-soft text-fg'
               : 'border-line bg-surface-2 text-fg'

@@ -401,7 +401,7 @@ export default function SearchPage() {
               setDraft(event.target.value);
             }}
             placeholder="Search notes, code and history"
-            className="h-10 w-full bg-transparent text-md text-fg outline-none placeholder:text-fg-subtle"
+            className="min-h-10 w-full bg-transparent py-1 text-md text-fg outline-none placeholder:text-fg-subtle"
             spellCheck={false}
             autoComplete="off"
           />
@@ -452,7 +452,7 @@ export default function SearchPage() {
               type="button"
               aria-pressed={grouped}
               onClick={regroup}
-              className={`h-9 rounded-md border px-3 text-md font-medium ${
+              className={`min-h-9 rounded-md border px-3 py-1 text-md font-medium ${
                 grouped
                   ? 'border-accent bg-accent-soft text-accent-soft-fg'
                   : 'border-line-control bg-surface text-fg hover:bg-surface-2'
@@ -464,7 +464,7 @@ export default function SearchPage() {
               <>
                 <Link
                   to={onAtlas.href}
-                  className="inline-flex h-9 items-center gap-2 rounded-md border border-line-control bg-surface px-3 text-md font-medium text-fg hover:bg-surface-2"
+                  className="inline-flex min-h-9 items-center gap-2 rounded-md border border-line-control bg-surface px-3 py-1 text-md font-medium text-fg hover:bg-surface-2"
                 >
                   <AtlasIcon size={16} />
                   Show on Atlas
@@ -896,7 +896,7 @@ function CategoryField({
           setText(event.target.value);
           onChange(parseCategories(event.target.value));
         }}
-        className="h-10 rounded-md border border-line-control bg-surface px-2 text-md text-fg"
+        className="min-h-10 rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg"
       />
     </label>
   );
@@ -921,7 +921,7 @@ function TextField({
         onChange={(event) => {
           onChange(event.target.value);
         }}
-        className="h-10 rounded-md border border-line-control bg-surface px-2 text-md text-fg"
+        className="min-h-10 rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg"
       />
     </label>
   );

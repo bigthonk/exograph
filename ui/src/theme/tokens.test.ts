@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 
 import spec from '../../../docs/ui/DESIGN.md?raw';
+import styles from '../styles.css?raw';
 import sheet from './tokens.css?raw';
 
 function section(from: string, to: string): string {
@@ -218,5 +219,44 @@ describe('the components', () => {
 
   it('use only the type scale, never an arbitrary size', () => {
     expect(files.filter(([, text]) => /\btext-\[\d/.test(text)).map(([file]) => file)).toEqual([]);
+  });
+
+  it('express the type scale and every CSS font size in rem, never px (issue 1552)', () => {
+    const tokens = new Map(
+      [...styles.matchAll(/^\s*(--text-[a-z0-9-]+):\s*([^;]+);/gm)].map((m) => [
+        m[1] ?? '',
+        (m[2] ?? '').trim(),
+      ]),
+    );
+    expect(tokens.get('--text-xs')).toBe('0.75rem');
+    expect(tokens.get('--text-xs--line-height')).toBe('1rem');
+    expect(tokens.get('--text-sm')).toBe('0.8125rem');
+    expect(tokens.get('--text-sm--line-height')).toBe('1.125rem');
+    expect(tokens.get('--text-md')).toBe('0.875rem');
+    expect(tokens.get('--text-md--line-height')).toBe('1.25rem');
+    expect(tokens.get('--text-lg')).toBe('1rem');
+    expect(tokens.get('--text-lg--line-height')).toBe('1.5rem');
+    expect(tokens.get('--text-xl')).toBe('1.25rem');
+    expect(tokens.get('--text-xl--line-height')).toBe('1.75rem');
+    expect(tokens.get('--text-2xl')).toBe('1.5rem');
+    expect(tokens.get('--text-2xl--line-height')).toBe('2rem');
+    expect(tokens.get('--text-mono')).toBe('0.78125rem');
+    expect(tokens.get('--text-mono--line-height')).toBe('1.125rem');
+
+    const sheets = import.meta.glob<string>(['../**/*.css'], {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    });
+    expect(Object.keys(sheets).length).toBeGreaterThanOrEqual(5);
+    const pxFonts = Object.entries(sheets).flatMap(([file, text]) => {
+      const stripped = text.replace(/\/\*[\s\S]*?\*\//g, '');
+      const hits = [
+        ...stripped.matchAll(/\bfont-size\s*:[^;{}]*?\d+(?:\.\d+)?px\b/gi),
+        ...stripped.matchAll(/\bfont\s*:[^;{}]*?\d+(?:\.\d+)?px\b/gi),
+      ];
+      return hits.map((m) => `${file}: ${m[0].replace(/\s+/g, ' ').trim()}`);
+    });
+    expect(pxFonts).toEqual([]);
   });
 });

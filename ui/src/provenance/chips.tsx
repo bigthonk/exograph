@@ -19,7 +19,7 @@ import {
 } from './model';
 
 const CHIP =
-  'inline-flex h-6 max-w-full shrink-0 items-center gap-1 rounded-sm border border-line bg-surface px-2 text-sm leading-none whitespace-nowrap';
+  'inline-flex min-h-6 max-w-full shrink-0 items-center gap-1 rounded-sm border border-line bg-surface px-2 py-1 text-sm leading-none whitespace-nowrap';
 
 const PROVENANCE_COLOUR: Record<'stated' | 'inferred' | 'hunch' | 'none', string> = {
   stated: 'text-prov-stated',
@@ -107,7 +107,7 @@ export function DriftChip({ drift, compact = false }: { drift: DriftState; compa
 /** A line's category as written: `[decision]`. */
 export function CategoryTag({ category }: { category: string }) {
   return (
-    <span className="inline-flex h-6 shrink-0 items-center rounded-sm bg-surface-2 px-2 font-mono text-mono text-fg-muted">
+    <span className="inline-flex min-h-6 shrink-0 items-center rounded-sm bg-surface-2 px-2 font-mono text-mono text-fg-muted">
       [{category}]
     </span>
   );

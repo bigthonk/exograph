@@ -6,6 +6,7 @@
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 
 import { CitationGlyph, CodeGlyph } from '../../provenance';
+import { useTextScale } from '../textScale';
 import type { Place } from './memory';
 import { edgePath, placeFocus, type FocusLayout, type PlacedCard } from './place';
 import type { FocusAnswer, FocusEdge, NodeKind } from './reader';
@@ -79,9 +80,10 @@ export function FocusMap({
     };
   }, []);
 
+  const textScale = useTextScale();
   const layout = useMemo<FocusLayout | null>(
-    () => (room ? placeFocus(answer.nodes, answer.edges, room.width) : null),
-    [answer, room],
+    () => (room ? placeFocus(answer.nodes, answer.edges, room.width, textScale) : null),
+    [answer, room, textScale],
   );
   const fitted =
     layout && room
@@ -294,7 +296,7 @@ export function FocusMap({
                     onMore(node.key);
                   }}
                   style={{ left: x, top: y + layout.card.height + 2, width: layout.card.width }}
-                  className="absolute h-6 truncate text-left text-xs text-accent underline underline-offset-2"
+                  className="absolute min-h-6 truncate text-left text-xs text-accent underline underline-offset-2"
                 >
                   {`+ ${restWord(rest)}`}
                 </button>

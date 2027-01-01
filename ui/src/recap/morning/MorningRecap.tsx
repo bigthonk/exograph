@@ -733,8 +733,8 @@ function Recap({
           : `From ${when(window.since)}, the last recap you marked as seen, to ${when(window.until)}.`}
       </p>
       {says ? <p className="mt-3 text-lg text-fg">{says}</p> : null}
-      {/* Leave at least 128px for “Unknown” after gaps and padding. The type uses px too. */}
-      <dl className="mt-4 grid grid-cols-1 gap-3 @min-[320px]:grid-cols-2 @min-[672px]:grid-cols-4">
+      {/* Leave room for “Unknown” after gaps and padding; rem thresholds scale with the type. */}
+      <dl className="mt-4 grid grid-cols-1 gap-3 @xs:grid-cols-2 @2xl:grid-cols-4">
         <Tile label="New notes" count={counts.newNotes} />
         <Tile
           label="Observations"

@@ -238,7 +238,8 @@ function Result({ check }: { check: Check }) {
   );
 }
 
-const field = 'mt-1 h-9 w-full rounded-md border border-line-control bg-bg px-2 text-md text-fg';
+const field =
+  'mt-1 min-h-9 w-full rounded-md border border-line-control bg-bg px-2 py-1 text-md text-fg';
 
 export function NoteSearchCheck({ vaults }: { vaults: string[] }) {
   const [vault, setVault] = useState(vaults.length === 1 ? (vaults[0] ?? '') : '');

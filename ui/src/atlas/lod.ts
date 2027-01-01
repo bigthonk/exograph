@@ -52,6 +52,12 @@ export interface FrameState {
   extraEdges?: readonly SceneEdge[];
   /** The group whose notes are shown at any zoom: the folder in view. */
   openGroup?: string | null;
+  /** Live vault note counts, so LOD 0 pill reservations match what render.ts paints. */
+  counts?: ReadonlyMap<string, number>;
+  /** True while a live-growth summary pill is visible in the top-left corner. */
+  hasGrowth?: boolean;
+  /** Root font size relative to 16px, so label boxes scale with drawn text. */
+  textScale?: number;
 }
 
 export interface Label {
@@ -67,6 +73,8 @@ export interface IslandPlan {
   island: Island;
   /** Null when the name gives way to one placed before it (spec 8.1). */
   label: Label | null;
+  /** Planned LOD 0 count pill, shared with render.ts so painted pills match reservations. */
+  pill?: Label | null;
   /** Hidden by the vault filter: drawn faint, no discs. */
   muted: boolean;
 }
@@ -112,7 +120,34 @@ const CHAR = { vault: 8.4, folder: 7.6, title: 6.9 };
 export const REEF_MIN = 15;
 const MAX_TITLES = 320;
 
-function overlaps(a: Label, b: Label): boolean {
+const s = (n: number, scale: number) => Math.round(n * scale);
+const countWord = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+
+export const growthTop = (scale: number, hasOutside: boolean) =>
+  hasOutside ? 18 + s(27, scale) : 14;
+
+export function outsideBounds(viewportWidth: number, scale = 1, outside?: FramePlan['outside']) {
+  const maxW = Math.max(120, viewportWidth - 20);
+  let text = '',
+    citation = false,
+    width = Math.min(s(280, scale), maxW);
+  if (outside) {
+    const cw = CHAR.title * scale * 1.15;
+    const t = outside.sources === 1 && !outside.links ? outside.title : null;
+    const cit = t ? measureCut(t, maxW, cw, s(40, scale)) : null;
+    if (t && cit?.text === t) {
+      citation = true;
+      text = t;
+      width = cit.width;
+    } else {
+      text = `${[outside.sources ? countWord(outside.sources, 'source') : '', outside.links ? countWord(outside.links, 'connection') : ''].filter(Boolean).join(' · ')} outside view`;
+      width = measureCut(text, maxW, cw, s(22, scale)).width;
+    }
+  }
+  return { x: 10, y: 10, width, height: s(27, scale), text, citation };
+}
+
+export function overlaps(a: Label, b: Label): boolean {
   return (
     Math.abs(a.x - b.x) * 2 < a.width + b.width + 8 &&
     Math.abs(a.y - b.y) * 2 < a.height + b.height + 2
@@ -151,11 +186,44 @@ function partOfSelection(scene: Scene, state: FrameState): Set<string> {
   return part;
 }
 
-/** `text` cut to `width`, or null when not even a few letters of it fit. */
-function cutTo(text: string, width: number, char: number): string | null {
-  const room = Math.floor((width - 8) / char);
-  if (text.length <= room) return text;
-  return room >= 5 ? `${text.slice(0, room - 1)}…` : null;
+const seg = typeof Intl < 'u' && 'Segmenter' in Intl ? new Intl.Segmenter() : null;
+
+export const graphemes = (text: string) =>
+  seg ? [...seg.segment(text)].map((x) => x.segment) : Array.from(text);
+
+function measureCut(text: string, maxW: number, char: number, pad = 8) {
+  const max = maxW - pad;
+  if (max <= 0) return { text: null as string | null, width: 0 };
+  let total = 0,
+    cutW = 0,
+    n = 0,
+    out = '';
+  for (const g of graphemes(text)) {
+    const w =
+      (g.length > 1 || g.charCodeAt(0) > 127 || 'MWmw@#%'.includes(g)
+        ? 1.35
+        : "ilI.,|:;'! ".includes(g)
+          ? 0.5
+          : 1) * char;
+    if (!cutW) {
+      if (total + char + w > max) cutW = total + char;
+      else {
+        out += g;
+        n++;
+      }
+    }
+    total += w;
+  }
+  const fits = total <= max;
+  return {
+    text: fits ? text : n >= 4 ? `${out}…` : null,
+    width: Math.min(maxW, Math.ceil(fits ? total : n >= 4 ? cutW : total) + pad),
+  };
+}
+
+function fitLabel(text: string, maxW: number, char: number, pad = 8) {
+  const r = measureCut(text, maxW, char, pad);
+  return { text: r.text ?? text, width: r.width };
 }
 
 /** A text of a group and the room its own land gives it. */
@@ -179,6 +247,8 @@ function planGroups(
   viewport: Viewport,
   state: FrameState,
   part: ReadonlySet<string>,
+  r: (n: number) => number,
+  char: { vault: number; title: number },
 ): GroupPlan[] {
   const slots: Array<{ plan: GroupPlan; of: 'name' | 'count'; slot: Slot }> = [];
   const plans = groups.map(({ group, region }): GroupPlan => {
@@ -188,7 +258,7 @@ function planGroups(
       (region?.notes.some((n) => part.has(n.key)) ?? false);
     const muted = state.filters.folder !== null && state.filters.folder !== group.path;
     const plan: GroupPlan = { group, open, muted, name: null, count: null };
-    const total = `${group.count.toLocaleString()} ${group.count === 1 ? 'note' : 'notes'}`;
+    const total = countWord(group.count, 'note');
     // Only a folder held whole can say how many of its notes the filters show.
     const shown =
       activeFilterCount(state.filters) > 0 && region?.notes.length === group.count
@@ -196,27 +266,34 @@ function planGroups(
         : group.count;
     const counted = shown === group.count ? total : `${shown.toLocaleString()} of ${total}`;
     const middle = worldToScreen(camera, viewport, group.cx, group.cy);
-    const r = group.r * camera.zoom;
-    const y = open ? middle.y - r : middle.y - 9;
-    const at = { x: middle.x, room: r * 2 };
+    const rad = group.r * camera.zoom;
+    const y = open ? middle.y - rad : middle.y - r(9);
+    const at = { x: middle.x, room: rad * 2 };
     slots.push(
-      { plan, of: 'name', slot: { ...at, text: group.name, y, char: CHAR.vault, height: 20 } },
+      { plan, of: 'name', slot: { ...at, text: group.name, y, char: char.vault, height: r(20) } },
       {
         plan,
         of: 'count',
-        slot: { ...at, text: counted, y: y + 18, char: CHAR.title, height: 16 },
+        slot: {
+          ...at,
+          text: counted,
+          y: y + r(18),
+          char: char.title,
+          height: r(16),
+        },
       },
     );
     return plan;
   });
-  const place = ({ plan, of, slot }: (typeof slots)[number], text: string | null) => {
-    if (text === null) return;
-    const width = text.length * slot.char + 8;
+  const maxGroupW = Math.max(0, viewport.width - EDGE * 2);
+  const place = ({ plan, of, slot }: (typeof slots)[number], room: number) => {
+    const fit = measureCut(slot.text, room, slot.char);
+    if (!fit.text) return;
     const label: Label = {
-      text,
-      x: keptInside(slot.x, width, viewport.width),
+      text: fit.text,
+      x: keptInside(slot.x, fit.width, viewport.width),
       y: slot.y,
-      width,
+      width: fit.width,
       height: slot.height,
     };
     const others = plans
@@ -225,11 +302,13 @@ function planGroups(
       .filter((l) => l !== null);
     if (free(label, others)) plan[of] = label;
   };
-  const names = slots.filter((s) => s.of === 'name');
-  const counts = slots.filter((s) => s.of === 'count');
-  for (const s of [...names, ...counts]) place(s, cutTo(s.slot.text, s.slot.room, s.slot.char));
-  for (const s of [...names, ...counts])
-    if (s.slot.room >= 28 && s.plan[s.of]?.text !== s.slot.text) place(s, s.slot.text);
+  const ordered = [
+    ...slots.filter((x) => x.of === 'name'),
+    ...slots.filter((x) => x.of === 'count'),
+  ];
+  for (const x of ordered) place(x, Math.min(x.slot.room, maxGroupW));
+  for (const x of ordered)
+    if (x.slot.room >= 28 && x.plan[x.of]?.text !== x.slot.text) place(x, maxGroupW);
   // A count under no name would be a count of nothing.
   for (const plan of plans) if (plan.name === null) plan.count = null;
   return plans;
@@ -241,6 +320,26 @@ export function planFrame(
   viewport: Viewport,
   state: FrameState,
 ): FramePlan {
+  const scale = state.textScale ?? 1;
+  const char = {
+    vault: CHAR.vault * scale,
+    folder: CHAR.folder * scale,
+    title: CHAR.title * scale,
+  };
+  const r = (n: number) => Math.round(n * scale);
+  const headingH = r(20);
+  const labelH = r(16);
+  const mk = (
+    fit: { text: string; width: number },
+    x: number,
+    y: number,
+    height = labelH,
+  ): Label => ({
+    ...fit,
+    x: keptInside(x, fit.width, viewport.width),
+    y,
+    height,
+  });
   const groups = scene.world.groups;
   // Groups take the place of the islands-only view.
   const lod = groups ? (Math.max(1, lodFor(camera.zoom)) as Lod) : lodFor(camera.zoom);
@@ -261,6 +360,13 @@ export function planFrame(
   const visibleVaults: string[] = [];
   const hoveredVault = state.hovered ? (scene.notes.get(state.hovered)?.note.vault ?? null) : null;
   const rank = (id: string) => (id === hoveredVault ? 0 : id === state.focusedVault ? 1 : 2);
+  const viewMaxW = Math.max(0, viewport.width - EDGE * 2);
+  const pillH = r(20);
+  const pillOff = r(16) + pillH / 2;
+  const halfHeading = Math.ceil(headingH / 2);
+  const padY = lod === 0 ? pillOff + Math.ceil(pillH / 2) : halfHeading;
+  const minY = EDGE + halfHeading;
+  const maxY = viewport.height - EDGE - padY;
   for (const island of scene.world.islands) {
     if (!inView(island.cx, island.cy, island.r)) continue;
     visibleVaults.push(island.id);
@@ -272,20 +378,40 @@ export function planFrame(
       island.cx,
       atTop ? island.cy - island.r * 0.9 : island.cy,
     );
-    const width = island.id.length * CHAR.vault + 8;
-    const label: Label = {
-      text: island.id,
-      x: keptInside(anchor.x, width, viewport.width),
-      y: atTop ? anchor.y + 14 : anchor.y - 10,
-      width,
-      height: 20,
-    };
-    islands.push({ island, label, muted: state.filters.hiddenVaults.has(island.id) });
+    const rawY = atTop ? anchor.y + r(14) : anchor.y - r(10);
+    const label = mk(
+      fitLabel(island.id, viewMaxW, char.vault),
+      anchor.x,
+      rawY + padY > 0 && rawY - halfHeading < viewport.height && maxY >= minY
+        ? Math.max(minY, Math.min(maxY, rawY))
+        : rawY,
+      headingH,
+    );
+    islands.push({ island, label, pill: null, muted: state.filters.hiddenVaults.has(island.id) });
   }
   // A stable sort: within a rank the order stays the vault-id order of the islands.
   for (const planned of [...islands].sort((a, b) => rank(a.island.id) - rank(b.island.id))) {
-    if (planned.label && free(planned.label, taken)) taken.push(planned.label);
-    else planned.label = null;
+    if (!planned.label) continue;
+    let pill: Label | null = null;
+    if (lod === 0) {
+      const count = state.counts?.get(planned.island.id) ?? planned.island.count;
+      pill = mk(
+        fitLabel(countWord(count, 'note'), viewMaxW, char.title, r(16)),
+        planned.label.x,
+        planned.label.y + pillOff,
+        pillH,
+      );
+    }
+    if (free(planned.label, taken) && (!pill || free(pill, taken))) {
+      taken.push(planned.label);
+      if (pill) {
+        taken.push(pill);
+        planned.pill = pill;
+      }
+    } else {
+      planned.label = null;
+      planned.pill = null;
+    }
   }
 
   const part = groups ? partOfSelection(scene, state) : null;
@@ -300,6 +426,8 @@ export function planFrame(
     viewport,
     state,
     part ?? new Set(),
+    r,
+    char,
   );
   for (const { name, count } of groupPlans)
     for (const label of [name, count]) if (label) taken.push(label);
@@ -315,17 +443,10 @@ export function planFrame(
   for (const planned of [...reefs].sort((a, b) => pointedAt(a) - pointedAt(b))) {
     const { reef } = planned;
     const at = worldToScreen(camera, viewport, reef.x, reef.y);
-    const text = state.repoName?.(reef.repo) ?? reef.repo;
-    const width = text.length * CHAR.title + 8;
-    const away = Math.max(reef.r * camera.zoom, REEF_MIN) + 12;
+    const fit = fitLabel(state.repoName?.(reef.repo) ?? reef.repo, viewMaxW, char.title);
+    const away = Math.max(reef.r * camera.zoom, REEF_MIN) + r(12);
     // Under its mark, or over it where another name is in the way.
-    const [below, above] = [away, -away].map((dy): Label => ({
-      text,
-      x: keptInside(at.x, width, viewport.width),
-      y: at.y + dy,
-      width,
-      height: 16,
-    }));
+    const [below, above] = [away, -away].map((dy) => mk(fit, at.x, at.y + dy));
     const place = [below, above].find((label) => label && free(label, taken));
     planned.label = place ?? (pointedAt(planned) === 0 ? (below ?? null) : null);
     if (planned.label) taken.push(planned.label);
@@ -363,13 +484,11 @@ export function planFrame(
       let label: Label | null = null;
       if (region.path && !region.group) {
         const at = worldToScreen(camera, viewport, region.labelX, region.labelY);
-        const candidate: Label = {
-          text: region.path.toUpperCase(),
-          x: at.x,
-          y: at.y,
-          width: region.path.length * CHAR.folder + 8,
-          height: 16,
-        };
+        const candidate = mk(
+          fitLabel(region.path.toUpperCase(), viewMaxW, char.folder),
+          at.x,
+          at.y,
+        );
         if (free(candidate, taken)) {
           taken.push(candidate);
           label = candidate;
@@ -485,7 +604,24 @@ export function planFrame(
   }
   // Titles: the selection always; at 0.35 small folders; from 0.7 every disc with room,
   // which means clear of other names and of other discs.
-  const titleTaken = [...taken];
+  const outside = plan.outside ? outsideBounds(viewport.width, scale, plan.outside) : null;
+  const topW = state.hasGrowth ? viewport.width : outside ? outside.width + 10 : 0;
+  const topH = state.hasGrowth
+    ? growthTop(scale, Boolean(outside)) + r(31)
+    : outside
+      ? outside.height + 10
+      : 0;
+  const topBox: Label | null = topH
+    ? { text: '', x: topW / 2, y: topH / 2, width: topW + 8, height: topH + 14 }
+    : null;
+  if (topBox) {
+    for (const g of plan.groups) {
+      if (g.name && overlaps(g.name, topBox)) g.name = g.count = null;
+      else if (g.count && overlaps(g.count, topBox)) g.count = null;
+    }
+    for (const rf of plan.reefs) if (rf.label && overlaps(rf.label, topBox)) rf.label = null;
+  }
+  const titleTaken = topBox ? [topBox, ...taken.filter((l) => !overlaps(l, topBox))] : [...taken];
   const DISC_CELL = 48;
   const discGrid = new Map<string, Array<{ key: string; x: number; y: number; r: number }>>();
   for (const note of plan.discs) {
@@ -534,16 +670,20 @@ export function planFrame(
       note.x,
       note.y + (plan.discs.find((d) => d.key === note.key)?.r ?? note.r),
     );
+    const titleYOff = r(10);
+    const fit = fitLabel(note.note.title, Math.min(r(220), viewMaxW), char.title, 6);
     const label: Label = {
-      text: note.note.title,
+      text: fit.text,
       x: at.x,
-      y: at.y + 10,
-      width: Math.min(220, note.note.title.length * CHAR.title) + 6,
-      height: 16,
+      y: at.y + titleYOff,
+      width: fit.width,
+      height: labelH,
     };
+    const boundY = Math.max(Math.ceil(label.height / 2) + 2, r(11));
     if (state.repoName && plan.groups.length) {
       const center = worldToScreen(camera, viewport, note.x, note.y);
-      const offset = (plan.discs.find((d) => d.key === note.key)?.r ?? note.r) * camera.zoom + 12;
+      const offset =
+        (plan.discs.find((d) => d.key === note.key)?.r ?? note.r) * camera.zoom + r(12);
       const dx = label.width / 2 + offset;
       const choices: [number, number][] = [
         [0, offset],
@@ -556,12 +696,11 @@ export function planFrame(
       for (const [x, y] of choices) {
         const alt = { ...label, x: center.x + x, y: center.y + y };
         if (alt.x + alt.width / 2 > viewport.width - 160 && alt.y > viewport.height - 56) continue;
-        if (plan.outside && alt.y < 46 && alt.x - alt.width / 2 < 280) continue;
         if (
           alt.x - alt.width / 2 < 3 ||
           alt.x + alt.width / 2 > viewport.width - 3 ||
-          alt.y < 11 ||
-          alt.y > viewport.height - 11 ||
+          alt.y < boundY ||
+          alt.y > viewport.height - boundY ||
           !free(alt, titleTaken) ||
           !clearOfDiscs(alt, note.key)
         )
@@ -572,10 +711,29 @@ export function planFrame(
         return;
       }
       if (!force) return;
-      label.x = keptInside(center.x, label.width, viewport.width);
-      label.y = Math.max(11, Math.min(viewport.height - 12, label.y));
     }
-    if (endpoint && !free(label, titleTaken)) label.y -= 2 * (note.r * camera.zoom + 10);
+    if (force) {
+      label.x = keptInside(label.x, label.width, viewport.width);
+      label.y = Math.max(boundY, Math.min(viewport.height - boundY, label.y));
+      const step = labelH + 6,
+        hw = label.width / 2;
+      search: if (!free(label, titleTaken))
+        for (const x of [label.x, EDGE + hw, viewport.width - EDGE - hw])
+          for (let k = 0; k * step < viewport.height; k++)
+            for (const d of k ? [-k, k] : [0]) {
+              const y = label.y + d * step;
+              if (
+                y >= boundY &&
+                y <= viewport.height - boundY &&
+                free({ ...label, x, y }, titleTaken)
+              ) {
+                label.x = x;
+                label.y = y;
+                break search;
+              }
+            }
+    }
+    if (endpoint && !free(label, titleTaken)) label.y -= 2 * (note.r * camera.zoom + titleYOff);
     if (force || (free(label, titleTaken) && (endpoint || clearOfDiscs(label, note.key)))) {
       titled.add(note.key);
       titleTaken.push(label);
@@ -587,14 +745,11 @@ export function planFrame(
   // The sources with an edge, and the notes citing the chosen one.
   for (const cell of new Set(plan.edges.flatMap((e) => (e.toShelf ? [e.toShelf] : [])))) {
     const at = worldToScreen(camera, viewport, cell.x + cell.w / 2, cell.y + cell.h);
-    const text = cutTo(cell.title, 220, CHAR.title) ?? cell.title;
-    const label = {
-      text,
-      x: at.x,
-      y: at.y + 12,
-      width: text.length * CHAR.title + 8,
-      height: 16,
-    };
+    const label = mk(
+      fitLabel(cell.title, Math.min(r(220), viewMaxW), char.title),
+      at.x,
+      at.y + r(12),
+    );
     const clear = free(label, titleTaken);
     if (clear) titleTaken.push(label);
     plan.sources.push({ cell, label: clear ? label : null });
@@ -644,7 +799,8 @@ export function planFrame(
     const dx = to.x - e.from.x;
     const dy = to.y - e.from.y;
     let best: FramePlan['edgeLabels'][number] | undefined;
-    positions: for (const offset of [0, -20, 20, -40, 40]) {
+    positions: for (const rawOffset of [0, -20, 20, -40, 40]) {
+      const offset = r(rawOffset);
       for (const t of [0.5, 0.4, 0.6, 0.3, 0.7]) {
         const bend = 2 * t * (1 - t) * 0.12;
         const at = worldToScreen(
@@ -657,15 +813,15 @@ export function planFrame(
           x: at.x,
           y: at.y + offset,
           text,
-          width: text.length * CHAR.title + 8,
-          height: 16,
+          width: text.length * char.title + 8,
+          height: labelH,
           ...(offset ? { leader: at } : {}),
         };
         if (
           at.x < label.width / 2 ||
           at.x > viewport.width - label.width / 2 ||
-          label.y < 8 ||
-          label.y > viewport.height - 8
+          label.y < r(8) ||
+          label.y > viewport.height - r(8)
         )
           continue;
         if (!free(label, titleTaken)) continue;

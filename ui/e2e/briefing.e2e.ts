@@ -141,8 +141,8 @@ async function expectWholeWords(page: Page) {
   const tiles = recap(page).locator('dl').first();
   const viewport = page.viewportSize();
   const widths = [320, 360, 390, 683, 767, 768, 800, 820, 834, 844, 900, 932, 1000, 1440];
-  // The type in the tiles stays the same size even with a smaller root font.
-  for (const font of ['', '14px']) {
+  // Words stay whole at smaller, default, and larger browser root font sizes.
+  for (const font of ['', '14px', '20px', '24px']) {
     await page.evaluate((size) => {
       document.documentElement.style.fontSize = size;
     }, font);

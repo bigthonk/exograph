@@ -85,7 +85,7 @@ export function ConnectionCard({
         <h2 id={titleId} className="text-lg text-fg">
           An older line that may matter now
         </h2>
-        <span className="inline-flex h-6 items-center rounded-sm border border-line bg-surface-2 px-2 text-xs text-fg tabular-nums">
+        <span className="inline-flex min-h-6 items-center rounded-sm border border-line bg-surface-2 px-2 text-xs text-fg tabular-nums">
           {daysText(daysApart)} apart
         </span>
       </div>

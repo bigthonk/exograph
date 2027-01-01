@@ -97,7 +97,7 @@ export default function InspectorPage() {
             action={
               <Link
                 to="/search"
-                className="inline-flex h-9 items-center rounded-md border border-line-control bg-surface px-3 text-md font-medium text-fg hover:bg-surface-2"
+                className="inline-flex min-h-9 items-center rounded-md border border-line-control bg-surface px-3 py-1 text-md font-medium text-fg hover:bg-surface-2"
               >
                 Open Search
               </Link>

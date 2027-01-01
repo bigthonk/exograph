@@ -73,7 +73,7 @@ import { sameTitle, useTopic } from './useTopic';
 import { useVaultListing } from './useVaultSources';
 
 const INPUT =
-  'mt-1 h-9 w-full min-w-0 rounded-md border border-line-control bg-surface-2 px-3 text-md text-fg placeholder:text-fg-subtle aria-invalid:border-danger';
+  'mt-1 min-h-9 w-full min-w-0 rounded-md border border-line-control bg-surface-2 px-3 py-1 text-md text-fg placeholder:text-fg-subtle aria-invalid:border-danger';
 const LABEL = 'text-sm font-medium text-fg-muted';
 
 /** The controls a problem is shown at. */

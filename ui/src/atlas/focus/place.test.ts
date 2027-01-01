@@ -15,11 +15,11 @@ async function answerOf(notes: FakeNote[]) {
 }
 
 function overlaps(layout: FocusLayout): string[] {
-  const { width } = layout.card;
+  const { width, height } = layout.card;
   return layout.cards.flatMap((a, i) =>
     layout.cards
       .slice(i + 1)
-      .filter((b) => Math.abs(a.x - b.x) < width && Math.abs(a.y - b.y) < CARD_HEIGHT)
+      .filter((b) => Math.abs(a.x - b.x) < width && Math.abs(a.y - b.y) < height)
       .map((b) => `${a.node.title} / ${b.node.title}`),
   );
 }
@@ -60,6 +60,13 @@ describe('the places of the results', () => {
     expect(y('Batch import rules')).toBeGreaterThan(
       Math.max(y('Gateway limits'), y('Outage review')),
     );
+  });
+
+  it('scales card heights and keeps cards clear when textScale grows', async () => {
+    const answer = await answerOf(tangle());
+    const layout = placeFocus(answer.nodes, answer.edges, 700, 1.5);
+    expect(layout.card.height).toBe(Math.round(CARD_HEIGHT * 1.5));
+    expect(overlaps(layout)).toEqual([]);
   });
 });
 

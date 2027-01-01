@@ -107,7 +107,7 @@ export function RepositoryList({
               setFilter(event.target.value);
               setLimit(FIRST);
             }}
-            className="h-8 w-full rounded-md border border-line-control bg-surface px-2 text-md text-fg placeholder:text-fg-subtle"
+            className="min-h-8 w-full rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg placeholder:text-fg-subtle"
           />
           <p role="status" className="sr-only">
             {wanted ? `${String(matching.length)} of ${String(list.length)} repositories` : ''}

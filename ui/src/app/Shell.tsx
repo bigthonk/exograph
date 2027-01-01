@@ -226,13 +226,13 @@ function Identity() {
   const name = session.caller.actor.replace(/^(person|agent):/, '');
   const vaults = session.vaults.read.length;
   return (
-    <div className="flex items-center gap-3">
-      <div className="text-right">
-        <p className="text-md font-medium text-fg" title={session.caller.actor}>
+    <div className="flex min-w-0 items-center gap-3">
+      <div className="min-w-0 max-w-36 text-right sm:max-w-48">
+        <p className="truncate text-md font-medium text-fg" title={session.caller.actor}>
           {name}
         </p>
         {/* Hidden from sight on narrow screens, never from assistive technology. */}
-        <p className="sr-only text-xs text-fg-subtle sm:not-sr-only">
+        <p className="sr-only truncate text-xs text-fg-subtle sm:not-sr-only">
           {session.mode} · {vaults} {vaults === 1 ? 'vault' : 'vaults'}
         </p>
       </div>
@@ -243,7 +243,7 @@ function Identity() {
             signOut();
           }}
           title="Sign out of this tab"
-          className="grid size-8 place-items-center rounded-md text-fg-muted hover:bg-surface-2 hover:text-fg"
+          className="grid size-8 shrink-0 place-items-center rounded-md text-fg-muted hover:bg-surface-2 hover:text-fg"
         >
           <LogOutIcon size={16} />
           <span className="sr-only">Sign out</span>
@@ -265,7 +265,7 @@ function AddMemory() {
       }}
       aria-haspopup="dialog"
       title="Add a memory"
-      className="flex h-8 min-w-8 items-center justify-center gap-2 rounded-md border border-line-control bg-surface px-2 text-md font-medium text-fg hover:bg-surface-2"
+      className="flex min-h-8 min-w-8 items-center justify-center gap-2 rounded-md border border-line-control bg-surface px-2 py-1 text-md font-medium text-fg hover:bg-surface-2"
     >
       <PlusIcon size={16} />
       {/* Hidden from sight where the bar is short, never from assistive technology. */}
@@ -519,7 +519,7 @@ export function Shell() {
           Skip to content
         </a>
         <aside className="z-10 hidden w-60 shrink-0 flex-col overflow-y-auto border-r border-line bg-surface md:flex">
-          <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-5">
+          <div className="flex min-h-14 shrink-0 items-center gap-3 border-b border-line px-5 py-2">
             <LogoMark size={22} className="text-accent" />
             <span className="text-lg font-semibold text-fg">Exograph</span>
           </div>
@@ -529,13 +529,13 @@ export function Shell() {
           </p>
         </aside>
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="z-10 flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-4 md:px-6">
+          <header className="z-10 flex min-h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-4 py-2 md:px-6">
             <button
               type="button"
               onClick={togglePalette}
               aria-haspopup="dialog"
               aria-keyshortcuts="Meta+K Control+K"
-              className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md border border-line-control bg-surface-2 px-3 text-md text-fg-subtle transition-colors duration-(--duration-fast) hover:text-fg-muted md:max-w-md"
+              className="flex min-h-9 min-w-10 flex-1 items-center gap-2 rounded-md border border-line-control bg-surface-2 px-3 py-1 text-md text-fg-subtle transition-colors duration-(--duration-fast) hover:text-fg-muted md:max-w-md"
             >
               <SearchIcon size={16} className="shrink-0" />
               <span className="flex-1 truncate text-left">Search or jump to…</span>
@@ -544,7 +544,7 @@ export function Shell() {
                 <Kbd>K</Kbd>
               </span>
             </button>
-            <div className="ml-auto flex items-center gap-3">
+            <div className="ml-auto flex min-w-0 shrink items-center gap-3">
               <AddMemory />
               <button
                 type="button"
@@ -552,12 +552,12 @@ export function Shell() {
                 aria-haspopup="dialog"
                 aria-keyshortcuts={characterKeys ? 'Shift+?' : undefined}
                 title="Keyboard map"
-                className="grid size-8 place-items-center rounded-md text-fg-muted hover:bg-surface-2 hover:text-fg"
+                className="grid size-8 shrink-0 place-items-center rounded-md text-fg-muted hover:bg-surface-2 hover:text-fg"
               >
                 <KeyboardIcon />
                 <span className="sr-only">Keyboard map</span>
               </button>
-              <div className="hidden sm:block">
+              <div className="hidden shrink-0 sm:block">
                 <ThemeSwitch />
               </div>
               <Identity />

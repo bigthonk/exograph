@@ -7,7 +7,7 @@
   flex-direction: column;
   overflow: hidden;
   font:
-    13px system-ui,
+    0.8125rem system-ui,
     sans-serif;
 }
 .local-graph header {
@@ -23,7 +23,7 @@
 .local-graph header button {
   border-radius: 20px;
   padding: 5px 10px;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 .local-graph header button:first-child {
   margin-right: auto;
@@ -65,10 +65,10 @@
   position: absolute;
   top: 31px;
   font:
-    italic 19px/1.12 Georgia,
+    italic 1.1875rem/1.12 Georgia,
     serif;
   width: max-content;
-  max-width: min(176px, 28cqw);
+  max-width: min(11rem, 28cqw);
   text-align: center;
   background: color-mix(in srgb, var(--map) 94%, transparent);
   padding: 2px;
@@ -104,7 +104,7 @@
 }
 .local-point {
   min-height: 32px;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 .local-point:is(:focus-visible, :hover) i {
   outline: 1px solid var(--map-ink);
@@ -127,7 +127,7 @@
   text-align: left;
 }
 .local-graph footer {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--map-ink-muted);
   min-height: 42px;
   padding: 9px 14px;
@@ -185,5 +185,5 @@
   }
 }
 .local-graph {
-  padding-right: 20rem;
+  padding-right: 320px;
 }

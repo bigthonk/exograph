@@ -452,7 +452,7 @@ export default function BriefingPage({
       actions={
         <Link
           to={projectAtlasHref(scope)}
-          className="inline-flex h-9 items-center rounded-md border border-line-control bg-surface px-3 text-md font-medium text-fg hover:bg-surface-2"
+          className="inline-flex min-h-9 items-center rounded-md border border-line-control bg-surface px-3 py-1 text-md font-medium text-fg hover:bg-surface-2"
         >
           Open this project on the Atlas
         </Link>
@@ -509,7 +509,7 @@ export default function BriefingPage({
           <label className="flex flex-col gap-1 text-sm text-fg-muted">
             Vault
             <select
-              className="h-9 rounded-md border border-line-control bg-surface px-2 text-md text-fg"
+              className="min-h-9 rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg"
               value={scope.vault}
               onChange={(event) => {
                 go({ vault: event.target.value, folder: null }, asked);
@@ -525,7 +525,7 @@ export default function BriefingPage({
           <label className="flex flex-col gap-1 text-sm text-fg-muted">
             Folder
             <select
-              className="h-9 rounded-md border border-line-control bg-surface px-2 text-md text-fg"
+              className="min-h-9 rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg"
               value={scope.folder ?? ''}
               onChange={(event) => {
                 go({ vault: scope.vault, folder: event.target.value || null }, asked);
@@ -544,7 +544,7 @@ export default function BriefingPage({
             Since
             <input
               type="date"
-              className="h-9 rounded-md border border-line-control bg-surface px-2 text-md text-fg"
+              className="min-h-9 rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg"
               value={since}
               max={today}
               onChange={(event) => {

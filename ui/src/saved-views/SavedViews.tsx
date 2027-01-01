@@ -249,7 +249,7 @@ export function SavedViews({ view, categoryVaults, onSelect, restored, ready }: 
             onKeyDown={(event) => {
               if (event.key === 'Escape') event.stopPropagation();
             }}
-            className="h-8 rounded-md border border-line-control bg-surface-2 px-2"
+            className="min-h-8 rounded-md border border-line-control bg-surface-2 px-2 py-1"
             value={name}
             maxLength={80}
             disabled={busy}
@@ -338,7 +338,7 @@ export function SavedViews({ view, categoryVaults, onSelect, restored, ready }: 
             link.pins === pins ? (
               <input
                 readOnly
-                className="h-8 rounded-md border border-line-control bg-surface-2 px-2"
+                className="min-h-8 rounded-md border border-line-control bg-surface-2 px-2 py-1"
                 aria-label="View reference"
                 onFocus={(event) => {
                   event.currentTarget.select();

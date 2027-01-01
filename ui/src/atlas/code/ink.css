@@ -13,13 +13,13 @@
   align-items: center;
   gap: 6px;
   padding: 8px 15px;
-  font-size: 12px;
+  font-size: 0.75rem;
   min-height: 43px;
   border-bottom: 1px solid var(--map-line);
 }
 .ink-meta {
   font:
-    12px ui-monospace,
+    0.75rem ui-monospace,
     monospace;
   flex: 1;
   white-space: nowrap;
@@ -41,7 +41,7 @@
 }
 .ink-foot .ink-meta {
   text-align: center;
-  font: 12px system-ui;
+  font: 0.75rem system-ui;
 }
 .ink-field {
   position: relative;
@@ -87,7 +87,7 @@
   padding: 6px 11px;
   border-radius: 4px;
   font:
-    12px ui-monospace,
+    0.75rem ui-monospace,
     monospace;
   max-width: 95%;
   width: max-content;

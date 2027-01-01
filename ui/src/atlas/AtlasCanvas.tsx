@@ -196,12 +196,12 @@ export function AtlasCanvas({
           </button>
         )}
         {legend && (
-          <div className="absolute right-0 bottom-10 w-60 rounded-lg border border-map-line bg-map p-4 text-left leading-6 shadow-sm">
+          <div className="absolute right-0 bottom-10 w-60 rounded-lg border border-map-line bg-map p-4 text-left leading-relaxed shadow-sm">
             <p>● &nbsp; Note with observations</p>
             <p>○ &nbsp; No observations shown</p>
             <p>◎ &nbsp; Selected or hovered note</p>
             <p>··· &nbsp; Project name match</p>
-            <p className="mt-2 border-t border-map-line pt-2 leading-5">
+            <p className="mt-2 border-t border-map-line pt-2 leading-normal">
               Hover a note to trace its links. Select it to read the evidence.
             </p>
           </div>

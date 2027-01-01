@@ -68,7 +68,7 @@ import { useVaultSources } from './useVaultSources';
 const CATEGORIES = ['fact', 'decision', 'rule', 'status', 'risk', 'question', 'idea', 'note'];
 
 const INPUT =
-  'h-9 w-full min-w-0 rounded-md border border-line-control bg-surface-2 px-3 text-md text-fg placeholder:text-fg-subtle disabled:text-fg-subtle aria-invalid:border-danger';
+  'min-h-9 w-full min-w-0 rounded-md border border-line-control bg-surface-2 px-3 py-1 text-md text-fg placeholder:text-fg-subtle disabled:text-fg-subtle aria-invalid:border-danger';
 const LABEL = 'pt-2 text-sm font-medium text-fg-muted';
 
 function FieldError({ id, problems }: { id: string; problems: readonly DraftProblem[] }) {
@@ -466,7 +466,7 @@ function DraftForm({
           <div className="text-md text-fg-muted">
             <p>
               Writing as <span className="font-mono text-mono text-fg">{session.caller.actor}</span>
-              <span className="ml-2 inline-flex h-6 items-center rounded-sm border border-line px-2 text-sm">
+              <span className="ml-2 inline-flex min-h-6 items-center rounded-sm border border-line px-2 text-sm">
                 trust {session.caller.identity_trust}
               </span>
             </p>

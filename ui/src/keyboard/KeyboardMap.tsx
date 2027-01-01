@@ -113,7 +113,7 @@ export function KeyboardMap({
               const next = MOTION.find((m) => m.value === event.target.value);
               if (next) setMotion(next.value);
             }}
-            className="h-8 rounded-md border border-line-control bg-surface px-2 text-md text-fg"
+            className="min-h-8 rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg"
           >
             {MOTION.map((m) => (
               <option key={m.value} value={m.value}>

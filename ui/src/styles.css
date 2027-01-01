@@ -22,29 +22,29 @@
   --font-*: initial;
   --animate-*: initial;
 
-  /* 3.1 Type */
+  /* 3.1 Type: rem so the UI follows the browser's font size setting (16px = spec values). */
   --font-sans: ui-sans-serif, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
-  --text-xs: 12px;
-  --text-xs--line-height: 16px;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
   --text-xs--font-weight: 500;
-  --text-sm: 13px;
-  --text-sm--line-height: 18px;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.125rem;
   --text-sm--font-weight: 400;
-  --text-md: 14px;
-  --text-md--line-height: 20px;
+  --text-md: 0.875rem;
+  --text-md--line-height: 1.25rem;
   --text-md--font-weight: 400;
-  --text-lg: 16px;
-  --text-lg--line-height: 24px;
+  --text-lg: 1rem;
+  --text-lg--line-height: 1.5rem;
   --text-lg--font-weight: 500;
-  --text-xl: 20px;
-  --text-xl--line-height: 28px;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.75rem;
   --text-xl--font-weight: 600;
-  --text-2xl: 24px;
-  --text-2xl--line-height: 32px;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 2rem;
   --text-2xl--font-weight: 600;
-  --text-mono: 12.5px;
-  --text-mono--line-height: 18px;
+  --text-mono: 0.78125rem;
+  --text-mono--line-height: 1.125rem;
   --text-mono--font-weight: 400;
 
   /* 3.2 Space: p-1 is 4px. Use only the steps 1 2 3 4 5 6 8 10 12 16 (tokens.test.ts). */

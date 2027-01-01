@@ -85,9 +85,10 @@ export function drawGrowth(
   c: Camera,
   v: Viewport,
   dpr: number,
-  { fg: ink, sea: paper }: Pick<Palette, 'fg' | 'sea'>,
+  { fg: ink, sea: paper, textScale }: Pick<Palette, 'fg' | 'sea' | 'textScale'>,
   now: number,
   still: boolean,
+  topOffset = 14,
 ) {
   const elapsed = now - g.start;
   const screen = (p: Point) => worldToScreen(c, v, p.x, p.y);
@@ -163,16 +164,18 @@ export function drawGrowth(
     .filter(Boolean)
     .join('   ');
   const summary = [g.author, counts].filter(Boolean).join('   ·   ');
-  ctx.font = '500 12px system-ui';
+  const scale = textScale ?? 1;
+  ctx.font = `500 ${+(12 * scale).toFixed(2)}px system-ui`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const w = Math.min(v.width - 16, ctx.measureText(summary).width + 34);
-  const y = 14 + (still ? 0 : 9 * (1 - ease(clamp(elapsed / 300))));
+  const pillH = Math.round(31 * scale);
+  const w = Math.min(v.width - 16, ctx.measureText(summary).width + Math.round(34 * scale));
+  const y = topOffset + (still ? 0 : 9 * (1 - ease(clamp(elapsed / 300))));
   ctx.fillStyle = ink;
   ctx.beginPath();
-  ctx.roundRect(14, y, w, 31, 16);
+  ctx.roundRect(14, y, w, pillH, Math.round(pillH / 2));
   ctx.fill();
   ctx.fillStyle = paper;
-  ctx.fillText(summary, 14 + w / 2, y + 15.5, Math.max(1, w - 18));
+  ctx.fillText(summary, 14 + w / 2, y + pillH / 2, Math.max(1, w - 18));
   ctx.restore();
 }

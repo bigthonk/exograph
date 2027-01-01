@@ -11,15 +11,15 @@ button, summary {
   min-height: 44px;
 }
 button { background: none; border: 0; border-radius: 8px; }
-#reset { min-height: 44px; padding-inline: 16px; gap: 8px; font-size: 14px; }
-#reset span { font-size: 22px; }
+#reset { min-height: 44px; padding-inline: 16px; gap: 8px; font-size: 0.875rem; }
+#reset span { font-size: 1.375rem; }
 .label, #context, small {
-  font: 600 12px/1.5 ui-monospace, monospace;
+  font: 600 0.75rem/1.5 ui-monospace, monospace;
   text-transform: uppercase;
   letter-spacing: .08em;
 }
 .label { color: var(--link); }
-h1 { margin: 8px 0; font-size: clamp(38px, 6vw, 60px); }
+h1 { margin: 8px 0; font-size: 3.75rem; }
 .intro, footer { color: var(--muted); }
 .replay {
   margin: 28px 0 16px;
@@ -35,7 +35,7 @@ section { padding: clamp(20px, 3vw, 32px); }
   flex-direction: column;
 }
 .switch { display: flex; padding: 4px; border-radius: 12px; background: var(--code); }
-.switch button { flex: 1; font-size: 14px; padding: 0 4px; }
+.switch button { flex: 1; font-size: 0.875rem; padding: 0 4px; }
 .switch [aria-pressed=true] { background: var(--link); color: var(--bg); }
 .name:hover, .switch [aria-pressed=false]:hover { text-decoration: underline; }
 .reader .switch { background: var(--on-thread); }
@@ -50,13 +50,13 @@ section { padding: clamp(20px, 3vw, 32px); }
   margin-top: 24px;
   border-top: 1px dashed var(--thread);
   padding-top: 20px;
-  font-size: 15px;
+  font-size: 0.9375rem;
 }
 .reason strong { display: block; color: var(--thread); margin-bottom: 4px; }
 .reader .button { justify-content: space-between; gap: 8px; margin-top: auto; }
 #complete { padding: 14px 0; font-weight: 700; color: var(--thread); }
 #next::after { content: "→"; content: "→" / ""; }
-.memory h2 { font-size: 20px; }
+.memory h2 { font-size: 1.25rem; }
 ol { list-style: none; padding: 0; margin-top: 24px; }
 li { position: relative; padding: 0 0 22px 28px; }
 li::before {
@@ -95,23 +95,34 @@ summary:hover { text-decoration: underline; }
   gap: 12px 24px;
   padding-bottom: 20px;
   overflow-wrap: anywhere;
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 #evidence > p { grid-column: 1 / -1; }
 #evidence > p, #evidence span, code { color: var(--muted); }
 #evidence strong { display: block; }
 #evidence p { margin: 4px 0 12px; }
-footer { font-size: 14px; text-align: center; }
+footer { font-size: 0.875rem; text-align: center; }
+
+/* Responsive rem steps (60 / 52 / 44 / 34px at 16px root) replacing the prior
+   clamp(38px, 6vw, 60px) desktop and clamp(30px, 9vw, 44px) mobile rules so h1
+   scales proportionally with the browser's default font size at every width. */
+@media (max-width: 999px) {
+  h1 { font-size: 3.25rem; }
+}
 
 @media (max-width: 740px) {
   .band { max-width: 540px; }
   .top { padding-block: 8px; }
   main.band { padding-top: 24px; }
-  h1 { font-size: clamp(30px, 9vw, 44px); }
+  h1 { font-size: 2.75rem; }
   .replay { grid-template-columns: 1fr; margin-top: 20px; }
   #answer { padding: 20px 0; }
   .reason { padding-top: 12px; margin-top: 16px; }
-  .reader .button { padding-inline: 12px; font-size: 15px; }
+  .reader .button { padding-inline: 12px; font-size: 0.9375rem; }
   ol { margin-top: 16px; }
   li { padding-bottom: 16px; }
+}
+
+@media (max-width: 480px) {
+  h1 { font-size: 2.125rem; }
 }

@@ -19,10 +19,12 @@ export function Button({
   /** The button itself, to move the focus to it. */
   ref?: Ref<HTMLButtonElement> | undefined;
 }) {
+  const height = /(?:^|\s)(?:min-)?h-\S+/.test(className) ? '' : 'min-h-9';
+  const padY = /(?:^|\s)py-\S+/.test(className) ? '' : 'py-1';
   return (
     <button
       type={type}
-      className={`inline-flex h-9 items-center justify-center gap-2 rounded-md px-3 text-md font-medium transition-colors duration-(--duration-fast) disabled:pointer-events-none disabled:border-line-control disabled:bg-surface-2 disabled:text-fg-subtle ${VARIANTS[variant]} ${className}`}
+      className={`inline-flex ${height} ${padY} items-center justify-center gap-2 rounded-md px-3 text-md font-medium transition-colors duration-(--duration-fast) disabled:pointer-events-none disabled:border-line-control disabled:bg-surface-2 disabled:text-fg-subtle ${VARIANTS[variant]} ${className}`}
       {...rest}
     />
   );

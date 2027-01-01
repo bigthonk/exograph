@@ -71,7 +71,7 @@ export function SearchBar({
             aria-invalid={why !== null || undefined}
             aria-describedby={why !== null ? `${id}-why` : undefined}
             placeholder="Search notes on this map"
-            className="h-9 w-full min-w-0 bg-transparent text-md text-fg outline-none placeholder:text-fg-subtle"
+            className="min-h-9 w-full min-w-0 bg-transparent py-1 text-md text-fg outline-none placeholder:text-fg-subtle"
             spellCheck={false}
             autoComplete="off"
           />
