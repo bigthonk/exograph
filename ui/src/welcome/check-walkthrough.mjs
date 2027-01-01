@@ -18,7 +18,7 @@ import { CONFIG } from '../../e2e/support/vaults.ts';
 const DURATIONS = ['--duration-fast', '--duration-base', '--duration-slow', '--duration-live'];
 const PRIVATE_TEXT = /person\/bob|budget\.md|Private budget|Budget approved/i;
 const SAMPLE_TEXT =
-  /Larkspur|releases\/schedule\.md|support\/handoff\.md|release-meeting\.md|last-three-releases\.md|sample\/larkspur/i;
+  /Which build shipped|builds\/package\.md|checks\/release\.md|release-notes\.md|root-manifest\.md|sample\/exograph-builds/i;
 const ALLOWED_READ_CALLS = new Set([
   'GET /api/session',
   'GET /api/graph',
@@ -51,7 +51,7 @@ function hasSampleLeak(url, body = '') {
 
 // Self-check: percent-encoded sample paths must be caught by the leakage detector.
 assert.equal(
-  hasSampleLeak(new URL('http://example.test/api/graph?note=support%2Fhandoff.md')),
+  hasSampleLeak(new URL('http://example.test/api/graph?note=checks%2Frelease.md')),
   true,
 );
 assert.equal(hasSampleLeak(new URL('http://example.test/api/graph?note=roadmap.md')), false);
@@ -178,34 +178,34 @@ try {
       await expect(page.getByRole('heading', { level: 1, name: 'Sample memory' })).toBeInViewport();
       const inSight = (name) =>
         expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
-      const keepThursday = await tabTo(page, 'button', 'Keep Thursday guess');
-      await expect(keepThursday).toBeFocused();
+      const keepGuess = await tabTo(page, 'button', 'Keep original guess');
+      await expect(keepGuess).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(page.getByText(/unverified AI inference/)).toBeVisible();
-      await inSight('Kept Thursday guess');
-      await inSight('Change to Wednesday');
+      await inSight('Kept original guess');
+      await inSight('Use release notes');
 
-      const change = await tabTo(page, 'button', 'Change to Wednesday', { reverse: true });
+      const change = await tabTo(page, 'button', 'Use release notes', { reverse: true });
       await expect(change).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(page.getByText('Superseded', { exact: true })).toBeVisible();
-      await expect(page.getByText(/We ship on Wednesdays/)).toBeVisible();
-      await inSight('Changed to Wednesday');
+      await expect(
+        page.getByText(/Exograph 0\.2\.0 shipped the portable Rust build/),
+      ).toBeVisible();
+      await inSight('Release notes applied');
       await inSight('Follow the correction');
 
       const follow = await tabTo(page, 'button', 'Follow the correction');
       await expect(follow).toBeFocused();
       await page.keyboard.press('Enter');
-      await expect(page.getByText(/Staff two support engineers on Wednesday/)).toBeVisible();
+      await expect(page.getByText(/Test the portable binary/)).toBeVisible();
       await inSight('Correction followed');
-      await inSight('Inspect why Thursday no longer holds');
+      await inSight('Compare build evidence');
 
-      const inspect = await tabTo(page, 'button', 'Inspect why Thursday no longer holds');
+      const inspect = await tabTo(page, 'button', 'Compare build evidence');
       await expect(inspect).toBeFocused();
       await page.keyboard.press('Enter');
-      await expect(
-        page.getByText('Missing record is not a negative result', { exact: true }),
-      ).toBeVisible();
+      await expect(page.getByText('What remains unknown', { exact: true })).toBeVisible();
       await inSight('Evidence inspected');
       await checkAxe(page, `walkthrough visual (${theme})`);
 
@@ -222,7 +222,7 @@ try {
       const textRegion = page.getByRole('region', { name: 'Accessible text alternative' });
       await expect(textRegion).toBeVisible();
       await expect(textRegion).toContainText(/l2 supersedes l1/);
-      await expect(textRegion).toContainText(/Missing record is not a negative result/);
+      await expect(textRegion).toContainText(/What remains unknown/);
       await checkAxe(page, `walkthrough text alternative (${theme})`);
 
       // Reset sample via Shift+Tab + Enter.

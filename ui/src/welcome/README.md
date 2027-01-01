@@ -1,8 +1,11 @@
 # Welcome and disposable sample walkthrough
 
 `ui/src/welcome/` greets a first-time user on an empty root and offers an optional
-correction walkthrough in an invented local project (**Larkspur**) so a reader can see why
+correction walkthrough in a local reconstruction of the [Exograph 0.2.0 release](https://github.com/bigthonk/exograph/releases/tag/v0.2.0) so a reader can see why
 decision relationships matter without granting access to personal history.
+The sample draws on the [tagged manifest](https://github.com/bigthonk/exograph/blob/v0.2.0/Cargo.toml)
+and the [move to the root](https://github.com/bigthonk/exograph/pull/1555).
+The notes and test plan are illustrative.
 
 ## Use from the existing workflow
 
@@ -11,14 +14,12 @@ decision relationships matter without granting access to personal history.
    `Welcome` opens automatically. Choose **Try the sample** to open the **Sample memory**
    walkthrough dialog, or choose **Open Atlas** to go straight to your project.
 2. **Walk through a changed decision in three short steps**:
-   - **Step 1 — Choose an action**: choose **Change to Wednesday** to record Mira’s stated
-     correction linked via `supersedes`, or choose **Keep Thursday guess** to see why acting
+   - **Step 1 — Choose an action**: choose **Use release notes** to record the maintainer’s stated
+     correction linked via `supersedes`, or choose **Keep original guess** to see why acting
      on an unverified AI inference leaves dependent work stale.
    - **Step 2 — Follow the correction**: choose **Follow the correction** to see how the
-     linked **Support handoff** note (`depends_on`) shifts from Thursday–Saturday to
-     Wednesday–Friday.
-   - **Step 3 — Inspect why the old answer no longer holds**: choose **Inspect why Thursday
-     no longer holds** to compare the `supersedes` link, `Stated` human vs `Inferred` AI
+     linked **Release test plan** note (`depends_on`) changes which build the reader tests.
+   - **Step 3 — Inspect why the old answer no longer holds**: choose **Compare build evidence** to compare the `supersedes` link, `Stated` human vs `Inferred` AI
      provenance, source excerpts and the missing-record note.
 3. **Switch to an accessible text alternative**: toggle **Text alternative** at any step for
    a linear plain-text summary of the current sample state, relationships and evidence.
@@ -62,9 +63,7 @@ current project** under `?walkthrough=1`.
   appear in the walkthrough, and reopening in a populated root does not trigger extra
   `status` calls or alter the Atlas’s onboarding state.
 - **Missing data is distinct from a negative result**:
-  - Inside the sample, the **Release meeting** source records no rule for holiday weeks; the
-    walkthrough labels that explicitly as a missing record rather than a negative decision
-    that holidays never shift shipping.
+  - The sample release notes do not report a speed comparison. No measurement means the relative speed remains unknown.
   - On real roots, `useFirstRun.ts` never treats an unavailable, refused (`401`/`403`),
     `not_indexed`, `cut`, failed vault listing, refused selected-note read or
     `as_of`-rejected response as an empty root. Reopening via `?walkthrough=1` waits for a
@@ -84,7 +83,7 @@ current project** under `?walkthrough=1`.
 
 ## Limitations
 
-- The walkthrough demonstrates one invented project (**Larkspur**) with fixed sample lines
+- The walkthrough demonstrates the Exograph build history with fixed sample lines
   and sources. It does not inspect, validate or modify your real vaults, MCP clients or
   permissions.
 - Reopening with `?walkthrough=1` requires a signed-in, reachable Atlas overview with no

@@ -2,7 +2,7 @@
 
 **Status: frozen at version 2 on 2026-12-05** (`docs/decisions/2026-12-05-contract-v2-frozen.md`).
 The contract is this file together with the files in `docs/contract/`. Any change
-needs a decision note in `docs/decisions/`. `KICKOFF.md` governs. The reasons behind each
+needs a decision note in `docs/decisions/`. See the [contribution process](../CONTRIBUTING.md). The reasons behind each
 shape are in the design research written before the build
 (`docs/archive/2026-11-design-research.md`, "the architecture" in this file) and are not
 repeated here. Section 6 lists the choices

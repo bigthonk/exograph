@@ -4,8 +4,21 @@
 or [choose a starter task](docs/contributing/starters.md). Neither needs an AI account.
 
 Exograph is pre-alpha. The [v2 contract is frozen](docs/decisions/2026-12-05-contract-v2-frozen.md).
-Open an issue before starting anything large, so that the work fits the plan in
-`KICKOFF.md` and `docs/VISION.md`.
+Open an issue before starting a large change. Describe the problem, the evidence
+that would show it is solved and any effect on the [current architecture](docs/ARCHITECTURE.md).
+
+## Working with assistants
+
+People and AI assistants build Exograph together. The contributor submitting a
+change is responsible for understanding it, reviewing it and reporting what was
+tested. Include a link to the issue or a reproducible example. Identify checks
+that were skipped and explain why. Maintainers decide what to merge and release.
+
+Keep private conversations and vault contents out of the repository. Use public
+repositories or invented records for tests. When a decision affects the contract,
+record the decision, evidence and alternatives in [a decision note](docs/decisions/).
+Record the rationale in your own words. A historical note grants no permission
+to sign, push or publish on another person's behalf.
 
 ## Sign off every commit (DCO)
 

@@ -4,9 +4,7 @@ The [project mission](WHY.md) describes the wider goal of collective intelligenc
 This document preserves the original organizational vision from 2026-12-03.
 For what you can run today, see the [README](../README.md#install).
 
-`KICKOFF.md` governs how the work is done and `docs/ARCHITECTURE.md` describes what is built; where
-either serves only a single user, this file is the reason to change it, through a
-decision note.
+See the [current architecture](ARCHITECTURE.md) and [contribution process](../CONTRIBUTING.md).
 
 ## The claim
 

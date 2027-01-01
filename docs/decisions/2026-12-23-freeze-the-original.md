@@ -3,7 +3,7 @@
 - Date: 2026-12-23
 - Decided by: the owner, in issue #347 (part of consolidating on the rewrite); the choice
   of tag and the shape of the fixtures were made by its pull request
-- Status: in effect
+- Status: archived at `legacy-rust-final`. [PR #1555](https://github.com/bigthonk/exograph/pull/1555) completed the [cutover](../portable-cutover.md). The paths below describe the earlier checkout.
 
 ## Why
 

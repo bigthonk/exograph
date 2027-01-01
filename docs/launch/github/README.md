@@ -5,7 +5,7 @@ The [README](../../../README.md) is the place for installation, status and limit
 
 ## About
 
-Set and read back on 24 December 2026.
+Set and read back on 31 December 2026.
 
 **Description**
 
@@ -14,7 +14,7 @@ Set and read back on 24 December 2026.
 **Homepage** <https://exograph.ai/>
 
 **Topics** `agent-memory` `ai-agents` `ai-memory` `code-search` `git` `markdown` `mcp`
-`mcp-server` `model-context-protocol` `rust`
+`rust` `knowledge-graph` `rattle`
 
 Read them back with
 
@@ -32,12 +32,9 @@ and `sitemap.xml`, says how a new page gets into them and checks the deployed co
 
 ## Social preview
 
-No image is uploaded, so GitHub draws its own card for links to the repository. An image
-can only be set in the browser, under **Settings → General → Social preview**, by someone
-with admin access. [social-preview.png](social-preview.png) is a 1280 × 640 placeholder about the invented
-[Larkspur demo](../../../demo/scenario/larkspur.json) and is marked as one. Replace it before
-uploading anything. To rebuild it from [the source](social-preview.svg), run
-`resvg social-preview.svg social-preview.png` here with DejaVu Sans and DejaVu Sans Mono.
+Use the [homepage share card](../../../site/social/card.png) for repository links.
+A repository admin can upload it under **Settings → General → Social preview**.
+GitHub stores its own copy. Update it when the artwork changes.
 
 ## Drafts that need the owner's approval
 

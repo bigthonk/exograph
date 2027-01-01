@@ -1,6 +1,6 @@
 # Dependencies
 
-Policy (KICKOFF.md, rule 4): the project is Apache-2.0. No AGPL, GPL or LGPL code and no
+Exograph is licensed under Apache-2.0. No AGPL, GPL or LGPL code and no
 source-available code. Before a dependency is added, its licence is verified from its own
 repository and recorded in this file. `cargo deny check` enforces the allowlist in
 `deny.toml` on every CI run.

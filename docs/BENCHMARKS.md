@@ -35,7 +35,7 @@ by its exact answers and rounded to the nearest token.
 
 The December 18 build used **2.93 times** the plain agent's input tokens per exact answer.
 
-The final December 6 Exograph run scored 198/199. Its build commit was not recorded.
+An earlier Exograph run on December 6 scored 198/199. Its build commit was not recorded.
 
 Basic Memory matched 44/44 answers on changes over time. Sourcebot matched 34/34 on git history.
 

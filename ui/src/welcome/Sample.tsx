@@ -23,7 +23,7 @@ function Heading({
   return <h4 className={className}>{children}</h4>;
 }
 
-// Invented observations only. Closing the dialog or leaving the page discards the entire
+// Reconstructed sample notes based on public history. Closing the dialog or leaving the page discards the entire
 // sample. It has no root, client, write session, recent-note entry or persistent storage.
 export function Sample({
   headingLevel = 3,
@@ -33,14 +33,14 @@ export function Sample({
 }: {
   /** Heading level for the main sample card: 3 inside a dialog (h2), 2 on a page (h1). */
   headingLevel?: 2 | 3;
-  /** Optional ref for the first action button (`Change to Wednesday`). */
+  /** Optional ref for the first action button (`Use release notes`). */
   primaryRef?: RefObject<HTMLButtonElement | null>;
   /** Optional exit action back to the current project (used when reopened standalone). */
   onExit?: () => void;
   exitLabel?: string;
 }) {
   const [corrected, setCorrected] = useState(false);
-  const [keptThursday, setKeptThursday] = useState(false);
+  const [keptGuess, setKeptGuess] = useState(false);
   const [followed, setFollowed] = useState(false);
   const [inspected, setInspected] = useState(false);
   const [textAlternative, setTextAlternative] = useState(false);
@@ -56,37 +56,37 @@ export function Sample({
   // New evidence grows above the buttons. Reveal the next action without
   // moving focus. At high zoom the whole button group may not fit.
   useLayoutEffect(() => {
-    if (stepIndex === 0 && !keptThursday) return;
+    if (stepIndex === 0 && !keptGuess) return;
     action.current?.scrollIntoView({ block: 'nearest' });
     // Keeping the guess leaves the next choice above the button just used.
-    if (keptThursday) change.current?.scrollIntoView({ block: 'nearest' });
-  }, [stepIndex, keptThursday, inspected, change]);
+    if (keptGuess) change.current?.scrollIntoView({ block: 'nearest' });
+  }, [stepIndex, keptGuess, inspected, change]);
 
   const applyCorrection = () => {
     setCorrected(true);
-    setKeptThursday(false);
+    setKeptGuess(false);
   };
 
   const reset = () => {
     setCorrected(false);
-    setKeptThursday(false);
+    setKeptGuess(false);
     setFollowed(false);
     setInspected(false);
     setTextAlternative(false);
   };
 
   const statusAnnouncement = !corrected
-    ? keptThursday
-      ? 'Kept the Thursday guess. Without a linked correction, Support handoff still plans for Thursday.'
+    ? keptGuess
+      ? 'Kept the original guess. The test plan still targets the SQLite build.'
       : ''
     : inspected
-      ? 'Walkthrough complete. Inspected why Thursday no longer holds and why a missing record is not a negative result.'
+      ? 'Walkthrough complete. Compared the release notes with the root manifest and identified an unanswered question.'
       : followed
-        ? 'Followed the correction to Support handoff. Staffing moves to Wednesday through Friday.'
-        : 'Recorded Mira’s correction to Wednesday. The Thursday inference stays in history as replaced.';
+        ? 'The test plan now checks the portable release.'
+        : 'Recorded the portable build. The earlier inference stays in history.';
 
   const textBlocks = textAlternative
-    ? buildTextAlternative({ corrected, keptThursday, followed, inspected })
+    ? buildTextAlternative({ corrected, keptGuess, followed, inspected })
     : [];
 
   // Position the sr-only status inside the sample so it doesn't extend the
@@ -98,8 +98,8 @@ export function Sample({
           Local sample project · Disposable
         </span>
         <span className="min-w-0 flex-1 text-fg-muted">
-          This example lives only in this walkthrough. Nothing here changes your vaults, history or
-          recent items.
+          These sample notes reconstruct Exograph’s public history. Nothing here changes your
+          vaults.
         </span>
       </div>
 
@@ -190,15 +190,15 @@ export function Sample({
             </div>
           </div>
 
-          {!corrected && keptThursday ? (
+          {!corrected && keptGuess ? (
             <div className="rounded-md border border-line bg-surface p-3 text-sm">
               <p className="font-medium text-warning">
                 You acted on an unverified AI inference without recording a correction.
               </p>
               <p className="mt-1 text-fg-muted">
-                {dependentNote.title} ({dependentNote.path}) still plans for Thursday. Choose{' '}
-                <strong>Change to Wednesday</strong> to link Mira’s decision instead of silently
-                overwriting history.
+                {dependentNote.title} ({dependentNote.path}) still targets the SQLite build. Choose{' '}
+                <strong>Use release notes</strong> to link the release notes without overwriting
+                history.
               </p>
             </div>
           ) : null}
@@ -229,7 +229,7 @@ export function Sample({
                         Updated plan: <strong>{dependentNote.afterGuidance}</strong>
                       </p>
                       <p className="text-fg-subtle">
-                        Previous plan from Thursday guess: {dependentNote.beforeGuidance}
+                        Previous plan: {dependentNote.beforeGuidance}
                       </p>
                     </div>
                   ) : (
@@ -267,7 +267,7 @@ export function Sample({
                     Earlier guess ({oldLine.date})
                   </dt>
                   <dd className="mt-1 space-y-1 text-fg-muted">
-                    <p>AI · Inferred from past release dates without human confirmation.</p>
+                    <p>AI · Inferred from the root manifest alone.</p>
                     <p className="text-fg">{oldLine.sourceExcerpt}</p>
                   </dd>
                 </div>
@@ -285,15 +285,15 @@ export function Sample({
 
       <p className="text-sm text-fg-muted">
         {!corrected
-          ? 'The release meeting moved shipping to Wednesday. Try correcting the assistant’s guess, or see what happens if you keep Thursday.'
+          ? 'The root manifest and the download tell different stories. Which one should guide the test plan?'
           : !followed
-            ? 'Mira’s correction takes precedence. The earlier line stays visible with its evidence. Next, follow the correction to see which work depends on it.'
+            ? 'The release notes describe what shipped. Follow the correction to see which build the team should test.'
             : !inspected
-              ? 'Support handoff followed the link to Wednesday. Next, inspect the evidence to see why the Thursday inference no longer holds.'
+              ? 'The test plan now uses the download. Compare the two sources to see how the assistant got it wrong.'
               : 'Walkthrough complete: the correction, its dependent note and the evidence stay linked in this disposable sample.'}
       </p>
 
-      {/* Keyboard order: Change to Wednesday first, Reset sample immediately second (welcome-1). */}
+      {/* Keyboard order: Use release notes first, Reset sample immediately second (welcome-1). */}
       <div className="flex flex-wrap gap-2 *:scroll-my-2">
         <Button
           ref={change}
@@ -301,19 +301,19 @@ export function Sample({
           aria-disabled={corrected}
           onClick={applyCorrection}
         >
-          {corrected ? 'Changed to Wednesday' : 'Change to Wednesday'}
+          {corrected ? 'Release notes applied' : 'Use release notes'}
         </Button>
         <Button onClick={reset}>Reset sample</Button>
         {!corrected ? (
           <Button
             ref={action}
             variant="secondary"
-            aria-disabled={keptThursday}
+            aria-disabled={keptGuess}
             onClick={() => {
-              setKeptThursday(true);
+              setKeptGuess(true);
             }}
           >
-            {keptThursday ? 'Kept Thursday guess' : 'Keep Thursday guess'}
+            {keptGuess ? 'Kept original guess' : 'Keep original guess'}
           </Button>
         ) : (
           <>
@@ -336,7 +336,7 @@ export function Sample({
                 setInspected(true);
               }}
             >
-              {inspected ? 'Evidence inspected' : 'Inspect why Thursday no longer holds'}
+              {inspected ? 'Evidence inspected' : 'Compare build evidence'}
             </Button>
           </>
         )}

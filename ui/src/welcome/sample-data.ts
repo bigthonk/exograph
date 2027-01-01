@@ -1,4 +1,4 @@
-// Invented, local-only sample project for the Welcome correction walkthrough (#973).
+// Local reconstruction of the Exograph release for the Welcome correction walkthrough (#973).
 // Nothing here comes from a real vault, server call, write session, storage or recent list.
 
 export interface SampleLine {
@@ -36,54 +36,53 @@ export interface SampleProject {
 }
 
 export const SAMPLE_PROJECT: SampleProject = {
-  projectName: 'Larkspur',
-  vaultLabel: 'sample/larkspur (local sample only)',
-  decisionPath: 'releases/schedule.md',
-  question: 'When does Larkspur ship?',
+  projectName: 'Exograph',
+  vaultLabel: 'sample/exograph-builds (local sample only)',
+  decisionPath: 'builds/package.md',
+  question: 'Which build shipped in Exograph 0.2.0?',
   oldLine: {
     id: 'l1',
-    date: '2026-12-08',
-    text: 'We ship on Thursdays.',
+    date: '2026-12-25',
+    text: 'The download uses the SQLite build.',
     author: 'Assistant',
     authorKind: 'ai',
     tag: 'inferred',
-    sourceTitle: 'Last three releases',
-    sourcePath: 'sources/last-three-releases.md',
+    sourceTitle: 'Root manifest',
+    sourcePath: 'sources/root-manifest.md',
     sourceExcerpt:
-      'Nov 19 (Thu), Nov 26 (Thu), Dec 3 (Thu). Release dates only; no one recorded a rule that shipping must stay on Thursday.',
-    meta: 'Assistant · Inferred · Last three releases',
+      'The root Cargo.toml at tag v0.2.0 still names version 0.1.0 and lists rusqlite.',
+    meta: 'Assistant · Inferred · Root manifest',
   },
   correctionLine: {
     id: 'l2',
-    date: '2026-12-10',
-    text: 'We ship on Wednesdays so support has two days to follow up.',
-    author: 'Mira',
+    date: '2026-12-31',
+    text: 'Exograph 0.2.0 shipped the portable Rust build.',
+    author: 'Maintainer',
     authorKind: 'human',
     tag: 'stated',
-    sourceTitle: 'Release meeting',
-    sourcePath: 'sources/release-meeting.md',
+    sourceTitle: 'Release notes',
+    sourcePath: 'sources/release-notes.md',
     sourceExcerpt:
-      'Mira: Move Larkspur releases to Wednesday so support has Thursday and Friday for follow-up.',
-    meta: 'Mira · Stated · Release meeting',
+      'The v0.2.0 release notes identify the portable Rust rewrite. PR #1555 moved that build to the repository root on December 31.',
+    meta: 'Maintainer · Stated · Release notes',
   },
   dependentNote: {
-    title: 'Support handoff',
-    path: 'support/handoff.md',
+    title: 'Release test plan',
+    path: 'checks/release.md',
     relation: 'depends_on',
-    beforeGuidance: 'Staff two support engineers on Thursday and follow up Friday and Saturday.',
-    afterGuidance: 'Staff two support engineers on Wednesday and follow up Thursday and Friday.',
+    beforeGuidance: 'Test the root package at the v0.2.0 tag.',
+    afterGuidance: 'Test the portable binary from the release archive.',
   },
   missingRecordNote: {
-    heading: 'Missing record is not a negative result',
-    summary: 'Holiday weeks were not recorded in the Release meeting source.',
-    detail:
-      'That missing record means no holiday exception was written down here — not a decision that holiday weeks never change.',
+    heading: 'What remains unknown',
+    summary: 'The release notes give no speed comparison.',
+    detail: 'To know which build is faster, run both on the same workload.',
   },
 };
 
 export interface WalkthroughSnapshot {
   corrected: boolean;
-  keptThursday: boolean;
+  keptGuess: boolean;
   followed: boolean;
   inspected: boolean;
 }
@@ -121,9 +120,9 @@ export function buildTextAlternative(state: WalkthroughSnapshot): readonly TextA
         : [
             `Unverified answer (${oldLine.id}, ${oldLine.date}): ${oldLine.text}`,
             `Provenance: ${oldLine.author} (${oldLine.authorKind}), ${oldLine.tag}, cites ${oldLine.sourceTitle} (${oldLine.sourcePath}).`,
-            state.keptThursday
-              ? `Chosen action: Kept the Thursday inference. No correction link exists yet, so ${dependentNote.title} (${dependentNote.path}) still plans for Thursday.`
-              : 'Next action: Choose Change to Wednesday to record a linked correction, or Keep Thursday guess to see what happens without one.',
+            state.keptGuess
+              ? `Chosen action: Kept the original inference. No correction link exists yet, so ${dependentNote.title} (${dependentNote.path}) still targets the SQLite build.`
+              : 'Next action: Choose Use release notes to record a linked correction, or Keep original guess to see what happens without one.',
           ],
     },
   ];

@@ -1,6 +1,6 @@
 # cargo-deny policy for the root Cargo workspace.
 #
-# Source of the policy: KICKOFF.md rule 4. The project is Apache-2.0. No AGPL, GPL or
+# Source of the policy: docs/DEPENDENCIES.md. The project is Apache-2.0. No AGPL, GPL or
 # LGPL code and no source-available code may be linked in. Licences work as an
 # allowlist: any licence not named under [licenses].allow fails the check.
 #

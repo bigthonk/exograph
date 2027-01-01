@@ -1,5 +1,7 @@
 # Which guidance binds while the rewrite replaces the original
 
+> Historical record. For current guidance, see [Contributing](../../CONTRIBUTING.md) and the [architecture](../ARCHITECTURE.md).
+
 - Date: 2026-12-23, against revision `e6500a49e`
 - For: the owner to decide (issue [#410](https://github.com/bigthonk/exograph/issues/410))
 - Status: **proposed**. Nothing here is in effect until the owner accepts it. This file

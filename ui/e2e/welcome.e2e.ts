@@ -36,24 +36,24 @@ async function trySample(page: Page) {
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Sample memory' });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Change to Wednesday' })).toBeFocused();
+  await expect(dialog.getByRole('button', { name: 'Use release notes' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(dialog.getByText('Superseded')).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Follow the correction' })).toBeInViewport({
     ratio: 1,
   });
-  await expect(dialog.getByText('We ship on Thursdays.')).toBeVisible();
-  await expect(dialog.getByText(/We ship on Wednesdays/)).toBeVisible();
-  await expect(dialog.getByText(/Mira · Stated · Release meeting/)).toBeVisible();
+  await expect(dialog.getByText('The download uses the SQLite build.')).toBeVisible();
+  await expect(dialog.getByText(/Exograph 0\.2\.0 shipped the portable Rust build/)).toBeVisible();
+  await expect(dialog.getByText(/Maintainer · Stated · Release notes/)).toBeVisible();
   await expectPrivateNoteHidden(page);
   await expectAccessible(page, 'Sample correction');
   await page.keyboard.press('Tab');
   await expect(dialog.getByRole('button', { name: 'Reset sample' })).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(dialog.getByText(/We ship on Wednesdays/)).toHaveCount(0);
-  await expect(dialog.getByText(/Mira · Stated · Release meeting/)).toHaveCount(0);
+  await expect(dialog.getByText(/Exograph 0\.2\.0 shipped the portable Rust build/)).toHaveCount(0);
+  await expect(dialog.getByText(/Maintainer · Stated · Release notes/)).toHaveCount(0);
   await expectPrivateNoteHidden(page);
-  await expect(dialog.getByText('We ship on Thursdays.')).toBeVisible();
+  await expect(dialog.getByText('The download uses the SQLite build.')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(sample).toBeFocused();
 }
@@ -103,17 +103,17 @@ test('the welcome sample keeps the next action in sight after each step', async 
     ] as const) {
       await page.setViewportSize({ width, height });
       await page.getByRole('button', { name: 'Try the sample' }).click();
-      await button('Change to Wednesday').click();
+      await button('Use release notes').click();
       // Check before clicking or tabbing to the next action, which would scroll it into view.
       await expect(dialog.getByRole('heading', { name: 'Sample memory' })).toBeInViewport({
         ratio: 1,
       });
-      await expect(button('Changed to Wednesday')).toBeInViewport({ ratio: 1 });
+      await expect(button('Release notes applied')).toBeInViewport({ ratio: 1 });
       const follow = button('Follow the correction');
       await expect(follow).toBeInViewport({ ratio: 1 });
       await follow.click();
       await expect(button('Correction followed')).toBeInViewport({ ratio: 1 });
-      const inspect = button('Inspect why Thursday no longer holds');
+      const inspect = button('Compare build evidence');
       await expect(inspect).toBeEnabled();
       await expect(inspect).toBeInViewport({ ratio: 1 });
       await inspect.click();
@@ -121,9 +121,9 @@ test('the welcome sample keeps the next action in sight after each step', async 
 
       // Keeping the guess also adds a warning above the actions.
       await button('Reset sample').click();
-      await button('Keep Thursday guess').click();
-      await expect(button('Kept Thursday guess')).toBeInViewport({ ratio: 1 });
-      await expect(button('Change to Wednesday')).toBeInViewport({ ratio: 1 });
+      await button('Keep original guess').click();
+      await expect(button('Kept original guess')).toBeInViewport({ ratio: 1 });
+      await expect(button('Use release notes')).toBeInViewport({ ratio: 1 });
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
     }

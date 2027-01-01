@@ -14,7 +14,8 @@ import { useLeaveWalkthrough } from './useFirstRun';
 const actions = [
   {
     title: 'Try the sample',
-    description: 'Correct a release decision and see how the evidence stays with it.',
+    description:
+      'Find out why the Exograph download differed from the code at the repository root.',
     icon: CompassIcon,
   },
   {

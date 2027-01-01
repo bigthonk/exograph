@@ -2,7 +2,7 @@
 
 **Atlas preview for review only.** The [media manifest](film.json) identifies the
 clean build, browser, encoder, sizes and SHA-256 of the 17 assets in this take.
-The [founder draft](../../../docs/launch/stories/drafts.md#instagram) stays on hold.
+The [original Instagram draft](../../../docs/archive/launch-stories/drafts.md#instagram) is archived.
 
 Before cleaning the build or removing the worktree, the owner should archive
 the whole `target/atlas-review/` folder in durable private storage outside

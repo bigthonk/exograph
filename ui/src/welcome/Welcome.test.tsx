@@ -49,13 +49,13 @@ it('welcome-1: offers three ways to start and a keyboard path back to the Atlas'
   expect(screen.getByRole('heading', { name: 'Sample memory' })).toBeVisible();
   await user.keyboard('{Enter}');
   expect(screen.getByText('Superseded')).toBeVisible();
-  expect(screen.getByText(/We ship on Wednesdays/)).toBeVisible();
-  expect(screen.getByText(/Mira · Stated · Release meeting/)).toBeVisible();
+  expect(screen.getByText(/Exograph 0\.2\.0 shipped the portable Rust build/)).toBeVisible();
+  expect(screen.getByText(/Maintainer · Stated · Release notes/)).toBeVisible();
   await user.tab();
   await user.keyboard('{Enter}');
   expect(screen.queryByText('Superseded')).toBeNull();
-  expect(screen.queryByText(/We ship on Wednesdays/)).toBeNull();
-  expect(screen.queryByText(/Mira · Stated · Release meeting/)).toBeNull();
+  expect(screen.queryByText(/Exograph 0\.2\.0 shipped the portable Rust build/)).toBeNull();
+  expect(screen.queryByText(/Maintainer · Stated · Release notes/)).toBeNull();
   await user.keyboard('{Escape}');
   expect(sample).toHaveFocus();
   expect(client.calls).toEqual(calls);

@@ -1,6 +1,6 @@
 # Ideas
 
-Ideas worth coming back to, not yet planned. KICKOFF rule 2 still applies: an idea becomes
+Ideas worth coming back to, not yet planned. The [evaluation rule](../CONTRIBUTING.md#the-evaluation-rule) still applies: an idea becomes
 work only with a failing evaluation question that it would fix. Each entry says what that
 question could be.
 
