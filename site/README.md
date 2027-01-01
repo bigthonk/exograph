@@ -1,9 +1,15 @@
 # The project website
 
 The [Exograph homepage](https://exograph.ai/) introduces collective intelligence through
-the relationship between evidence and agreement. The site is static. It has no page-view tracker. GitHub repository
-traffic counts visits to the repository separately. Keep article links and demo
-actions usable without JavaScript.
+the relationship between evidence and agreement. The Pages export adds Umami Cloud to
+the public website only. Local previews, automated browsers, Do Not Track and Global
+Privacy Control visits skip the tracker. The application has no website analytics.
+
+Page views use canonical paths and referring origins. Only launch campaign tags
+(linkedin or instagram, social, launch) are retained. Film starts and finishes,
+Atlas interactions, install clicks, successful install command copies and GitHub
+clicks count once each per page load. A copy does not prove an installation.
+Keep article links and demo actions usable without JavaScript.
 
 ## Preview
 

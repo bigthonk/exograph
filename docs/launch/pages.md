@@ -19,7 +19,8 @@ GitHub looks at the first 3,000 changed files of a push to decide whether it tou
 `tests/`, `*-tests/`) and the source of the social card stay out. The build stops at
 hidden files, at links and at kinds of file that the list in `pages.py` does not name, such
 as `.pem` or `.toml`. It does not read a file for secrets: a listed kind, such as `.json`,
-is published as it is. The export adds
+is published as it is. The export adds the analytics loader and its script and connection
+permissions to each index page (see [site notes](../../site/README.md)). It also adds
 `revision.txt`: <https://exograph.ai/revision.txt> names the commit that is live.
 
 **Before it is published**, the build also stops when

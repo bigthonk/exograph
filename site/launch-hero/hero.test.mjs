@@ -63,7 +63,7 @@ async function open(t, viewport, options) {
     assert.deepEqual(errors, []);
   });
   await page.goto(site.base);
-  assert.deepEqual(files.sort(), ['', 'copy.js', 'favicon.svg', 'history.js', 'memory.js', 'motion.css', 'style.css']
+  assert.deepEqual(files.sort(), ['', 'analytics.js', 'copy.js', 'favicon.svg', 'history.js', 'memory.js', 'motion.css', 'style.css']
     .filter(file => !file.endsWith('.js') || options.javaScriptEnabled !== false));
   assert.equal(await page.locator('form, input:not(#slider), audio, iframe, .opening script').count(), 0);
   await expect(page.locator('video')).toHaveCount(1);
@@ -146,7 +146,7 @@ for (const javaScriptEnabled of [true, false]) {
     await expect(page.locator('#install h2 + .lead')).toContainText('Release 0.2.0 needs');
     await follow('Engineering');
     await expect(page.locator('#scale')).toBeVisible();
-    await expect(page.locator('meta[http-equiv]')).toHaveAttribute('content', /connect-src 'none'/);
+    await expect(page.locator('meta[http-equiv]')).toHaveAttribute('content', /connect-src https:\/\/gateway\.umami\.is\/api\/send$/);
     await follow('Install');
     await expect(page.locator('#install h2')).toBeInViewport();
   });
@@ -197,4 +197,45 @@ test('reduced motion pauses the replay and the keyboard inspects a change', asyn
   await page.locator('#back').press('Enter');
   await expect(page.locator('#record')).toBeHidden();
   await expect(page.locator('#toggle')).toBeFocused();
+});
+
+test('production views and engagement send only approved fields to the mock tracker', async t => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'webdriver', { value: false });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} } });
+  });
+  const external = [];
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin === 'https://exograph.ai') {
+      const path = url.pathname.replace(/\/$/, '/index.html');
+      return route.fulfill({ path: join(out, path) });
+    }
+    external.push(url.href);
+    if (url.href !== 'https://cloud.umami.is/script.js') return route.abort();
+    return route.fulfill({ contentType: 'application/javascript', body: `
+      window.calls = [];
+      window.umami = { track: fn => calls.push(fn({url: location.href, referrer: document.referrer})) };
+    ` });
+  });
+  for (const path of pages(out)) {
+    await page.goto('https://exograph.ai/' + path + '?utm_source=linkedin&secret=private#private',
+      { referer: 'https://example.org/private' });
+    assert.deepEqual(await page.evaluate(() => window.calls), [
+      { url: 'https://exograph.ai/' + path + '?utm_source=linkedin', referrer: 'https://example.org', name: undefined },
+    ]);
+    if (path === '') {
+      const film = page.locator('#player video');
+      for (const event of ['playing', 'playing', 'ended']) await film.dispatchEvent(event);
+      await page.locator('#install button').first().dispatchEvent('click');
+      assert.deepEqual(await page.evaluate(() => calls.slice(1).map(c => c.name)),
+        ['Film started', 'Film finished', 'Install command copied']);
+    } else if (path === 'atlas/') {
+      await page.locator('#slider').dispatchEvent('input');
+      assert.deepEqual(await page.evaluate(() => calls.slice(1).map(c => c.name)), ['Atlas interaction']);
+    }
+  }
+  assert.deepEqual(external, pages(out).map(() => 'https://cloud.umami.is/script.js'));
 });

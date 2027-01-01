@@ -191,7 +191,7 @@
   <div class="routes">
     <div class="route">
       <h3>macOS or Linux</h3>
-      <pre><code>curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh</code></pre>
+      <pre data-install><code>curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh</code></pre>
       <p>Checks the download and puts one program in <code>~/.local/bin</code>,
         and says what to do if that is not on your <code>PATH</code>.</p>
       <details>
@@ -209,17 +209,17 @@ curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/inst
         <code>EXOGRAPH_VERSION</code>:</p>
       <pre><code>less install.sh</code></pre>
       <p>Then run the file you read:</p>
-      <pre><code>sh install.sh</code></pre>
+      <pre data-install><code>sh install.sh</code></pre>
       </details>
     </div>
     <details class="route">
       <summary>Homebrew</summary>
-      <pre><code>brew install bigthonk/tap/exograph</code></pre>
+      <pre data-install><code>brew install bigthonk/tap/exograph</code></pre>
       <p>The same prebuilt program.</p>
     </details>
     <details class="route">
       <summary>Cargo (legacy)</summary>
-      <pre><code>cargo install exograph</code></pre>
+      <pre data-install><code>cargo install exograph</code></pre>
       <p>Builds 0.1.0 from source, with Rust 1.100 or later and a C compiler. Its
         <code>init</code> replaces a Codex server named <code>exograph</code>.</p>
     </details>

@@ -92,6 +92,24 @@ def entries(repo, commit):
         yield path.removeprefix("site/"), mode, blob
 
 
+def add_analytics(path, depth):
+    """Keep the source site offline. Only published HTML gets the loader and CSP exceptions."""
+    html = path.read_text()
+    prefix = '<meta http-equiv="Content-Security-Policy" content="'
+    if prefix not in html:
+        # The legacy demo has no policy in its standalone version.
+        policy = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+        html = html.replace("<head>", f'<head>\n{prefix}{policy}">', 1)
+    start, policy = html.split(prefix, 1)
+    policy, rest = policy.split('"', 1)
+    rules = [rule for rule in policy.split("; ") if rule not in ("script-src 'self'", "connect-src 'none'")]
+    rules.extend(["script-src 'self' https://cloud.umami.is/script.js",
+                  "connect-src https://gateway.umami.is/api/send"])
+    html = start + prefix + "; ".join(rules) + '"' + rest
+    loader = '<script defer src="' + "../" * depth + 'analytics.js"></script>'
+    path.write_text(html.replace("</head>", loader + "\n</head>", 1))
+
+
 def export(repo, revision, out):
     """Write the public files of `revision`'s site/ to `out`; return (commit, problems).
 
@@ -120,6 +138,9 @@ def export(repo, revision, out):
             target = out / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(git(repo, "cat-file", "blob", blob))
+    if (out / "analytics.js").is_file():
+        for path in out.rglob("index.html"):
+            add_analytics(path, len(path.relative_to(out).parts) - 1)
     (out / REVISION).write_text(commit + "\n")
     return commit, problems + inspect(out)
 
