@@ -430,8 +430,14 @@ test.describe('browser font size setting (issue 1552)', () => {
         await expect(target.getByText('Deploy policy')).toBeVisible();
       } else if (path.startsWith('/search?')) {
         await expect(target.getByRole('main').getByRole('link').first()).toBeVisible();
+      } else if (path === '/review') {
+        // Compare inbox text at both sizes. The loading skeleton has a different median.
+        await expect(target.getByRole('list', { name: 'Review inbox' })).toBeVisible();
       }
-      await expect(target.getByRole('status', { name: 'Loading' })).toHaveCount(0);
+      await expect(target.getByRole('status').filter({ hasText: /^Loading/ })).toHaveCount(0);
+      await target.evaluate(async () => {
+        await document.fonts.ready;
+      });
     };
 
     const viewports = [
