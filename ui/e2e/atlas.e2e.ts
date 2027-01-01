@@ -6,7 +6,7 @@ import type { Locator, Page } from '@playwright/test';
 
 import { startWalk } from './support/atlas-walk.ts';
 import { ATLAS_NOTES, DEFECT, HANDBOOK, platformTitle } from './support/vaults.ts';
-import { expect, test } from './support/test.ts';
+import { expect, test } from './support/classic.ts';
 
 /** The p95 frame cost the spec sets for pan and zoom at 1,000 notes (60 frames a second). */
 const FRAME_P95_MS = Number(process.env['E2E_FRAME_P95_MS'] ?? 16.7);

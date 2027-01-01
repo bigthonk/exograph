@@ -18,7 +18,7 @@ import {
   removeRoot,
   startUi,
 } from './support/exograph.ts';
-import { expect, test } from './support/test.ts';
+import { expect, test } from './support/classic.ts';
 import { AI_LINES, HANDBOOK } from './support/vaults.ts';
 
 /**

@@ -1,5 +1,7 @@
 # Founder drafts for review
 
+> Historical record. For current guidance, see [Contributing](../../../CONTRIBUTING.md) and the [architecture](../../ARCHITECTURE.md).
+
 [Two-week schedule, audiences and release checks](README.md)
 
 ## Instagram

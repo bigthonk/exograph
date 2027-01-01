@@ -1,3 +1,4 @@
+import '../test/classic-atlas';
 // #417. What did we believe then, and when did we learn otherwise? The late correction
 // of eval/time_axes, in the whole app: a limit of 50 euros from 2 February 2026, raised
 // to 80 from the 16th on a call on the 13th, and written down only on 10 March. The

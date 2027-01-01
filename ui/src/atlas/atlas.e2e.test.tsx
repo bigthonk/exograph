@@ -1,3 +1,4 @@
+import '../test/classic-atlas';
 // The atlas as a person uses it, in the whole app (router, shell, session, palette):
 // design spec 8.1, 13.1, 13.2 and 13.13, with the keyboard paths of sections 6 and 7,
 // the states of section 9 and the writes-off rule of section 17.

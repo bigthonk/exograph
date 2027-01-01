@@ -95,7 +95,7 @@ def pages():
         categories[name] = {group: f"{e}/{n}" for group, e, n, _ in report.groups(rows)}
 
     old = report.total(runs[EARLY, "exograph2"])
-    earlier = (f'The final December 6 Exograph run scored {old["exact"]}/{old["questions"]}. '
+    earlier = (f'An earlier Exograph run on December 6 scored {old["exact"]}/{old["questions"]}. '
                'Its build commit was not recorded.')
     examples = (f'Basic Memory matched {categories["basic-memory"]["time"]} answers on changes over time. '
                 f'Sourcebot matched {categories["sourcebot"]["history"]} on git history.')

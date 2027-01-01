@@ -21,7 +21,7 @@ import {
   tempRoot,
   type UiServer,
 } from '../support/exograph.ts';
-import { expect, expectAccessible, open, test } from '../support/test.ts';
+import { expect, expectAccessible, open, test } from '../support/classic.ts';
 import { makeRepository } from '../support/tidepool.ts';
 import { PROMPTS, Profile, command } from './guide.ts';
 import { Splits } from './splits.ts';

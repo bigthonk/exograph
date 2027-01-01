@@ -1,18 +1,9 @@
-# The repository is named `exo` for now
+# Repository and executable names
 
-- Date: 2026-11-30
-- Decided by: the owner, at the Session 1 gate
-- Status: in effect
+On November 30 the repository used the temporary name `exo` to avoid a
+local directory conflict. That name is obsolete. The public repository is
+[bigthonk/exograph](https://github.com/bigthonk/exograph). The Cargo package,
+executable and MCP server are all named `exograph`.
 
-## Decision
-
-The owner's words: "I'm using Exo for now because I have another repository on this
-machine called Exograph, which is a separate project. Eventually, I'll deprecate that one
-and move this one over, but it's fine for now, I think."
-
-## Consequences
-
-- The repository and its directory keep the name `exo` until the owner moves the project.
-- KICKOFF's naming rule is unchanged: the project, the Rust package and the binary are
-  `exograph`, and no binary, alias or package is ever named `exo`.
-- The other repository named Exograph is a separate project and no part of this one.
+Use `exograph` in commands and configuration. The unrelated GraphQL project
+at [exograph.dev](https://exograph.dev/) uses `exo` for its CLI.

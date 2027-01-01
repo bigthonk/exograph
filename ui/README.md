@@ -17,6 +17,19 @@ exograph serve --http 127.0.0.1:8080 --ui   # a shared server: each person signs
 token in the tab's session storage and takes it out of the address bar. On a shared
 server, paste the token of your own credential (`exograph credential issue`).
 
+## Choose an Atlas skin
+
+Atlas opens in **Constellation**. Explore the loaded notes, their
+cited sources and linked repositories. Search by title or path, choose a point
+to follow its links, or open a note in Inspector. The browser remembers the
+skin for this site. Choose **Skin → Classic** for the full filter panel,
+folder navigation and code explorer.
+
+**Replay** follows connections outward from the selected point, then visits
+the other components. Motion illustrates the structure. To see what was valid
+on a particular date, use **As of**. Reduced motion disables the animation.
+Atlas uses the same readable graph and note limit in both skins.
+
 ## Connect just one assistant
 
 For a fresh local root, start with `exograph init --no-clients`. For an existing

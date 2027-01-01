@@ -24,6 +24,12 @@ version=$(awk '
 case "${1:-}" in
     "") printf '%s\n' "$version" ;;
     --name)
+        # Manual release rehearsals can produce the exact filenames needed by
+        # the draft. A tag must always pass the version check below.
+        if [ "${GITHUB_REF_TYPE:-}" != tag ] && [ "${EXOGRAPH_DRAFT_ASSETS:-}" = true ]; then
+            printf 'v%s\n' "$version"
+            exit 0
+        fi
         if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
             if [ "$GITHUB_REF_NAME" != "v$version" ]; then
                 echo "$0: tag $GITHUB_REF_NAME does not match version $version of $manifest" >&2

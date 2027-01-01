@@ -14,7 +14,7 @@ import type { Page } from '@playwright/test';
 
 import { type UiServer, StdioAgent, answered, call } from './support/exograph.ts';
 import { ALICE_SECRETS, AI_LINES } from './support/vaults.ts';
-import { expect, open, recordApi, test } from './support/test.ts';
+import { expect, open, recordApi, test } from './support/classic.ts';
 
 function expectNoSecret(text: string, where: string) {
   for (const secret of ALICE_SECRETS) {

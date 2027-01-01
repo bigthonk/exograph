@@ -16,7 +16,7 @@ import {
   sync,
   type UiServer,
 } from './support/exograph.ts';
-import { expect, expectAccessible, test } from './support/test.ts';
+import { expect, expectAccessible, test } from './support/classic.ts';
 
 /** The p95 frame cost the spec sets for pan and zoom at 1,000 notes, as in atlas.e2e.ts. */
 const FRAME_P95_MS = Number(process.env['E2E_FRAME_P95_MS'] ?? 16.7);

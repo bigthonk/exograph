@@ -184,6 +184,10 @@ class Machine:
             with tarfile.open(self.archive) as t:
                 stem = self.archive.name[:-len(".tar.gz")]
                 notices = t.extractfile(stem + "/THIRD-PARTY-LICENSES.txt").read().decode()
+                guide = t.extractfile(stem + "/README.md").read().decode()
+            check("./exograph demo" in guide, "missing archive quickstart")
+            for href in re.findall(r"\]\(([^)]+)\)", guide):
+                check(href.startswith("https://"), "archive guide links outside the archive:", href)
             check(get("/licenses.txt", "text/plain").strip() in notices, "the archive lacks the notices of the web UI")
             session = get("/api/session", "application/json", Authorization="Bearer " + link[2])
             check("person:alice" in session, session)

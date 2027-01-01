@@ -12,7 +12,7 @@ import {
   open,
   settled,
   test,
-} from './support/test.ts';
+} from './support/classic.ts';
 import { HANDBOOK } from './support/vaults.ts';
 
 const DURATIONS = ['--duration-fast', '--duration-base', '--duration-slow', '--duration-live'];
@@ -335,6 +335,9 @@ test.describe('browser font size setting (issue 1552)', () => {
         clippedControls,
       };
     });
+    for (const dimension of [...sizes.nestedSpill, ...sizes.clippedControls]) {
+      test.info().annotations.push({ type: 'font-overflow', description: dimension });
+    }
     expect(sizes.hasMain, `${label} has #main`).toBe(true);
     expect(sizes.docScroll, `${label} document scrollWidth`).toBeLessThanOrEqual(sizes.docClient);
     expect(sizes.mainScroll, `${label} #main scrollWidth`).toBeLessThanOrEqual(sizes.mainClient);
@@ -400,6 +403,9 @@ test.describe('browser font size setting (issue 1552)', () => {
     page,
     world,
   }) => {
+    // This journey scans eight pages and both overlays across three browser
+    // font settings, including two full axe passes on the shared CI runners.
+    test.slow();
     const views = [
       ['/briefing', 'Briefing'],
       ['/search?q=kestrel', 'Search'],
@@ -413,13 +419,25 @@ test.describe('browser font size setting (issue 1552)', () => {
 
     const openReady = async (target: Page, path: string, heading: string) => {
       await open(target, world.alice, path);
+      const width = target.viewportSize()?.width;
+      const size = await target.evaluate(() => getComputedStyle(document.documentElement).fontSize);
+      test.info().annotations.push({
+        type: 'font-check',
+        description: `${size} ${String(width)}px ${heading}`,
+      });
       await expect(target.getByRole('heading', { level: 1, name: heading })).toBeVisible();
       if (path.startsWith('/inspect?')) {
         await expect(target.getByText('Deploy policy')).toBeVisible();
       } else if (path.startsWith('/search?')) {
         await expect(target.getByRole('main').getByRole('link').first()).toBeVisible();
+      } else if (path === '/review') {
+        // Compare inbox text at both sizes. The loading skeleton has a different median.
+        await expect(target.getByRole('list', { name: 'Review inbox' })).toBeVisible();
       }
-      await expect(target.getByRole('status', { name: 'Loading' })).toHaveCount(0);
+      await expect(target.getByRole('status').filter({ hasText: /^Loading/ })).toHaveCount(0);
+      await target.evaluate(async () => {
+        await document.fonts.ready;
+      });
     };
 
     const viewports = [

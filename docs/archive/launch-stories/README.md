@@ -1,5 +1,7 @@
 # Two weeks of founder stories
 
+> Historical record. For current guidance, see [Contributing](../../../CONTRIBUTING.md) and the [architecture](../../ARCHITECTURE.md).
+
 Drafts for the owner to review. Day 1 is the first editorial slot. Nothing here
 schedules a post, contacts a reader or authorizes publication. If a check fails,
 hold that piece. The article can go ahead independently.
@@ -55,8 +57,8 @@ From the repository root with Git, Python 3.9+ and the pinned Rust toolchain.
 After the build, these checks use only local fixtures and stored answers.
 
 ```sh
-cargo build --locked --manifest-path Cargo.toml -p exograph --bin exograph --target-dir target/portable
-python3 docs/launch/stories/test_stories.py
+cargo build --locked --manifest-path Cargo.toml -p exograph --bin exograph
+python3 docs/archive/launch-stories/test_stories.py
 python3 eval/compare/report.py eval/compare/results/2026-12-18 --check
 python3 eval/compare/gate.py eval/compare/results/2026-12-18
 ```

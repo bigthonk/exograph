@@ -15,7 +15,7 @@ import {
   sync,
   type UiServer,
 } from './support/exograph.ts';
-import { expect, newContext, open, recordApi, test } from './support/test.ts';
+import { expect, newContext, open, recordApi, test } from './support/classic.ts';
 import { AI_LINES, ALICE_SECRETS } from './support/vaults.ts';
 
 const vault = 'person/alice';

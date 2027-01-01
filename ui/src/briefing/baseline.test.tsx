@@ -1,3 +1,4 @@
+import '../test/classic-atlas';
 // The evaluation's baseline (eval/briefing/README.md): what the existing home, the Atlas,
 // shows a returning person for the same Harbor root. It answers none of the briefing's
 // four questions on the page it opens with, which is why the briefing exists. These

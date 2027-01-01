@@ -13,7 +13,7 @@ import {
   tempRoot,
   type UiServer,
 } from './support/exograph.ts';
-import { expect, open, test } from './support/test.ts';
+import { expect, open, test } from './support/classic.ts';
 
 const VAULT = 'person/alice';
 const NOTE = 'kestrel.md';

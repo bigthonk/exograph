@@ -1,3 +1,4 @@
+import '../test/classic-atlas';
 // The panel for an empty map on the Atlas itself: whom it is shown to, what ends it, and
 // that a failure is told once. The panel alone is tested in onboarding/, and the same way
 // on a real server in e2e/first-five-minutes/.

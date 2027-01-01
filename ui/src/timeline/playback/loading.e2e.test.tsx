@@ -1,3 +1,4 @@
+import '../../test/classic-atlas';
 // The sheet while its code is on its way: apart, since the other tests have it loaded.
 
 import { screen, waitFor } from '@testing-library/react';

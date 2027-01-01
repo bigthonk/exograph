@@ -1,3 +1,4 @@
+import '../../test/classic-atlas';
 // The focused search as a person uses it, in the whole app: both ways in, the list that
 // says what the map draws, what is said when there is nothing, too much or a failure,
 // and the ways back (design spec 8.1, "Search notes on this map").

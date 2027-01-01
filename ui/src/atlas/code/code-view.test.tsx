@@ -1,3 +1,4 @@
+import '../../test/classic-atlas';
 // The code of a repository on the Atlas, from its name in the list to a symbol, with no
 // note anywhere (issue 565), and what it says when there is less to show.
 

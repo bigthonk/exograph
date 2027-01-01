@@ -1,3 +1,4 @@
+import '../../test/classic-atlas';
 // #696, in the whole app: the scrubber's timelapse over the late correction of
 // eval/time_axes, over vaults that close, a large one, and an empty year. The question is
 // `known-feb-20`: what did the notes give for 20 February, and when did they learn otherwise?

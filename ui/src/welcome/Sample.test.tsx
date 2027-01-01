@@ -104,18 +104,18 @@ describe('Sample correction walkthrough', () => {
     const dialog = screen.getByRole('dialog', { name: 'Sample memory' });
     expect(within(dialog).getByText('Local sample project · Disposable')).toBeVisible();
 
-    // First focusable control stays Change to Wednesday, followed immediately by Reset sample.
-    const change = within(dialog).getByRole('button', { name: 'Change to Wednesday' });
+    // First focusable control stays Use release notes, followed immediately by Reset sample.
+    const change = within(dialog).getByRole('button', { name: 'Use release notes' });
     const reset = within(dialog).getByRole('button', { name: 'Reset sample' });
     expect(change).toHaveFocus();
     await user.tab();
     expect(reset).toHaveFocus();
 
-    // Try the alternative action first via keyboard: keep the Thursday guess.
+    // Try the alternative action first via keyboard: keep the original guess.
     await user.tab();
-    const keepThursday = within(dialog).getByRole('button', { name: 'Keep Thursday guess' });
-    expect(keepThursday).toHaveFocus();
-    expect(keepThursday).not.toHaveAttribute('aria-pressed');
+    const keepGuess = within(dialog).getByRole('button', { name: 'Keep original guess' });
+    expect(keepGuess).toHaveFocus();
+    expect(keepGuess).not.toHaveAttribute('aria-pressed');
     await user.keyboard('{Enter}');
     expect(
       within(dialog).getByText(
@@ -123,22 +123,24 @@ describe('Sample correction walkthrough', () => {
       ),
     ).toBeVisible();
 
-    // Shift+Tab back to Change to Wednesday and activate it (Step 1 -> Step 2).
+    // Shift+Tab back to Use release notes and activate it (Step 1 -> Step 2).
     await user.tab({ shift: true });
     expect(reset).toHaveFocus();
     await user.tab({ shift: true });
     expect(change).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(within(dialog).getByText('Superseded')).toBeVisible();
-    expect(within(dialog).getByText(/We ship on Wednesdays/)).toBeVisible();
-    expect(within(dialog).getByText(/Mira · Stated · Release meeting/)).toBeVisible();
-    expect(within(dialog).getByText('We ship on Thursdays.')).toBeVisible();
+    expect(
+      within(dialog).getByText(/Exograph 0\.2\.0 shipped the portable Rust build/),
+    ).toBeVisible();
+    expect(within(dialog).getByText(/Maintainer · Stated · Release notes/)).toBeVisible();
+    expect(within(dialog).getByText('The download uses the SQLite build.')).toBeVisible();
 
     // Verify visual relationships show the same subject -> edge -> object direction as text.
     const relationships = within(dialog).getByRole('region', { name: 'Sample relationships' });
-    expect(relationships).toHaveTextContent(/@l2 cites Release meeting/);
+    expect(relationships).toHaveTextContent(/@l2 cites Release notes/);
     expect(relationships).toHaveTextContent(
-      /Support handoff \(support\/handoff\.md\) depends_on releases\/schedule\.md/,
+      /Release test plan \(checks\/release\.md\) depends_on builds\/package\.md/,
     );
 
     // Tab past Reset sample and Follow to verify Inspect cannot skip Follow.
@@ -150,7 +152,7 @@ describe('Sample correction walkthrough', () => {
     expect(follow).not.toHaveAttribute('aria-pressed');
     await user.tab();
     const inspect = within(dialog).getByRole('button', {
-      name: 'Inspect why Thursday no longer holds',
+      name: 'Compare build evidence',
     });
     expect(inspect).toHaveFocus();
     expect(inspect).toHaveAttribute('aria-disabled', 'true');
@@ -165,10 +167,10 @@ describe('Sample correction walkthrough', () => {
     expect(follow).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(
-      within(dialog).getByText(/Staff two support engineers on Wednesday and follow up Thursday/),
+      within(dialog).getByText(/Test the portable binary from the release archive/),
     ).toBeVisible();
 
-    // Tab to Inspect why Thursday no longer holds and complete Step 3.
+    // Tab to Compare build evidence and complete Step 3.
     await user.tab();
     expect(inspect).toHaveFocus();
     expect(inspect).toHaveAttribute('aria-disabled', 'false');
@@ -177,17 +179,15 @@ describe('Sample correction walkthrough', () => {
       name: 'Why the old answer no longer holds',
     });
     expect(evidence).toBeVisible();
-    expect(within(dialog).getByText('Missing record is not a negative result')).toBeVisible();
-    expect(
-      within(dialog).getByText(/Holiday weeks were not recorded in the Release meeting source/),
-    ).toBeVisible();
-    // Both source excerpts are rendered and genuinely omit any holiday rule.
-    expect(SAMPLE_PROJECT.correctionLine.sourceExcerpt).not.toMatch(/holiday/i);
+    expect(within(dialog).getByText('What remains unknown')).toBeVisible();
+    expect(within(dialog).getByText(/This excerpt gives no speed comparison/)).toBeVisible();
+    // Both source excerpts are rendered and genuinely omit any speed comparison.
+    expect(SAMPLE_PROJECT.correctionLine.sourceExcerpt).not.toMatch(/speed/i);
     const comparison = evidence.querySelector('dl');
     expect(comparison).not.toBeNull();
     expect(comparison).toHaveTextContent(SAMPLE_PROJECT.correctionLine.sourceExcerpt);
     expect(comparison).toHaveTextContent(SAMPLE_PROJECT.oldLine.sourceExcerpt);
-    expect(comparison?.textContent).not.toMatch(/holiday/i);
+    expect(comparison?.textContent).not.toMatch(/speed/i);
 
     // Tab to Text alternative (stable accessible name with aria-pressed toggle).
     await user.tab();
@@ -200,9 +200,9 @@ describe('Sample correction walkthrough', () => {
     expect(textRegion).toBeVisible();
     expect(textRegion).toHaveTextContent(/l2 supersedes l1/);
     expect(textRegion).toHaveTextContent(
-      /Support handoff \(support\/handoff\.md\) depends_on releases\/schedule\.md/,
+      /Release test plan \(checks\/release\.md\) depends_on builds\/package\.md/,
     );
-    expect(textRegion).toHaveTextContent(/Missing record is not a negative result/);
+    expect(textRegion).toHaveTextContent(/What remains unknown/);
 
     // Shift+Tab back to Reset sample and reset via keyboard.
     await user.tab({ shift: true });
@@ -213,12 +213,14 @@ describe('Sample correction walkthrough', () => {
     expect(reset).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(within(dialog).queryByText('Superseded')).toBeNull();
-    expect(within(dialog).queryByText(/We ship on Wednesdays/)).toBeNull();
+    expect(
+      within(dialog).queryByText(/Exograph 0\.2\.0 shipped the portable Rust build/),
+    ).toBeNull();
     expect(
       within(dialog).queryByRole('region', { name: 'Accessible text alternative' }),
     ).toBeNull();
 
-    // Re-applying Change to Wednesday confirms Follow and Inspect were reset too.
+    // Re-applying Use release notes confirms Follow and Inspect were reset too.
     await user.tab({ shift: true });
     expect(change).toHaveFocus();
     await user.keyboard('{Enter}');
@@ -226,9 +228,10 @@ describe('Sample correction walkthrough', () => {
       'aria-disabled',
       'false',
     );
-    expect(
-      within(dialog).getByRole('button', { name: 'Inspect why Thursday no longer holds' }),
-    ).toHaveAttribute('aria-disabled', 'true');
+    expect(within(dialog).getByRole('button', { name: 'Compare build evidence' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
     expect(
       within(dialog).queryByRole('region', { name: 'Why the old answer no longer holds' }),
     ).toBeNull();
@@ -248,9 +251,9 @@ describe('Sample correction walkthrough', () => {
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
 
-    // Tab through Keep Thursday guess, Text alternative and Close to Exit to current project.
+    // Tab through Keep original guess, Text alternative and Close to Exit to current project.
     await user.tab();
-    expect(within(dialog).getByRole('button', { name: 'Keep Thursday guess' })).toHaveFocus();
+    expect(within(dialog).getByRole('button', { name: 'Keep original guess' })).toHaveFocus();
     await user.tab();
     expect(within(dialog).getByRole('button', { name: 'Text alternative' })).toHaveFocus();
     await user.tab();
@@ -276,15 +279,15 @@ describe('Sample correction walkthrough', () => {
     await user.click(toggle);
     expect(toggle).toHaveAttribute('aria-pressed', 'true');
     const textRegion = screen.getByRole('region', { name: 'Accessible text alternative' });
-    expect(textRegion).toHaveTextContent(/We ship on Thursdays\./);
-    expect(textRegion).not.toHaveTextContent(/We ship on Wednesdays/);
+    expect(textRegion).toHaveTextContent(/The download uses the SQLite build\./);
+    expect(textRegion).not.toHaveTextContent(/Exograph 0\.2\.0 shipped the portable Rust build/);
     expect(textRegion).not.toHaveTextContent(/Superseded/i);
 
-    await user.click(screen.getByRole('button', { name: 'Keep Thursday guess' }));
-    expect(textRegion).toHaveTextContent(/Support handoff \(support\/handoff\.md\)/);
+    await user.click(screen.getByRole('button', { name: 'Keep original guess' }));
+    expect(textRegion).toHaveTextContent(/Release test plan \(checks\/release\.md\)/);
 
-    await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
-    expect(textRegion).toHaveTextContent(/We ship on Wednesdays/);
+    await user.click(screen.getByRole('button', { name: 'Use release notes' }));
+    expect(textRegion).toHaveTextContent(/Exograph 0\.2\.0 shipped the portable Rust build/);
     expect(textRegion).toHaveTextContent(/l2 supersedes l1/);
 
     await user.click(toggle);
@@ -305,13 +308,11 @@ describe('Sample correction walkthrough', () => {
       }
       // Headings start at h2 with h3 subsections when mounted in page mode.
       expect(
-        screen.getByRole('heading', { level: 2, name: 'When does Larkspur ship?' }),
+        screen.getByRole('heading', { level: 2, name: 'Which build shipped in Exograph 0.2.0?' }),
       ).toBeVisible();
-      await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
+      await user.click(screen.getByRole('button', { name: 'Use release notes' }));
       await user.click(screen.getByRole('button', { name: 'Follow the correction' }));
-      await user.click(
-        screen.getByRole('button', { name: 'Inspect why Thursday no longer holds' }),
-      );
+      await user.click(screen.getByRole('button', { name: 'Compare build evidence' }));
       expect(
         screen.getByRole('heading', { level: 3, name: 'Why the old answer no longer holds' }),
       ).toBeVisible();
@@ -322,6 +323,9 @@ describe('Sample correction walkthrough', () => {
 });
 
 describe('reopening the walkthrough in a populated root', () => {
+  beforeEach(() => {
+    localStorage.setItem('exograph.atlas.skin', 'classic');
+  });
   it('reopens without touching real notes or recent items and preserves the project selection and hash', async () => {
     const user = userEvent.setup();
     const world = makeFixtureWorld(['eng'], 4);
@@ -356,10 +360,10 @@ describe('reopening the walkthrough in a populated root', () => {
     expect(screen.queryByText('No notes you can read yet.')).toBeNull();
     expect(screen.getByText('Local sample project · Disposable')).toBeVisible();
 
-    await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
+    await user.click(screen.getByRole('button', { name: 'Use release notes' }));
     await user.click(screen.getByRole('button', { name: 'Follow the correction' }));
-    await user.click(screen.getByRole('button', { name: 'Inspect why Thursday no longer holds' }));
-    expect(screen.getByText('Missing record is not a negative result')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Compare build evidence' }));
+    expect(screen.getByText('What remains unknown')).toBeVisible();
 
     // Pressing Escape while a sample button has focus must not trigger Atlas deselect().
     await user.keyboard('{Escape}');
@@ -379,7 +383,7 @@ describe('reopening the walkthrough in a populated root', () => {
     await act(() => router.navigate(walkthroughHref(router.state.location.search)));
     expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
     expect(screen.queryByText('Superseded')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Change to Wednesday' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Use release notes' })).toBeVisible();
 
     // Recent items, sessions, writes and empty-root status calls stayed untouched.
     expect(recentNotes()).toEqual([{ vault: 'eng', note: firstNote, title: 'Existing note' }]);
@@ -565,7 +569,7 @@ describe('reopening the walkthrough in a populated root', () => {
       await readPromise;
     });
     expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
+    await user.click(screen.getByRole('button', { name: 'Use release notes' }));
     expect(screen.getByText('Superseded')).toBeVisible();
   });
 
@@ -633,7 +637,7 @@ describe('reopening the walkthrough in a populated root', () => {
       expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
       expect(screen.queryByText('Listing failed')).toBeNull();
       // It opened once, after the listing: a choice made in it stays.
-      await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
+      await user.click(screen.getByRole('button', { name: 'Use release notes' }));
       await settled();
       expect(screen.getByText('Superseded')).toBeVisible();
     },
@@ -695,7 +699,7 @@ describe('reopening the walkthrough in a populated root', () => {
       await listingThen.promise;
     });
     expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
+    await user.click(screen.getByRole('button', { name: 'Use release notes' }));
     await settled();
     expect(screen.getByText('Superseded')).toBeVisible();
   });
@@ -744,7 +748,7 @@ describe('reopening the walkthrough in a populated root', () => {
       await count.promise;
     });
     expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
+    await user.click(screen.getByRole('button', { name: 'Use release notes' }));
     await settled();
     expect(screen.getByText('Superseded')).toBeVisible();
   });
@@ -761,7 +765,7 @@ describe('reopening the walkthrough in a populated root', () => {
     });
     renderApp(client, '/atlas?walkthrough=1');
     expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
+    await user.click(screen.getByRole('button', { name: 'Use release notes' }));
     expect(screen.getByText('Superseded')).toBeVisible();
 
     // The write gives the root its only vault with notes, which the Atlas underneath lists.
@@ -797,7 +801,7 @@ describe('reopening the walkthrough in a populated root', () => {
     const listings = () => client.graphCalls.filter((query) => query.vault === 'eng').length;
     renderApp(client, '/atlas?walkthrough=1');
     expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
+    await user.click(screen.getByRole('button', { name: 'Use release notes' }));
 
     saved = true;
     act(() => {
@@ -829,7 +833,7 @@ describe('reopening the walkthrough in a populated root', () => {
       await listing.promise;
     });
     expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Change to Wednesday' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Use release notes' })).toBeVisible();
   });
 
   describe.each([
@@ -905,7 +909,7 @@ describe('reopening the walkthrough in a populated root', () => {
       });
       expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
       expect(screen.queryByText(/Links access denied/)).toBeNull();
-      await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
+      await user.click(screen.getByRole('button', { name: 'Use release notes' }));
       await settled();
       expect(screen.getByText('Superseded')).toBeVisible();
     });

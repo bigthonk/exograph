@@ -31,10 +31,10 @@ Exit 3 means the pair is outside this fixture's release matrix or a complete
 MCP tool list lacks `status`, `read`, `search` or `note_append`. This is
 `UNSUPPORTED`. A failed discovery request, partial list or missing evidence
 from an advertised tool fails the drill. The matrix covers
-0.1.0 and 0.2.0 as controls and 0.1.0 to 0.2.0 as an upgrade. Extend
+0.1.0, 0.2.0 and 0.3.0 as controls and accepts upgrades in release order. Extend
 `VERSIONS` in release order when checking another release.
 
-Both controls and the upgrade passed with the published Linux x86-64
+The 0.1.0 and 0.2.0 controls and the upgrade between them passed with the published Linux x86-64
 musl binaries, including a restore with the old release in each run.
 Run all three `--interrupt` commands for your pair to compare recovery
 with and without a version change. The live tests use one executable

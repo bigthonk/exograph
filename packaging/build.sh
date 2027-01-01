@@ -49,7 +49,7 @@ stem="exograph-$name-$target"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/$stem"
-cp "$bin" "$root/LICENSE" "$root/README.md" "$tmp/$stem/"
+cp "$bin" "$root/LICENSE" "$root/packaging/archive/README.md" "$tmp/$stem/"
 licences="$tmp/$stem/THIRD-PARTY-LICENSES.txt"
 python3 "$root/packaging/third_party_licenses.py" --target "$target" \
     --manifest-path "$root/crates/exograph/Cargo.toml" --out "$licences"

@@ -11,7 +11,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-BINARY = ROOT / "target/portable/debug/exograph"
+BINARY = Path(os.environ.get("EXOGRAPH_BIN", ROOT / "target/debug/exograph")).resolve()
 DRAFTS = (HERE / "drafts.md").read_text(encoding="utf-8")
 
 

@@ -1,4 +1,6 @@
-# KICKOFF: read this first
+# Original Exograph project brief
+
+> Historical record. For current guidance, see [Contributing](../../CONTRIBUTING.md) and the [architecture](../ARCHITECTURE.md).
 
 You are helping build Exograph, an open-source, MCP-first, code-aware memory engine. The owner has limited hours: he reviews and decides; you implement. This file governs how you work. `docs/ARCHITECTURE.md` describes the system as built. The design research written before the build, and the evidence behind it, is `docs/archive/2026-11-design-research.md`; where it and this file disagree, this file wins and you say so. `docs/VISION.md` says what the project is for: the shared memory of an organisation, not of one person.
 

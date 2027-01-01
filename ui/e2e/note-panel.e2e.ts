@@ -14,7 +14,7 @@ import {
   tempRoot,
   type UiServer,
 } from './support/exograph.ts';
-import { expect, open, test } from './support/test.ts';
+import { expect, open, test } from './support/classic.ts';
 
 const AT = { vault: 'person/alice', note: 'kestrel.md' };
 const STATED = { provenance: 'stated', unsourced: 'Alice said so' };

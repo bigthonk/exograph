@@ -1,9 +1,9 @@
 # Evaluation
 
-**Status: a start, not the Session 2 deliverable.** `KICKOFF.md` asks for a corpus of 20 to
-50 repositories, four tiers and a baseline agent, approved at a gate. This is tier 1 only,
-on eight repositories, built in the unattended run in which the gates were waived. The
-corpus was not approved by the owner.
+This evaluation covers tier 1 on eight repositories. The [original plan](archive/KICKOFF.md)
+called for 20 to 50 repositories, four tiers and a baseline agent. The current
+corpus was assembled without formal review. For the separate agent comparison,
+see [benchmarks](BENCHMARKS.md).
 
 ## What tier 1 checks
 

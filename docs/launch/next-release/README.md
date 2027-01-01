@@ -1,5 +1,7 @@
 # The 0.2.0 release on GitHub
 
+For current paths and build commands, use the [migration guide](../../portable-cutover.md). Paths below refer to the release tag.
+
 The texts of 0.2.0, the first release after 0.1.0, and the evidence for what they say. The owner
 [published it](https://github.com/bigthonk/exograph/releases/tag/v0.2.0) on 26 December 2026. Only the
 owner tags, publishes or changes the repository's settings.

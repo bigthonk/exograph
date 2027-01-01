@@ -23,7 +23,7 @@ import {
   startUi,
 } from './support/exograph.ts';
 import { needs } from './support/features.ts';
-import { expect, open, test } from './support/test.ts';
+import { expect, open, test } from './support/classic.ts';
 
 /** The budget of design spec section 12. */
 const BUDGET_MS = 500;

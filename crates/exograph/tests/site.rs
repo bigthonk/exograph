@@ -286,10 +286,9 @@ fn the_page_offers_the_real_install_routes() {
     let brew = "brew install bigthonk/tap/exograph";
     assert!(read("CONTRIBUTING.md").contains(&format!("`{brew}`")));
     assert!(html.contains(&format!("<code>{brew}</code>")));
-    // The published 0.1.0 crate has a different MSRV from the workspace.
-    let name = env!("CARGO_PKG_NAME");
-    assert!(html.contains(&format!("<code>cargo install {name}</code>")));
-    assert!(html.contains("Rust 1.100 or later"));
+    // The legacy crate can replace an existing Codex server entry.
+    assert!(!html.contains("cargo install exograph"));
+    assert!(html.contains("crates.io package still installs 0.1.0"));
 }
 
 /// The install command gets the latest release, so the step after it is `init` as it stands.
@@ -448,6 +447,8 @@ fn every_link_leads_somewhere() {
                             "",
                             "/issues",
                             "/releases/latest",
+                            // The migration and backup instructions for 0.1.0 users.
+                            "/releases/tag/v0.2.0",
                             "/releases/latest/download/install.sh",
                             "/releases/latest/download/SHA256SUMS",
                         ]
