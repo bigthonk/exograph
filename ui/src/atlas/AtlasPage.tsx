@@ -16,6 +16,7 @@ import {
 import { flushSync } from 'react-dom';
 import { Link, NavigationType, useLocation, useNavigate, useNavigationType } from 'react-router';
 
+import { readStored, writeStored } from '../theme/storage';
 import type { ApiError } from '../api/client';
 import { useToolQuery } from '../api/hooks';
 import { selectionAfter } from '../app/selection';
@@ -134,6 +135,8 @@ function folderInAddress(folder: string, grouped: boolean): string | null {
   return folder === '' && !grouped ? null : folder;
 }
 
+const Constellation = lazy(() => import('./constellation/Constellation'));
+const skinKey = 'exograph.atlas.skin';
 const DecisionFixture = lazy(() => import('./DecisionFixture'));
 
 export default function AtlasPage() {
@@ -300,6 +303,9 @@ function LiveAtlas({
   const api = useApi();
   const navigate = useNavigate();
   const location = useLocation();
+  const [skin, setSkin] = useState(() =>
+    readStored(skinKey, ['classic', 'constellation'] as const, 'classic'),
+  );
   const [openedAt] = useState(restored ? location.key : null);
   const [dismissed, setDismissed] = useState(false);
   const navigationType = useNavigationType();
@@ -1416,6 +1422,22 @@ function LiveAtlas({
     if (passes(filters, drawn, focusedVault)) select(key, 'replace');
   }, [scene, elsewhere, wentOn, filters, focusedVault, select]);
   useEffect(selectAwaited, [selectAwaited]);
+  const sky =
+    skin === 'constellation' &&
+    code === null &&
+    !firstRun.show &&
+    !barsAway &&
+    loc.source === null &&
+    loc.line === null &&
+    !restored &&
+    !display;
+  useEffect(() => {
+    if (!sky || !overview) return;
+    const visible = overview.vaults
+      .filter((v) => v.notes > 0 && !filters.hiddenVaults.has(v.id))
+      .map((v) => v.id);
+    for (const id of visible) store.ensureVault(id, visible);
+  }, [sky, overview, store, filters.hiddenVaults]);
   if (firstRun.show) {
     return (
       <LazyWelcome
@@ -1696,6 +1718,79 @@ function LiveAtlas({
     </div>
   );
 
+  const scrubber = (
+    <Scrubber
+      bar={bar}
+      ticks={overview?.ticks ?? []}
+      asOf={asOf}
+      resolved={resolved}
+      pending={snapshot.pendingAsOf !== undefined}
+      error={snapshot.asOfError}
+      onChange={(next) => {
+        store.clearAsOfError();
+        update({ asOf: next });
+      }}
+      onDismissError={() => {
+        store.clearAsOfError();
+      }}
+    />
+  );
+  const skinControl =
+    code === null &&
+    !barsAway &&
+    loc.source === null &&
+    loc.line === null &&
+    !restored &&
+    !display ? (
+      <label className="inline-flex items-center gap-2 text-sm text-fg-muted">
+        Skin
+        <select
+          aria-label="Atlas skin"
+          value={skin}
+          className="min-h-8 max-w-[60vw] rounded-md border border-line-control bg-surface px-2 py-1 text-sm text-fg"
+          onChange={(e) => {
+            const next = e.target.value === 'constellation' ? 'constellation' : 'classic';
+            setSkin(next);
+            writeStored(skinKey, next, 'classic');
+          }}
+        >
+          <option value="classic">Classic</option>
+          <option value="constellation">Constellation</option>
+        </select>
+      </label>
+    ) : null;
+  if (
+    sky &&
+    overview &&
+    !failure &&
+    !notReady &&
+    !missing &&
+    !vaultError &&
+    !snapshot.error &&
+    !empty
+  ) {
+    return (
+      <Page title="Atlas" wide actions={skinControl}>
+        <AsOfBanner asOf={asOf} resolved={resolved} />
+        <div ref={frameRef} data-atlas-held={snapshot.held}>
+          <Constellation
+            scene={scene}
+            day={asOf}
+            filters={filters}
+            vault={focusedVault}
+            extra={extraEdges}
+            selected={selectedKey}
+            select={select}
+            open={open}
+            total={overview.vaults.reduce((sum, v) => sum + v.notes, 0)}
+            clear={() => setFilters(NO_FILTERS)}
+            filtered={filterCount > 0}
+          />
+          {scrubber}
+        </div>
+      </Page>
+    );
+  }
   const page = (
     <Page
       title="Atlas"
@@ -1709,6 +1804,7 @@ function LiveAtlas({
       }
       actions={
         <div className="flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2">
+          {skinControl}
           <button
             ref={vaultButton}
             type="button"
@@ -2146,21 +2242,7 @@ function LiveAtlas({
             </NotePanel>
           ) : null}
         </div>
-        <Scrubber
-          bar={bar}
-          ticks={overview?.ticks ?? []}
-          asOf={asOf}
-          resolved={resolved}
-          pending={snapshot.pendingAsOf !== undefined}
-          error={snapshot.asOfError}
-          onChange={(next) => {
-            store.clearAsOfError();
-            update({ asOf: next });
-          }}
-          onDismissError={() => {
-            store.clearAsOfError();
-          }}
-        />
+        {scrubber}
       </div>
     </Page>
   );
