@@ -21,6 +21,14 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      draft_assets:
+        description: Use the final version for draft assets without creating a tag or release
+        type: boolean
+        default: false
+
+env:
+  EXOGRAPH_DRAFT_ASSETS: ${{ github.event_name == 'workflow_dispatch' && inputs.draft_assets }}
 
 permissions:
   contents: read
@@ -53,7 +61,7 @@ jobs:
           persist-credentials: false
 
       # A tag must name the version in Cargo.toml, so `exograph --version` and
-      # the archive name agree. A run by hand is named after the commit instead.
+      # the archive name agree. Manual runs use a commit suffix unless preparing draft assets.
       - name: Decide the version name
         id: version
         run: |
