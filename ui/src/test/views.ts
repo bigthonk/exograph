@@ -4,6 +4,8 @@
 // run does, can outlast the second that a `findBy` waits.
 import '../activity/ActivityPage';
 import '../atlas/AtlasPage';
+import '../atlas/code/CodeView';
+import '../atlas/constellation/Constellation';
 import '../atlas/DecisionFixture';
 import '../briefing/BriefingPage';
 import '../briefing/DailyDiscovery';

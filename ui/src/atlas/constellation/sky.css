@@ -1,9 +1,9 @@
 .sky-shell {
   color-scheme: dark;
-  background: #08090a;
-  color: #f6f7f8;
+  background: var(--sky-background);
+  color: var(--sky-text);
   border-radius: 12px 12px 0 0;
-  --sky-line: 1px solid #303236;
+  --sky-line: 1px solid var(--sky-divider);
   font:
     1rem/1.5 -apple-system,
     BlinkMacSystemFont,
@@ -39,15 +39,15 @@
 }
 .sky-shell button:hover,
 .sky-shell button:focus-visible {
-  background: #202327;
+  background: var(--sky-hover);
 }
 .sky-shell :focus-visible {
-  outline: 2px solid white;
+  outline: 2px solid var(--sky-text);
   outline-offset: -2px;
 }
 .sky-shell p {
   font-size: 0.9375rem;
-  color: #bbc0c7;
+  color: var(--sky-muted);
   line-height: 1.55;
   margin: 0.85em 0;
 }
@@ -75,7 +75,7 @@
     0.75rem/1.45 ui-monospace,
     Menlo,
     monospace;
-  color: #b9bfc7;
+  color: var(--sky-label);
 }
 .sky-shell small {
   display: block;
@@ -122,30 +122,30 @@
 .sky-find input {
   width: 100%;
   font-size: 0.875rem;
-  border: 1px solid #47494c;
+  border: 1px solid var(--sky-border);
   border-radius: 9px;
-  background: #101214;
-  color: white;
+  background: var(--sky-control);
+  color: var(--sky-text);
   padding: 13px 15px;
 }
 .sky-find input::placeholder {
-  color: #a7adb3;
+  color: var(--sky-hint);
 }
 .sky-results {
   position: absolute;
   inset: 100% 0 auto;
   max-height: min(40vh, 400px);
   overflow: auto;
-  background: #101214;
+  background: var(--sky-control);
   padding: 10px;
   border: var(--sky-line);
-  box-shadow: 0 12px 40px #000a;
+  box-shadow: 0 12px 40px var(--sky-shadow);
 }
 .sky-map {
   min-height: 0;
   position: relative;
   overflow: hidden;
-  background: radial-gradient(ellipse, #11151a, transparent 69%);
+  background: radial-gradient(ellipse, var(--sky-glow), transparent 69%);
 }
 .sky-map canvas {
   width: 100%;
@@ -170,7 +170,7 @@
   min-width: 36px;
   border: var(--sky-line);
   border-radius: 8px;
-  background: #0c0e10dc;
+  background: var(--sky-overlay);
   padding: 0 10px;
 }
 .sky-tip {
@@ -180,7 +180,7 @@
   transform: translateX(-50%);
   max-width: 90%;
   padding: 7px 14px;
-  background: #111316ef;
+  background: var(--sky-panel);
   border: var(--sky-line);
   font-size: 0.875rem;
   border-radius: 9px;
@@ -199,7 +199,7 @@
 }
 .sky-stats span:last-child {
   margin-left: auto;
-  color: white;
+  color: var(--sky-text);
 }
 .sky-stats button {
   text-decoration: underline;

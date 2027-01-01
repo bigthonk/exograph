@@ -164,3 +164,22 @@
     --duration-live: 0ms;
   }
 }
+
+/* Constellation has a dark canvas in both shell themes. */
+.sky-shell {
+  --sky-background: #08090a;
+  --sky-text: #f6f7f8;
+  --sky-divider: #303236;
+  --sky-hover: #202327;
+  --sky-muted: #bbc0c7;
+  --sky-label: #b9bfc7;
+  --sky-border: #47494c;
+  --sky-control: #101214;
+  --sky-hint: #a7adb3;
+  --sky-shadow: #000a;
+  --sky-glow: #11151a;
+  --sky-overlay: #0c0e10dc;
+  --sky-panel: #111316ef;
+  --sky-edge: #e1e8ef;
+  --sky-node: #f6faff;
+}

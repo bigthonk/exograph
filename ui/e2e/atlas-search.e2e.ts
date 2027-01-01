@@ -6,7 +6,7 @@ import type { Locator, Page } from '@playwright/test';
 
 import { type UiServer, removeRoot, startUi, sync, tempRoot } from './support/exograph.ts';
 import { FOCUS, FOCUS_NOTES, FOCUS_READER, writeFocusRoot } from './support/focus-vault.ts';
-import { expect, expectAccessible, open, test } from './support/test.ts';
+import { expect, expectAccessible, open, test } from './support/classic.ts';
 
 const LAPTOP = { width: 1366, height: 768 };
 const PHONE = { width: 390, height: 844 };

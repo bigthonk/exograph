@@ -89,7 +89,7 @@ function renderAlone(path: string) {
 
 beforeEach(() => {
   quietCanvas();
-  localStorage.clear();
+  localStorage.setItem('exograph.atlas.skin', 'classic');
   sessionStorage.clear();
 });
 

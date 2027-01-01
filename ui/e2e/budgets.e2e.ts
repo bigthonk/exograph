@@ -11,7 +11,7 @@
 
 import type { Page } from '@playwright/test';
 
-import { expect, open, test } from './support/test.ts';
+import { expect, open, test } from './support/classic.ts';
 import { ATLAS_NOTES, HANDBOOK } from './support/vaults.ts';
 
 const PALETTE_MS = 50;

@@ -3,7 +3,7 @@
 
 import { answered, removeRoot, run, startUi, tempRoot, StdioAgent } from './support/exograph.ts';
 import type { UiServer } from './support/exograph.ts';
-import { expect, expectAccessible, open, test } from './support/test.ts';
+import { expect, expectAccessible, open, test } from './support/classic.ts';
 
 const VAULT = 'person/alice';
 const PHONE = 'Support answers by phone.';

@@ -1,5 +1,5 @@
 import { chromium } from '@playwright/test';
-import { expect, test, newContext, open } from './support/test.ts';
+import { expect, test, newContext, open, expectAccessible } from './support/test.ts';
 import { HANDBOOK } from './support/vaults.ts';
 
 test('Constellation follows the loaded graph and keeps the selected note across skins', async ({
@@ -8,8 +8,9 @@ test('Constellation follows the loaded graph and keeps the selected note across 
 }) => {
   await open(page, world.alice);
   const skin = page.getByLabel('Atlas skin');
-  await skin.selectOption('constellation');
+  await expect(skin).toHaveValue('constellation');
   const search = page.getByRole('searchbox', { name: 'Search loaded memory' });
+  await expectAccessible(page, 'Constellation');
   await search.fill(HANDBOOK.path);
   const result = page.getByRole('button', { name: /Deploy policy/ });
   await expect(result.first()).toBeVisible();
@@ -23,6 +24,10 @@ test('Constellation follows the loaded graph and keeps the selected note across 
   await expect(page.getByRole('button', { name: 'Replay', exact: true })).toHaveCount(0);
   await skin.selectOption('classic');
   await expect(page.getByRole('tree', { name: 'Vaults you can read' })).toBeVisible();
+  await page.reload();
+  await expect(skin).toHaveValue('classic');
+  await skin.selectOption('constellation');
+  await expect(page.getByRole('heading', { name: HANDBOOK.title })).toBeVisible();
   expect(new URL(page.url()).searchParams.get('note')).toBe(HANDBOOK.path);
 });
 test('Constellation scales text and keeps the graph controls visible at a large browser font', async ({
@@ -33,7 +38,7 @@ test('Constellation scales text and keeps the graph controls visible at a large 
     const context = await newContext(browser, { viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
     await open(page, world.alice);
-    await page.getByLabel('Atlas skin').selectOption('constellation');
+    await expect(page.getByLabel('Atlas skin')).toHaveValue('constellation');
     const description = page.locator('.sky-detail p').first();
     await expect(description).toBeVisible();
     await expect(description).toHaveCSS('font-size', '22.5px');

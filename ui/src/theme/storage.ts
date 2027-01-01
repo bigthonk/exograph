@@ -1,6 +1,5 @@
-// The page stores three preferences here (design spec, section 15):
-// exograph.theme, exograph.motion and exograph.shortcuts. Storage may be off; then a
-// choice lasts as long as the page.
+// Preferences include theme, motion, shortcuts and the Atlas skin.
+// With storage disabled a choice lasts for the current view.
 
 export function readStored<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {

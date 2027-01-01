@@ -17,7 +17,7 @@ import {
   tempRoot,
 } from './support/exograph.ts';
 import { KNOWN, TIDEPOOL, addRepository, manyFiles, updateReadme } from './support/tidepool.ts';
-import { expect, expectAccessible, newContext, open, recordApi, test } from './support/test.ts';
+import { expect, expectAccessible, newContext, open, recordApi, test } from './support/classic.ts';
 import { CONFIG, writeFixtureRoot } from './support/vaults.ts';
 
 const ALICE = 'person:alice';

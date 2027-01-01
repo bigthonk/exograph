@@ -68,6 +68,16 @@
       "areas": ["search"]
     },
     {
+      "file": "constellation.e2e.ts",
+      "title": "Constellation follows the loaded graph and keeps the selected note across skins",
+      "areas": ["graph"]
+    },
+    {
+      "file": "constellation.e2e.ts",
+      "title": "Constellation scales text and keeps the graph controls visible at a large browser font",
+      "areas": ["graph"]
+    },
+    {
       "file": "atlas.e2e.ts",
       "title": "the atlas at 1,200 notes › lists every readable vault with its count, and loads the big vault in full",
       "areas": ["graph"]

@@ -19,10 +19,10 @@ server, paste the token of your own credential (`exograph credential issue`).
 
 ## Choose an Atlas skin
 
-In Atlas, choose **Skin → Constellation** to explore the loaded notes, their
+Atlas opens in **Constellation**. Explore the loaded notes, their
 cited sources and linked repositories. Search by title or path, choose a point
 to follow its links, or open a note in Inspector. The browser remembers the
-skin for this site. **Classic** is the default and has the full filter panel,
+skin for this site. Choose **Skin → Classic** for the full filter panel,
 folder navigation and code explorer.
 
 **Replay** follows connections outward from the selected point, then visits

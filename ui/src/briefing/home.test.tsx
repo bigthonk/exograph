@@ -1,3 +1,4 @@
+import '../test/classic-atlas';
 // The briefing as the shell registers it (src/app/features.ts): a view beside the Atlas,
 // which stays Home. It runs the whole app (router, frame, sidebar, chords), the real
 // Inspector and the real Atlas over the Harbor answers, so the ways on from an item are

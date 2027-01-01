@@ -63,7 +63,7 @@ export const SAMPLE_PROJECT: SampleProject = {
     sourceTitle: 'Release notes',
     sourcePath: 'sources/release-notes.md',
     sourceExcerpt:
-      'The v0.2.0 release notes identify the portable Rust rewrite. PR #1555 moved that build to the repository root on December 31.',
+      'The v0.2.0 release notes identify the portable Rust rewrite. Pull request 1555 moved that build to the repository root on December 31.',
     meta: 'Maintainer · Stated · Release notes',
   },
   dependentNote: {

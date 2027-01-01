@@ -14,10 +14,9 @@ it('switches skins without leaving Atlas, finds a real loaded note and keeps its
   const world = makeFixtureWorld(SESSION.vaults.read, 60);
   const router = renderApp(graphClient({ world }));
   const skin = await screen.findByRole('combobox', { name: 'Atlas skin' });
-  expect(skin).toHaveValue('classic');
-  await user.selectOptions(skin, 'constellation');
+  expect(skin).toHaveValue('constellation');
   const list = await screen.findByRole('complementary', { name: 'Explore memory' });
-  expect(localStorage.getItem('exograph.atlas.skin')).toBe('constellation');
+  expect(localStorage.getItem('exograph.atlas.skin')).toBeNull();
   const first = world.vaults.find((v) => v.id === 'eng')?.notes[0];
   if (!first) throw new Error('Missing fixture note');
   const input = within(list).getByRole('searchbox');
@@ -28,6 +27,6 @@ it('switches skins without leaving Atlas, finds a real loaded note and keeps its
   expect(screen.getByRole('button', { name: /Open in Inspector/ })).toBeEnabled();
   await user.selectOptions(screen.getByRole('combobox', { name: 'Atlas skin' }), 'classic');
   expect(await screen.findByRole('tree', { name: 'Vaults you can read' })).toBeVisible();
-  expect(localStorage.getItem('exograph.atlas.skin')).toBeNull();
+  expect(localStorage.getItem('exograph.atlas.skin')).toBe('classic');
   expect(new URLSearchParams(router.state.location.search).get('note')).toBe(first.path);
 });

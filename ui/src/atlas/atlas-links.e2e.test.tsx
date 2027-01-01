@@ -1,3 +1,4 @@
+import '../test/classic-atlas';
 // The atlas beside a selected note, in the whole app (design spec 8.1, 8.3, 9, 12): its
 // lines, what a selected line's author had read ("Had read"), its [supersedes] steps
 // both ways, and the folders of a vault past the 2,000-note cap.

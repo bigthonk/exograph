@@ -12,7 +12,7 @@ import {
   open,
   settled,
   test,
-} from './support/test.ts';
+} from './support/classic.ts';
 import { HANDBOOK } from './support/vaults.ts';
 
 const DURATIONS = ['--duration-fast', '--duration-base', '--duration-slow', '--duration-live'];
@@ -400,6 +400,9 @@ test.describe('browser font size setting (issue 1552)', () => {
     page,
     world,
   }) => {
+    // This journey scans eight pages and both overlays across three browser
+    // font settings, including two full axe passes on the shared CI runners.
+    test.slow();
     const views = [
       ['/briefing', 'Briefing'],
       ['/search?q=kestrel', 'Search'],

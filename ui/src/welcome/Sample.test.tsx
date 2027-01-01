@@ -323,6 +323,9 @@ describe('Sample correction walkthrough', () => {
 });
 
 describe('reopening the walkthrough in a populated root', () => {
+  beforeEach(() => {
+    localStorage.setItem('exograph.atlas.skin', 'classic');
+  });
   it('reopens without touching real notes or recent items and preserves the project selection and hash', async () => {
     const user = userEvent.setup();
     const world = makeFixtureWorld(['eng'], 4);

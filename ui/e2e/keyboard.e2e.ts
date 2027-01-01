@@ -4,7 +4,7 @@
 
 import type { Locator, Page } from '@playwright/test';
 
-import { expect, open, test } from './support/test.ts';
+import { expect, open, test } from './support/classic.ts';
 
 const VIEWS: Array<[string, string, string]> = [
   ['a', 'Atlas', '/atlas'],

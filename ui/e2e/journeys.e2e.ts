@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 
 import { removeRoot, run, startUi, sync, tempRoot, type UiServer } from './support/exograph.ts';
-import { expect, expectAccessible, open, test } from './support/test.ts';
+import { expect, expectAccessible, open, test } from './support/classic.ts';
 import { HANDBOOK } from './support/vaults.ts';
 
 const NOTE = `vault=${HANDBOOK.vault}&note=${encodeURIComponent(HANDBOOK.path)}`;

@@ -9,7 +9,7 @@ import { ApiError } from '../api/client';
 import type { Hit, NoteLoc, SearchArgs, SearchResult } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
-import { publishMemoryChange } from '../live/changes';
+import { publishMemoryChange, READING_GAP_MS } from '../live/changes';
 import { fakeClient } from '../test/fixtures';
 import '../test/views';
 import { ThemeProvider } from '../theme/theme';
@@ -643,9 +643,13 @@ describe('the results by recorded origin', () => {
     act(() => {
       publishMemoryChange('look');
     });
-    await waitFor(() => {
-      expect(asked(client, 'links')).toBe(6 + 3);
-    });
+    // The previous reading can delay this one by the full refresh interval.
+    await waitFor(
+      () => {
+        expect(asked(client, 'links')).toBe(6 + 3);
+      },
+      { timeout: READING_GAP_MS + 1000 },
+    );
     await user.click(screen.getByRole('button', { name: 'More' }));
     await waitFor(() => {
       expect(ranks()).toEqual([1, 7, 8, 9, 10, 11, 12, 13, 14]);

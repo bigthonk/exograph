@@ -43,7 +43,7 @@ test('essay sources have not changed since ' + revision, () => {
     assert.ok(mission.includes('>' + section[1] + '</a>'), section[1]);
   }
   assert.match(read('README.md'), /^Pre-alpha · macOS and Linux · Apache-2\.0$/m);
-  source('README.md', 'c383f8d5bbc422ed2da32989d82c82644382624ef6cab73a501dd07b1ab625b3',
+  source('README.md', '0fc4d1a0dec92ba819c26b6d2c7e93ef1f9e2bad4dd44759fb79a3cf977f26ca',
     '## Limits\n', '## Does it work?\n');
   source('README.md', '077d264716f6317cbbf2e327f5c82e1400fe9284248235c03fe4fa332c36a681',
     '## Explore the graph\n', '## Install\n');
@@ -54,7 +54,7 @@ test('essay sources have not changed since ' + revision, () => {
   source('rattle/crates/exo_notes_gate/src/gate.rt',
     'a6b7772b4f95bacbca747d20c240033168288379b06f6cfea76f3ceed2da848e',
     '    pub fn notes(&self, vault:', '    {\n');
-  source('docs/BENCHMARKS.md', '53af520ce727bb0c6a520faaddd62cc9bc040659ca7a067c1ae45e8abb4b4c37');
+  source('docs/BENCHMARKS.md', '5dd1048a84d19f3b39d19e3849949e886c9eca7874a8560ed1d1ff873fb8684b');
 });
 
 const site = 'https://example.test/project/';

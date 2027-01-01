@@ -1,3 +1,4 @@
+import '../test/classic-atlas';
 // The tree "Vaults you can read" under axe-core (WCAG 2.2 A and AA, and Label in Name,
 // 2.5.3): every row's accessible name contains what the row shows, in order ("org 3"
 // is named "org, 3 notes"), closed or open, with folders partly loaded or not loaded,

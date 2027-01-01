@@ -4,7 +4,7 @@
 
 import { authorRecord, noteLines, stampOf, vaultDigest, writeLog } from '../support/disk.ts';
 import { answered } from '../support/exograph.ts';
-import { expect, newContext, open, recordApi, test } from '../support/test.ts';
+import { expect, newContext, open, recordApi, test } from '../support/classic.ts';
 import { ATLAS_NOTES } from '../support/vaults.ts';
 import { type Sighting, timing, verdict } from './delivery.ts';
 import {

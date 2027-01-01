@@ -10,7 +10,7 @@ import {
   startHosted,
   startUi,
 } from './support/exograph.ts';
-import { expect, expectAccessible, open, test } from './support/test.ts';
+import { expect, expectAccessible, open, test } from './support/classic.ts';
 import { ALICE_SECRETS, HANDBOOK } from './support/vaults.ts';
 
 test('a shared Atlas reference reopens only what this reader may see', async ({ page, world }) => {

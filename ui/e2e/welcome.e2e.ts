@@ -193,6 +193,9 @@ test('first run by keyboard, reset leaves real vaults alone, existing memory ope
     for (const { body } of answers) expect(body).not.toMatch(privateNote);
 
     await open(page, bob, '/');
+    await expect(page.getByLabel('Atlas skin')).toHaveValue('constellation');
+    await expect(page.getByRole('button', { name: /Private budget/ })).toBeVisible();
+    await page.getByLabel('Atlas skin').selectOption('classic');
     await expect(page.getByRole('treeitem', { name: /^person\/bob, 1 note/ })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Try the sample' })).toHaveCount(0);
   } finally {

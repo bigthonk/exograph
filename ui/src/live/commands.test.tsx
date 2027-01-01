@@ -1,3 +1,4 @@
+import '../test/classic-atlas';
 // The palette's live actions (design spec 5) in the whole app: "Toggle live firing"
 // turns the atlas's Live firing over in its address, and "Open trace drawer" opens the
 // drawer with focus in it, as `l` and `t` do on the atlas (spec 6, 8.6).

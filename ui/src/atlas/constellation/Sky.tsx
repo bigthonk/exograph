@@ -84,7 +84,12 @@ export function Sky({
       c.arc(x, y, r, 0, Math.PI * 2);
       c.fill();
     };
+    const palette = getComputedStyle(el);
+    const edge = palette.getPropertyValue('--sky-edge').trim();
+    const node = palette.getPropertyValue('--sky-node').trim();
     const draw = () => {
+      c.strokeStyle = edge;
+      c.fillStyle = node;
       const size = Math.min(w * 0.97, h * 1.12);
       const unit = Math.min(
         2.8,
@@ -119,8 +124,6 @@ export function Sky({
                 (s.z * (0.055 * Math.cos(t * 0.26) + pointer.current.y * 0.04) +
                   0.016 * Math.cos(t * 0.46 + s.phase)));
       }
-      c.strokeStyle = '#e1e8ef';
-      c.fillStyle = '#f6faff';
       for (const { a, b } of graph.edges) {
         const u = coords.get(a),
           v = coords.get(b);

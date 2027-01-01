@@ -2,7 +2,7 @@
 // external runtime dependencies." Design spec sections 1, 12 and 14.
 
 import { issue, startHosted } from './support/exograph.ts';
-import { expect, open, test } from './support/test.ts';
+import { expect, open, test } from './support/classic.ts';
 
 test.describe('the single binary', () => {
   test('serves every file of the UI itself, under its policy, and nothing from elsewhere', async ({
